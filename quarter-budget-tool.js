@@ -154,7 +154,8 @@
     const detailRow = (record,group,span=1,covered=false) => {
       const values = [C.monthLabel(record),record.category,record.owner,record.supplier,record.subject,record.oa,record.summary,record.cents == null ? '金额待核对' : money(record.cents)];
       const style = record.excluded === '是' ? 'excluded' : record.related ? 'related' : record.status === '已支付' ? 'paid' : '';
-      const extra = group ? comparisonCells(group,span) : covered ? '' : ['','','',comparisonStatus(record),sourceText(record),''].map(v => '<td>' + esc(v) + '</td>').join('');
+      const systemAmount = record.excluded === '是' ? money(0) : record.cents == null ? '金额待核对' : money(record.cents);
+      const extra = group ? comparisonCells(group,span) : covered ? '' : [systemAmount,'','',comparisonStatus(record),sourceText(record),''].map((v,i) => '<td' + (i === 0 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('');
       return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(C.comparisonKey(group)) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-action">' + reviewControl(record,duplicateGroups.get(record.id)) + '</td></tr>';
     };
     const content = [], included = new Set(), groups = new Map();
@@ -176,7 +177,7 @@
     }
     for (const record of rows) if (!included.has(record.id)) content.push(detailRow(record));
     $('visible-count').textContent = rows.length;
-    $('preview').innerHTML = '<table class="combined-table" aria-label="付款明细与下月预算对比"><thead><tr>' + previewHeaders.map(h => '<th scope="col">' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + content.join('') + '</tbody></table>' + (!content.length ? '<p class="empty">当前筛选没有记录。</p>' : '');
+    $('preview').innerHTML = '<table class="combined-table" aria-label="付款明细核对"><thead><tr>' + previewHeaders.map(h => '<th scope="col">' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + content.join('') + '</tbody></table>' + (!content.length ? '<p class="empty">当前筛选没有记录。</p>' : '');
     controls();
   }
   function renderComparison() {

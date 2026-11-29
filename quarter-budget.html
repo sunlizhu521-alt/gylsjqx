@@ -31,12 +31,12 @@
   </section>
   <div id="result" hidden>
 
-    <section id="detail-panel"><h2><span id="detail-title">付款明细与下月预算对比</span> <span class="count">（来源共 <span id="record-count">0</span> 条，显示 <span id="visible-count">0</span> 笔付款）</span></h2>
+    <section id="detail-panel"><h2><span id="detail-title">付款明细核对</span> <span class="count">（来源共 <span id="record-count">0</span> 条，显示 <span id="visible-count">0</span> 笔付款）</span></h2>
       <div id="comparison-panel" hidden><p><strong>对比月份 <span id="comparison-month"></span></strong></p><div id="comparison-totals"></div><p class="muted">按供应商、付款主体及分类分组。每笔付款一行，同组预算对比金额合并显示一次；左右滚动可查看全部金额和来源。差额＝系统预算－手工预算。对比金额每组只列一次，按完整分组计算，不随明细筛选变化；仅手工有的项目也会列出。</p></div>
       <div class="filters"><label for="filter-month">月份<select id="filter-month"><option value="">全部</option></select></label><label for="filter-category">分类<select id="filter-category"><option value="">全部</option></select></label><label for="filter-status">付款状态<select id="filter-status"><option value="">全部</option></select></label><label for="filter-excluded">是否剔除<select id="filter-excluded"><option value="">全部</option><option value="否">否</option><option value="是">是</option></select></label><label for="filter-result">核对结果<select id="filter-result"><option value="">全部</option></select></label><button id="reset-filters" class="secondary">清除筛选</button></div>
       <p class="muted">已确认合并的来源收在保留行中，可展开查看；筛选“是否剔除＝是”可单独查看剔除来源。</p>
       <div id="detail-issues" role="alert" hidden></div>
-      <div id="preview" class="preview" tabindex="0" role="region" aria-label="付款明细，可横向滚动查看预算对比"></div>
+      <div id="preview" class="preview" tabindex="0" role="region" aria-label="付款明细核对，可横向滚动查看预算对比"></div>
       <details id="deleted-panel" hidden><summary>自动删除的跨表重复记录（<span id="deleted-count">0</span> 条）</summary><div id="deleted-list"></div></details>
     </section>
   </div>
@@ -47,6 +47,6 @@
 <script src="quarter-budget-import.js?v=quarter-budget-ledger-match-20261129"></script>
 <script src="quarter-budget-core.js?v=quarter-budget-ledger-match-20261129"></script>
 <script src="quarter-budget-export.js?v=quarter-budget-manual-20261127"></script>
-<script src="quarter-budget-tool.js?v=quarter-budget-inline-review-20261129"></script>
+<script src="quarter-budget-tool.js?v=quarter-budget-uncompared-amount-20261129"></script>
 </body>
 </html>
