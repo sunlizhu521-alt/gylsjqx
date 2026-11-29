@@ -4,6 +4,9 @@
   const roles = ['negotiated','ledger','budget','manualBudget'];
   const filterIds = ['filter-month','filter-category','filter-status','filter-excluded','filter-result'];
   const previewHeaders = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理'];
+  const columnFilters = previewHeaders.map(() => '');
+  const selectColumns = new Set([0,1,2,3,4,12,16]), amountColumns = new Set([7,9,10,11]);
+  let previewRows = [];
   const labels = {negotiated:'付款节奏',ledger:'资金台账',budget:'预估预算',manualBudget:'手工下月预算'};
   const sources = Object.fromEntries(roles.map(role => [role,{book:null,filename:'',fingerprint:'',importedAt:'',state:'empty',error:'',version:0,sheets:[]} ]));
   let result = null, decisions = {}, matches = {}, exporting = false, restoring = true, monthEdited = false;
@@ -34,9 +37,10 @@
     try { await operation(); $('cache-status').textContent = '文件与核对选择已保存在本机浏览器；不上传服务器。'; return true; }
     catch (error) { $('cache-status').textContent = '本机缓存未能更新：' + message(error) + '。本次文件仍可使用；刷新后可能恢复上次缓存。'; return false; }
   }
-  function clearChoices() { decisions = {}; matches = {}; }
+  function clearChoices() { decisions = {}; matches = {}; columnFilters.fill(''); }
   function clearResult() {
     result = null;
+    previewRows = [];
     $('result').hidden = true;
     $('download').disabled = true;
     $('warning-panel').hidden = true;
@@ -53,6 +57,9 @@
     }
     $('budgetStartMonth').disabled = $('clear-cache').disabled = restoring || exporting;
     $('download').disabled = restoring || exporting || !result || result.canExport === false;
+    $('download-monthly').disabled = $('download').disabled;
+    $('month-download-confirm').disabled = $('download').disabled || !$('month-download-options').querySelector('input:checked');
+    for (const el of $('month-download-dialog').querySelectorAll('input,button:not(#month-download-confirm)')) el.disabled = restoring || exporting;
     for (const el of $('result').querySelectorAll('[data-action]')) el.disabled = restoring || exporting;
   }
   function reference(role) {
@@ -141,6 +148,41 @@
     if (record.monthKey !== result.comparison.monthKey) return '非对比月份';
     return record.excluded === '是' ? '已剔除' : '未参与对比';
   }
+  function reviewStatus(record, group) {
+    if (record.excluded === '是') return '已剔除';
+    if (group) {
+      const choice = duplicateSelection(group);
+      return choice.startsWith('keep:') ? '已合并' : choice === 'separate' ? '不合并，各自保留' : choice === 'custom' ? '已逐笔处理' : '待确认是否重复';
+    }
+    return decisions[record.id]?.excluded === '否' ? '已确认保留' : '保留（按当前规则）';
+  }
+  function renderColumnFilters() {
+    for (const select of $('preview').querySelectorAll('select[data-column-filter]')) {
+      const col = Number(select.dataset.columnFilter);
+      const values = [...new Set(previewRows.map(row => row.values[col] || '@blank'))];
+      if (columnFilters[col] && !values.includes(columnFilters[col])) values.push(columnFilters[col]);
+      values.sort((a,b) => a.localeCompare(b,'zh-CN',{numeric:true}));
+      select.innerHTML = '<option value="">全部</option>' + values.map(value => '<option value="' + esc(value) + '">' + esc(value === '@blank' ? '（空白）' : value) + '</option>').join('');
+      select.value = columnFilters[col];
+    }
+  }
+  function applyColumnFilters() {
+    const table = $('preview').querySelector('table');
+    if (!table) return;
+    const normalize = (value,col) => amountColumns.has(col) ? value.replace(/[,，\s]/g,'') : value.toLocaleLowerCase();
+    const filtered = previewRows.filter(row => columnFilters.every((query,col) => {
+      if (!query.trim()) return true;
+      const value = row.values[col];
+      if (selectColumns.has(col)) return query === '@blank' ? !value : value === query;
+      if (/^[（(]空白[）)]$/.test(query.trim())) return !value;
+      return normalize(value,col).includes(normalize(query.trim(),col));
+    }));
+    table.tBodies[0].replaceChildren(...filtered.map(row => row.element));
+    $('visible-count').textContent = filtered.length;
+    $('preview-empty').hidden = filtered.length > 0;
+    for (const control of table.querySelectorAll('[data-column-filter]')) control.classList.toggle('filter-active',Boolean(columnFilters[Number(control.dataset.columnFilter)]));
+    controls();
+  }
   function renderPreview() {
     if (!result) return;
     const duplicateGroups = new Map(), folded = new Set();
@@ -163,7 +205,7 @@
       const style = record.excluded === '是' ? 'excluded' : record.related ? 'related' : record.status === '已支付' ? 'paid' : '';
       const systemAmount = record.excluded === '是' ? money(0) : record.cents == null ? '金额待核对' : money(record.cents);
       const extra = group ? comparisonCells(group) : [systemAmount,'','',comparisonStatus(record),sourceText(record),''].map((v,i) => '<td' + (i === 0 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('');
-      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote].filter(Boolean).join('\n')) + '</td><td class="row-action">' + reviewControl(record,duplicateGroups.get(record.id)) + '</td></tr>';
+      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote].filter(Boolean).join('\n')) + '</td><td class="row-action" data-review-status="' + esc(reviewStatus(record,duplicateGroups.get(record.id))) + '">' + reviewControl(record,duplicateGroups.get(record.id)) + '</td></tr>';
     };
     const content = [], included = new Set(), visibleRecords = new Map(rows.map(r => [r.id,r]));
     for (const entry of comparison?.rows || []) {
@@ -179,12 +221,13 @@
       const manual = (result.manualRecords || []).find(r => r.id === entry.manualRecordId);
       const values = [C.monthLabel(entry),entry.category,entry.owner,entry.supplier,entry.subject,entry.oa,entry.summary,entry.manualCents == null ? '金额待核对' : money(entry.manualCents),entry.paymentTime || ''];
       const action = manual ? decisionControl(manual) + '<small>手工原金额保留；选择保留后补入系统预算。</small><p class="row-source record-source">' + esc(sourceText(manual)) + '</p>' : '请重新读取手工预算后核对。';
-      content.push('<tr class="manual-only comparison-difference" data-manual-record-id="' + esc(entry.manualRecordId) + '" data-comparison-key="' + esc(entry.id) + '">' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + comparisonCells(entry) + '<td class="row-notes">' + esc(entry.notes) + '</td><td class="row-action">' + action + (entry.status === '金额待核对' ? '<p>手工预算金额不可用，请修正来源文件后重新上传。</p>' : '') + '</td></tr>');
+      content.push('<tr class="manual-only comparison-difference" data-manual-record-id="' + esc(entry.manualRecordId) + '" data-comparison-key="' + esc(entry.id) + '">' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + comparisonCells(entry) + '<td class="row-notes">' + esc(entry.notes) + '</td><td class="row-action" data-review-status="待核对（仅手工）">' + action + (entry.status === '金额待核对' ? '<p>手工预算金额不可用，请修正来源文件后重新上传。</p>' : '') + '</td></tr>');
     }
     for (const record of rows) if (!included.has(record.id)) content.push(detailRow(record));
-    $('visible-count').textContent = rows.length;
-    $('preview').innerHTML = '<table class="combined-table" aria-label="付款明细核对"><thead><tr>' + previewHeaders.map(h => '<th scope="col">' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + content.join('') + '</tbody></table>' + (!content.length ? '<p class="empty">当前筛选没有记录。</p>' : '');
-    controls();
+    $('preview').innerHTML = '<table class="combined-table" aria-label="付款明细核对"><thead><tr>' + previewHeaders.map((h,col) => '<th scope="col"><span class="column-title">' + esc(h) + '</span>' + (selectColumns.has(col) ? '<select' : '<input type="search" placeholder="输入筛选" title="输入关键词；输入（空白）筛选空单元格" value="' + esc(columnFilters[col]) + '"') + ' class="column-filter" data-column-filter="' + col + '" aria-label="筛选：' + esc(h) + '">' + (selectColumns.has(col) ? '</select>' : '') + '</th>').join('') + '</tr></thead><tbody>' + content.join('') + '</tbody></table><p id="preview-empty" class="empty" hidden>当前筛选没有记录。</p>';
+    previewRows = [...$('preview').querySelector('tbody').rows].map(element => ({element,values:[...element.cells].map(cell => (cell.dataset.reviewStatus ?? cell.textContent).trim())}));
+    renderColumnFilters();
+    applyColumnFilters();
   }
   function renderComparison() {
     const comparison = result.comparison;
@@ -320,34 +363,65 @@
     void cacheWork(() => Cache.saveState(settings()));
   });
   for (const id of filterIds) $(id).addEventListener('change',renderPreview);
-  $('reset-filters').addEventListener('click',() => { for (const id of filterIds) $(id).value = ''; renderPreview(); });
-  function nextDownload() {
+  for (const eventName of ['input','change']) $('preview').addEventListener(eventName,event => {
+    const el = event.target;
+    if (!result || !el.matches('[data-column-filter]') || (el.tagName === 'INPUT' ? eventName !== 'input' : eventName !== 'change')) return;
+    columnFilters[Number(el.dataset.columnFilter)] = el.value;
+    applyColumnFilters();
+  });
+  $('reset-filters').addEventListener('click',() => { for (const id of filterIds) $(id).value = ''; columnFilters.fill(''); renderPreview(); });
+  $('download-monthly').addEventListener('click',() => {
+    if (!result || $('download-monthly').disabled) return;
+    const months = window.QuarterBudgetExport.months(result,decisions);
+    if (!months.length) { $('status').textContent = '没有可按月份下载的付款明细。'; return; }
+    const current = $('filter-month').value, selected = months.some(item => item.key === current) ? current : '';
+    $('month-download-options').innerHTML = months.map(item => '<label><input type="checkbox" value="' + esc(item.key) + '"' + (!selected || item.key === selected ? ' checked' : '') + '><span>' + esc(item.label) + '（' + item.count + ' 笔）</span></label>').join('');
+    $('month-download-error').textContent = '';
+    controls(); $('month-download-dialog').showModal();
+  });
+  $('month-download-options').addEventListener('change',controls);
+  for (const [id,checked] of [['month-download-all',true],['month-download-none',false]]) $(id).addEventListener('click',() => {
+    for (const el of $('month-download-options').querySelectorAll('input')) el.checked = checked;
+    controls();
+  });
+  $('month-download-cancel').addEventListener('click',() => $('month-download-dialog').close());
+  $('month-download-dialog').addEventListener('cancel',event => { if (exporting) event.preventDefault(); });
+  function nextDownload(monthly = false) {
     const date = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const key = versionKey + (monthly ? '-monthly-detail' : ''), counter = key + ':' + date;
     let versions = {};
-    try { const saved = JSON.parse(localStorage.getItem(versionKey) || '{}'); if (saved && typeof saved === 'object' && !Array.isArray(saved)) versions = saved; } catch (_) {}
+    try { const saved = JSON.parse(localStorage.getItem(key) || '{}'); if (saved && typeof saved === 'object' && !Array.isArray(saved)) versions = saved; } catch (_) {}
     const stored = Number(versions[date]);
-    const version = Math.max(Number.isSafeInteger(stored) && stored >= 0 && stored < Number.MAX_SAFE_INTEGER ? stored : 0,memoryVersions[date] || 0) + 1;
-    return {date,version,versions,name:'季度预算整理-' + date + '_V' + version + '.xlsx'};
+    const version = Math.max(Number.isSafeInteger(stored) && stored >= 0 && stored < Number.MAX_SAFE_INTEGER ? stored : 0,memoryVersions[counter] || 0) + 1;
+    return {date,version,versions,key,counter,name:(monthly ? '付款明细核对-' : '季度预算整理-') + date + '_V' + version + '.xlsx'};
   }
-  $('download').addEventListener('click',async () => {
+  async function downloadResult(months) {
     if (!result || result.canExport === false || exporting || restoring) return;
-    const snapshot = result;
+    const snapshot = result, monthly = Array.isArray(months);
+    if (monthly && !months.length) return;
     exporting = true; controls(); $('status').textContent = '正在生成 Excel…';
+    $('month-download-error').textContent = '';
     let url;
     try {
-      const bytes = await window.QuarterBudgetExport(snapshot);
+      const bytes = monthly ? await window.QuarterBudgetExport.byMonth(snapshot,{months,decisions:structuredClone(decisions)}) : await window.QuarterBudgetExport(snapshot);
       if (!bytes?.byteLength) throw new Error('没有生成有效的文件内容');
-      const download = nextDownload();
+      const download = nextDownload(monthly);
       url = URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
       const link = document.createElement('a'); link.href = url; link.download = download.name;
       document.body.append(link); link.click(); link.remove();
-      memoryVersions[download.date] = download.version;
+      memoryVersions[download.counter] = download.version;
       let saved = true;
-      try { localStorage.setItem(versionKey,JSON.stringify({...download.versions,[download.date]:download.version})); } catch (_) { saved = false; }
+      try { localStorage.setItem(download.key,JSON.stringify({...download.versions,[download.date]:download.version})); } catch (_) { saved = false; }
       $('status').textContent = '已生成：' + download.name + (saved ? '' : '。本机版本号未能保存，本页内仍会递增。');
-    } catch (error) { $('status').textContent = '导出失败：' + message(error) + '。可以重试下载。'; }
+      if (monthly) $('month-download-dialog').close();
+    } catch (error) {
+      $('status').textContent = '导出失败：' + message(error) + '。可以重试下载。';
+      if (monthly) $('month-download-error').textContent = $('status').textContent;
+    }
     finally { if (url) setTimeout(() => URL.revokeObjectURL(url),1000); exporting = false; controls(); }
-  });
+  }
+  $('download').addEventListener('click',() => void downloadResult());
+  $('month-download-confirm').addEventListener('click',() => void downloadResult([...$('month-download-options').querySelectorAll('input:checked')].map(el => el.value)));
   async function restore() {
     try {
       const saved = await Cache.load();

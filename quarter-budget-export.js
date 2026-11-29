@@ -1,12 +1,13 @@
 (function(root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./vendor/xlsx.full.min.js'), require('./vendor/jszip.min.js'));
-  else root.QuarterBudgetExport = factory(root.XLSX, root.JSZip);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(X, Zip) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./vendor/xlsx.full.min.js'), require('./vendor/jszip.min.js'), require('./quarter-budget-core.js'));
+  else root.QuarterBudgetExport = factory(root.XLSX, root.JSZip, root.QuarterBudgetCore);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(X, Zip, Core) {
   'use strict';
   const DETAIL_HEADERS = ['预估付款月份','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','是否已支付','备注','分类','跟单员','是否剔除'];
   const CLASSIFIED_HEADERS = ['付款月份','分类','申请总金额','已付款金额','剩余付款金额','备注'];
   const MONTHLY_HEADERS = ['付款月份','申请总金额','已付款金额','剩余付款金额','备注'];
   const COMPARISON_HEADERS = ['付款月份','供应商名称','付款主体','分类','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源'];
+  const PREVIEW_HEADERS = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理'];
   const AMOUNT_FORMAT = '#,##0.00';
   const width = text => [...String(text)].reduce((n, c) => n + (c.codePointAt(0) > 255 ? 2 : 1), 0);
 
@@ -52,12 +53,16 @@
     return height;
   }
 
-  return async function(result) {
+  function validate(result) {
     if (!Array.isArray(result?.records) || !Array.isArray(result.summary?.classified) || !Array.isArray(result.summary?.monthly) || !result.summary?.totals) {
       throw new Error('缺少季度预算整理结果，请先整理数据。');
     }
     if (result.canExport === false || result.issues?.some(issue => issue.blocking && !issue.resolved)) throw new Error('仍有未完成的预算核对，请先处理后下载。');
     if (result.records.some(record => record.excluded !== '是' && !Number.isSafeInteger(record.cents))) throw new Error('存在未剔除的无效或空白金额，请补充金额或明确剔除后下载。');
+  }
+
+  async function exportBudget(result) {
+    validate(result);
     const detailRows = [DETAIL_HEADERS.map(v => cell(v)), ...result.records.map(r => [
       r.monthKey ? month(r.monthKey) : {...cell(r.month == null ? '' : String(r.month)),z:'@'}, cell(r.supplier), cell(r.subject), cell(r.oa), cell(r.summary), cell(typeof r.amount === 'string' && Number.isSafeInteger(r.cents) ? r.cents / 100 : r.amount, AMOUNT_FORMAT),
       cell(r.status), cell(r.notes), cell(r.category), cell(r.owner), cell(r.excluded)
@@ -88,12 +93,16 @@
       rows.push([month(comparison.monthKey),cell('合计'),cell(''),cell(''),money(comparison.totals.systemCents),money(comparison.totals.manualCents),money(comparison.totals.differenceCents),cell('系统预算减手工预算'),cell(''),cell('')]);
       sheets.push({name:'下月预算对比',rows,widths:[18,34,20,30,20,20,20,25,76,76],headers:new Set([0]),totals,filterEnd:rows.length-2});
     }
+    return writeSheets(sheets,result);
+  }
+
+  async function writeSheets(sheets,result) {
     const book = X.utils.book_new();
     for (const info of sheets) {
       const sheet = X.utils.aoa_to_sheet(info.rows);
       sheet['!cols'] = info.widths.map(wch => ({wch}));
       sheet['!rows'] = info.rows.map((row, index) => ({hpt:row.length ? rowHeight(row, sheet['!cols'], info.name, index) : 12}));
-      if (info.name === '付款汇总明细') sheet['!autofilter'] = {ref:sheet['!ref']};
+      if (info.name === '付款汇总明细' || info.filterAll) sheet['!autofilter'] = {ref:sheet['!ref']};
       else if (info.filterEnd > 0) sheet['!autofilter'] = {ref:X.utils.encode_range({s:{r:0,c:0},e:{r:info.filterEnd,c:info.widths.length-1}})};
       info.sheet = sheet;
       X.utils.book_append_sheet(book, sheet, info.name);
@@ -123,9 +132,9 @@
         const address = attrs.match(/\br="([A-Z]+)(\d+)"/);
         if (!address) return tag;
         const row = Number(address[2]) - 1, col = X.utils.decode_col(address[1]);
-        const old = Number(attrs.match(/\bs="(\d+)"/)?.[1] || 0), record = index === 0 ? result.records[row - 1] : null;
-        const comparison = info.name === '下月预算对比' ? result.comparison.rows[row-1] : null;
-        const red = record && (record.related === true || record.excluded === '是' || (record.status === '已支付' && (col === 5 || col === 6))) || comparison && comparison.status !== '一致';
+        const old = Number(attrs.match(/\bs="(\d+)"/)?.[1] || 0), record = info.records ? info.records[row-1] : index === 0 ? result.records[row - 1] : null;
+        const comparison = info.comparisons ? info.comparisons[row-1] : info.name === '下月预算对比' ? result.comparison.rows[row-1] : null;
+        const red = record && (record.related === true || record.excluded === '是' || (record.status === '已支付' && (info.paidColumns || [5,6]).includes(col))) || comparison && comparison.status !== '一致';
         const blank = !contentRows.has(row) || !contentColumns.has(col);
         const style = info.headers.has(row) ? count * 3 : old + (red ? count : info.totals.has(row) ? count * 2 : 0) + (blank ? count * 3 + 1 : 0);
         return '<c' + attrs.replace(/\s+s="\d+"/, '') + ` s="${style}"${end}>`;
@@ -135,5 +144,73 @@
       zip.file(path, xml);
     }
     return zip.generateAsync({type:'uint8array',compression:'DEFLATE'});
+  }
+
+  const monthKey = record => /^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(record.monthKey || '') ? record.monthKey : '@undated';
+  const monthName = key => key === '@undated' ? '月份待核对' : formatCell(month(key));
+  function previewEntries(result,decisions={}) {
+    if (!Array.isArray(result?.records)) return [];
+    if (!Core?.duplicateReviewGroups || !Core.confirmedDuplicateRecord) throw new Error('季度预算核心工具未加载，请刷新后重试。');
+    const folded=new Set(),groups=new Map(),records=new Map(result.records.map(r=>[r.id,r])),manual=new Map((result.manualRecords || []).map(r=>[r.id,r]));
+    for (const group of Core.duplicateReviewGroups(result)) {
+      const kept=Core.confirmedDuplicateRecord(group,decisions);
+      for (const r of group.records) { groups.set(r.id,group);if (kept && r.id!==kept.id) folded.add(r.id); }
+    }
+    const entries=[],included=new Set();
+    for (const comparison of result.comparison?.rows || []) {
+      const record=records.get(comparison.systemRecordId || comparison.manualRecordId);
+      if (record) {
+        if (!folded.has(record.id)) { entries.push({record,comparison,group:groups.get(record.id),manualOnly:false});included.add(record.id); }
+        continue;
+      }
+      if (comparison.systemRecordId) continue;
+      const original=manual.get(comparison.manualRecordId) || {...comparison,id:comparison.manualRecordId,source:comparison.manualSources?.[0]};
+      entries.push({record:original,comparison,manualOnly:true});
+    }
+    for (const record of result.records) if (!folded.has(record.id) && !included.has(record.id)) entries.push({record,group:groups.get(record.id),manualOnly:false});
+    return entries;
+  }
+
+  exportBudget.months = function(result,decisions={}) {
+    const counts=new Map();
+    for (const entry of previewEntries(result,decisions)) {const key=monthKey(entry.record);counts.set(key,(counts.get(key)||0)+1);}
+    return [...counts].sort(([a],[b])=>(a==='@undated')-(b==='@undated')||a.localeCompare(b)).map(([key,count])=>({key,label:monthName(key),count}));
   };
+
+  function paymentDate(value) {
+    const text=String(value ?? ''),date=/^\d{4}-\d{2}-\d{2}$/.test(text)?new Date(text+'T00:00:00Z'):null;
+    if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==text || text<'1900-01-01') return cell(value);
+    const serial=(date.getTime()-Date.UTC(1899,11,30))/86400000;
+    return cell(serial<61?serial-1:serial,'yyyy-mm-dd');
+  }
+
+  function reviewText(entry,decisions) {
+    const {record:r,group,manualOnly}=entry,d=decisions[r.id],kept=group&&Core.confirmedDuplicateRecord(group,decisions);
+    const label=r.excluded==='是'||d?.excluded==='是'?'已剔除':kept?'已合并，保留本来源':manualOnly?'待核对（仅手工）':group?group.records.every(r=>decisions[r.id]?.excluded==='否'&&decisions[r.id]?.reason?.trim())?'不合并，各自保留':group.records.some(r=>decisions[r.id])?'已逐笔处理':'待确认是否重复':d?.excluded==='否'?'已确认保留':'保留（按当前规则）';
+    return [label,d?.reason?'核对说明：'+d.reason:'',manualOnly?'手工原金额保留':r.status?'付款状态：'+r.status:'',r.source?'来源：'+sourceList([r.source]):'',kept?'合并来源：'+sourceList(group.records.map(r=>r.source)):''].filter(Boolean).join('\n');
+  }
+
+  exportBudget.byMonth = async function(result,{months,decisions={}}={}) {
+    validate(result);
+    if (result.canExport!==true) throw new Error('仍有未完成的预算核对，请先处理后下载。');
+    if (result.records.some(r=>['是','否'].includes(decisions[r.id]?.excluded)&&r.excluded!==decisions[r.id].excluded)) throw new Error('核对选择已变化，请重新整理后下载。');
+    for (const r of [...result.summary.classified,...result.summary.monthly,result.summary.totals]) for (const field of ['totalCents','paidCents','remainingCents']) money(r[field]);
+    for (const r of [...(result.comparison?.rows || []),...(result.comparison?[result.comparison.totals]:[])]) for (const field of ['systemCents','manualCents','differenceCents']) money(r?.[field]);
+    if (!Array.isArray(months) || !months.length) throw new Error('请至少选择一个要下载的月份。');
+    const entries=previewEntries(result,decisions),available=new Set(entries.map(e=>monthKey(e.record)));
+    if (months.some(key=>typeof key!=='string'||!available.has(key))) throw new Error('选择的月份无效或没有可下载明细，请重新选择。');
+    const keys=[...new Set(months)].sort((a,b)=>(a==='@undated')-(b==='@undated')||a.localeCompare(b));
+    const sheets=keys.map(key=>{
+      const selected=entries.filter(e=>monthKey(e.record)===key);
+      const rows=[PREVIEW_HEADERS.map(v=>cell(v)),...selected.map(entry=>{
+        const r=entry.record,c=entry.comparison,display=entry.manualOnly?c:r,cents=entry.manualOnly?c.manualCents:r.cents;
+        const state=c?.status || (!result.comparison?'未上传手工预算':r.monthKey!==result.comparison.monthKey?'非对比月份':r.excluded==='是'?'已剔除':'未参与对比');
+        const amounts=c?[money(c.systemCents),money(c.manualCents),money(c.differenceCents)]:[money(r.excluded==='是'?0:r.cents),cell(''),cell('')];
+        return [cell(Core.monthLabel(display)),cell(display.category),cell(display.owner),cell(display.supplier),cell(display.subject),cell(display.oa),cell(display.summary),Number.isSafeInteger(cents)?money(cents):cell(display.amount),paymentDate(display.paymentTime),...amounts,cell(state),cell(sourceList(c?c.systemSources:r.source?[r.source]:[])),cell(sourceList(c?.manualSources)),cell([display.notes,c?.comparisonNote].filter(Boolean).join('\n')),cell(reviewText(entry,decisions))];
+      })];
+      return {name:monthName(key),rows,widths:[18,28,15,34,20,29,52,18,18,20,20,20,22,62,62,76,80],headers:new Set([0]),totals:new Set(),filterAll:true,records:selected.map(e=>e.record),comparisons:selected.map(e=>e.comparison),paidColumns:[7,16]};
+    });
+    return writeSheets(sheets,result);
+  };
+  return exportBudget;
 });

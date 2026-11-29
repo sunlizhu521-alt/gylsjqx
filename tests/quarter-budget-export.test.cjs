@@ -274,3 +274,81 @@ test('浏览器UMD入口可直接使用本地XLSX和JSZip导出', async () => {
   assert.deepEqual(book.SheetNames,['付款汇总明细','付款预算汇总']);
   assert.equal(book.Sheets.付款汇总明细.B2.v,'供应商甲');
 });
+
+const Core=require('../quarter-budget-core.js');
+const exportSource=(role,rows=[])=>{const name={negotiated:'谈判付款付款表付款节奏',ledger:'正常付款',budget:'预估预算',manualBudget:'Sheet1'}[role];return {filename:role+'.xlsx',fingerprint:role,book:{SheetNames:[name],Sheets:{[name]:X.utils.aoa_to_sheet([Core.HEADERS,...rows])}}};};
+const exportRow=(changes={})=>{const r={month:'2026-12-18',supplier:'合成供应商',subject:'国源',oa:'',summary:'货款',amount:100,status:'未支付',notes:'原备注',category:'正常付款-正常对账表',owner:'操思敏',excluded:'否',...changes};return [r.month,r.supplier,r.subject,r.oa,r.summary,r.amount,r.status,r.notes,r.category,r.owner,r.excluded];};
+const exportInputs=(ledger=[],budget=[],manual=[])=>({negotiated:exportSource('negotiated'),ledger:exportSource('ledger',ledger),budget:exportSource('budget',budget),manualBudget:exportSource('manualBudget',manual)});
+const exportBuild=(inputs,decisions={})=>Core.build(inputs,{budgetStartMonth:'2026-12',decisions});
+async function readMonths(data,months,decisions={}){const bytes=await Export.byMonth(data,{months,decisions});assert(bytes instanceof Uint8Array);return {book:X.read(bytes,{type:'array',cellNF:true,cellStyles:true}),zip:await Zip.loadAsync(bytes)};}
+
+test('按所选月份分别下载页面17列，完整日期原生格式，金额零负数和仅手工行准确',async()=>{
+ const inputs=exportInputs([
+  exportRow({supplier:'甲',amount:591517.5,summary:'货款',oa:'A001'}),exportRow({supplier:'甲',amount:15000,summary:'售后费用',oa:'A002'}),
+  exportRow({supplier:'乙',month:'2027-01-10',amount:0}),exportRow({supplier:'丙',month:'2027年1月',amount:-12.34}),
+  exportRow({supplier:'丁',month:null,amount:22}),exportRow({supplier:'戊',month:'2026-02-30',amount:9.9})
+ ],[],[exportRow({supplier:'仅手工供应商',subject:'杭州国源养老科技有限公司',amount:7,summary:'=1+1',notes:'手工原备注',oa:'MAN007'})]);
+ const data=exportBuild(inputs),before=JSON.stringify(data),sourceBefore=JSON.stringify(inputs),choices=Export.months(data);
+ assert.equal(data.canExport,true);assert.deepEqual(choices,[{key:'2026-12',label:'2026年12月',count:3},{key:'2027-01',label:'2027年1月',count:2},{key:'@undated',label:'月份待核对',count:2}]);
+ const {book,zip}=await readMonths(data,['@undated','2027-01','2026-12','2026-12']);assert.deepEqual(book.SheetNames,['2026年12月','2027年1月','月份待核对']);
+ const expected=Array.from(vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../quarter-budget-tool.js'),'utf8').match(/const previewHeaders = (\[[^\n]+\]);/)[1]));
+ const styles=stylesFrom(await zip.file('xl/styles.xml').async('string'));
+ for(const [index,name]of book.SheetNames.entries()){
+  const sheet=book.Sheets[name],rows=X.utils.sheet_to_json(sheet,{header:1,defval:''}),content=await xml(zip,index+1);assert.deepEqual(rows[0],expected);assert.equal(rows.length,choices[index].count+1);assert.equal(sheet['!ref'],'A1:Q'+rows.length);assert.equal(sheet['!autofilter'].ref,sheet['!ref']);assert.equal(sheet.R1,undefined);assert(!rows.some(r=>r.includes('合计')));
+  assert.match(content,/<pane[^>]*ySplit="1"[^>]*topLeftCell="A2"[^>]*state="frozen"/);assert.doesNotMatch(content,/<filterColumn\b|hidden="1"|<tableParts\b|<mergeCells\b/);assert.match(styleAt(content,styles,'A2').xf,/horizontal="center" vertical="center" wrapText="1"/);assert.match(styleAt(content,styles,'Q2').border,/style="hair"/);
+  for(const [address,c]of Object.entries(sheet))if(!address.startsWith('!'))assert.equal(c.f,undefined);
+ }
+ assert(!Object.keys(zip.files).some(name=>name.startsWith('xl/tables/')));
+ const dec=book.Sheets['2026年12月'],decRows=X.utils.sheet_to_json(dec,{header:1,defval:''}),manualIndex=decRows.findIndex(r=>r[3]==='仅手工供应商'),manual=decRows[manualIndex];
+ assert.deepEqual(decRows.slice(1).filter(r=>r[3]==='甲').map(r=>r[7]),[591517.5,15000]);assert.deepEqual(manual.slice(9,13),[0,7,-7,'仅手工有']);assert.equal(manual[4],'国源');assert.equal(manual[6],'=1+1');assert.equal(manual[13],'');assert.match(manual[14],/manualBudget.xlsx.*Sheet1.*第2行/);assert.equal(manual[15],'手工原备注');assert.match(manual[16],/待核对（仅手工）/);assert.equal(dec['I'+(manualIndex+1)].t,'n');assert.equal(dec['I'+(manualIndex+1)].z,'yyyy-mm-dd');assert.equal(dec['I'+(manualIndex+1)].w,'2026-12-18');
+ const jan=book.Sheets['2027年1月'],janRows=X.utils.sheet_to_json(jan,{header:1,defval:''});assert.deepEqual(janRows.slice(1).map(r=>r[7]),[0,-12.34]);assert.equal(jan.H2.t,'n');assert.equal(jan.I3.v,'2027年1月');assert.equal(jan.I3.t,'s');assert.equal(jan.K2.v,'');assert.equal(jan.L2.v,'');
+ const unknown=book.Sheets.月份待核对;assert.equal(unknown.A2.v,'月份待核对');assert.equal(unknown.I2.v,'');assert.equal(unknown.I3.v,'2026-02-30');assert.equal(unknown.I3.t,'s');
+ assert.deepEqual((await readMonths(data,['2027-01'])).book.SheetNames,['2027年1月']);assert.equal(JSON.stringify(data),before);assert.equal(JSON.stringify(inputs),sourceBefore);
+});
+
+test('明确合并只输出所选来源，空月台账仅进待核对sheet而不借用比较月份',async()=>{
+ const values={supplier:'衡水缦德莱',amount:14892,summary:'2026.10月货款'},inputs=exportInputs([exportRow({...values,month:null}),exportRow({supplier:'其他十二月供应商',amount:8})],[exportRow({...values,category:'正常付款-预估付款'})],[exportRow({...values,category:'正常付款-预估付款'})]),initial=exportBuild(inputs),group=Core.duplicateReviewGroups(initial)[0],kept=group.records.find(r=>r.source.role==='ledger');
+ assert.equal(initial.canExport,false);assert.deepEqual(Export.months(initial).map(m=>[m.key,m.count]),[['2026-12',3],['@undated',1]]);
+ const decisions=Core.applyDuplicateReviewDecision(initial,{},group.id,'keep:'+kept.id),data=exportBuild(inputs,decisions),before=JSON.stringify(data),saved=JSON.stringify(decisions);assert.equal(data.canExport,true);assert.deepEqual(Export.months(data,decisions).map(m=>[m.key,m.count]),[['2026-12',1],['@undated',1]]);
+ const {book}=await readMonths(data,['2026-12','@undated'],decisions),unknown=book.Sheets.月份待核对;assert.equal(book.Sheets['2026年12月'].D2.v,'其他十二月供应商');assert.equal(unknown['!ref'],'A1:Q2');assert.equal(unknown.D2.v,'衡水缦德莱');assert.equal(unknown.A2.v,'月份待核对');assert.equal(unknown.I2.v,'');assert.deepEqual([unknown.H2.v,unknown.J2.v,unknown.K2.v,unknown.L2.v],[14892,14892,14892,0]);assert.equal(unknown.M2.v,'一致');assert.match(unknown.P2.v,/手工预算月份（2026年12月）/);assert.match(unknown.P2.v,/原记录付款月份、付款日期仍待核对/);assert.match(unknown.Q2.v,/已合并，保留本来源/);for(const role of ['ledger','budget','manualBudget'])assert(unknown.Q2.v.includes(role+'.xlsx'));
+ assert.equal(JSON.stringify(data),before);assert.equal(JSON.stringify(decisions),saved);assert.equal(data.records.find(r=>r.id===kept.id).monthKey,'');assert.equal(data.summary.totals.totalCents,1490000);
+ const separate=Core.applyDuplicateReviewDecision(initial,{},group.id,'separate'),separated=exportBuild(inputs,separate),separateBook=(await readMonths(separated,['2026-12'],separate)).book;assert.equal(separateBook.Sheets['2026年12月']['!ref'],'A1:Q4');assert(X.utils.sheet_to_json(separateBook.Sheets['2026年12月'],{header:1}).some(r=>String(r[16]).includes('不合并，各自保留')));
+});
+
+test('按月下载保留已剔除空金额与手工决定，手工原基准不删除且不会重复输出审计行',async()=>{
+ const inputs=exportInputs([exportRow({supplier:'空金额供应商',amount:null,month:'2027-01-01'})],[],[exportRow({supplier:'仅手工供应商',amount:0,notes:'零金额原说明'})]),initial=exportBuild(inputs),ledgerId=initial.records[0].id,manualId=initial.manualRecords[0].id;
+ for(const excluded of ['否','是']){
+  const decisions={[ledgerId]:{excluded:'是',reason:'缺少金额暂不纳入'},[manualId]:{excluded,reason:'手工决定说明'}},data=exportBuild(inputs,decisions);assert.equal(data.canExport,true);assert.deepEqual(Export.months(data,decisions).map(m=>[m.key,m.count]),[['2026-12',1],['2027-01',1]]);
+  const {book}=await readMonths(data,['2026-12','2027-01'],decisions),dec=book.Sheets['2026年12月'],jan=book.Sheets['2027年1月'];assert.equal(dec['!ref'],'A1:Q2');assert.deepEqual([dec.H2.v,dec.J2.v,dec.K2.v,dec.L2.v],[0,0,0,0]);assert.match(dec.Q2.v,excluded==='否'?/已确认保留/:/已剔除/);assert.match(dec.Q2.v,/手工决定说明/);assert.match(dec.P2.v,/零金额原说明/);assert.equal(jan.H2.v,'');assert.equal(jan.H2.t,'s');assert.equal(jan.J2.v,0);assert.equal(jan.K2.v,'');assert.equal(jan.L2.v,'');assert.match(jan.Q2.v,/已剔除/);assert.match(jan.Q2.v,/缺少金额暂不纳入/);
+ }
+});
+
+test('手工明确正常付款-预估付款在预算起月和下一月均保留，按月导出系统金额只计一次',async()=>{
+ const category='正常付款-预估付款',inputs=exportInputs([],[],[
+  exportRow({category,supplier:'手工预估供应商',month:'2026-12-20',amount:300,notes:'本月手工预估原备注'}),
+  exportRow({category,supplier:'手工预估供应商',month:'2027-01-18',amount:450,notes:'下月手工预估原备注'})
+ ]),original=JSON.stringify(inputs),data=exportBuild(inputs),before=JSON.stringify(data);
+ assert.equal(data.canExport,true);assert.equal(data.records.length,2);assert(data.records.every(r=>r.source.role==='manualBudget'&&r.isForecast&&r.category===category));assert.equal(data.summary.totals.totalCents,75000);assert.deepEqual(Export.months(data).map(m=>[m.key,m.count]),[['2026-12',1],['2027-01',1]]);
+ const {book}=await readMonths(data,['2026-12','2027-01']);assert.deepEqual(book.SheetNames,['2026年12月','2027年1月']);
+ for(const [name,amount,date,sourceRow,note]of [['2026年12月',300,'2026-12-20',2,'本月手工预估原备注'],['2027年1月',450,'2027-01-18',3,'下月手工预估原备注']]){
+  const s=book.Sheets[name];assert.equal(s['!ref'],'A1:Q2');assert.equal(s.B2.v,category);assert.equal(s.D2.v,'手工预估供应商');assert.equal(s.H2.v,amount);assert.equal(s.H2.t,'n');assert.equal(s.J2.v,amount);assert.equal(s.I2.t,'n');assert.equal(s.I2.z,'yyyy-mm-dd');assert.equal(s.I2.w,date);assert.equal(s.N2.v,'manualBudget.xlsx / Sheet1 / 第'+sourceRow+'行');assert(s.P2.v.includes(note));
+ }
+ assert.deepEqual([book.Sheets['2026年12月'].K2.v,book.Sheets['2026年12月'].L2.v,book.Sheets['2026年12月'].M2.v],[300,0,'一致']);assert.equal(book.Sheets['2027年1月'].K2.v,'');assert.equal(book.Sheets['2027年1月'].M2.v,'非对比月份');assert.equal(book.Sheets['2026年12月'].J2.v+book.Sheets['2027年1月'].J2.v,750);assert.equal(JSON.stringify(data),before);assert.equal(JSON.stringify(inputs),original);
+});
+
+test('月份空选或无效拒绝，选择部分月份也不能绕过全局核对和金额门禁',async()=>{
+ const data=exportBuild(exportInputs([exportRow()]));assert.deepEqual(Export.months(null),[]);
+ for(const months of [undefined,[],[''],['2026-13'],['2027-01'],['@undated'],['2026-12',null],'2026-12'])await assert.rejects(Export.byMonth(data,{months}),/至少选择|月份无效/);
+ for(const changed of [{canExport:false},{canExport:undefined},{issues:[{blocking:true,resolved:false}]}])await assert.rejects(Export.byMonth({...data,...changed},{months:['2026-12']}),/未完成.*核对/);
+ const invalid=exportBuild(exportInputs([exportRow(),exportRow({month:'2027-01-01',supplier:'另一月空金额',amount:null})]));await assert.rejects(Export.byMonth(invalid,{months:['2026-12']}),/未完成.*核对/);
+ const wrongTotals=structuredClone(data);wrongTotals.summary.totals.totalCents=null;await assert.rejects(Export.byMonth(wrongTotals,{months:['2026-12']}),/汇总金额无效/);
+ const stale={[data.records[0].id]:{excluded:'是',reason:'新选择尚未计算'}};await assert.rejects(Export.byMonth(data,{months:['2026-12'],decisions:stale}),/选择已变化/);
+ const noRows=exportBuild(exportInputs());assert.deepEqual(Export.months(noRows),[]);await assert.rejects(Export.byMonth(noRows,{months:['2026-12']}),/月份无效/);
+});
+
+test('按月下载支持1904来源的真实日期，浏览器API与旧导出同时可用',async()=>{
+ const inputs=exportInputs([exportRow({month:44912})]);inputs.ledger.book.Workbook={WBProps:{date1904:true}};const data=exportBuild(inputs);assert.equal(data.records[0].paymentTime,'2026-12-18');
+ const context={XLSX:X,JSZip:Zip,QuarterBudgetCore:Core};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../quarter-budget-export.js'),'utf8'),context);assert.equal(typeof context.QuarterBudgetExport.byMonth,'function');assert.equal(typeof context.QuarterBudgetExport.months,'function');
+ const bytes=await context.QuarterBudgetExport.byMonth(data,{months:['2026-12']}),book=X.read(bytes,{type:'array',cellNF:true});assert.deepEqual(book.SheetNames,['2026年12月']);assert.equal(book.Sheets['2026年12月'].I2.v,46374);assert.equal(book.Sheets['2026年12月'].I2.z,'yyyy-mm-dd');assert.equal(book.Sheets['2026年12月'].I2.w,'2026-12-18');assert.equal(data.records[0].month,44912);
+ const old=X.read(await context.QuarterBudgetExport(data),{type:'array'});assert.deepEqual(old.SheetNames,['付款汇总明细','付款预算汇总','下月预算对比']);assert.equal(old.Sheets.付款汇总明细['!ref'],'A1:K2');
+});
