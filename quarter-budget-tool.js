@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id), C = window.QuarterBudgetCore, I = window.QuarterBudgetImport, Cache = window.QuarterBudgetCache;
   const roles = ['negotiated','ledger','budget','manualBudget'];
   const filterIds = ['filter-month','filter-category','filter-status','filter-excluded','filter-result'];
-  const previewHeaders = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','核对处理'];
+  const previewHeaders = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理'];
   const labels = {negotiated:'付款节奏',ledger:'资金台账',budget:'预估预算',manualBudget:'手工下月预算'};
   const sources = Object.fromEntries(roles.map(role => [role,{book:null,filename:'',fingerprint:'',importedAt:'',state:'empty',error:'',version:0,sheets:[]} ]));
   let result = null, decisions = {}, matches = {}, exporting = false, restoring = true, monthEdited = false;
@@ -107,7 +107,9 @@
   }
   function decisionControl(record) {
     const value = decisions[record.id]?.excluded || '';
-    return '<select aria-label="' + esc(record.supplier + '：保留或剔除') + '" data-action="decision" data-record-id="' + esc(record.id) + '"><option value=""' + (!value ? ' selected' : '') + '>按当前规则（' + (record.excluded === '是' ? '剔除' : '保留') + '）</option><option value="否"' + (value === '否' ? ' selected' : '') + '>保留</option><option value="是"' + (value === '是' ? ' selected' : '') + '>剔除</option></select><input type="text" maxlength="2000" aria-label="' + esc(record.supplier + '：核对说明') + '" data-action="reason" data-record-id="' + esc(record.id) + '" placeholder="剔除缺失金额或保留重复时必填原因" value="' + esc(decisions[record.id]?.reason || '') + '">';
+    const manual = record.source?.role === 'manualBudget' && !record.isForecast;
+    const defaultLabel = manual ? '待核对（暂不计入系统预算）' : '按当前规则（' + (record.excluded === '是' ? '剔除' : '保留') + '）';
+    return '<select aria-label="' + esc(record.supplier + '：保留或剔除') + '" data-action="decision" data-record-id="' + esc(record.id) + '"><option value=""' + (!value ? ' selected' : '') + '>' + defaultLabel + '</option><option value="否"' + (value === '否' ? ' selected' : '') + '>' + (manual ? '保留，补入系统预算' : '保留') + '</option><option value="是"' + (value === '是' ? ' selected' : '') + '>' + (manual ? '剔除，不纳入系统预算' : '剔除') + '</option></select><input type="text" maxlength="2000" aria-label="' + esc(record.supplier + '：核对说明') + '" data-action="reason" data-record-id="' + esc(record.id) + '" placeholder="' + (manual ? '填写核对说明；仅填说明不会补入预算' : '剔除缺失金额或保留重复时必填原因') + '" value="' + esc(decisions[record.id]?.reason || '') + '">';
   }
   function reviewControl(record, group) {
     const relevant = (result.issues || []).filter(i => (i.recordIds || []).includes(record.id));
@@ -116,7 +118,7 @@
     const evidence = candidates.size ? '<label>付款凭据<select aria-label="' + esc(record.supplier + '：付款凭据') + '" data-action="evidence" data-record-id="' + esc(record.id) + '"><option value="">暂不指定，按现有证据核对</option>' + [...candidates].map(([key,label]) => '<option value="' + esc(key) + '"' + (matches[record.id] === key ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select></label>' : '';
     const issueLabels = {duplicate:'疑似重复',amount:'金额异常',evidence:'付款依据待核对',error:'读取异常'};
     const notes = relevant.map(i => '<details class="review-note"' + (i.blocking && !i.resolved ? ' open' : '') + '><summary>' + esc(issueLabels[i.type] || '核对提示') + (i.blocking ? (i.resolved ? '（已处理）' : '（待处理）') : '') + '</summary><p>' + esc(i.message) + '</p></details>').join('');
-    return (group ? duplicateControl(group) : '') + decisionControl(record) + evidence + '<small>付款状态：' + esc(record.status || '未填写') + '；' + (record.excluded === '是' ? '已剔除' : '保留') + '</small>' + notes + (record.notes ? '<details><summary>备注与处理依据</summary><p>' + esc(record.notes) + '</p></details>' : '') + '<p class="row-source record-source">' + esc(sourceText(record)) + '</p>';
+    return (group ? duplicateControl(group) : '') + decisionControl(record) + evidence + '<small>付款状态：' + esc(record.status || '未填写') + '；' + (record.excluded === '是' ? '已剔除' : '保留') + '</small>' + notes + '<p class="row-source record-source">' + esc(sourceText(record)) + '</p>';
   }
   function duplicateControl(group) {
     const first = group.records[0], value = duplicateSelection(group);
@@ -147,33 +149,33 @@
       const choice = duplicateSelection(group);
       if (choice.startsWith('keep:')) for (const record of group.records) if (record.id !== choice.slice(5)) folded.add(record.id);
     }
-    const comparison = result.comparison, comparisonGroups = new Map((comparison?.rows || []).map(group => [C.comparisonKey(group),group]));
-    updateFilter('filter-result',[...(comparison?.rows || []).map(group => group.status),...result.records.map(r => comparisonStatus(r,comparisonGroups.get(C.comparisonKey(r))))],value => value);
-    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && (!$('filter-month').value || (r.monthKey || '@undated') === $('filter-month').value) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && (!$('filter-result').value || comparisonStatus(r,comparisonGroups.get(C.comparisonKey(r))) === $('filter-result').value));
-    const comparisonCells = (group,span) => [...[group.systemCents,group.manualCents,group.differenceCents].map(v => v == null ? '金额待核对' : money(v)),group.status,...[group.systemSources,group.manualSources].map(list => (list || []).map(source => sourceText({source})).join('\n'))].map((v,i) => '<td rowspan="' + span + '" class="comparison-cell' + (i < 3 ? ' detail-money' : '') + '">' + esc(v) + '</td>').join('');
-    const detailRow = (record,group,span=1,covered=false) => {
+    const comparison = result.comparison, recordsById = new Map(result.records.map(r => [r.id,r]));
+    const comparisons = new Map((comparison?.rows || []).filter(row => row.systemRecordId || recordsById.has(row.manualRecordId)).map(row => [row.systemRecordId || row.manualRecordId,row]));
+    updateFilter('filter-result',[...(comparison?.rows || []).map(group => group.status),...result.records.map(r => comparisonStatus(r,comparisons.get(r.id)))],value => value);
+    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && (!$('filter-month').value || (r.monthKey || '@undated') === $('filter-month').value) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && (!$('filter-result').value || comparisonStatus(r,comparisons.get(r.id)) === $('filter-result').value));
+    const comparisonCells = group => [...[group.systemCents,group.manualCents,group.differenceCents].map(v => v == null ? '金额待核对' : money(v)),group.status,...[group.systemSources,group.manualSources].map(list => (list || []).map(source => sourceText({source})).join('\n'))].map((v,i) => '<td class="comparison-cell' + (i < 3 ? ' detail-money' : '') + '">' + esc(v) + '</td>').join('');
+    const detailRow = (record,group) => {
       const values = [C.monthLabel(record),record.category,record.owner,record.supplier,record.subject,record.oa,record.summary,record.cents == null ? '金额待核对' : money(record.cents)];
       const style = record.excluded === '是' ? 'excluded' : record.related ? 'related' : record.status === '已支付' ? 'paid' : '';
       const systemAmount = record.excluded === '是' ? money(0) : record.cents == null ? '金额待核对' : money(record.cents);
-      const extra = group ? comparisonCells(group,span) : covered ? '' : [systemAmount,'','',comparisonStatus(record),sourceText(record),''].map((v,i) => '<td' + (i === 0 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('');
-      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(C.comparisonKey(group)) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-action">' + reviewControl(record,duplicateGroups.get(record.id)) + '</td></tr>';
+      const extra = group ? comparisonCells(group) : [systemAmount,'','',comparisonStatus(record),sourceText(record),''].map((v,i) => '<td' + (i === 0 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('');
+      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc(record.notes) + '</td><td class="row-action">' + reviewControl(record,duplicateGroups.get(record.id)) + '</td></tr>';
     };
-    const content = [], included = new Set(), groups = new Map();
-    for (const record of rows) {
-      const key = C.comparisonKey(record);
-      if (!groups.has(key)) groups.set(key,[]);
-      groups.get(key).push(record);
-    }
-    for (const group of comparison?.rows || []) {
-      if ($('filter-result').value && $('filter-result').value !== group.status) continue;
-      const key = C.comparisonKey(group), details = groups.get(key) || [];
-      if (!details.length && (($('filter-month').value && $('filter-month').value !== group.monthKey) || ($('filter-category').value && $('filter-category').value !== (group.category || '@empty')) || $('filter-status').value || $('filter-excluded').value)) continue;
-      if (details.length) {
-        details.forEach((record,index) => { included.add(record.id); content.push(detailRow(record,index === 0 ? group : null,details.length,index > 0)); });
-      } else {
-        const values = [C.monthLabel(group),group.category,'',group.supplier,group.subject,'','仅手工预算，无对应付款明细',''];
-        content.push('<tr class="manual-only comparison-difference" data-comparison-key="' + esc(key) + '">' + values.map(v => '<td>' + esc(v) + '</td>').join('') + comparisonCells(group,1) + '<td class="row-action">' + (group.status === '金额待核对' ? '手工预算金额不可用，请修正手工来源文件后重新上传。' : '仅用于预算对比；如需修改，请调整手工来源文件。') + '</td></tr>');
+    const content = [], included = new Set(), visibleRecords = new Map(rows.map(r => [r.id,r]));
+    for (const entry of comparison?.rows || []) {
+      if (entry.systemRecordId) {
+        const record = visibleRecords.get(entry.systemRecordId);
+        if (record) { included.add(record.id); content.push(detailRow(record,entry)); }
+        continue;
       }
+      const existing = recordsById.get(entry.manualRecordId), visible = visibleRecords.get(entry.manualRecordId);
+      if (visible) { included.add(visible.id); content.push(detailRow(visible,entry)); continue; }
+      if (existing && !folded.has(existing.id)) continue;
+      if (($('filter-result').value && $('filter-result').value !== entry.status) || ($('filter-month').value && $('filter-month').value !== entry.monthKey) || ($('filter-category').value && $('filter-category').value !== (entry.category || '@empty')) || $('filter-status').value || $('filter-excluded').value) continue;
+      const manual = (result.manualRecords || []).find(r => r.id === entry.manualRecordId);
+      const values = [C.monthLabel(entry),entry.category,entry.owner,entry.supplier,entry.subject,entry.oa,entry.summary,entry.manualCents == null ? '金额待核对' : money(entry.manualCents)];
+      const action = manual ? decisionControl(manual) + '<small>手工原金额保留；选择保留后补入系统预算。</small><p class="row-source record-source">' + esc(sourceText(manual)) + '</p>' : '请重新读取手工预算后核对。';
+      content.push('<tr class="manual-only comparison-difference" data-manual-record-id="' + esc(entry.manualRecordId) + '" data-comparison-key="' + esc(entry.id) + '">' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + comparisonCells(entry) + '<td class="row-notes">' + esc(entry.notes) + '</td><td class="row-action">' + action + (entry.status === '金额待核对' ? '<p>手工预算金额不可用，请修正来源文件后重新上传。</p>' : '') + '</td></tr>');
     }
     for (const record of rows) if (!included.has(record.id)) content.push(detailRow(record));
     $('visible-count').textContent = rows.length;
@@ -226,7 +228,7 @@
       try {
         const inputs = currentInputs();
         result = C.build(inputs,{budgetStartMonth:$('budgetStartMonth').value,decisions,matches});
-        const ids = new Set(result.records.map(r => r.id));
+        const ids = new Set([...result.records,...(result.manualRecords || [])].map(r => r.id));
         for (const selections of [decisions,matches]) for (const id of Object.keys(selections)) if (!ids.has(id)) delete selections[id];
         render();
       } catch (error) { clearResult(); $('status').textContent = '整理失败：' + message(error); }
@@ -295,12 +297,12 @@
       try { decisions = C.applyDuplicateReviewDecision(result,decisions,el.dataset.groupId,el.value); }
       catch (error) { renderPreview(); controls(); $('status').textContent = '核对未保存：' + message(error); return; }
     } else {
-      const record = result.records.find(r => r.id === id);
+      const record = result.records.find(r => r.id === id) || (result.manualRecords || []).find(r => r.id === id);
       if (!record) return;
       if (action === 'decision') {
         if (!el.value) delete decisions[id];
         else decisions[id] = {excluded:el.value,reason:decisions[id]?.reason || ''};
-      } else if (action === 'reason') decisions[id] = {excluded:decisions[id]?.excluded || record.excluded || '否',reason:el.value.trim()};
+      } else if (action === 'reason') decisions[id] = {excluded:decisions[id]?.excluded || (record.source?.role === 'manualBudget' && !record.isForecast ? '' : record.excluded || '否'),reason:el.value.trim()};
       else if (action === 'evidence') { if (el.value) matches[id] = el.value; else delete matches[id]; }
       else return;
     }
@@ -357,7 +359,7 @@
       const unchanged = saved.settings?.schema === 2 && saved.settings.budgetStartMonth === $('budgetStartMonth').value && roles.every(role => (sources[role].fingerprint || '') === (fingerprints[role] || ''));
       if (!invalid && unchanged) {
         const storedDecisions = saved.settings?.decisions, storedMatches = saved.settings?.matches;
-        if (storedDecisions && typeof storedDecisions === 'object' && !Array.isArray(storedDecisions)) decisions = Object.fromEntries(Object.entries(storedDecisions).filter(([,v]) => v && ['是','否'].includes(v.excluded) && typeof v.reason === 'string'));
+        if (storedDecisions && typeof storedDecisions === 'object' && !Array.isArray(storedDecisions)) decisions = Object.fromEntries(Object.entries(storedDecisions).filter(([,v]) => v && ['','是','否'].includes(v.excluded) && typeof v.reason === 'string'));
         if (storedMatches && typeof storedMatches === 'object' && !Array.isArray(storedMatches)) matches = Object.fromEntries(Object.entries(storedMatches).filter(([,v]) => typeof v === 'string'));
       }
       if (invalid) {

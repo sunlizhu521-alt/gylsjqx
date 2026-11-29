@@ -189,6 +189,73 @@ test('手工对比为空也提供表头和零合计，未知金额不能被导�
   data.comparison.totals.manualCents=null;await assert.rejects(Export(data),/汇总金额无效/);
 });
 
+test('同供应商不同金额逐笔导出，同额歧义各自保留，来源与合计不重复',async()=>{
+  const Core=require('../quarter-budget-core.js'),supplier='逐笔验收供应商',category='正常付款-正常对账表';
+  const serial=(Date.parse('2026-12-01T00:00:00Z')-Date.UTC(1899,11,30))/86400000;
+  const payment=(amount,summary,oa)=>[serial,supplier,'国源',oa,summary,amount,'未支付','原始备注',category,'操思敏','否'];
+  const source=(role,rows)=>{
+    const name={negotiated:'谈判付款付款表付款节奏',ledger:'正常付款',budget:'预估预算',manualBudget:'Sheet1'}[role];
+    return {filename:role+'.xlsx',fingerprint:role,book:{SheetNames:[name],Sheets:{[name]:X.utils.aoa_to_sheet([Core.HEADERS,...rows])}}};
+  };
+  const ordinary=payment(221760,'货款','OA001'),accessories=payment(14820,'配件款','OA002');
+  const repeated=payment(100,'相同分期','OA003'),zero=payment(0,'零金额','ZERO001');
+  const data=Core.build({negotiated:source('negotiated',[]),budget:source('budget',[]),
+    ledger:source('ledger',[ordinary,accessories,repeated,repeated,zero,payment(7,'仅系统货款','SYS007')]),
+    manualBudget:source('manualBudget',[accessories,ordinary,repeated,repeated,zero,payment(9,'仅手工货款','MAN009')])
+  },{budgetStartMonth:'2026-12'});
+  assert.equal(data.canExport,true);assert.equal(data.comparison.rows.length,9);
+  assert(data.comparison.rows.every(row=>row.systemSources.length<=1&&row.manualSources.length<=1));
+  const before=JSON.stringify(data),{book,zip}=await read(data),sheet=book.Sheets.下月预算对比;
+  const rows=X.utils.sheet_to_json(sheet,{header:1,defval:''}),body=rows.slice(1,-1),total=rows.at(-1);
+  assert.deepEqual(rows[0],['付款月份','供应商名称','付款主体','分类','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源']);
+  assert.equal(body.length,9);assert(body.every(row=>row.length===10&&row[0]==='2026年12月'&&row[1]===supplier&&row[2]==='国源'&&row[3]===category));
+  const pairs=body.map(row=>JSON.stringify(row.slice(4,6))).sort();
+  assert.deepEqual(pairs,[[221760,221760],[14820,14820],[0,0],[100,0],[100,0],[0,100],[0,100],[7,0],[0,9]].map(JSON.stringify).sort());
+  assert.equal(body.find(row=>row[4]===221760)[8],'ledger.xlsx / 正常付款 / 第2行');
+  assert.equal(body.find(row=>row[4]===221760)[9],'manualBudget.xlsx / Sheet1 / 第3行');
+  assert.equal(body.find(row=>row[4]===14820)[8],'ledger.xlsx / 正常付款 / 第3行');
+  assert.equal(body.find(row=>row[4]===14820)[9],'manualBudget.xlsx / Sheet1 / 第2行');
+  for(const [column,file,sheetName] of [[8,'ledger.xlsx','正常付款'],[9,'manualBudget.xlsx','Sheet1']]){
+    assert.deepEqual(body.map(row=>row[column]).filter(Boolean).sort(),[2,3,4,5,6,7].map(row=>file+' / '+sheetName+' / 第'+row+'行').sort());
+  }
+  assert.equal(rows.filter(row=>row[1]==='合计').length,1);assert.deepEqual(total.slice(4,7),[236787,236789,-2]);
+  for(const column of [4,5,6])assert.equal(body.reduce((sum,row)=>sum+row[column],0),total[column]);
+  assert.equal(sheet['!ref'],'A1:J11');assert.equal(sheet['!autofilter'].ref,'A1:J10');assert.equal(sheet.K1,undefined);
+  assert.doesNotMatch(await xml(zip,3),/<mergeCells\b|<filterColumn\b|hidden="1"/);
+  for(const [address,value] of Object.entries(sheet))if(!address.startsWith('!'))assert.equal(value.f,undefined);
+  assert.equal(JSON.stringify(data),before);
+});
+
+test('仅手工记录保留或剔除后导出审计明细，手工基准和来源始终保留',async()=>{
+  const Core=require('../quarter-budget-core.js'),serial=(Date.parse('2026-12-18T00:00:00Z')-Date.UTC(1899,11,30))/86400000;
+  const source=(role,rows=[])=>{
+    const name={negotiated:'谈判付款付款表付款节奏',ledger:'正常付款',budget:'预估预算',manualBudget:'Sheet1'}[role];
+    return {filename:role+'.xlsx',fingerprint:role,book:{SheetNames:[name],Sheets:{[name]:X.utils.aoa_to_sheet([Core.HEADERS,...rows])}}};
+  };
+  const input={negotiated:source('negotiated'),ledger:source('ledger'),budget:source('budget'),manualBudget:source('manualBudget',[
+    [serial,'仅手工供应商','国源','MANUAL001','手工货款',123.45,'已支付','手工原备注','正常付款-正常对账表','操思敏','否']
+  ])};
+  const build=decisions=>Core.build(input,{budgetStartMonth:'2026-12',decisions}),initial=build({}),id=initial.manualRecords[0].id,original=JSON.stringify(input);
+  for(const excluded of ['否','是']){
+    const reason=excluded==='否'?'核对后补入本月预算':'本月明确不计入',data=build({[id]:{excluded,reason}}),before=JSON.stringify(data);
+    const {book}=await read(data),detail=book.Sheets.付款汇总明细,comparison=book.Sheets.下月预算对比,system=excluded==='否'?123.45:0;
+    assert.equal(detail['!ref'],'A1:K2');assert.equal(detail.F2.v,123.45);assert.equal(detail.G2.v,'待核对');assert.equal(detail.K2.v,excluded);
+    assert.match(detail.H2.v,/手工原备注/);assert(detail.H2.v.includes(reason));assert.match(detail.H2.v,/manualBudget.xlsx.*Sheet1.*第2行/);
+    assert.equal(comparison['!ref'],'A1:J3');assert.equal(comparison['!autofilter'].ref,'A1:J2');
+    assert.deepEqual([comparison.E2.v,comparison.F2.v,comparison.G2.v],[system,123.45,system-123.45]);
+    assert.deepEqual([comparison.E3.v,comparison.F3.v,comparison.G3.v],[system,123.45,system-123.45]);
+    assert.equal(comparison.H2.v,excluded==='否'?'一致':'仅手工有');
+    assert.equal(comparison.I2.v,excluded==='否'?'manualBudget.xlsx / Sheet1 / 第2行':'');assert.equal(comparison.J2.v,'manualBudget.xlsx / Sheet1 / 第2行');
+    assert.equal(book.Sheets.付款预算汇总.C2.v,system);assert.equal(data.summary.totals.paidCents,0,'手工已支付字样不能充当付款依据');
+    assert.equal(JSON.stringify(data),before);
+  }
+  for(const decisions of [{}, {[id]:{excluded:'',reason:'只记录说明，尚未决定'}}]){
+    const {book}=await read(build(decisions));assert.equal(book.Sheets.付款汇总明细['!ref'],'A1:K1');
+    assert.deepEqual([book.Sheets.下月预算对比.E2.v,book.Sheets.下月预算对比.F2.v,book.Sheets.下月预算对比.G2.v],[0,123.45,-123.45]);
+  }
+  assert.equal(JSON.stringify(input),original);
+});
+
 test('月份只作展示，不参与数值求和；缺年份数值保留文本，零金额仍为数值', async () => {
   const data=result([record({amount:0,cents:0}),record({month:11,monthKey:'',amount:0,cents:0}),record({month:'2027-01-31',monthKey:'2027-01',amount:1,cents:100})]);
   const {book}=await read(data),sheet=book.Sheets.付款汇总明细;

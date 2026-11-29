@@ -126,26 +126,38 @@
     return {classified,monthly,totals};
   }
   function compareBudget(records, manualRecords, monthKey) {
-    const groups=new Map(),warnings=[];
+    const system=[],manual=[],warnings=[],totals={system:0n,manual:0n,systemIncomplete:false,manualIncomplete:false};
     for(const [side,rows] of [['system',records.filter(r=>r.excluded!=='是')],['manual',manualRecords]])for(const r of rows){
       if(r.monthKey!==monthKey){
         if(side==='manual')warnings.push(sourceLabel(r.source)+'：'+(r.monthKey?'付款月份为'+monthLabel(r):'付款月份未确定')+'，未计入'+monthLabel({monthKey})+'对比');
         continue;
       }
-      const key=comparisonKey(r);
-      if(!groups.has(key))groups.set(key,{monthKey,supplier:r.supplier,subject:entity(r.subject),category:r.category,system:0n,manual:0n,systemIncomplete:false,manualIncomplete:false,systemSources:[],manualSources:[]});
-      const group=groups.get(key);group[side+'Sources'].push({...r.source});
-      if(r.cents==null)group[side+'Incomplete']=true;
+      (side==='system'?system:manual).push(r);
+      if(r.cents==null)totals[side+'Incomplete']=true;
       else if(!Number.isSafeInteger(r.cents))throw Error(sourceLabel(r.source)+'：金额超过可安全统计范围');
-      else group[side]+=BigInt(r.cents);
+      else totals[side]+=BigInt(r.cents);
     }
-    const totals={system:0n,manual:0n,systemIncomplete:false,manualIncomplete:false};
-    const rows=[...groups.values()].map(group=>{
-      totals.system+=group.system;totals.manual+=group.manual;totals.systemIncomplete ||= group.systemIncomplete;totals.manualIncomplete ||= group.manualIncomplete;
-      const systemCents=group.systemIncomplete?null:safeCents(group.system),manualCents=group.manualIncomplete?null:safeCents(group.manual);
-      const differenceCents=systemCents==null||manualCents==null?null:safeCents(group.system-group.manual);
-      const status=differenceCents==null?'金额待核对':!group.systemSources.length?'仅手工有':!group.manualSources.length?'仅系统有':differenceCents?'金额差异':'一致';
-      return {monthKey,supplier:group.supplier,subject:group.subject,category:group.category,systemCents,manualCents,differenceCents,status,systemSources:group.systemSources,manualSources:group.manualSources};
+    const paired=new Map(),usedManual=new Set();
+    function pairUnique(predicate){
+      const candidates=new Map(system.filter(r=>!paired.has(r.id)).map(r=>[r.id,manual.filter(m=>!usedManual.has(m.id)&&predicate(r,m))]));
+      for(const [id,list] of candidates){
+        if(list.length!==1||[...candidates.values()].filter(rows=>rows.some(m=>m.id===list[0].id)).length!==1)continue;
+        paired.set(id,list[0]);usedManual.add(list[0].id);
+      }
+    }
+    const known=value=>!!norm(value)&&!['待核对','待确认','未知','未匹配','无法区分','未提交OA','不支付','多家供应商','多个供应商','/','-','无'].includes(norm(value));
+    const identifier=value=>norm(value)==='未提交OA'?'':norm(value).toUpperCase();
+    const compatible=(a,b)=>known(a.supplier)&&known(a.subject)&&comparisonKey(a)===comparisonKey(b)&&(!identifier(a.oa)||!identifier(b.oa)||identifier(a.oa)===identifier(b.oa))&&(!norm(a.summary)||!norm(b.summary)||norm(a.summary)===norm(b.summary));
+    pairUnique((a,b)=>a.id===b.id);
+    pairUnique((a,b)=>a.cents!=null&&a.cents===b.cents&&compatible(a,b));
+    pairUnique((a,b)=>compatible(a,b)&&(oaKey(a.oa)&&oaKey(a.oa)===oaKey(b.oa)||known(a.summary)&&norm(a.summary)===norm(b.summary)));
+    const pairs=system.map(r=>[r,paired.get(r.id)]).concat(manual.filter(r=>!usedManual.has(r.id)).map(r=>[null,r]));
+    const rows=pairs.map(([s,m])=>{
+      const r=s||m,systemRecordId=s?.id||'',manualRecordId=m?.id||'';
+      const systemCents=s?s.cents??null:0,manualCents=m?m.cents??null:0;
+      const differenceCents=systemCents==null||manualCents==null?null:safeCents(BigInt(systemCents)-BigInt(manualCents));
+      const status=differenceCents==null?'金额待核对':!s?'仅手工有':!m?'仅系统有':differenceCents?'金额差异':'一致';
+      return {id:JSON.stringify([systemRecordId,manualRecordId]),systemRecordId,manualRecordId,monthKey,supplier:r.supplier,subject:entity(r.subject),category:r.category,summary:r.summary,owner:r.owner,oa:r.oa,notes:r.notes||'',cents:r.cents??null,amount:r.amount??null,systemCents,manualCents,differenceCents,status,systemSources:s?[{...s.source}]:[],manualSources:m?[{...m.source}]:[]};
     });
     rows.sort((a,b)=>(a.status==='一致')-(b.status==='一致')||a.supplier.localeCompare(b.supplier,'zh-CN')||a.subject.localeCompare(b.subject,'zh-CN')||a.category.localeCompare(b.category,'zh-CN'));
     return {monthKey,rows,totals:{systemCents:totals.systemIncomplete?null:safeCents(totals.system),manualCents:totals.manualIncomplete?null:safeCents(totals.manual),differenceCents:totals.systemIncomplete||totals.manualIncomplete?null:safeCents(totals.system-totals.manual)},warnings};
@@ -176,12 +188,13 @@
         r.category=r.originalCategory;r.isForecast=false;
       }
     }
-    let records=[...['negotiated','ledger','budget'].flatMap(role=>parsed[role].records),...(parsed.manualBudget?.records || []).filter(r=>r.isForecast)].map((r,index)=>({...r,source:{...r.source},notes:r.notes || '',status:r.status || '待核对',excluded:r.excluded==='是'?'是':'否',index,related:false}));
+    let records=[...['negotiated','ledger','budget'].flatMap(role=>parsed[role].records),...(parsed.manualBudget?.records || []).filter(r=>r.isForecast||['是','否'].includes(decisions[r.id]?.excluded))].map((r,index)=>({...r,source:{...r.source},notes:r.notes || '',status:r.source.role==='manualBudget'&&!r.isForecast?'待核对':r.status || '待核对',excluded:r.excluded==='是'?'是':'否',index,related:false}));
     for(const r of records)append(r,'来源：'+sourceLabel(r.source));
     const deleted=[];
     {
       const groups=new Map();
       for(const r of records){
+        if(r.source.role==='manualBudget'&&!r.isForecast)continue; // Preserve an explicit manual inclusion/exclusion for review.
         const oa=oaKey(r.oa);if(!oa||r.cents==null||!usable(r.supplier)||!usable(r.subject)||!r.monthKey)continue;
         const key=JSON.stringify([oa,norm(r.supplier),entity(r.subject),r.monthKey,r.cents]);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);
       }
@@ -343,7 +356,7 @@
       }catch(e){errors.push(e.message);}
     }
     issues.push(...errors.map((message,i)=>({id:'error:'+i,type:'error',message,recordIds:[],blocking:true,resolved:false})));
-    return {records,deleted,issues,warnings:[...new Set([...warnings,...errors])],summary,budgetStartMonth,comparison,sources:Object.fromEntries(Object.entries(parsed).map(([role,p])=>[role,{filename:inputs[role].filename,sheets:p.sheets}])),canExport:errors.length===0&&!issues.some(i=>i.blocking&&!i.resolved)};
+    return {records,manualRecords:parsed.manualBudget?.records || [],deleted,issues,warnings:[...new Set([...warnings,...errors])],summary,budgetStartMonth,comparison,sources:Object.fromEntries(Object.entries(parsed).map(([role,p])=>[role,{filename:inputs[role].filename,sheets:p.sheets}])),canExport:errors.length===0&&!issues.some(i=>i.blocking&&!i.resolved)};
   }
   return {HEADERS,build,summarize,toRow,monthLabel,formatMoney,oaKey,resolveBudgetStartMonth,comparisonKey,duplicateReviewGroups,applyDuplicateReviewDecision};
 });
