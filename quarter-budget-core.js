@@ -204,7 +204,7 @@
           const blocking=group.some(r=>!oaKey(r.oa)),kept=group.filter(r=>decisions[r.id]?.excluded==='否');
           const resolved=!blocking||group.every(r=>['是','否'].includes(decisions[r.id]?.excluded))&&(kept.length<=1||kept.every(r=>text(decisions[r.id]?.reason)));
           issues.push({id:'duplicate:'+group[0].id,type:'duplicate',message:(blocking?'无有效OA的疑似重复，需逐笔确认保留或剔除；保留多笔时填写理由后才能下载。':'疑似重复，请核对业务、金额和分期后确认是否剔除。')+label,recordIds:group.map(r=>r.id),blocking,resolved});
-          for(const r of group){r.related=true;append(r,'疑似重复（'+group.length+'条），请在关联核对区确认来源。');}
+          for(const r of group){r.related=true;append(r,'疑似重复（'+group.length+'条），请在付款明细的核对处理列确认来源。');}
         }
         return group;
       });
