@@ -514,14 +514,22 @@
   });
   $('month-download-cancel').addEventListener('click',() => $('month-download-dialog').close());
   $('month-download-dialog').addEventListener('cancel',event => { if (exporting) event.preventDefault(); });
-  function nextDownload(monthly = false) {
+  function nextDownload() {
     const date = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-    const key = versionKey + (monthly ? '-monthly-detail' : ''), counter = key + ':' + date;
-    let versions = {};
-    try { const saved = JSON.parse(localStorage.getItem(key) || '{}'); if (saved && typeof saved === 'object' && !Array.isArray(saved)) versions = saved; } catch (_) {}
-    const stored = Number(versions[date]);
-    const version = Math.max(Number.isSafeInteger(stored) && stored >= 0 && stored < Number.MAX_SAFE_INTEGER ? stored : 0,memoryVersions[counter] || 0) + 1;
-    return {date,version,versions,key,counter,name:(monthly ? '付款明细核对-' : '季度预算整理-') + date + '_V' + version + '.xlsx'};
+    const key = versionKey, counter = key + ':' + date;
+    let versions = {}, previous = memoryVersions[counter] || 0;
+    // Both downloads now share a filename; continue from the larger old counter.
+    for (const storageKey of [key,key + '-monthly-detail']) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+        if (!saved || typeof saved !== 'object' || Array.isArray(saved)) continue;
+        if (storageKey === key) versions = saved;
+        const stored = Number(saved[date]);
+        if (Number.isSafeInteger(stored) && stored >= 0 && stored < Number.MAX_SAFE_INTEGER) previous = Math.max(previous,stored);
+      } catch (_) {}
+    }
+    const version = previous + 1;
+    return {date,version,versions,key,counter,name:'季度预算整理-' + date + '_V' + version + '.xlsx'};
   }
   async function downloadResult(months) {
     if (!result || result.canExport === false || exporting || restoring) return;
@@ -540,7 +548,7 @@
       const snapshot = result;
       const bytes = monthly ? await window.QuarterBudgetExport.byMonth(snapshot,{months,decisions:structuredClone(decisions)}) : await window.QuarterBudgetExport(snapshot,{decisions:structuredClone(decisions)});
       if (!bytes?.byteLength) throw new Error('没有生成有效的文件内容');
-      const download = nextDownload(monthly);
+      const download = nextDownload();
       url = URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
       const link = document.createElement('a'); link.href = url; link.download = download.name;
       document.body.append(link); link.click(); link.remove();

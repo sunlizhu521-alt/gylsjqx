@@ -288,12 +288,12 @@ function confirmedExport(inputs,initial={}){
 }
 async function readMonths(data,months,decisions={}){const bytes=await Export.byMonth(data,{months,decisions});assert(bytes instanceof Uint8Array);return {book:X.read(bytes,{type:'array',cellNF:true,cellStyles:true}),zip:await Zip.loadAsync(bytes)};}
 
-test('人工确认备注独立追加，仅明确保留写入，多行理由、无理由及手工补入均保留原金额和备注',async()=>{
+test('人工确认备注只写明确保留的实际理由，不加前缀，无理由留空且原金额和备注不变',async()=>{
  const names=['人工保留多行','人工保留无理由','自动一致','仅补充说明','人工剔除'];
  const rows=names.map((supplier,index)=>exportRow({supplier,oa:'REVIEW'+index,amount:index+1,notes:'原备注：'+supplier}));
  const inputs=exportInputs(rows,[],[...rows,exportRow({supplier:'人工补入',oa:'MANUAL',amount:7,notes:'手工原备注'})]);
  const initial=exportBuild(inputs),ids=Object.fromEntries(initial.records.map(r=>[r.supplier,r.id])),manualId=initial.manualRecords.find(r=>r.supplier==='人工补入').id;
- const reason='已与采购复核\n保留本期付款\n=1+1',decisions={
+ const reason='  11月27日收集新增\n人工确认保留原始文字\n=1+1  ',decisions={
   [ids.人工保留多行]:{excluded:'否',reason},[ids.人工保留无理由]:{excluded:'否',reason:''},
   [ids.仅补充说明]:{excluded:'',reason:'只添加核对说明'},[ids.人工剔除]:{excluded:'是',reason:'本期不纳入'},
   [manualId]:{excluded:'否',reason:'人工补入\n已确认来源'}
@@ -301,7 +301,7 @@ test('人工确认备注独立追加，仅明确保留写入，多行理由、�
  const data=exportBuild(inputs,decisions),before=JSON.stringify(data),saved=JSON.stringify(decisions),sourceBefore=JSON.stringify(inputs);assert.equal(data.canExport,true);
  const {book}=await read(data,{decisions}),detail=book.Sheets.付款汇总明细,fullRows=X.utils.sheet_to_json(detail,{header:1,defval:''});
  assert.equal(fullRows[0].length,12);assert.equal(fullRows[0][11],'人工确认备注');assert.equal(detail['!autofilter'].ref,'A1:L'+fullRows.length);
- const expected={'人工保留多行':'人工确认保留\n'+reason,'人工保留无理由':'人工确认保留','自动一致':'','仅补充说明':'','人工剔除':'','人工补入':'人工确认保留\n人工补入\n已确认来源'};
+ const expected={'人工保留多行':reason.trim(),'人工保留无理由':'','自动一致':'','仅补充说明':'','人工剔除':'','人工补入':'人工补入\n已确认来源'};
  for(const r of data.records){const row=fullRows.find(row=>row[1]===r.supplier);assert.equal(row[11],expected[r.supplier]);assert.equal(row[7],r.notes);assert.equal(row[5],r.amount);}
  const monthly=(await readMonths(data,['2026-12'],decisions)).book,sheet=monthly.Sheets['2026年12月'],monthlyRows=X.utils.sheet_to_json(sheet,{header:1,defval:''});
  assert.equal(monthlyRows[0].length,18);assert.equal(monthlyRows[0][17],'人工确认备注');assert.equal(sheet['!autofilter'].ref,'A1:R'+monthlyRows.length);
@@ -341,7 +341,7 @@ test('明确合并只输出所选来源，空月台账仅进待核对sheet而不
  assert.equal(initial.canExport,false);assert.deepEqual(Export.months(initial).map(m=>[m.key,m.count]),[['2026-12',3],['@undated',1]]);
  const {decisions,data}=confirmedExport(inputs,Core.applyDuplicateReviewDecision(initial,{},group.id,'keep:'+kept.id)),before=JSON.stringify(data),saved=JSON.stringify(decisions);assert.equal(data.canExport,true);assert.deepEqual(Export.months(data,decisions).map(m=>[m.key,m.count]),[['2026-12',1],['@undated',1]]);
  const {book}=await readMonths(data,['2026-12','@undated'],decisions),unknown=book.Sheets.月份待核对;assert.equal(book.Sheets['2026年12月'].D2.v,'其他十二月供应商');assert.equal(unknown['!ref'],'A1:R2');assert.equal(unknown.D2.v,'衡水缦德莱');assert.equal(unknown.A2.v,'月份待核对');assert.equal(unknown.I2.v,'');assert.deepEqual([unknown.H2.v,unknown.J2.v,unknown.K2.v,unknown.L2.v],[14892,14892,14892,0]);assert.equal(unknown.M2.v,'一致');assert.match(unknown.P2.v,/手工预算月份（2026年12月）/);assert.match(unknown.P2.v,/原记录付款月份、付款日期仍待核对/);assert.match(unknown.Q2.v,/已合并，保留本来源/);for(const role of ['ledger','budget','manualBudget'])assert(unknown.Q2.v.includes(role+'.xlsx'));
- assert.match(unknown.R2.v,/^人工确认保留\n/);assert.match(unknown.R2.v,/人工确认同笔款项，仅保留：ledger\.xlsx/);
+ assert.equal(unknown.R2.v,decisions[kept.id].reason.trim());assert.match(unknown.R2.v,/人工确认同笔款项，仅保留：ledger\.xlsx/);
  const full=(await read(data,{decisions})).book.Sheets.付款汇总明细,fullRows=X.utils.sheet_to_json(full,{header:1,defval:''}).filter(row=>row[1]===values.supplier);assert.equal(fullRows.length,3);assert.equal(fullRows.filter(row=>row[11]).length,1,'合并排除的重复来源不标记为人工保留');assert.match(fullRows.find(row=>row[10]==='否')[11],/人工确认同笔款项，仅保留：ledger\.xlsx/);assert(fullRows.filter(row=>row[10]==='是').every(row=>row[11]===''));
  assert.equal(JSON.stringify(data),before);assert.equal(JSON.stringify(decisions),saved);assert.equal(data.records.find(r=>r.id===kept.id).monthKey,'');assert.equal(data.summary.totals.totalCents,1490000);
  const {decisions:separate,data:separated}=confirmedExport(inputs,Core.applyDuplicateReviewDecision(initial,{},group.id,'separate')),separateBook=(await readMonths(separated,['2026-12'],separate)).book;assert.equal(separateBook.Sheets['2026年12月']['!ref'],'A1:R4');assert(X.utils.sheet_to_json(separateBook.Sheets['2026年12月'],{header:1}).some(r=>String(r[16]).includes('不合并，各自保留')));

@@ -64,7 +64,7 @@
   function confirmationNote(record, decisions) {
     const decision = decisions[record.id];
     if (record.excluded === '是' || decision?.excluded !== '否') return '';
-    return ['人工确认保留',String(decision.reason ?? '').trim()].filter(Boolean).join('\n');
+    return String(decision.reason ?? '').trim();
   }
 
   async function exportBudget(result,{decisions={}}={}) {

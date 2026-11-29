@@ -124,11 +124,11 @@ async function layout(page,frame,label,measurements) {
   const full = await download(page), fullRows = X.utils.sheet_to_json(full.Sheets.付款汇总明细,{header:1});
   assert.equal(fullRows.length,47,'下载包含全部46笔，不能只导出当前20行');
   assert(fullRows.some(row=>row.includes('最后手工独有供应商')),'确认保留的手工独有付款计入导出');
-  assert.equal(fullRows[0][11],'人工确认备注');assert.equal(fullRows.find(row=>row[1]===exportMemoSupplier)[11],'人工确认保留\n'+exportMemo,'完整下载在独立第12列保留人工确认备注');assert.equal(fullRows.slice(1).filter(row=>row[11]).length,41,'41笔明确保留记录有人工确认备注，未作选择的5笔不补造确认');assert(fullRows.slice(1).filter(row=>row[1]!==exportMemoSupplier).every(row=>row[11]==='人工确认保留'||!row[11]));
+  assert.equal(fullRows[0][11],'人工确认备注');assert.equal(fullRows.find(row=>row[1]===exportMemoSupplier)[11],exportMemo,'完整下载在独立第12列保留人工确认备注');assert.equal(fullRows.slice(1).filter(row=>row[11]).length,1,'只有填写说明的记录有备注，不补造确认标签');assert(fullRows.slice(1).filter(row=>row[1]!==exportMemoSupplier).every(row=>!row[11]));
   await page.locator('#download-monthly').click();await page.locator('#month-download-all').click();
   const monthly = await download(page,'#month-download-confirm');assert.deepEqual(monthly.SheetNames,['2026年12月','2027年1月']);
   assert.equal(X.utils.sheet_to_json(monthly.Sheets['2026年12月'],{header:1}).length,42);assert.equal(X.utils.sheet_to_json(monthly.Sheets['2027年1月'],{header:1}).length,6);
-  const monthlyRows=X.utils.sheet_to_json(monthly.Sheets['2026年12月'],{header:1});assert.equal(monthlyRows[0][17],'人工确认备注');assert.equal(monthlyRows.find(row=>row[3]===exportMemoSupplier)[17],'人工确认保留\n'+exportMemo,'按月下载在独立第18列使用同一人工确认备注');
+  const monthlyRows=X.utils.sheet_to_json(monthly.Sheets['2026年12月'],{header:1});assert.equal(monthlyRows[0][17],'人工确认备注');assert.equal(monthlyRows.find(row=>row[3]===exportMemoSupplier)[17],exportMemo,'按月下载在独立第18列使用同一人工确认备注');
   assert.equal(monthly.Sheets['2026年12月'].I2.t,'n','下载的付款时间保留原生Excel日期值');assert.equal(monthly.Sheets['2026年12月'].I2.w,'2026年12月10日');assert.equal(monthly.Sheets['2027年1月'].I2.w,'2027年01月10日');
   await page.evaluate(()=>scrollTo(0,0));const tall = await layout(page,page,'direct-1000',measurements);
   await page.setViewportSize({width:1440,height:700});const short = await layout(page,page,'direct-700',measurements);assert(tall-short>150,'表格高度跟随可用浏览器高度缩放');

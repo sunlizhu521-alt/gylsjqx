@@ -149,17 +149,23 @@ async function monthlyDownloadChecks(page) {
  if(process.env.QA_OUT){const viewport=page.viewportSize();await dialog.screenshot({path:path.join(process.env.QA_OUT,'quarter-budget-month-dialog-desktop.png')});await page.setViewportSize({width:390,height:844});assert((await dialog.boundingBox()).width<=390);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await dialog.screenshot({path:path.join(process.env.QA_OUT,'quarter-budget-month-dialog-mobile.png')});await page.setViewportSize(viewport);}
  await page.locator('#month-download-none').click();assert(await page.locator('#month-download-confirm').isDisabled());await page.locator('#month-download-cancel').click();assert(await dialog.isHidden());
  await page.locator('#filter-month').selectOption('2026-12');await columnFilter(page,3).selectOption({label:'仅手工供应商'});assert.equal(await page.locator('#visible-count').innerText(),'1');
+ const priorVersion=await page.evaluate(()=>{
+  const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),key='quarter-budget-export-versions';
+  const previous=Number(JSON.parse(localStorage.getItem(key)||'{}')[date]||0)+5;
+  localStorage.setItem(key+'-monthly-detail',JSON.stringify({[date]:previous}));return previous;
+ });
  await page.locator('#download-monthly').click();assert.deepEqual(await options.evaluateAll(elements=>elements.filter(el=>el.checked).map(el=>el.value)),['2026-12'],'当前顶栏月份默认勾选，不以表头筛选裁剪导出');
- const december=await download(page,'#month-download-confirm');assert.match(december.name,/^付款明细核对-\d{4}-\d{2}-\d{2}_V1\.xlsx$/);assert.deepEqual(december.book.SheetNames,['2026年12月']);assert(await dialog.isHidden());
+ const december=await download(page,'#month-download-confirm');assert.match(december.name,/^季度预算整理-\d{4}-\d{2}-\d{2}_V\d+\.xlsx$/);assert.equal(Number(december.name.match(/_V(\d+)\.xlsx$/)[1]),priorVersion+1,'统一命名后继续较大的旧版下载序号');assert.deepEqual(december.book.SheetNames,['2026年12月']);assert(await dialog.isHidden());
  const decSheet=december.book.Sheets['2026年12月'],decRows=X.utils.sheet_to_json(decSheet,{header:1,defval:''});assert.deepEqual(decRows[0],[...detailHeaders,'人工确认备注']);assert.equal(decRows.length,7,'仅筛选一个供应商仍导出12月全部6行');
  const manualForecast=decRows.filter(row=>row[3]==='多家供应商');assert.equal(manualForecast.length,1,'手工预估记录按月下载保留且不重复');assert.equal(manualForecast[0][1],'正常付款-预估付款');assert.equal(manualForecast[0][7],2000000);assert.equal(manualForecast[0][9],2000000);assert.match(manualForecast[0][13],/manualBudget\.xlsx/);
  const manualIndex=decRows.findIndex(row=>row[3]==='仅手工供应商');assert(manualIndex>0);assert.deepEqual(decRows[manualIndex].slice(9,13),[0,99,-99,'仅手工有']);assert.match(String(decRows[manualIndex][16]),/剔除/,'手工独有差异经过明确剔除后才允许下载');
  const dateCell=decSheet['I'+(manualIndex+1)];assert.equal(dateCell.t,'n');assert.equal(dateCell.v,date('2026-12-20'));assert.equal(dateCell.z,'yyyy"年"mm"月"dd"日"','完整付款日期为原生日期而非文字');
  assert.equal(await columnFilter(page,3).inputValue(),'仅手工供应商');assert.equal(await page.locator('#filter-month').inputValue(),'2026-12');
  await page.locator('#download-monthly').click();await page.locator('#month-download-all').click();assert((await options.evaluateAll(elements=>elements.map(el=>el.checked))).every(Boolean));
- const multiple=await download(page,'#month-download-confirm');assert.match(multiple.name,/_V2\.xlsx$/);assert.deepEqual(multiple.book.SheetNames,['2026年12月','2027年1月']);assert.equal(X.utils.sheet_to_json(multiple.book.Sheets['2026年12月'],{header:1}).length,7);
+ const multiple=await download(page,'#month-download-confirm');assert.equal(Number(multiple.name.match(/_V(\d+)\.xlsx$/)[1]),Number(december.name.match(/_V(\d+)\.xlsx$/)[1])+1,'两次按月下载连续递增版本');assert.deepEqual(multiple.book.SheetNames,['2026年12月','2027年1月']);assert.equal(X.utils.sheet_to_json(multiple.book.Sheets['2026年12月'],{header:1}).length,7);
  const janSheet=multiple.book.Sheets['2027年1月'],janRows=X.utils.sheet_to_json(janSheet,{header:1,defval:''});assert.equal(janRows.length,3,'只输出当前未筛选页面的1月行，不额外重建其他月的手工比较');assert.equal(janRows.slice(1).reduce((sum,row)=>sum+row[7],0),55);const monthOnly=janRows.findIndex(row=>row[3]==='供应商丁');assert(monthOnly>0);assert.equal(janSheet['I'+(monthOnly+1)].t,'s');assert.equal(janSheet['I'+(monthOnly+1)].v,'1月','仅月份付款时间不造1日');
  for(const sheet of Object.values(multiple.book.Sheets))for(const [address,cell]of Object.entries(sheet))if(/^[A-Z]+\d+$/.test(address))assert.equal(cell.f,undefined,'按月下载输出固定值');
+ const full=await download(page);assert.match(full.name,/^季度预算整理-/);assert.equal(Number(full.name.match(/_V(\d+)\.xlsx$/)[1]),Number(multiple.name.match(/_V(\d+)\.xlsx$/)[1])+1,'整表与按月下载共用递增序号');
  await page.locator('#download-monthly').click();await page.locator('#month-download-none').click();assert(await page.locator('#month-download-confirm').isDisabled());await page.locator('#month-download-cancel').click();assert(await dialog.isHidden());await page.locator('#reset-filters').click();
 }
 async function detailScreenshots(page) {
