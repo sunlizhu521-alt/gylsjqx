@@ -6,9 +6,10 @@
   const previewHeaders = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理'];
   const columnFilters = previewHeaders.map(() => '');
   const selectColumns = new Set([0,1,2,3,4,12,16]), amountColumns = new Set([7,9,10,11]);
-  const resultFilterValues = ['一致','不一致'];
+  const resultFilterValues = ['一致','不一致','待确认'];
   const differentResults = new Set(['金额差异','仅系统有','仅手工有','金额待核对']);
   const resultFilterValue = status => status === '一致' ? '一致' : differentResults.has(status) ? '不一致' : '';
+  const matchesResultFilter = (status,pending,query) => !query || (query === '待确认' ? pending : resultFilterValue(status) === query);
   let previewRows = [];
   const labels = {negotiated:'付款节奏',ledger:'资金台账',budget:'预估预算',manualBudget:'手工下月预算'};
   const sources = Object.fromEntries(roles.map(role => [role,{book:null,filename:'',fingerprint:'',importedAt:'',state:'empty',error:'',version:0,sheets:[]} ]));
@@ -134,6 +135,9 @@
     if (sheets.length) text += '\n工作表：' + sheets.join('、');
     if (s.state === 'error') text += '\n读取失败：' + s.error;
     $('reference-' + role).textContent = text;
+    const brief = $('filename-' + role);
+    brief.textContent = (s.state === 'reading' ? '读取中：' : s.state === 'error' ? '读取失败：' : s.state === 'ready' ? '已读取：' : '') + (s.filename || '尚未引用文件');
+    brief.title = text;
   }
   async function readBook(input) {
     let bytes = input;
@@ -239,7 +243,8 @@
     const normalize = (value,col) => amountColumns.has(col) ? value.replace(/[,，\s]/g,'') : value.toLocaleLowerCase();
     const filtered = previewRows.filter(row => columnFilters.every((query,col) => {
       if (!query.trim()) return true;
-      const value = col === 12 ? resultFilterValue(row.values[col]) : row.values[col];
+      if (col === 12) return matchesResultFilter(row.values[col],row.pending,query);
+      const value = row.values[col];
       if (selectColumns.has(col)) return query === '@blank' ? !value : value === query;
       if (/^[（(]空白[）)]$/.test(query.trim())) return !value;
       return normalize(value,col).includes(normalize(query.trim(),col));
@@ -252,6 +257,11 @@
   }
   function renderPreview() {
     if (!result) return;
+    const pendingRecords = new Set((result.issues || []).filter(issue => issue.blocking && !issue.resolved).flatMap(issue => issue.recordIds || []));
+    // An unusable manual comparison amount remains blocking even after exclusion.
+    for (const row of result.comparison?.rows || []) if (row.systemCents == null || row.manualCents == null) {
+      for (const id of [row.systemRecordId,row.manualRecordId]) if (id) pendingRecords.add(id);
+    }
     const duplicateGroups = new Map(), folded = new Set();
     for (const group of C.duplicateReviewGroups(result)) {
       for (const record of group.records) duplicateGroups.set(record.id,group);
@@ -265,7 +275,7 @@
       const selected = $('filter-month').value, group = comparisons.get(record.id);
       return !selected || (record.monthKey || '@undated') === selected || !record.monthKey && group?.comparisonNote && group.monthKey === selected;
     };
-    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && matchesMonth(r) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && (!$('filter-result').value || resultFilterValue(comparisonStatus(r,comparisons.get(r.id))) === $('filter-result').value));
+    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && matchesMonth(r) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && matchesResultFilter(comparisonStatus(r,comparisons.get(r.id)),pendingRecords.has(r.id),$('filter-result').value));
     const comparisonCells = group => [...[group.systemCents,group.manualCents,group.differenceCents].map(v => v == null ? '金额待核对' : money(v)),group.status,...[group.systemSources,group.manualSources].map(list => (list || []).map(source => sourceText({source})).join('\n'))].map((v,i) => '<td class="comparison-cell' + (i < 3 ? ' detail-money' : '') + '">' + esc(v) + '</td>').join('');
     const detailRow = (record,group) => {
       const values = [C.monthLabel(record),record.category,record.owner,record.supplier,record.subject,record.oa,record.summary,record.cents == null ? '金额待核对' : money(record.cents),record.paymentTime || ''];
@@ -284,7 +294,7 @@
       const existing = recordsById.get(entry.manualRecordId), visible = visibleRecords.get(entry.manualRecordId);
       if (visible) { included.add(visible.id); content.push(detailRow(visible,entry)); continue; }
       if (existing && !folded.has(existing.id)) continue;
-      if (($('filter-result').value && $('filter-result').value !== resultFilterValue(entry.status)) || ($('filter-month').value && $('filter-month').value !== entry.monthKey) || ($('filter-category').value && $('filter-category').value !== (entry.category || '@empty')) || $('filter-status').value || $('filter-excluded').value) continue;
+      if (!matchesResultFilter(entry.status,pendingRecords.has(entry.manualRecordId),$('filter-result').value) || ($('filter-month').value && $('filter-month').value !== entry.monthKey) || ($('filter-category').value && $('filter-category').value !== (entry.category || '@empty')) || $('filter-status').value || $('filter-excluded').value) continue;
       const manual = (result.manualRecords || []).find(r => r.id === entry.manualRecordId);
       const values = [C.monthLabel(entry),entry.category,entry.owner,entry.supplier,entry.subject,entry.oa,entry.summary,entry.manualCents == null ? '金额待核对' : money(entry.manualCents),entry.paymentTime || ''];
       const inheritedReview = entry.reviewed && !['是','否'].includes(decisions[entry.manualRecordId]?.excluded);
@@ -293,7 +303,7 @@
     }
     for (const record of rows) if (!included.has(record.id)) content.push(detailRow(record));
     $('preview').innerHTML = '<table class="combined-table" aria-label="付款明细核对"><thead><tr>' + previewHeaders.map((h,col) => '<th scope="col"><span class="column-title">' + esc(h) + '</span>' + (selectColumns.has(col) ? '<select' : '<input type="search" placeholder="输入筛选" title="输入关键词；输入（空白）筛选空单元格" value="' + esc(columnFilters[col]) + '"') + ' class="column-filter" data-column-filter="' + col + '" aria-label="筛选：' + esc(h) + '">' + (selectColumns.has(col) ? '</select>' : '') + '</th>').join('') + '</tr></thead><tbody>' + content.join('') + '</tbody></table><p id="preview-empty" class="empty" hidden>当前筛选没有记录。</p>';
-    previewRows = [...$('preview').querySelector('tbody').rows].map(element => ({element,values:[...element.cells].map(cell => (cell.dataset.reviewStatus ?? cell.textContent).trim())}));
+    previewRows = [...$('preview').querySelector('tbody').rows].map(element => ({element,pending:pendingRecords.has(element.dataset.recordId || element.dataset.manualRecordId),values:[...element.cells].map(cell => (cell.dataset.reviewStatus ?? cell.textContent).trim())}));
     renderColumnFilters();
     applyColumnFilters();
   }

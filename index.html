@@ -7,6 +7,13 @@
   <meta name="description" content="本地运行的供应链工具台，支持付款节奏跟进、资金台账整理、采购入库单签字、备货分配、订单履约整理、合同生成和付款申请单整理。" />
   <link rel="stylesheet" href="styles-merge14.css?v=tools-cleanup-20261027-38" />
   <link rel="stylesheet" href="payment.css?v=payment-oa-check-20261127" />
+  <style>
+    body:has(.tool-tab[data-tool="quarter-budget"].active) .workspace{gap:6px}
+    body:has(.tool-tab[data-tool="quarter-budget"].active) .workspace-header{align-items:center;flex-direction:row;flex-wrap:wrap;padding:0;gap:8px}
+    body:has(.tool-tab[data-tool="quarter-budget"].active) .workspace-header h1{font-size:20px}
+    body:has(.tool-tab[data-tool="quarter-budget"].active) .workspace-header .eyebrow,body:has(.tool-tab[data-tool="quarter-budget"].active) #toolDesc{display:none}
+    body:has(.tool-tab[data-tool="quarter-budget"].active) .status-strip span{padding:3px 6px;font-size:11px}
+  </style>
 </head>
 <body>
   <header class="app-header">
@@ -62,6 +69,6 @@
   <script src="payment-core.js?v=payment-oa-supplier-20261127"></script>
   <script src="payment-document.js?v=payment-print-borders-20261125"></script>
   <script src="payment-tool.js?v=payment-raw-headers-20261127"></script>
-  <script src="app-merge19.js?v=quarter-budget-review-once-20261129"></script>
+  <script src="app-merge19.js?v=quarter-budget-compact-pending-20261129"></script>
 </body>
 </html>
