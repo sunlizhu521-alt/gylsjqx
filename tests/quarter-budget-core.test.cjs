@@ -66,6 +66,60 @@ test('无OA补充预估重复必须逐笔确认，仍保留多笔须说明理由
  result=build(i,{decisions:{[a.id]:{excluded:'否',reason:'第一笔独立订单'},[b.id]:{excluded:'否',reason:'第二笔独立订单'}}});assert.equal(result.canExport,true);assert.equal(result.summary.totals.totalCents,2978400);
  result=build(i);assert.equal(result.canExport,false,'清空选择重新阻止下载');
 });
+test('备注预估已唯一登记到台账时恢复原分类，只作对比且不重复增加系统预算',()=>{
+ const common={supplier:'佛山市祥和医疗器械有限公司',subject:'国源',oa:'',category:'正常付款-正常对账表'};
+ const ordinary=row({...common,amount:221760,summary:'2026年10月货款'}),registered=row({...common,month:serial('2026-12-18'),amount:14820,summary:'配件款',notes:'台账原备注'});
+ const manual=row({...common,month:serial('2026-12-18'),amount:14820,summary:'配件款',notes:'上周五没登记，此款为预估'});
+ const i=inputs([],[ordinary,registered],[],[ordinary,manual]),before=JSON.stringify(i),result=build(i);
+ assert.equal(result.records.length,2);assert.equal(roleRows(result,'manualBudget').length,0);assert.equal(result.deleted.length,0);assert(!result.issues.some(i=>i.type==='duplicate'));assert.equal(result.canExport,true);
+ assert.equal(result.summary.totals.totalCents,23658000);assert.deepEqual(result.comparison.totals,{systemCents:23658000,manualCents:23658000,differenceCents:0});
+ assert.equal(result.comparison.rows.length,1);assert.equal(result.comparison.rows[0].category,common.category);assert.equal(result.comparison.rows[0].manualSources.length,2);assert.equal(result.comparison.rows[0].systemSources.length,2);
+ assert.match(result.records[1].notes,/台账原备注/);assert.equal(JSON.stringify(i),before,'来源文件和原备注保持不变');
+});
+test('已登记备注预估须完整相同身份年月金额摘要和原分类，显式预估仍按原逻辑核对',()=>{
+ const base={oa:'',category:'正常付款-正常对账表',notes:'此款为预估'};
+ for(const change of [{supplier:'另一供应商'},{subject:'另一主体'},{month:serial('2027-01-01')},{amount:101},{summary:'另一期货款'},{category:'正常付款-谈判付款表'},{category:'正常付款-预估付款'},{category:'预估付款'},{category:''},{category:'自定义分类'}]){
+  const result=build(inputs([],[row({...base,notes:''})],[],[row({...base,...change})]));
+  assert.equal(roleRows(result,'manualBudget').length,1,JSON.stringify(change));assert.equal(roleRows(result,'manualBudget')[0].category,'正常付款-预估付款');
+ }
+ for(const change of [{supplier:'多家供应商'},{subject:'待核对'},{summary:''},{summary:'-'},{month:null},{amount:null},{amount:'错误金额'}]){
+  const result=build(inputs([],[row({...base,...change,notes:''})],[],[row({...base,...change})]));
+  assert.equal(roleRows(result,'manualBudget').length,1,JSON.stringify(change));
+ }
+ const unmatched=build(inputs([],[],[],[row(base)]));assert.equal(roleRows(unmatched,'manualBudget').length,1);
+ const zero=build(inputs([],[row({...base,amount:0,notes:''})],[],[row({...base,amount:0})]));assert.equal(roleRows(zero,'manualBudget').length,0);assert.equal(zero.comparison.totals.differenceCents,0);
+ const normalized=build(inputs([],[row({...base,supplier:'甲供应商',subject:'国源',notes:''})],[],[row({...base,supplier:' 甲供应商\r',subject:'杭州国源养老科技有限公司'})]));assert.equal(roleRows(normalized,'manualBudget').length,0);
+});
+test('备注预估的非空OA原文冲突不能忽略，空白及未提交OA不构成冲突',()=>{
+ const base={category:'正常付款-正常对账表',notes:'此款为预估'};
+ for(const [ledgerOA,manualOA,matched] of [['OA001','OA002',false],['错误编号甲','错误编号乙',false],['OA001','错误编号',false],['','OA001',true],['OA001','未提交OA',true],['错误编号甲','错误编号甲',true]]){
+  const result=build(inputs([],[row({...base,oa:ledgerOA,notes:''})],[],[row({...base,oa:manualOA})]));
+  assert.equal(roleRows(result,'manualBudget').length,matched?0:1,`${ledgerOA} / ${manualOA}`);
+ }
+});
+test('备注预估匹配须双向唯一，不用一条台账覆盖多条手工或任选台账候选',()=>{
+ const ledger=row({oa:'',category:'正常付款-正常对账表'}),manual=row({oa:'',category:'正常付款-正常对账表',notes:'此款为预估'});
+ for(const [ledgers,manuals] of [[[ledger,ledger],[manual]],[[ledger],[manual,manual]],[[ledger,ledger],[manual,manual]]]){
+  const result=build(inputs([],ledgers,[],manuals));assert.equal(roleRows(result,'manualBudget').length,manuals.length);assert.equal(result.canExport,false);assert(result.issues.some(i=>i.type==='duplicate'&&i.blocking&&!i.resolved));
+ }
+ const withOrdinary=build(inputs([],[ledger],[],[ledger,manual]));assert.equal(roleRows(withOrdinary,'manualBudget').length,1,'普通对比记录已占同一台账，不能再覆盖备注预估');assert.equal(withOrdinary.canExport,false);assert.equal(withOrdinary.summary.totals.totalCents,20000);assert.equal(withOrdinary.comparison.totals.manualCents,20000);
+});
+test('备注预估不覆盖手工选择、理由、付款关联和台账剔除，明确保留台账仍可恢复分类',()=>{
+ const ledger=row({oa:'',category:'正常付款-正常对账表'}),manual=row({oa:'',category:'正常付款-正常对账表',notes:'此款为预估'}),i=inputs([],[ledger],[],[manual]);
+ const Import=require('../quarter-budget-import.js'),ledgerId=Import.parse(i.ledger,'ledger').records[0].id,manualId=Import.parse(i.manualBudget,'manualBudget').records[0].id;
+ for(const selected of [{excluded:'否',reason:'已确认保留手工'},{excluded:'是',reason:'人工剔除手工'},{reason:'尚待复核的人工说明'}]){
+  const decisions={[manualId]:selected},before=JSON.stringify(decisions),result=build(i,{decisions});
+  assert.equal(roleRows(result,'manualBudget').length,1);assert.equal(roleRows(result,'manualBudget')[0].category,'正常付款-预估付款');assert.equal(JSON.stringify(decisions),before);
+ }
+ const matches={[manualId]:'selected-payment-proof'},before=JSON.stringify(matches),linked=build(i,{matches});assert.equal(roleRows(linked,'manualBudget').length,1);assert.equal(JSON.stringify(matches),before);
+ const replace=build(i,{decisions:{[ledgerId]:{excluded:'是',reason:'保留手工版本'},[manualId]:{excluded:'否',reason:'人工已确认'}}});
+ assert.equal(roleRows(replace,'manualBudget').length,1);assert.equal(replace.summary.totals.totalCents,10000);assert.equal(replace.canExport,true);assert.match(roleRows(replace,'manualBudget')[0].notes,/人工已确认/);
+ const excluded=build(i,{decisions:{[ledgerId]:{excluded:'是',reason:'台账暂不纳入'}}});assert.equal(roleRows(excluded,'manualBudget').length,1);
+ const sourceExcluded=build(inputs([],[row({oa:'',category:'正常付款-正常对账表',excluded:'是'})],[],[manual]));assert.equal(roleRows(sourceExcluded,'manualBudget').length,1);
+ const manualExcluded=build(inputs([],[ledger],[],[row({oa:'',category:'正常付款-正常对账表',notes:'此款为预估',excluded:'是'})]));assert.equal(roleRows(manualExcluded,'manualBudget').length,1);assert.equal(roleRows(manualExcluded,'manualBudget')[0].category,'正常付款-预估付款');assert.equal(roleRows(manualExcluded,'manualBudget')[0].excluded,'是');
+ const keepLedger=build(i,{decisions:{[ledgerId]:{excluded:'否',reason:'台账已确认'}}});assert.equal(roleRows(keepLedger,'manualBudget').length,0);assert.equal(keepLedger.comparison.totals.differenceCents,0);
+ const duplicateManual=inputs([],[ledger],[],[manual,manual]);const result=build(duplicateManual,{decisions:{[manualId]:{excluded:'是',reason:'已有人工选择'}}});assert.equal(roleRows(result,'manualBudget').length,2,'人工选择另一行也不能使台账被重复覆盖');
+});
 test('不同已知月份的无OA同额款不产生重复确认；零金额仍正常显示',()=>{
  const result=build(inputs([],[],[row({oa:'',amount:0})],[row({oa:'',amount:0,month:serial('2027-01-01'),category:'正常付款-预估付款'})]));
  assert.equal(result.records.length,2);assert.equal(result.canExport,true);assert(!result.issues.some(i=>i.type==='duplicate'));assert.equal(result.summary.totals.totalCents,0);

@@ -300,6 +300,8 @@ test('manual budget retains comparison rows, identifies only explicit forecasts 
     其他明细:sheet([manualHeaders,['正常付款-正常对账表','','不纳入','','','',999,'2026-12-01']])});
   const before=JSON.stringify(input),a=Import.parse(input,'manualBudget');
   assert.equal(a.records.length,4);assert.deepEqual(a.records.map(r=>r.isForecast),[true,true,false,false]);
+  assert.deepEqual(a.records.map(r=>r.originalCategory),['正常付款-正常对账表','正常付款-预估付款','谈判付款-谈判付款表','非预估付款']);
+  assert.deepEqual(a.records.map(r=>r.forecastFromNotes),[true,false,false,false]);
   assert.deepEqual(a.records.map(r=>r.category),['正常付款-预估付款','正常付款-预估付款','谈判付款-谈判付款表','非预估付款']);
   assert.match(a.records[0].notes,/原分类：正常付款-正常对账表/);assert.match(a.records[0].notes,/此款为预估/);assert.equal(a.evidence.length,0);
   assert.equal(JSON.stringify(input),before);assert.equal(Import.inferManualMonth(input),'2026-12');

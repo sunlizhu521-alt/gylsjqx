@@ -277,7 +277,8 @@
         const monthCell = getCell(row, monthField), monthValue = get(row, monthField);
         const originalCategory = text(get(row, 'category'));
         const forecastNote = noteColumns.some(([col, entry]) => /备注/.test(text(raw(entry.cell))) && text(raw(sheet[address(row, col)])).split(/[，,。；;：:\r\n]/).some(fragment => /^此款为预估(?:付款|金额)?$/.test(norm(fragment))));
-        const isForecast = role === 'manualBudget' && (['预估付款', forecastCategory].includes(norm(originalCategory)) || forecastNote);
+        const explicitForecast = ['预估付款', forecastCategory].includes(norm(originalCategory));
+        const isForecast = role === 'manualBudget' && (explicitForecast || forecastNote);
         let category = originalCategory || ({ negotiated: norm(get(row, 'batching')) === '否' ? '正常付款-谈判付款表' : '谈判付款-谈判付款表', ledger: '正常付款-正常对账表', budget: forecastCategory }[role] || '');
         if (role !== 'manualBudget') category = ({'谈判付款':'谈判付款-谈判付款表','正常付款':role === 'negotiated' ? '正常付款-谈判付款表' : '正常付款-正常对账表','预估付款':forecastCategory})[norm(category)] || category;
         if (isForecast) {
@@ -289,7 +290,8 @@
           month: monthValue, monthKey: unavailable(monthCell) ? '' : keyFor(monthValue, options, date1904), monthDate1904: date1904, supplier: text(get(row, 'supplier')),
           subject: text(get(row, 'subject')), oa: text(get(row, 'oa')), summary: text(get(row, 'summary')),
           amount: null, cents: null, status: unavailable(getCell(row, 'status')) ? '待核对' : status(get(row, 'status')), notes: originalNotes.join('\n'),
-          category, owner: text(get(row, 'owner')) || ((role === 'budget' || isRawLedger) ? person || sheetName : ''),
+          category, originalCategory, forecastFromNotes: role === 'manualBudget' && forecastNote && !explicitForecast,
+          owner: text(get(row, 'owner')) || ((role === 'budget' || isRawLedger) ? person || sheetName : ''),
           excluded: norm(get(row, 'excluded')) === '是' ? '是' : '否', evidenceIds: [], isForecast };
         if (!rec.oa) {
           const oas = [...new Set((rec.notes.match(/MDST[-－]DGFK\d{11,}/gi) || []))];

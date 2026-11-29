@@ -405,6 +405,38 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   await proof.waitForFunction(async id=>!(await QuarterBudgetCache.load()).settings.matches[id],proofRecord.id);await ready(proof);
   await proofContext.close();assert.deepEqual(errors,[]);
 
+  const remarkContext=await context(browser),remark=await opened(remarkContext);remark.on('pageerror',error=>errors.push(error.message));
+  const remarkSupplier='备注预估核对测试供应商';
+  await upload(remark,'negotiated',write(book([['谈判付款付款表付款节奏',[scheduleHeaders]]])),'remark-schedule.xlsx');
+  await upload(remark,'ledger',write(book(people.map(person=>['对账明细-'+person,[ledgerHeaders,...(person==='李奇'?[
+   [remarkSupplier,'迈德斯特','FP-XH001','2026.10月货款',221760,date('2026-12-10'),'否',0,'否'],
+   [remarkSupplier,'迈德斯特','','配件款',14820,date('2026-12-10'),'否',0,'否']
+  ]:[])]]))),'remark-ledger.xlsx');
+  await upload(remark,'budget',write(book(people.slice(0,4).map(person=>[person,[budgetHeaders]]))),'remark-budget.xlsx');
+  await upload(remark,'manualBudget',write(book([['Sheet1',[manualHeaders,
+   ['正常付款-正常对账表','李奇',remarkSupplier,'迈德斯特','FP-XH001','2026.10月货款',221760,date('2026-12-10'),''],
+   ['正常付款-正常对账表','李奇',remarkSupplier,'迈德斯特','','配件款',14820,date('2026-12-10'),'上周五没登记，此款为预估']
+  ]]])),'remark-manual.xlsx');await ready(remark);
+  assert.equal(await remark.locator('#record-count').innerText(),'2','备注触发的预估已唯一对应台账，不增加第三笔系统记录');
+  assert.equal(await remark.locator('#preview [data-action=merge-group]').count(),0,'唯一对应台账后不要求再次合并');
+  const remarkRows=await combinedDetails(remark,[23658000,23658000,0]);assert.equal(remarkRows.length,1);assert.equal(remarkRows[0][1],'正常付款-正常对账表');assert.equal(remarkRows[0][11],'一致');
+  assert.equal(await comparisonRows(remark).locator('td.comparison-cell').first().getAttribute('rowspan'),'2');
+  assert.deepEqual((await detailRecords(remark,remarkSupplier)).map(row=>Number(row.amount.replaceAll(',',''))).sort((a,b)=>a-b),[14820,221760]);
+  assert((await detailRecords(remark,remarkSupplier)).every(row=>row.source.includes('remark-ledger.xlsx')),'两笔系统记录均保留台账来源');
+  await remark.locator('#filter-result').selectOption('一致');assert.equal(await remark.locator('#visible-count').innerText(),'2');assert.equal(await comparisonRows(remark).count(),1);
+  await remark.waitForFunction(async()=>Object.keys((await QuarterBudgetCache.load()).files).length===4);
+  await remark.reload();await remark.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(remark);
+  await combinedDetails(remark,[23658000,23658000,0]);assert.equal(await remark.locator('#record-count').innerText(),'2');assert.equal(await remark.locator('#preview [data-action=merge-group]').count(),0);
+  await remark.locator('#filter-result').selectOption('一致');assert.equal(await remark.locator('#visible-count').innerText(),'2');
+  if(process.env.QA_OUT){await remark.setViewportSize({width:1440,height:1000});await remark.locator('#preview').evaluate(el=>{el.scrollLeft=el.scrollWidth;});await remark.locator('#detail-panel').screenshot({path:path.join(process.env.QA_OUT,'quarter-budget-remark-ledger-match.png')});}
+  const remarkDownload=await download(remark);assert.deepEqual(remarkDownload.book.SheetNames,['付款汇总明细','付款预算汇总','下月预算对比']);
+  const remarkExport=X.utils.sheet_to_json(remarkDownload.book.Sheets.下月预算对比,{header:1,defval:''}),remarkGroup=remarkExport.find(row=>row[1]===remarkSupplier);
+  assert(remarkGroup);assert.equal(remarkGroup[3],'正常付款-正常对账表');assert.deepEqual(remarkGroup.slice(4,8),[236580,236580,0,'一致']);
+  assert.deepEqual(remarkExport.find(row=>row[1]==='合计').slice(4,7),[236580,236580,0]);
+  const remarkDetail=X.utils.sheet_to_json(remarkDownload.book.Sheets.付款汇总明细,{header:1,defval:''});assert.equal(remarkDetail.length,3);assert.equal(remarkDetail.slice(1).reduce((sum,row)=>sum+row[5],0),236580);
+  for(const sheet of Object.values(remarkDownload.book.Sheets))for(const [address,cell]of Object.entries(sheet))if(/^[A-Z]+\d+$/.test(address))assert.equal(cell.f,undefined);
+  await remarkContext.close();assert.deepEqual(errors,[]);
+
   const migration=await context(browser),old=await opened(migration);
   await old.evaluate(async payload=>{
    const entries=[];for(const [role,bytes]of Object.entries(payload)){const buffer=new Uint8Array(bytes).buffer,digest=await crypto.subtle.digest('SHA-256',buffer);entries.push({kind:'file',role,value:{filename:role+'.xlsx',bytes:buffer,fingerprint:[...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join(''),importedAt:'2026-11-01T00:00:00Z'}});}
@@ -429,6 +461,6 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   await home.reload();await home.locator('iframe[data-tool="quarter-budget"]').waitFor();frame=await(await home.locator('iframe[data-tool="quarter-budget"]').elementHandle()).contentFrame();await frame.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(frame);assert.equal(await frame.locator('#record-count').innerText(),'5');
   const homeDownload=home.waitForEvent('download');await frame.locator('#download').click();assert.match((await homeDownload).suggestedFilename(),/_V1\.xlsx$/);
   await frame.locator('#clear-cache').click();await frame.locator('#cache-status').filter({hasText:'已清空'}).waitFor();assert.deepEqual(await home.evaluate(()=>PaymentCache.get('quarter-qa-sentinel')),{preserve:true});assert.deepEqual(homeErrors,[]);await homeContext.close();
-  console.log(JSON.stringify({status:'PASS',base:appURL,fourSlots:true,manualForecast:true,manualComparison:true,combinedDetails:true,comparisonRowspan:true,mergedSources:true,resultFilter:true,globalIssueGate:true,evidenceChoice:true,comparisonFilters:true,fixedFifteenColumns:true,inlineReview:true,reviewMobile:true,duplicateGroups:true,inferredDuplicateMonth:true,duplicateGate:true,missingAmountGate:true,crossYear:true,manualMonthPriority:true,cacheMigration:true,cacheRestore:true,replacement:true,lateRead:true,export:true,version:true,mobile:true,home:true,storageFallback:true,errors}));
+  console.log(JSON.stringify({status:'PASS',base:appURL,fourSlots:true,manualForecast:true,manualComparison:true,remarkLedgerMatch:true,combinedDetails:true,comparisonRowspan:true,mergedSources:true,resultFilter:true,globalIssueGate:true,evidenceChoice:true,comparisonFilters:true,fixedFifteenColumns:true,inlineReview:true,reviewMobile:true,duplicateGroups:true,inferredDuplicateMonth:true,duplicateGate:true,missingAmountGate:true,crossYear:true,manualMonthPriority:true,cacheMigration:true,cacheRestore:true,replacement:true,lateRead:true,export:true,version:true,mobile:true,home:true,storageFallback:true,errors}));
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

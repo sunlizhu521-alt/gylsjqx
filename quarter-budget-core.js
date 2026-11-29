@@ -160,6 +160,22 @@
       warnings.push(...(parsed[role].warnings || []).map(message));
       importErrors.push(...(parsed[role].errors || []));
     }
+    if(parsed.manualBudget){
+      const known=value=>!!norm(value)&&!['待核对','待确认','未知','未匹配','无法区分','未提交OA','不支付','多家供应商','多个供应商','/','-','无'].includes(norm(value));
+      const complete=r=>known(r.supplier)&&known(r.subject)&&known(r.summary)&&Number.isSafeInteger(r.cents)&&/^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(r.monthKey || '');
+      const identifier=value=>norm(value)==='未提交OA'?'':norm(value).toUpperCase();
+      const manual=parsed.manualBudget.records.filter(r=>['正常付款-正常对账表','正常付款-谈判付款表','谈判付款-谈判付款表'].includes(norm(r.originalCategory))&&complete(r));
+      const ledger=parsed.ledger.records.filter(r=>r.excluded!=='是'&&decisions[r.id]?.excluded!=='是'&&complete(r));
+      const candidates=new Map(manual.map(r=>[r.id,ledger.filter(l=>norm(r.supplier)===norm(l.supplier)&&entity(r.subject)===entity(l.subject)&&r.monthKey===l.monthKey&&r.cents===l.cents&&norm(r.summary)===norm(l.summary)&&norm(r.originalCategory)===norm(l.category)&&(!identifier(r.oa)||!identifier(l.oa)||identifier(r.oa)===identifier(l.oa)))]));
+      for(const r of manual){
+        if(!r.isForecast||!r.forecastFromNotes||r.excluded==='是')continue;
+        const selected=decisions[r.id],list=candidates.get(r.id);
+        if(['是','否'].includes(selected?.excluded)||text(selected?.reason)||matches[r.id]||list.length!==1)continue;
+        // Ordinary manual rows and existing choices also occupy their matching ledger row.
+        if([...candidates.values()].filter(rows=>rows.some(l=>l.id===list[0].id)).length!==1)continue;
+        r.category=r.originalCategory;r.isForecast=false;
+      }
+    }
     let records=[...['negotiated','ledger','budget'].flatMap(role=>parsed[role].records),...(parsed.manualBudget?.records || []).filter(r=>r.isForecast)].map((r,index)=>({...r,source:{...r.source},notes:r.notes || '',status:r.status || '待核对',excluded:r.excluded==='是'?'是':'否',index,related:false}));
     for(const r of records)append(r,'来源：'+sourceLabel(r.source));
     const deleted=[];
