@@ -51,6 +51,8 @@ jobs:
             count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
               --jq "[.artifacts[] | select(.name == \"$PAGES_ARTIFACT\" and .expired == false)] | length") || count=0
             if [ "$count" = "1" ]; then
+              # deploy-pages uses the artifact service, which can lag behind this REST listing.
+              sleep 15
               exit 0
             fi
             sleep 5
