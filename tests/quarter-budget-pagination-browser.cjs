@@ -124,7 +124,7 @@ async function layout(page,frame,label,measurements) {
   const full = await download(page), fullRows = X.utils.sheet_to_json(full.Sheets.付款汇总明细,{header:1});
   assert.equal(fullRows.length,47,'下载包含全部46笔，不能只导出当前20行');
   assert(fullRows.some(row=>row.includes('最后手工独有供应商')),'确认保留的手工独有付款计入导出');
-  assert.equal(fullRows[0][11],'人工确认备注');assert.equal(fullRows.find(row=>row[1]===exportMemoSupplier)[11],exportMemo,'完整下载在独立第12列保留人工确认备注');assert.equal(fullRows.slice(1).filter(row=>row[11]).length,1,'只有填写说明的记录有备注，不补造确认标签');assert(fullRows.slice(1).filter(row=>row[1]!==exportMemoSupplier).every(row=>!row[11]));
+  assert.equal(fullRows[0][12],'人工确认备注');assert.equal(fullRows.find(row=>row[1]===exportMemoSupplier)[12],exportMemo,'完整下载在独立第13列保留人工确认备注');assert.equal(fullRows.slice(1).filter(row=>row[12]).length,1,'只有填写说明的记录有备注，不补造确认标签');assert(fullRows.slice(1).filter(row=>row[1]!==exportMemoSupplier).every(row=>!row[12]));
   await page.locator('#download-monthly').click();await page.locator('#month-download-all').click();
   const monthly = await download(page,'#month-download-confirm');assert.deepEqual(monthly.SheetNames,['2026年12月','2027年1月']);
   assert.equal(X.utils.sheet_to_json(monthly.Sheets['2026年12月'],{header:1}).length,42);assert.equal(X.utils.sheet_to_json(monthly.Sheets['2027年1月'],{header:1}).length,6);

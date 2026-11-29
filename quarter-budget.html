@@ -38,7 +38,7 @@
     <section id="detail-panel"><div class="detail-toolbar"><div class="detail-heading"><h2><span id="detail-title">付款明细核对</span> <span class="count">（系统明细 <span id="record-count">0</span> 条，筛选结果 <span id="visible-count">0</span> 笔付款）</span></h2><button id="download-monthly" disabled>按月份下载</button></div>
       <div id="comparison-panel" hidden><p><strong>对比月份 <span id="comparison-month"></span></strong></p><div id="comparison-totals"></div></div></div>
       <div class="filters"><label for="filter-month">月份<select id="filter-month"><option value="">全部</option></select></label><label for="filter-category">分类<select id="filter-category"><option value="">全部</option></select></label><label for="filter-status">付款状态<select id="filter-status"><option value="">全部</option></select></label><label for="filter-excluded">是否剔除<select id="filter-excluded"><option value="">全部</option><option value="否">否</option><option value="是">是</option></select></label><label for="filter-result">核对结果<select id="filter-result"><option value="">全部</option></select></label><button id="reset-filters" class="secondary">清除筛选</button></div>
-      <details class="table-help"><summary>筛选与核对说明</summary><p>每笔付款独立一行，金额、来源和备注分别显示。同一供应商的不同款项不合计或合并单元格。系统与手工预算逐笔核对，无法唯一对应的记录分别列出；差额＝系统预算－手工预算。每页显示20行，先筛选再分页；下载包含所选月份全部明细，不受分页影响。</p><p>各列表头可组合筛选；文字、金额和日期可输入查找，输入“（空白）”筛选空值。核对结果“待确认”只显示仍需处理的行，确认后自动移出；全部处理完成后即可下载。金额异常需修正来源或按提示剔除。核对结果“不一致”包括金额差异、仅系统有、仅手工有和金额待核对；未参与对比的记录在“全部”中查看。只需处理“不一致”的记录，确认后即可下载；一致记录无需确认。已确认合并的来源收在保留行中，可展开查看；筛选“是否剔除＝是”可单独查看剔除来源。</p></details>
+      <details class="table-help"><summary>筛选与核对说明</summary><p>每笔付款独立一行，金额、来源和备注分别显示。同一供应商的不同款项不合计或合并单元格。系统与手工预算逐笔核对，无法唯一对应的记录分别列出；差额＝系统预算－手工预算。每页显示20行，先筛选再分页；下载包含所选月份全部明细，不受分页影响。</p><p>各列表头可组合筛选；文字、金额和日期可输入查找，输入“（空白）”筛选空值。核对结果“待确认”只显示仍需处理的行，确认后自动移出；全部处理完成后即可下载。金额异常需修正来源或按提示剔除。核对结果“不一致”包括金额差异、仅系统有、仅手工有和金额待核对；未参与对比的记录在“全部”中查看。金额一致的记录无需再次确认金额；保留的付款记录缺少准确日期时，须在“核对处理”补填预计付款日期，全部补齐后才能下载。预计付款月份随手填日期同步调整，原日期保留在备注与处理依据中。已确认合并的来源收在保留行中，可展开查看；筛选“是否剔除＝是”可单独查看剔除来源。</p></details>
       <div id="detail-issues" role="alert" hidden></div>
       <div id="preview" class="preview" tabindex="0" role="region" aria-label="付款明细核对，可横向滚动查看预算对比"></div>
       <nav id="detail-pagination" class="pagination" aria-label="付款明细分页"><span id="page-info" role="status" aria-live="polite"></span><button id="page-prev" class="secondary" disabled>上一页</button><label for="page-select">页码<select id="page-select" disabled><option value="1">第 1 / 1 页</option></select></label><button id="page-next" class="secondary" disabled>下一页</button></nav>
@@ -47,7 +47,7 @@
   </div>
   <dialog id="month-download-dialog" aria-labelledby="month-download-title" aria-describedby="month-download-help">
     <h2 id="month-download-title">选择下载月份</h2>
-    <p id="month-download-help">每个月单独一个工作表，包含该月全部付款明细，不受页面筛选影响。按原付款月份分表，月份为空的单列“月份待核对”；已确认合并的款项只保留一笔。</p>
+    <p id="month-download-help">每个月单独一个工作表，包含该月全部付款明细，不受页面筛选影响。按当前付款月份分表，月份为空的单列“月份待核对”；已确认合并的款项只保留一笔。</p>
     <div class="actions"><button id="month-download-all" class="secondary">全选</button><button id="month-download-none" class="secondary">全不选</button></div>
     <div id="month-download-options"></div>
     <p id="month-download-error" role="alert"></p>
@@ -56,10 +56,10 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="quarter-budget-cache.js?v=quarter-budget-review-once-20261129"></script>
+<script src="quarter-budget-cache.js?v=quarter-budget-required-date-20261130"></script>
 <script src="quarter-budget-import.js?v=quarter-budget-confirmed-pairs-20261129"></script>
-<script src="quarter-budget-core.js?v=quarter-budget-review-once-20261129"></script>
-<script src="quarter-budget-export.js?v=quarter-budget-filename-note-20261130"></script>
-<script src="quarter-budget-tool.js?v=quarter-budget-filename-note-20261130"></script>
+<script src="quarter-budget-core.js?v=quarter-budget-required-date-20261130"></script>
+<script src="quarter-budget-export.js?v=quarter-budget-required-date-20261130"></script>
+<script src="quarter-budget-tool.js?v=quarter-budget-required-date-20261130"></script>
 </body>
 </html>

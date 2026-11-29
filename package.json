@@ -29,6 +29,7 @@
     "test:contract-a4-browser": "node tests/contract-a4-browser.cjs",
     "test:internal-statement-browser": "node tests/internal-statement-browser.cjs",
     "test:quarter-budget-browser": "node tests/quarter-budget-browser.cjs",
+    "test:quarter-budget-payment-date-browser": "node tests/quarter-budget-payment-date-browser.cjs",
     "test:quarter-budget-pagination-browser": "node tests/quarter-budget-pagination-browser.cjs",
     "test:quarter-budget-cache-browser": "node tests/quarter-budget-cache-browser.cjs",
     "test:funds-budget-summary-browser": "node tests/funds-budget-summary-browser.cjs",

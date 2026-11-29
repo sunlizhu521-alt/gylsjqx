@@ -3,7 +3,7 @@
   else root.QuarterBudgetExport = factory(root.XLSX, root.JSZip, root.QuarterBudgetCore);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(X, Zip, Core) {
   'use strict';
-  const DETAIL_HEADERS = ['预估付款月份','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','是否已支付','备注','分类','跟单员','是否剔除','人工确认备注'];
+  const DETAIL_HEADERS = ['预估付款月份','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','是否已支付','备注','分类','跟单员','是否剔除','人工确认备注'];
   const CLASSIFIED_HEADERS = ['付款月份','分类','申请总金额','已付款金额','剩余付款金额','备注'];
   const MONTHLY_HEADERS = ['付款月份','申请总金额','已付款金额','剩余付款金额','备注'];
   const COMPARISON_HEADERS = ['付款月份','供应商名称','付款主体','分类','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源'];
@@ -53,12 +53,18 @@
     return height;
   }
 
-  function validate(result) {
+  function validate(result, decisions = {}) {
     if (!Array.isArray(result?.records) || !Array.isArray(result.summary?.classified) || !Array.isArray(result.summary?.monthly) || !result.summary?.totals) {
       throw new Error('缺少季度预算整理结果，请先整理数据。');
     }
     if (result.canExport === false || result.issues?.some(issue => issue.blocking && !issue.resolved)) throw new Error('仍有未完成的预算核对，请先处理后下载。');
     if (result.records.some(record => record.excluded !== '是' && !Number.isSafeInteger(record.cents))) throw new Error('存在未剔除的无效或空白金额，请补充金额或明确剔除后下载。');
+    if (typeof Core?.isAccuratePaymentDate !== 'function') throw new Error('付款日期校验工具未加载，请刷新后重试。');
+    for (const record of result.records.filter(record => record.excluded !== '是')) {
+      if (!Core.isAccuratePaymentDate(record.paymentTime)) throw new Error('存在缺少准确付款日期的记录，请手工补填预计付款日期后下载。');
+      const decision = decisions[record.id];
+      if (record.requiresEstimatedPaymentDate && Object.prototype.hasOwnProperty.call(decision || {},'estimatedPaymentDate') && String(decision.estimatedPaymentDate ?? '').trim() !== record.paymentTime) throw new Error('预计付款日期已变化，请重新整理后下载。');
+    }
   }
 
   function confirmationNote(record, decisions) {
@@ -68,10 +74,10 @@
   }
 
   async function exportBudget(result,{decisions={}}={}) {
-    validate(result);
+    validate(result,decisions);
     const detailRows = [DETAIL_HEADERS.map(v => cell(v)), ...result.records.map(r => [
       r.monthKey ? month(r.monthKey) : {...cell(r.month == null ? '' : String(r.month)),z:'@'}, cell(r.supplier), cell(r.subject), cell(r.oa), cell(r.summary), cell(typeof r.amount === 'string' && Number.isSafeInteger(r.cents) ? r.cents / 100 : r.amount, AMOUNT_FORMAT),
-      cell(r.status), cell(r.notes), cell(r.category), cell(r.owner), cell(r.excluded), cell(confirmationNote(r,decisions))
+      paymentDate(r.paymentTime), cell(r.status), cell(r.notes), cell(r.category), cell(r.owner), cell(r.excluded), cell(confirmationNote(r,decisions))
     ])];
     const total = result.summary.totals;
     const summaryRows = [CLASSIFIED_HEADERS.map(v => cell(v)), ...result.summary.classified.map(r => [
@@ -86,7 +92,7 @@
     totalRows.add(summaryRows.length);
     summaryRows.push([cell('合计'), money(total.totalCents), money(total.paidCents), money(total.remainingCents), cell('')]);
     const sheets = [
-      {name:'付款汇总明细', rows:detailRows, widths:[18,34,20,29,56,18,15,76,17,15,13,76], headers:new Set([0]), totals:new Set()},
+      {name:'付款汇总明细', rows:detailRows, widths:[18,34,20,29,56,18,18,15,76,17,15,13,76], headers:new Set([0]), totals:new Set(),paidColumns:[5,7]},
       {name:'付款预算汇总', rows:summaryRows, widths:[19,20,20,20,20,58], headers:summaryHeaders, totals:totalRows}
     ];
     if (result.comparison) {
@@ -165,13 +171,14 @@
     const entries=[],included=new Set();
     for (const comparison of result.comparison?.rows || []) {
       const record=records.get(comparison.systemRecordId || comparison.manualRecordId);
-      if (record) {
+      const movedRecord=!comparison.systemRecordId && record?.excluded!=='是' && record && record.monthKey!==comparison.monthKey ? record : null;
+      if (record && !movedRecord) {
         if (!folded.has(record.id)) { entries.push({record,comparison,group:groups.get(record.id),manualOnly:false});included.add(record.id); }
         continue;
       }
       if (comparison.systemRecordId) continue;
       const original=manual.get(comparison.manualRecordId) || {...comparison,id:comparison.manualRecordId,source:comparison.manualSources?.[0]};
-      entries.push({record:original,comparison,manualOnly:true});
+      entries.push({record:original,comparison,manualOnly:true,movedRecord});
     }
     for (const record of result.records) if (!folded.has(record.id) && !included.has(record.id)) entries.push({record,group:groups.get(record.id),manualOnly:false});
     return entries;
@@ -191,10 +198,11 @@
   }
 
   function reviewText(entry,decisions) {
-    const {record:r,group,manualOnly}=entry,d=decisions[r.id],kept=group&&Core.confirmedDuplicateRecord(group,decisions);
+    const {record:r,group,manualOnly,movedRecord}=entry,d=decisions[r.id],kept=group&&Core.confirmedDuplicateRecord(group,decisions);
     let label='保留（无需确认）';
     if(r.excluded==='是'||d?.excluded==='是')label='已剔除';
     else if(kept)label='已合并，保留本来源';
+    else if(movedRecord)label=entry.comparison.reviewed?'已确认保留至'+Core.monthLabel(movedRecord)+'，原月仅作手工基准，无需重复确认':'待确认不一致；系统预算已移至'+Core.monthLabel(movedRecord);
     else if(group?.records.every(r=>decisions[r.id]?.excluded==='否'&&decisions[r.id]?.reason?.trim()))label='不合并，各自保留';
     else if(d?.excluded==='否')label='已确认保留';
     else if(entry.comparison?.status==='一致')label='一致，自动通过';
@@ -204,7 +212,7 @@
   }
 
   exportBudget.byMonth = async function(result,{months,decisions={}}={}) {
-    validate(result);
+    validate(result,decisions);
     if (result.canExport!==true) throw new Error('仍有未完成的预算核对，请先处理后下载。');
     if (result.records.some(r=>['是','否'].includes(decisions[r.id]?.excluded)&&r.excluded!==decisions[r.id].excluded)) throw new Error('核对选择已变化，请重新整理后下载。');
     for (const r of [...result.summary.classified,...result.summary.monthly,result.summary.totals]) for (const field of ['totalCents','paidCents','remainingCents']) money(r[field]);

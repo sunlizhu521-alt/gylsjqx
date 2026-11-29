@@ -103,7 +103,7 @@
     async updateChoices(settings, patch={}) {
       if (!object(settings) || settings.schema !== 2 || !/^\d{4}-(0[1-9]|1[0-2])$/.test(settings.budgetStartMonth || '') || !sameFingerprints(settings.fingerprints, settings.fingerprints)) throw failure('CACHE_INVALID_SETTINGS', '核对上下文无效，请重新读取文件后操作。');
       if (!object(patch) || Object.keys(patch).some(key => !['decisions','matches'].includes(key)) || ['decisions','matches'].some(key => patch[key] !== undefined && !object(patch[key]))) throw failure('CACHE_INVALID_PATCH', '核对选择格式无效。');
-      for (const [id, choice] of Object.entries(patch.decisions || {})) if (!id || choice !== null && (!object(choice) || choice.excluded !== undefined && !['','是','否'].includes(choice.excluded) || choice.reason !== undefined && typeof choice.reason !== 'string')) throw failure('CACHE_INVALID_PATCH', '保留或剔除选择格式无效。');
+      for (const [id, choice] of Object.entries(patch.decisions || {})) if (!id || choice !== null && (!object(choice) || choice.excluded !== undefined && !['','是','否'].includes(choice.excluded) || choice.reason !== undefined && typeof choice.reason !== 'string' || choice.estimatedPaymentDate !== undefined && typeof choice.estimatedPaymentDate !== 'string')) throw failure('CACHE_INVALID_PATCH', '保留或剔除选择格式无效。');
       for (const [id, value] of Object.entries(patch.matches || {})) if (!id || value !== null && typeof value !== 'string') throw failure('CACHE_INVALID_PATCH', '付款依据选择格式无效。');
       const baseline = structuredClone(settings), changes = structuredClone(patch);
       return changed(run('readwrite', (store, setValue, abort) => {

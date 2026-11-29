@@ -25,10 +25,14 @@ const contextState=(changes={})=>({schema:2,budgetStartMonth:'2026-12',monthEdit
   await Promise.all([update(a,stale,{decisions:{a:null,b:null},matches:{a:null,b:null}}),update(b,stale,{decisions:{another:{excluded:'否',reason:'另一页新选择'}}})]);
   state=await load(a);assert.deepEqual(Object.keys(state.decisions).sort(),['another','copy','existing']);assert.deepEqual(Object.keys(state.matches).sort(),['copy','existing']);
   await update(a,stale,{decisions:{same:{excluded:'否',reason:'第一次'}}});await update(b,stale,{decisions:{same:{excluded:'是',reason:'第二次'}}});assert.equal((await load(a)).decisions.same.reason,'第二次');
+  await update(a,stale,{decisions:{date:{excluded:'否',reason:'确认需要支付',estimatedPaymentDate:'2027-01-10'}}});
+  const dateChoice=(await load(b)).decisions.date;assert.equal(dateChoice.estimatedPaymentDate,'2027-01-10');
+  await update(b,stale,{decisions:{date:{...dateChoice,reason:'补充说明'}}});
+  assert.deepEqual((await load(a)).decisions.date,{excluded:'否',reason:'补充说明',estimatedPaymentDate:'2027-01-10'});
   const stateBeforeConflict=JSON.stringify(await load(a));
   for(const changed of [{budgetStartMonth:'2027-01'},{fingerprints:{ledger:'different'}},{fingerprints:{ledger:'ledger-A',budget:'another'}},{fingerprints:{}}])await rejected(a,{...stale,...changed},{decisions:{bad:{excluded:'否'}}},'CACHE_STATE_CONFLICT');
   assert.equal(JSON.stringify(await load(a)),stateBeforeConflict);
-  for(const patch of [{unknown:{}},{decisions:[]},{decisions:{bad:5}},{decisions:{bad:{excluded:'无效'}}},{decisions:{bad:{reason:5}}},{matches:{bad:5}}])await rejected(a,stale,patch,'CACHE_INVALID_PATCH');
+  for(const patch of [{unknown:{}},{decisions:[]},{decisions:{bad:5}},{decisions:{bad:{excluded:'无效'}}},{decisions:{bad:{reason:5}}},{decisions:{bad:{estimatedPaymentDate:123}}},{matches:{bad:5}}])await rejected(a,stale,patch,'CACHE_INVALID_PATCH');
   await rejected(a,{...stale,schema:1},{},'CACHE_INVALID_SETTINGS');assert.equal(JSON.stringify(await load(a)),stateBeforeConflict);
   await editStore('replace-file',{filename:'不同文件.xlsx',fingerprint:'ledger-B',bytes:new Uint8Array([4]).buffer});await rejected(a,stale,{decisions:{bad:{excluded:'否'}}},'CACHE_STATE_CONFLICT');assert.equal(JSON.stringify(await load(a)),stateBeforeConflict);
   await editStore('delete-file');await rejected(a,stale,{},'CACHE_STATE_CONFLICT');assert.equal(JSON.stringify(await load(a)),stateBeforeConflict);

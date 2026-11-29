@@ -249,7 +249,7 @@ test('对比主体别名一致但分类独立、其他月份及未知月份提�
 });
 test('仅月份按预算起月顺延，明确年份不变，空月份仍计入单列而不当零',()=>{
  const result=build(inputs([],[],[row({month:'1月',oa:'A001'}),row({month:'2026.4月',oa:'A002'}),row({month:null,oa:'A003'})]));
- assert.deepEqual(result.records.map(r=>r.monthKey),['2027-01','2026-04','']);assert.equal(result.summary.totals.totalCents,30000);assert(result.summary.monthly.some(r=>r.monthKey===''&&r.totalCents===10000));assert.equal(result.canExport,true);
+ assert.deepEqual(result.records.map(r=>r.monthKey),['2027-01','2026-04','']);assert.equal(result.summary.totals.totalCents,30000);assert(result.summary.monthly.some(r=>r.monthKey===''&&r.totalCents===10000));assert.equal(result.canExport,false);assert.equal(blocking(result).filter(i=>i.type==='paymentDate').length,3);
 });
 test('人工剔除同步影响系统对比，手工原金额与备注保持不变',()=>{
  const i=inputs([row({category:'谈判付款-谈判付款表'})],[],[],[row({category:'谈判付款-谈判付款表',notes:'原手工备注'})]);const first=build(i),id=first.records[0].id;
@@ -364,7 +364,7 @@ test('一个大型关联问题按金额拆行，单桶确认不会自动确认�
 test('快捷分组归一供应商主体但不混入不同供应商主体月份或金额，分类不拆组',()=>{
  const base=build(inputs([],[],[row({oa:''})])).records[0];
  const records=[{...base,id:'a',supplier:' 合成 供应商 ',subject:'浙江迈德斯特医疗器械科技有限公司',source:{...base.source,role:'ledger'}},{...base,id:'b',subject:'迈德斯特',category:'另一分类'},
-  {...base,id:'c',supplier:'另一供应商'},{...base,id:'d',subject:'国源'},{...base,id:'e',monthKey:'2027-01'},{...base,id:'f',cents:20000}];
+  {...base,id:'c',supplier:'另一供应商'},{...base,id:'d',subject:'国源'},{...base,id:'e',monthKey:'2027-01',originalMonthKey:'2027-01'},{...base,id:'f',cents:20000}];
  const result={records,issues:[{id:'mixed',type:'duplicate',recordIds:records.map(r=>r.id)}]},groups=C.duplicateReviewGroups(result);
  assert.equal(groups.length,5);assert.deepEqual(groups[0].records.map(r=>r.id),['a','b']);assert.equal(groups[0].canMerge,true);assert(groups.slice(1).every(g=>!g.canMerge));
 });
@@ -386,7 +386,8 @@ test('不同有效OA与同来源多笔均禁止快捷合并，确认不合并不
 test('未知身份、月份及来源类型不能快捷合并',()=>{
  const base=build(inputs([],[],[row({oa:''})])).records[0];
  for(const override of [{supplier:' '},{supplier:'待核对'},{supplier:'多家供应商'},{supplier:'多个供应商'},{subject:'/'},{monthKey:''},{monthKey:'2026-13'},{source:{...base.source,role:'unknown'}}]){
-  const a={...base,id:'a',...override},b={...base,id:'b',...override,source:{...base.source,role:'manualBudget'}};
+  const sourceOverride=Object.hasOwn(override,'monthKey')?{...override,originalMonthKey:override.monthKey}:override;
+  const a={...base,id:'a',...sourceOverride},b={...base,id:'b',...sourceOverride,source:{...base.source,role:'manualBudget'}};
   const result={records:[a,b],issues:[{id:'missing',type:'duplicate',recordIds:['a','b']}]},group=C.duplicateReviewGroups(result)[0];assert.equal(group.canMerge,false,JSON.stringify(override));assert.throws(()=>C.applyDuplicateReviewDecision(result,{},group.id,'keep:a'));
  }
 });
@@ -407,7 +408,7 @@ test('同供应商三笔14892仅台账缺月时一行复核，快捷选择不回
  const months=result.records.map(r=>[r.id,r.month,r.monthKey,r.paymentTime,r.status,r.amount]);
  for(const kept of group.records){
   const decisions=C.applyDuplicateReviewDecision(result,{},group.id,'keep:'+kept.id),next=build(i,{decisions});
-  assert.equal(Object.keys(decisions).length,3);assert.equal(next.canExport,true);assert.equal(next.summary.totals.totalCents,1489200);assert.equal(next.records.filter(r=>r.excluded!=='是')[0].id,kept.id);
+  assert.equal(Object.keys(decisions).length,3);assert.equal(next.canExport,kept.source.role!=='ledger');assert.equal(blocking(next).filter(i=>i.type==='paymentDate').length,kept.source.role==='ledger'?1:0);assert.equal(next.summary.totals.totalCents,1489200);assert.equal(next.records.filter(r=>r.excluded!=='是')[0].id,kept.id);
   assert.deepEqual(next.records.map(r=>[r.id,r.month,r.monthKey,r.paymentTime,r.status,r.amount]),months);assert.equal(C.toRow(roleRows(next,'ledger')[0])[0],null);
   assert.equal(next.comparison.rows.length,1);assert.equal(next.comparison.rows[0].systemRecordId,kept.id);assert.equal(next.comparison.rows[0].manualRecordId,result.manualRecords[0].id);assert.deepEqual(next.comparison.totals,{systemCents:1489200,manualCents:1489200,differenceCents:0});assert.equal(next.comparison.rows[0].status,'一致');assert.match(next.comparison.rows[0].comparisonNote,/手工基准来源：manualBudget.xlsx \/ Sheet1 第2行/);
   if(kept.source.role==='ledger'){assert.equal(next.summary.monthly[0].monthKey,'');assert.equal(next.summary.monthly.length,1);assert.equal(next.comparison.rows[0].paymentTime,'');assert.equal(next.comparison.rows[0].monthKey,'2026-12');assert.match(next.comparison.rows[0].comparisonNote,/手工预算月份（2026年12月）/);assert.match(next.comparison.rows[0].comparisonNote,/原记录付款月份、付款日期仍待核对/);assert.doesNotMatch(roleRows(next,'ledger')[0].notes,/按已确认合并的手工预算月份/);}
@@ -419,7 +420,7 @@ test('空月保留行只有明确合并确认才沿手工月对比，不合并�
  const values={oa:'',amount:100,summary:'同一完整摘要'},i=inputs([],[row({...values,month:null})],[row(values)],[row({...values,category:'正常付款-预估付款'})]),initial=build(i),group=C.duplicateReviewGroups(initial)[0],ledger=roleRows(initial,'ledger')[0];
  const separate=C.applyDuplicateReviewDecision(initial,{},group.id,'separate'),separated=build(i,{decisions:separate});assert.equal(separated.summary.totals.totalCents,30000);assert.equal(separated.comparison.totals.systemCents,20000);assert(separated.comparison.rows.every(r=>r.comparisonNote===''));
  const individual=Object.fromEntries(group.records.map(r=>[r.id,{excluded:r.id===ledger.id?'否':'是',reason:'逐笔核对，本行按此处理'}])),single=build(i,{decisions:individual});assert.equal(single.summary.totals.totalCents,10000);assert.equal(single.comparison.rows.length,1);assert.equal(single.comparison.rows[0].status,'仅手工有');assert.equal(single.comparison.rows[0].comparisonNote,'');assert.equal(single.comparison.totals.systemCents,0);
- const confirmed=C.applyDuplicateReviewDecision(initial,{},group.id,'keep:'+ledger.id),partial={...confirmed};delete partial[group.records.find(r=>r.id!==ledger.id).id];const pending=build(i,{decisions:partial});assert(pending.comparison.rows.every(r=>r.comparisonNote===''));assert.equal(pending.canExport,true,'未完成合并关系不能借月，但当前仅存对比已一致则无需另确认');
+ const confirmed=C.applyDuplicateReviewDecision(initial,{},group.id,'keep:'+ledger.id),partial={...confirmed};delete partial[group.records.find(r=>r.id!==ledger.id).id];const pending=build(i,{decisions:partial});assert(pending.comparison.rows.every(r=>r.comparisonNote===''));assert.equal(pending.canExport,false,'金额对比一致仍需补齐保留记录的付款日期');assert(blocking(pending).every(i=>i.type==='paymentDate'));
 });
 test('已确认合并只关联当前唯一手工基准，分期、多手工、已知跨月或金额变更不能沿用关系',()=>{
  const values={oa:'',amount:100,summary:'同一完整摘要'},ledger=row({...values,month:null}),budget=row(values),manual=row({...values,category:'正常付款-预估付款'}),i=inputs([],[ledger],[budget],[manual]),initial=build(i),group=C.duplicateReviewGroups(initial)[0],kept=roleRows(initial,'ledger')[0],decisions=C.applyDuplicateReviewDecision(initial,{},group.id,'keep:'+kept.id),note=decisions[kept.id].reason;
@@ -439,17 +440,17 @@ test('空月份存在两个匹配月份时不作桥接，明确不同月份仍�
 });
 test('缺月份记录仅能借同身份金额及完整非空摘要的其他来源有效月份',()=>{
  const base=build(inputs([],[],[row({oa:'',subject:'迈德斯特',summary:'2026.10月货款'})])).records[0];
- const missing={...base,id:'missing',month:null,monthKey:'',source:{...base.source,role:'ledger'}};
+ const missing={...base,id:'missing',month:null,monthKey:'',originalMonthKey:'',source:{...base.source,role:'ledger'}};
  const cases=[{supplier:'另一供应商'},{subject:'国源'},{cents:base.cents+1},{summary:'另一笔2026.10月货款'},{summary:''},{source:{...base.source,role:'ledger'}},{monthKey:'2026-13'},{monthKey:''}];
  for(const changed of cases){
-  const other={...base,id:'known',...changed},result={records:[missing,other],issues:[{id:'candidate',type:'duplicate',recordIds:['missing','known']}]},before=JSON.stringify(result),group=C.duplicateReviewGroups(result).find(g=>g.records.includes(missing));
+  const other={...base,id:'known',...changed,...(Object.hasOwn(changed,'monthKey')?{originalMonthKey:changed.monthKey}:{})},result={records:[missing,other],issues:[{id:'candidate',type:'duplicate',recordIds:['missing','known']}]},before=JSON.stringify(result),group=C.duplicateReviewGroups(result).find(g=>g.records.includes(missing));
   assert.equal(group.monthKey,'',JSON.stringify(changed));assert.equal(group.monthInferred,false);assert.equal(group.canMerge,false);assert.equal(JSON.stringify(result),before);
  }
  for(const summary of ['','  ']){
   const r={...missing,summary},result={records:[r,{...base,id:'known'}],issues:[{id:'empty-summary',type:'duplicate',recordIds:[r.id,'known']}]};
   const group=C.duplicateReviewGroups(result).find(g=>g.records.includes(r));assert.equal(group.monthKey,'');assert.equal(group.monthInferred,false);
  }
- const explicit={...missing,monthKey:'2026-13'},invalidResult={records:[explicit,{...base,id:'known'}],issues:[{id:'invalid',type:'duplicate',recordIds:[explicit.id,'known']}]};
+ const explicit={...missing,monthKey:'2026-13',originalMonthKey:'2026-13'},invalidResult={records:[explicit,{...base,id:'known'}],issues:[{id:'invalid',type:'duplicate',recordIds:[explicit.id,'known']}]};
  const invalid=C.duplicateReviewGroups(invalidResult).find(g=>g.records.includes(explicit));assert.equal(invalid.monthKey,'2026-13');assert.equal(invalid.monthInferred,false);assert.equal(invalid.canMerge,false);
 });
 
@@ -497,4 +498,70 @@ test('一致行仅填写说明仍自动通过且保留导出备注，不替不�
  const category='正常付款-正常对账表',i=inputs([],[row({category})],[],[row({category})]),initial=build(i),id=roleRows(initial,'ledger')[0].id,decisions={[id]:{excluded:'',reason:'已核对的付款备注'}};
  const consistent=build(i,{decisions});assert.equal(consistent.canExport,true);assert.equal(consistent.comparison.rows[0].status,'一致');assert.match(consistent.records[0].notes,/人工核对说明：已核对的付款备注/);assert.equal(decisions[id].excluded,'');
  const changed=inputs([],[row({category})],[],[row({category,amount:101})]),different=build(changed,{decisions});assert.equal(different.canExport,false);assert.equal(different.pendingComparisonCount,1);assert.match(different.records[0].notes,/已核对的付款备注/);
+});
+
+test('准确付款日期只接受有效完整公历日期，不以月份或非法日期通过',()=>{
+ for(const date of ['1900-01-01','2000-02-29','2026-12-31','2028-02-29','9999-12-31'])assert.equal(C.isAccuratePaymentDate(date),true,date);
+ for(const date of ['',null,undefined,0,serial('2026-12-01'),'2026-12','12月','2026/12/10','2026-2-01','2026-02-29','1900-02-29','2026-13-01','2026-04-31','2026-00-01','2026-12-00','1899-12-31','10000-01-01','2026-12-10T00:00:00Z',' 2026-12-10 ','待核对'])assert.equal(C.isAccuratePaymentDate(date),false,String(date));
+});
+test('保留记录的缺日付款时间阻止下载，包括一致行、零负金额和已支付；剔除免填',()=>{
+ for(const month of [null,'','2026-12','2026-02-30','/'])for(const amount of [0,-5,100]){
+  const i=inputs([],[row({month,amount,status:'已支付'})]),initial=build(i),r=initial.records[0];
+  assert.equal(initial.canExport,false);assert.equal(r.requiresEstimatedPaymentDate,true);assert.equal(r.originalPaymentTime,r.paymentTime);assert.equal(r.originalMonth,month);assert.equal(r.originalMonthKey,r.monthKey);assert.equal(r.estimatedPaymentDate,'');assert.deepEqual(blocking(initial).filter(i=>i.type==='paymentDate').map(i=>i.recordIds),[[r.id]]);
+  const removed=build(i,{decisions:{[r.id]:{excluded:'是',reason:'本笔不纳入'}}});assert.equal(removed.canExport,true);assert(!removed.issues.some(i=>i.type==='paymentDate'));assert.equal(removed.summary.totals.totalCents,0);
+ }
+ const sourceExcluded=build(inputs([],[row({month:null,excluded:'是'})]));assert.equal(sourceExcluded.canExport,true);assert(!sourceExcluded.issues.some(i=>i.type==='paymentDate'));
+ const category='正常付款-正常对账表',same=row({month:'2026-12',category}),i=inputs([],[same],[],[same]),initial=build(i),id=initial.records[0].id;
+ assert.equal(initial.comparison.rows[0].status,'一致');assert.equal(initial.pendingComparisonCount,0);assert.equal(initial.canExport,false);
+ const filled=build(i,{decisions:{[id]:{estimatedPaymentDate:'2026-12-18'}}});assert.equal(filled.canExport,true);assert.equal(filled.comparison.rows[0].paymentTime,'2026-12-18');assert.equal(filled.comparison.rows[0].originalPaymentTime,'2026-12');assert.equal(filled.comparison.rows[0].requiresEstimatedPaymentDate,true);
+});
+test('人工日期同步付款月份与汇总，保留原月原文及来源，清空或无效日期重新阻止下载',()=>{
+ for(const date1904 of [false,true]){
+  const i=inputs([],[row({month:'2026-12',notes:'来源人工备注'})]);if(date1904)i.ledger.book.Workbook={WBProps:{date1904:true}};
+  const before=JSON.stringify(i),initial=build(i),id=initial.records[0].id,decisions={[id]:{excluded:'否',reason:'确认到次月付款',estimatedPaymentDate:'2027-01-20'}},saved=JSON.stringify(decisions),next=build(i,{decisions}),r=next.records[0];
+  assert.equal(next.canExport,true);assert.equal(r.paymentTime,'2027-01-20');assert.equal(r.monthKey,'2027-01');assert.equal(r.month,serial('2027-01-20')-(date1904?1462:0));assert.equal(r.originalPaymentTime,'2026-12');assert.equal(r.originalMonthKey,'2026-12');assert.equal(r.originalMonth,'2026-12');assert.equal(r.requiresEstimatedPaymentDate,true);assert.equal(r.estimatedPaymentDate,'2027-01-20');assert.deepEqual(r.source,initial.records[0].source);assert.equal(r.cents,initial.records[0].cents);assert.match(r.notes,/来源人工备注/);assert.match(r.notes,/原付款月份：2026年12月/);assert.deepEqual(next.summary.monthly.map(x=>[x.monthKey,x.totalCents]),[['2027-01',10000]]);assert.equal(JSON.stringify(i),before);assert.equal(JSON.stringify(decisions),saved);
+  for(const estimatedPaymentDate of ['',null,0,'2027-02-29','待确认']){
+   const reset=build(i,{decisions:{[id]:{...decisions[id],estimatedPaymentDate}}});assert.equal(reset.canExport,false);assert.equal(reset.records[0].paymentTime,'2026-12');assert.equal(reset.records[0].monthKey,'2026-12');assert(blocking(reset).some(i=>i.type==='paymentDate'));
+  }
+ }
+ const i=inputs([],[row({month:serial('2026-12-10')})]),id=build(i).records[0].id,kept=build(i,{decisions:{[id]:{estimatedPaymentDate:'2027-01-20'}}});assert.equal(kept.records[0].requiresEstimatedPaymentDate,false);assert.equal(kept.records[0].paymentTime,'2026-12-10');assert.equal(kept.records[0].monthKey,'2026-12');
+});
+test('补日期不等于确认金额差异或把普通手工行补入系统，手工保留跨月仍保留原基准',()=>{
+ const category='正常付款-正常对账表',i=inputs([],[row({month:'2026-12',category})],[],[row({category,amount:105})]),initial=build(i),id=initial.records[0].id;
+ const dated=build(i,{decisions:{[id]:{estimatedPaymentDate:'2026-12-18'}}});assert.equal(dated.canExport,false);assert.equal(dated.pendingComparisonCount,1);assert(!dated.issues.some(i=>i.type==='paymentDate'));assert.equal(dated.comparison.rows[0].status,'金额差异');
+ const only=inputs([],[],[],[row({month:'2026-12',category,notes:'手工原文',status:'已支付'})]),before=JSON.stringify(only),raw=build(only),m=raw.manualRecords[0],dateChoice={estimatedPaymentDate:'2027-01-20'};
+ const noKeep=build(only,{decisions:{[m.id]:dateChoice}});assert.equal(noKeep.records.length,0);assert.equal(noKeep.canExport,false);assert.equal(noKeep.pendingComparisonCount,1);assert(!noKeep.issues.some(i=>i.type==='paymentDate'));
+ const kept=build(only,{decisions:{[m.id]:{...dateChoice,excluded:'否',reason:'下一月付款'}}});assert.equal(kept.canExport,true);assert.equal(kept.records.length,1);assert.equal(kept.records[0].status,'待核对');assert.equal(kept.records[0].monthKey,'2027-01');assert.equal(kept.summary.totals.totalCents,10000);assert.equal(kept.summary.monthly[0].monthKey,'2027-01');assert.equal(kept.comparison.rows.length,1);assert.equal(kept.comparison.rows[0].systemRecordId,'');assert.equal(kept.comparison.rows[0].manualRecordId,m.id);assert.equal(kept.comparison.rows[0].reviewed,true);assert.equal(kept.comparison.rows[0].paymentTime,'2026-12');assert.match(kept.comparison.rows[0].comparisonNote,/系统预算已移至2027年1月/);assert.deepEqual(kept.comparison.totals,{systemCents:0,manualCents:10000,differenceCents:-10000});assert.deepEqual(kept.manualRecords,raw.manualRecords);assert.equal(JSON.stringify(only),before);
+ const excluded=build(only,{decisions:{[m.id]:{excluded:'是',reason:'不纳入'}}});assert.equal(excluded.canExport,true);assert(!excluded.issues.some(i=>i.type==='paymentDate'));assert.deepEqual(excluded.manualRecords,raw.manualRecords);
+});
+test('已确认合并只补保留来源的日期，跨月后仍只计一笔且分组稳定，重置保留手填日期',()=>{
+ const common={supplier:'日期合并供应商',subject:'迈德斯特',oa:'',summary:'同一货款',amount:14892},i=inputs([],[row({...common,month:null})],[row(common)],[row({...common,category:'正常付款-预估付款'})]),before=JSON.stringify(i),initial=build(i),group=C.duplicateReviewGroups(initial)[0],ledger=roleRows(initial,'ledger')[0];
+ const decisions=C.applyDuplicateReviewDecision(initial,{},group.id,'keep:'+ledger.id),unfilled=build(i,{decisions});assert.equal(unfilled.canExport,false);assert.equal(blocking(unfilled).filter(i=>i.type==='paymentDate').length,1);assert.equal(unfilled.records.find(r=>r.id===ledger.id).paymentTime,'');
+ decisions[ledger.id].estimatedPaymentDate='2027-01-20';const stored=JSON.stringify(decisions),next=build(i,{decisions}),afterGroup=C.duplicateReviewGroups(next)[0];
+ assert.equal(next.canExport,true);assert.equal(next.records.filter(r=>r.excluded!=='是').length,1);assert.equal(next.summary.totals.totalCents,1489200);assert.deepEqual(next.summary.monthly.map(r=>[r.monthKey,r.totalCents]),[['2027-01',1489200]]);assert.equal(afterGroup.id,group.id);assert.equal(afterGroup.monthKey,'2026-12');assert.equal(afterGroup.records.length,3);assert.equal(C.confirmedDuplicateRecord(afterGroup,decisions).id,ledger.id);assert.equal(next.records.find(r=>r.id===ledger.id).originalMonthKey,'');assert.equal(next.comparison.totals.systemCents,0);assert.equal(next.comparison.totals.manualCents,1489200);assert.deepEqual(next.manualRecords,initial.manualRecords);assert.equal(JSON.stringify(i),before);assert.equal(JSON.stringify(decisions),stored);
+ const reset=C.applyDuplicateReviewDecision(next,decisions,group.id,'');assert.deepEqual(reset,{[ledger.id]:{excluded:'',reason:'',estimatedPaymentDate:'2027-01-20'}});const resetResult=build(i,{decisions:reset});assert.equal(C.confirmedDuplicateRecord(C.duplicateReviewGroups(resetResult)[0],reset),null);assert.equal(resetResult.records.find(r=>r.id===ledger.id).paymentTime,'2027-01-20');assert.equal(resetResult.canExport,false);
+});
+test('自动OA去重不借用已删来源的日期，人工日期也不改变源去重及分期次数',()=>{
+ const i=inputs([row({month:'2026-12'})],[row({month:serial('2026-12-18')})]),initial=build(i),id=initial.records[0].id;
+ assert.equal(initial.records.length,1);assert.equal(initial.deleted.length,1);assert.equal(initial.records[0].source.role,'negotiated');assert.equal(initial.canExport,false);assert.equal(initial.records[0].paymentTime,'2026-12');
+ const next=build(i,{decisions:{[id]:{estimatedPaymentDate:'2027-01-20'}}});assert.equal(next.canExport,true);assert.equal(next.records.length,1);assert.equal(next.deleted.length,1);assert.equal(next.summary.totals.totalCents,10000);assert.equal(next.summary.monthly[0].monthKey,'2027-01');
+ const many=inputs([],[row({month:'2026-12'}),row({month:'2026-12'})]),first=build(many),decisions=Object.fromEntries(first.records.map(r=>[r.id,{estimatedPaymentDate:'2027-01-20'}])),result=build(many,{decisions});assert.equal(result.records.length,2);assert.equal(result.summary.totals.totalCents,20000);assert.equal(result.canExport,true);
+});
+test('跨月补填不沿用旧月份的已付凭据',()=>{
+ const category='正常付款-正常对账表',i=inputs([],[row({status:'已支付',category})],[],[row({month:'2026-12',status:'已支付',category})]),initial=build(i),ledger=initial.records[0],manual=initial.manualRecords[0];
+ const next=build(i,{decisions:{[ledger.id]:{excluded:'是',reason:'改用手工预算'},[manual.id]:{excluded:'否',estimatedPaymentDate:'2027-01-20'}}}),r=next.records.find(r=>r.id===manual.id);assert.equal(r.monthKey,'2027-01');assert.equal(r.status,'待核对');assert.equal(next.summary.totals.paidCents,0);assert.equal(next.summary.totals.totalCents,10000);assert.match(r.notes,/付款依据月份不同/);assert.equal(next.canExport,true);
+});
+test('手工预估只补跨月日期仍需确认原月金额差异，确认后金额不重复计入',()=>{
+ const i=inputs([],[],[],[row({month:'2026-12',category:'正常付款-预估付款',oa:''})]),initial=build(i),id=initial.records[0].id,dateChoice={estimatedPaymentDate:'2027-01-20'},dated=build(i,{decisions:{[id]:dateChoice}});
+ assert.equal(dated.records.length,1);assert.equal(dated.records[0].monthKey,'2027-01');assert.equal(dated.summary.totals.totalCents,10000);assert.equal(dated.summary.monthly[0].monthKey,'2027-01');assert.equal(dated.comparison.rows.length,1);assert.equal(dated.comparison.rows[0].status,'仅手工有');assert.equal(dated.comparison.rows[0].reviewed,false);assert.equal(dated.pendingComparisonCount,1);assert.equal(dated.canExport,false);assert(!dated.issues.some(i=>i.type==='paymentDate'));assert.doesNotMatch(dated.comparison.rows[0].comparisonNote,/已确认/);assert.deepEqual(dated.manualRecords,initial.manualRecords);
+ const kept=build(i,{decisions:{[id]:{...dateChoice,excluded:'否',reason:'确认转至下月'}}});assert.equal(kept.canExport,true);assert.equal(kept.pendingComparisonCount,0);assert.equal(kept.records.length,1);assert.equal(kept.summary.totals.totalCents,10000);assert.deepEqual(kept.comparison.totals,{systemCents:0,manualCents:10000,differenceCents:-10000});
+});
+test('跨月补日期后剔除恢复原日期月份但不清除填写，再保留时重新应用',()=>{
+ for(const category of ['正常付款-正常对账表','正常付款-预估付款']){
+  const i=inputs([],[],[],[row({month:'2026-12',category})]),before=JSON.stringify(i),original=build(i),id=original.manualRecords[0].id;
+  const decisions={[id]:{excluded:'否',reason:'核对后延期',estimatedPaymentDate:'2027-01-20'}},kept=build(i,{decisions});assert.equal(kept.records[0].monthKey,'2027-01');assert.equal(kept.summary.totals.totalCents,10000);
+  const removedDecisions={[id]:{...decisions[id],excluded:'是'}},saved=JSON.stringify(removedDecisions),removed=build(i,{decisions:removedDecisions}),r=removed.records[0];
+  assert.equal(r.excluded,'是');assert.equal(r.paymentTime,'2026-12');assert.equal(r.month,'2026-12');assert.equal(r.monthKey,'2026-12');assert.equal(r.originalMonthKey,'2026-12');assert.equal(r.estimatedPaymentDate,'2027-01-20');assert.equal(r.requiresEstimatedPaymentDate,true);assert.equal(removed.canExport,true);assert(!removed.issues.some(i=>i.type==='paymentDate'));assert.equal(removed.summary.totals.totalCents,0);assert.deepEqual(removed.comparison.totals,{systemCents:0,manualCents:10000,differenceCents:-10000});assert.equal(removed.comparison.rows[0].paymentTime,'2026-12');assert.doesNotMatch(r.notes,/人工填写预计付款日期/);assert.equal(JSON.stringify(removedDecisions),saved);
+  const restored=build(i,{decisions:{[id]:{...removedDecisions[id],excluded:'否'}}});assert.equal(restored.canExport,true);assert.equal(restored.records[0].paymentTime,'2027-01-20');assert.equal(restored.records[0].monthKey,'2027-01');assert.equal(restored.summary.totals.totalCents,10000);assert.equal(restored.records[0].estimatedPaymentDate,'2027-01-20');assert.deepEqual(restored.manualRecords,original.manualRecords);assert.equal(JSON.stringify(i),before);
+ }
 });
