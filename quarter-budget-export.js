@@ -186,7 +186,14 @@
 
   function reviewText(entry,decisions) {
     const {record:r,group,manualOnly}=entry,d=decisions[r.id],kept=group&&Core.confirmedDuplicateRecord(group,decisions);
-    const label=r.excluded==='是'||d?.excluded==='是'?'已剔除':kept?'已合并，保留本来源':manualOnly?'待核对（仅手工）':group?group.records.every(r=>decisions[r.id]?.excluded==='否'&&decisions[r.id]?.reason?.trim())?'不合并，各自保留':group.records.some(r=>decisions[r.id])?'已逐笔处理':'待确认是否重复':d?.excluded==='否'?'已确认保留':'保留（按当前规则）';
+    let label='保留（无需确认）';
+    if(r.excluded==='是'||d?.excluded==='是')label='已剔除';
+    else if(kept)label='已合并，保留本来源';
+    else if(group?.records.every(r=>decisions[r.id]?.excluded==='否'&&decisions[r.id]?.reason?.trim()))label='不合并，各自保留';
+    else if(d?.excluded==='否')label='已确认保留';
+    else if(entry.comparison?.status==='一致')label='一致，自动通过';
+    else if(manualOnly&&entry.comparison?.reviewed)label='已沿用对应付款行的剔除确认，无需再次确认';
+    else if(entry.comparison)label=entry.comparison.reviewed?'已确认':'待确认不一致';
     return [label,d?.reason?'核对说明：'+d.reason:'',manualOnly?'手工原金额保留':r.status?'付款状态：'+r.status:'',r.source?'来源：'+sourceList([r.source]):'',kept?'合并来源：'+sourceList(group.records.map(r=>r.source)):''].filter(Boolean).join('\n');
   }
 

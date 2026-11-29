@@ -65,6 +65,7 @@ async function fixedTable(page) {
  const columnControls=await page.locator('#preview [data-column-filter]').evaluateAll(elements=>elements.map(el=>({column:Number(el.dataset.columnFilter),tag:el.tagName,type:el.type,label:el.getAttribute('aria-label')})));
  assert.equal(columnControls.length,17);
  for(const [index,control]of columnControls.entries()){assert.equal(control.column,index);assert.equal(control.label,'筛选：'+detailHeaders[index]);assert.equal(control.tag,[0,1,2,3,4,12,16].includes(index)?'SELECT':'INPUT');if(control.tag==='INPUT')assert.equal(control.type,'search');}
+ for(const filter of [page.locator('#filter-result'),columnFilter(page,12)])assert.deepEqual(await filter.locator('option').evaluateAll(elements=>elements.map(el=>[el.value,el.textContent])),[['','全部'],['一致','一致'],['不一致','不一致']],'核对结果两个筛选器固定为全部、一致、不一致');
  assert.equal(await page.locator('#classified-summary,#monthly-summary,#review-panel,#duplicate-review,#review-list,#other-review').count(),0,'旧汇总及独立核对区域实际删除');
  assert.equal(await page.locator('#preview table').count(),1);
  assert.equal(await page.locator('#preview td[rowspan]').count(),0,'每笔付款完整一行，不再跨行合并金额或来源');
@@ -99,6 +100,20 @@ async function combinedDetails(page,expectedTotal) {
  if(expectedTotal)assert.deepEqual([9,10,11].map(col=>rows.reduce((sum,row)=>sum+Math.round(Number(row[col].replaceAll(',',''))*100),0)),expectedTotal,'每笔金额只计算一次');
  return rows;
 }
+async function confirmDifferenceRows(page,includeManual=true) {
+ const rows=await page.locator('#preview tbody tr').evaluateAll(elements=>elements.filter(el=>['金额差异','仅系统有','仅手工有','金额待核对'].includes(el.cells[12]?.textContent)).map(el=>({id:el.dataset.recordId||el.dataset.manualRecordId,manual:el.hasAttribute('data-manual-record-id')})));
+ for(const row of rows){if(row.manual&&!includeManual)continue;const control=page.locator('#preview [data-action=decision][data-record-id="'+row.id+'"]');if(await control.count())await control.selectOption(row.manual?'是':'否');}
+}
+async function exportFilterLockCheck(page) {
+ const sourceCount=Number(await page.locator('#record-count').innerText());await page.locator('#filter-month').selectOption('2027-01');await columnFilter(page,6).fill('不存在的摘要');assert.equal(await page.locator('#visible-count').innerText(),'0');
+ const choicesBeforeDownload=await page.evaluate(async()=>(await QuarterBudgetCache.load()).settings.decisions);
+ await page.evaluate(()=>{window.__quarterQAOriginalExport=window.QuarterBudgetExport;window.QuarterBudgetExport=Object.assign(async(...args)=>{await new Promise(resolve=>{window.__quarterQAReleaseExport=resolve;});return window.__quarterQAOriginalExport(...args);},window.QuarterBudgetExport);});
+ const pendingFilteredDownload=download(page);await page.waitForFunction(()=>typeof window.__quarterQAReleaseExport==='function');
+ await columnFilter(page,6).fill('');assert.equal(await page.locator('#visible-count').innerText(),'2');assert(await page.locator('#preview [data-action]').evaluateAll(elements=>elements.length>0&&elements.every(el=>el.disabled)),'导出时改筛选重新显示的核对控件仍禁用');assert(await page.locator('#download-monthly').isDisabled());
+ await page.evaluate(()=>window.__quarterQAReleaseExport());const filteredDownload=await pendingFilteredDownload;await ready(page);await page.evaluate(()=>{window.QuarterBudgetExport=window.__quarterQAOriginalExport;delete window.__quarterQAOriginalExport;delete window.__quarterQAReleaseExport;});
+ assert(await page.locator('#preview [data-action]').evaluateAll(elements=>elements.every(el=>!el.disabled)),'导出结束后恢复核对控件');assert.deepEqual(await page.evaluate(async()=>(await QuarterBudgetCache.load()).settings.decisions),choicesBeforeDownload);assert.equal(X.utils.sheet_to_json(filteredDownload.book.Sheets.付款汇总明细,{header:1}).length,sourceCount+1,'空筛选结果不裁剪原下载数据');
+ await page.locator('#reset-filters').click();
+}
 async function headerFilterChecks(page) {
  const totals=await page.locator('#comparison-totals').innerText(),summary=columnFilter(page,6),supplier=columnFilter(page,3);
  await summary.fill('仅在');await summary.pressSequentially('手工基准中');assert.equal(await summary.inputValue(),'仅在手工基准中');assert(await summary.evaluate(el=>el===document.activeElement),'逐字输入摘要筛选不丢焦点');
@@ -114,15 +129,10 @@ async function headerFilterChecks(page) {
  await columnFilter(page,13).fill('negotiated.xlsx');assert.equal(await page.locator('#visible-count').innerText(),'3','来源仅按对应来源列筛选');await page.locator('#reset-filters').click();
  await columnFilter(page,0).selectOption({label:'2026年12月'});await columnFilter(page,1).selectOption({label:'正常付款-正常对账表'});await columnFilter(page,2).selectOption({label:'李奇'});await columnFilter(page,4).selectOption({label:'迈德斯特'});
  assert.equal(await page.locator('#visible-count').innerText(),'2','表头多个下拉组合为AND，包含手工独有');await columnFilter(page,16).selectOption({label:'待核对（仅手工）'});assert.equal(await page.locator('#visible-count').innerText(),'1');await page.locator('#reset-filters').click();
- await columnFilter(page,11).fill('10.00');await columnFilter(page,12).selectOption({label:'金额差异'});assert.equal(await page.locator('#visible-count').innerText(),'1');
+ await columnFilter(page,11).fill('10.00');await columnFilter(page,12).selectOption({label:'不一致'});await columnFilter(page,5).fill('FP004');assert.equal(await page.locator('#visible-count').innerText(),'1');
  await page.locator('#filter-month').selectOption('2027-01');assert.equal(await page.locator('#visible-count').innerText(),'0','顶栏与表头筛选组合为AND');assert.equal(await page.locator('#preview tbody tr').count(),0);await fixedTable(page);
  assert.equal(await page.locator('#comparison-totals').innerText(),totals,'筛选不修改固定对比总额');
- const choicesBeforeDownload=await page.evaluate(async()=>(await QuarterBudgetCache.load()).settings.decisions);
- await page.evaluate(()=>{window.__quarterQAOriginalExport=window.QuarterBudgetExport;window.QuarterBudgetExport=Object.assign(async(...args)=>{await new Promise(resolve=>{window.__quarterQAReleaseExport=resolve;});return window.__quarterQAOriginalExport(...args);},window.QuarterBudgetExport);});
- const pendingFilteredDownload=download(page);await page.waitForFunction(()=>typeof window.__quarterQAReleaseExport==='function');
- await columnFilter(page,11).fill('');await columnFilter(page,12).selectOption('');assert.equal(await page.locator('#visible-count').innerText(),'2');assert(await page.locator('#preview [data-action]').evaluateAll(elements=>elements.length>0&&elements.every(el=>el.disabled)),'导出时改筛选重新显示的核对控件仍禁用');assert(await page.locator('#download-monthly').isDisabled());
- await page.evaluate(()=>window.__quarterQAReleaseExport());const filteredDownload=await pendingFilteredDownload;await ready(page);await page.evaluate(()=>{window.QuarterBudgetExport=window.__quarterQAOriginalExport;delete window.__quarterQAOriginalExport;delete window.__quarterQAReleaseExport;});
- assert(await page.locator('#preview [data-action]').evaluateAll(elements=>elements.every(el=>!el.disabled)),'导出结束后恢复核对控件');assert.deepEqual(await page.evaluate(async()=>(await QuarterBudgetCache.load()).settings.decisions),choicesBeforeDownload);assert.equal(X.utils.sheet_to_json(filteredDownload.book.Sheets.付款汇总明细,{header:1}).length,8,'空筛选结果不裁剪原下载数据');
+ assert(await page.locator('#download').isDisabled());assert(await page.locator('#download-monthly').isDisabled(),'仍有未确认手工差异，空筛选也不能解锁下载');
  await page.locator('#reset-filters').click();assert.equal(await page.locator('#filter-month').inputValue(),'');assert((await page.locator('#preview [data-column-filter]').evaluateAll(elements=>elements.map(el=>el.value))).every(value=>!value));assert.equal(await page.locator('#visible-count').innerText(),'8');
  if(process.env.QA_OUT){await page.locator('#preview').evaluate(el=>{el.scrollLeft=0;el.scrollTop=0;});await page.locator('#detail-panel').screenshot({path:path.join(process.env.QA_OUT,'quarter-budget-header-filters-desktop.png')});}
 }
@@ -136,7 +146,7 @@ async function monthlyDownloadChecks(page) {
  const december=await download(page,'#month-download-confirm');assert.match(december.name,/^付款明细核对-\d{4}-\d{2}-\d{2}_V1\.xlsx$/);assert.deepEqual(december.book.SheetNames,['2026年12月']);assert(await dialog.isHidden());
  const decSheet=december.book.Sheets['2026年12月'],decRows=X.utils.sheet_to_json(decSheet,{header:1,defval:''});assert.deepEqual(decRows[0],detailHeaders);assert.equal(decRows.length,7,'仅筛选一个供应商仍导出12月全部6行');
  const manualForecast=decRows.filter(row=>row[3]==='多家供应商');assert.equal(manualForecast.length,1,'手工预估记录按月下载保留且不重复');assert.equal(manualForecast[0][1],'正常付款-预估付款');assert.equal(manualForecast[0][7],2000000);assert.equal(manualForecast[0][9],2000000);assert.match(manualForecast[0][13],/manualBudget\.xlsx/);
- const manualIndex=decRows.findIndex(row=>row[3]==='仅手工供应商');assert(manualIndex>0);assert.deepEqual(decRows[manualIndex].slice(9,13),[0,99,-99,'仅手工有']);assert.match(String(decRows[manualIndex][16]),/待核对/);
+ const manualIndex=decRows.findIndex(row=>row[3]==='仅手工供应商');assert(manualIndex>0);assert.deepEqual(decRows[manualIndex].slice(9,13),[0,99,-99,'仅手工有']);assert.match(String(decRows[manualIndex][16]),/剔除/,'手工独有差异经过明确剔除后才允许下载');
  const dateCell=decSheet['I'+(manualIndex+1)];assert.equal(dateCell.t,'n');assert.equal(dateCell.v,date('2026-12-20'));assert.equal(dateCell.z,'yyyy-mm-dd','完整付款日期为原生日期而非文字');
  assert.equal(await columnFilter(page,3).inputValue(),'仅手工供应商');assert.equal(await page.locator('#filter-month').inputValue(),'2026-12');
  await page.locator('#download-monthly').click();await page.locator('#month-download-all').click();assert((await options.evaluateAll(elements=>elements.map(el=>el.checked))).every(Boolean));
@@ -191,6 +201,7 @@ async function resolveDuplicate(page) {
  assert.equal((await duplicateDetails(page)).length,1,'合并后只显示保留的一笔');
  for(const row of await duplicateDetails(page,true))assert.equal(row.excluded,row.id===kept.id?'否':'是');
  const merged=page.locator('#preview tr[data-record-id="'+kept.id+'"] details.merged-sources');assert.equal(await merged.count(),1);
+ const confirmedRow=page.locator('#preview tr[data-record-id="'+kept.id+'"]');assert.equal(await confirmedRow.locator('[data-action=decision]').count(),0,'合并确认后不再要求逐笔保留或剔除');assert.equal(await confirmedRow.locator('[data-action=reason]').count(),1);assert.equal(await confirmedRow.locator('[data-action=merge-group]').count(),1,'仍可编辑说明或撤销合并');
  assert.equal(await merged.locator('[data-source-record-id]').count(),2);
  const origin=await merged.textContent();assert.match(origin,/budget.xlsx/);assert.match(origin,/manualBudget.xlsx/);
  await merged.locator('summary').click();assert(await merged.evaluate(el=>el.open));await merged.locator('summary').click();
@@ -254,7 +265,7 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   assert.equal((await detailRecords(page,'供应商乙'))[0].paymentTime,'2026-12-20','正常台账显示本行应付时间');
   assert.equal((await detailRecords(page,'供应商丙'))[0].paymentTime,'2026-12-15');
   assert.equal((await detailRecords(page,'供应商丁'))[0].paymentTime,'1月','只有月份时保留原文，不补造1日');
-  await page.locator('#filter-result').selectOption('未上传手工预算');assert.equal(await page.locator('#visible-count').innerText(),'5');
+  for(const value of ['一致','不一致']){await page.locator('#filter-result').selectOption(value);assert.equal(await page.locator('#visible-count').innerText(),'0','未上传手工预算不归入一致或不一致');await page.locator('#reset-filters').click();await columnFilter(page,12).selectOption(value);assert.equal(await page.locator('#visible-count').innerText(),'0');await page.locator('#reset-filters').click();}assert.equal(await page.locator('#visible-count').innerText(),'5');
   await page.locator('#reset-filters').click();assert.equal(await page.locator('#filter-result').inputValue(),'');
   await upload(page,'manualBudget');await page.locator('#comparison-panel:not([hidden])').waitFor();
   assert.equal(await page.locator('#budgetStartMonth').inputValue(),'2026-12','手工文件唯一月份自动成为预算起月');
@@ -277,7 +288,9 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   assert.match(await comparisonRows(page).first().innerText(),/manualBudget.xlsx/);assert.match(await comparisonRows(page).first().innerText(),/2026年12月/);
   await page.locator('#filter-result').selectOption('一致');assert.equal(await page.locator('#visible-count').innerText(),'4');assert.equal(await comparisonRows(page).count(),4);
   assert.equal(await page.locator('#comparison-totals').innerText(),totals);
-  await page.locator('#filter-result').selectOption('非对比月份');assert.equal(await page.locator('#visible-count').innerText(),'2');assert.equal(await comparisonRows(page).count(),0);
+  await page.locator('#filter-result').selectOption('不一致');assert.equal(await page.locator('#visible-count').innerText(),'0','没有不一致时保留空结果及固定表头');await fixedTable(page);
+  await page.locator('#filter-result').selectOption('');await page.locator('#filter-month').selectOption('2027-01');assert.equal(await page.locator('#visible-count').innerText(),'2');assert.equal(await comparisonRows(page).count(),0);
+  await page.locator('#filter-result').selectOption('不一致');assert.equal(await page.locator('#visible-count').innerText(),'0','非对比月份仅在全部可见');
   await page.locator('#filter-month').selectOption('2026-12');assert.equal(await page.locator('#visible-count').innerText(),'0');
   await page.locator('#reset-filters').click();assert.equal(await page.locator('#filter-result').inputValue(),'');assert.equal(await page.locator('#visible-count').innerText(),'6');
   await page.locator('#filter-month').selectOption('2027-01');
@@ -288,6 +301,7 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   await page.locator('#reset-filters').click();await page.locator('#filter-excluded').selectOption('是');
   assert.equal(await page.locator('#visible-count').innerText(),'1');assert.equal(await comparisonRows(page).count(),0);
   assert.equal((await uncomparedAmounts(page))[0].system,'0.00','已剔除来源不再附上保留付款的对比金额');assert.equal(await page.locator('#comparison-totals').innerText(),totals);
+  await page.locator('#filter-result').selectOption('不一致');assert.equal(await page.locator('#visible-count').innerText(),'0','没有对比关系的已剔除记录不算不一致');
   await page.locator('#reset-filters').click();
   await page.waitForFunction(async()=>{const c=await QuarterBudgetCache.load();return Object.keys(c.files).length===4&&Object.keys(c.settings.decisions).length===2;});
   const importedAt=await page.evaluate(async()=>(await QuarterBudgetCache.load()).files.manualBudget.importedAt);
@@ -304,12 +318,13 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   assert.equal(first.book.Sheets.付款汇总明细['!autofilter'].ref,first.book.Sheets.付款汇总明细['!ref']);
   assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('funds-export-versions')))['2026-11-10'],37);
   assert.match((await download(page)).name,/_V2\.xlsx$/);
+  await exportFilterLockCheck(page);
 
   await page.locator('#budgetStartMonth').fill('');await page.locator('#budgetStartMonth').dispatchEvent('change');
   assert.equal(await page.locator('#budgetStartMonth').inputValue(),'');assert(await page.locator('#download').isDisabled());assert(await page.locator('#result').isHidden());assert.match(await page.locator('#status').innerText(),/请选择有效的预算起月/);
   await page.locator('#budgetStartMonth').fill('2026-12');await page.locator('#budgetStartMonth').dispatchEvent('change');assert(await page.locator('#download').isDisabled(),'重新填月份后不沿用旧重复确认');await resolveDuplicate(page);
   await page.locator('#budgetStartMonth').fill('2030-12');await page.locator('#budgetStartMonth').dispatchEvent('change');
-  assert(await page.locator('#download').isDisabled(),'修改起月清除重复确认');assert.match(await page.locator('#preview').innerText(),/2031年1月/);
+  await ready(page);assert.equal(await mergeSelect(page).inputValue(),'','修改起月清除重复确认，但非对比月份不新增确认门槛');assert.match(await page.locator('#preview').innerText(),/2031年1月/);
   await page.waitForFunction(async()=>Object.keys((await QuarterBudgetCache.load()).settings.decisions).length===0);
   await columnFilter(page,3).selectOption({label:'供应商乙'});await columnFilter(page,6).fill('货款乙');
   await upload(page,'manualBudget',manual(2027,false),'changed-month.xlsx');
@@ -360,7 +375,7 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
    ['谈判付款-谈判付款表','李奇',unsafeSupplier,'迈德斯特','FP004','货款甲第二笔',140,date('2026-12-20'),'第二笔金额核对'],
    ['正常付款-正常对账表','李奇','仅手工供应商','迈德斯特','ONLY01','仅在手工基准中',99,date('2026-12-20'),'仅手工原始备注'],
    ['正常付款-正常对账表','李奇','一月手工供应商','迈德斯特','ONLY02','其他月份基准',19,date('2027-01-20'),'']
-  ]));await ready(grouped);
+  ]));assert(await grouped.locator('#download').isDisabled(),'存在未确认的不一致记录时不可下载');await confirmDifferenceRows(grouped,false);assert(await grouped.locator('#download').isDisabled(),'系统差异已确认，手工独有尚待确认');
   let groupedRows=await combinedDetails(grouped,[200028500,200036400,-7900]);
   const multipleRows=groupedRows.filter(row=>row[3]===unsafeSupplier).sort((a,b)=>Number(a[9])-Number(b[9]));assert.equal(multipleRows.length,2);
   assert.deepEqual(multipleRows.map(row=>row.slice(9,13)),[['100.00','100.00','0.00','一致'],['150.00','140.00','10.00','金额差异']],'同供应商两笔按OA逐笔对比，不共用250元合计');
@@ -372,10 +387,11 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   assert(!groupedRows.some(row=>row[3]==='一月手工供应商'));assert.equal(await grouped.locator('#visible-count').innerText(),'8','显示条数包括手工独有行');
   const groupedTotals=await grouped.locator('#comparison-totals').innerText();
   await headerFilterChecks(grouped);
-  await monthlyDownloadChecks(grouped);
-  await grouped.locator('#filter-result').selectOption('仅手工有');assert.equal(await grouped.locator('#visible-count').innerText(),'1');assert.equal(await comparisonRows(grouped).count(),1);
+  await grouped.locator('#filter-result').selectOption('不一致');assert.equal(await grouped.locator('#visible-count').innerText(),'3');assert.deepEqual((await comparisonRows(grouped).evaluateAll(elements=>elements.map(el=>el.cells[12].textContent))).sort(),['金额差异','仅系统有','仅手工有'].sort(),'三类差异归入不一致，行内仍显示具体结果');
+  await grouped.locator('#filter-result').selectOption('');await columnFilter(grouped,12).selectOption('不一致');assert.equal(await grouped.locator('#visible-count').innerText(),'3');await grouped.locator('#filter-result').selectOption('一致');assert.equal(await grouped.locator('#visible-count').innerText(),'0','两个核对结果筛选器组合为AND');await grouped.locator('#reset-filters').click();
+  await grouped.locator('#filter-result').selectOption('不一致');await columnFilter(grouped,3).selectOption({label:'仅手工供应商'});assert.equal(await grouped.locator('#visible-count').innerText(),'1');assert.equal(await comparisonRows(grouped).count(),1);
   assert.match(await comparisonRows(grouped).innerText(),/仅手工供应商/);assert.equal(await grouped.locator('#comparison-totals').innerText(),groupedTotals);
-  await grouped.locator('#filter-result').selectOption('金额差异');assert.equal(await grouped.locator('#visible-count').innerText(),'1');assert.equal(await comparisonRows(grouped).count(),1);
+  await columnFilter(grouped,3).selectOption({label:unsafeSupplier});assert.equal(await grouped.locator('#visible-count').innerText(),'1');assert.equal(await comparisonRows(grouped).count(),1);
   assert.equal(await comparisonRows(grouped).locator('td.comparison-cell').first().getAttribute('rowspan'),null);assert.equal(await comparisonRows(grouped).locator('td.comparison-cell').first().innerText(),'150.00');assert.equal(await grouped.locator('#comparison-totals').innerText(),groupedTotals);
   await grouped.locator('#filter-month').selectOption('2027-01');assert.equal(await grouped.locator('#visible-count').innerText(),'0');assert.equal(await comparisonRows(grouped).count(),0);
   await grouped.locator('#reset-filters').click();
@@ -394,7 +410,7 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   assert.equal(await grouped.locator('#preview tr[data-record-id]').count(),7,'只填说明不会把手工预算加入系统');
   assert.equal(await manualOnlyRow.locator('td').nth(9).innerText(),'0.00');
   await grouped.waitForFunction(async id=>(await QuarterBudgetCache.load()).settings.decisions[id]?.reason==='核对手工独有99元',manualOnlyId);
-  await grouped.reload();await ready(grouped);
+  await grouped.reload();await grouped.waitForFunction(()=>window.QuarterBudgetToolReady);assert(await grouped.locator('#download').isDisabled(),'仅填写说明不能替代差异确认');
   manualOnlyRow=grouped.locator('#preview tr[data-manual-record-id]').filter({hasText:'仅手工供应商'});
   assert.equal(await manualOnlyRow.locator('[data-action=reason]').inputValue(),'核对手工独有99元');assert.equal(await grouped.locator('#record-count').innerText(),'7');
   await manualOnlyRow.locator('[data-action=decision]').selectOption('否');await ready(grouped);
@@ -416,16 +432,18 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   assert.equal(excludedManualDetails.length,1);assert.equal(excludedManualDetails[0][5],99);assert.equal(excludedManualDetails[0][10],'是');
   assert.deepEqual(X.utils.sheet_to_json(excludedManualDownload.book.Sheets.下月预算对比,{header:1,defval:''}).filter(row=>row[1]==='仅手工供应商').map(row=>row.slice(4,8)),[[0,99,-99,'仅手工有']],'剔除系统记录不删除手工比较基准');
   await grouped.locator('#filter-excluded').selectOption('是');assert.equal(await promotedRow.count(),1);assert.equal(await promotedRow.locator('td').nth(10).innerText(),'99.00');await grouped.locator('#reset-filters').click();
-  await promotedRow.locator('[data-action=decision]').selectOption('');await ready(grouped);
+  await monthlyDownloadChecks(grouped);
+  await promotedRow.locator('[data-action=decision]').selectOption('');assert(await grouped.locator('#download').isDisabled(),'撤销手工差异确认后重新阻止下载');
   assert.equal(await promotedRow.count(),0);assert.equal(await manualOnlyRow.count(),1);assert.equal(await grouped.locator('#record-count').innerText(),'7');
   await grouped.waitForFunction(async id=>!(await QuarterBudgetCache.load()).settings.decisions[id]?.excluded,manualOnlyId);
-  await grouped.reload();await ready(grouped);assert.equal(await manualOnlyRow.count(),1);assert.equal(await grouped.locator('#record-count').innerText(),'7');
+  await grouped.reload();await grouped.waitForFunction(()=>window.QuarterBudgetToolReady);assert(await grouped.locator('#download').isDisabled());assert.equal(await manualOnlyRow.count(),1);assert.equal(await grouped.locator('#record-count').innerText(),'7');
   await combinedDetails(grouped,[200028500,200036400,-7900]);
-  await grouped.locator('#budgetStartMonth').fill('2027-01');await grouped.locator('#budgetStartMonth').dispatchEvent('change');await ready(grouped);
+  await grouped.locator('#budgetStartMonth').fill('2027-01');await grouped.locator('#budgetStartMonth').dispatchEvent('change');assert(await grouped.locator('#download').isDisabled());
   groupedRows=await combinedDetails(grouped,[5500,1900,3600]);assert(groupedRows.every(row=>row[0]==='2027年1月'));assert(groupedRows.some(row=>row[3]==='一月手工供应商'));
   assert.equal(await grouped.locator('#preview tr[data-record-id]').count(),7,'换比较月份仍保留其他月份的付款明细');
+  await confirmDifferenceRows(grouped);await ready(grouped);
   const groupedDownload=await download(grouped);assert.deepEqual(groupedDownload.book.SheetNames,['付款汇总明细','付款预算汇总','下月预算对比']);
-  const exportedDetails=X.utils.sheet_to_json(groupedDownload.book.Sheets.付款汇总明细,{header:1,defval:''});assert.equal(exportedDetails.length,8,'页面分组行不写进付款明细工作表');assert.equal(exportedDetails[0].length,11,'导出保留原有11列，不加入页面操作或分组列');
+  const exportedDetails=X.utils.sheet_to_json(groupedDownload.book.Sheets.付款汇总明细,{header:1,defval:''});assert.equal(exportedDetails.length,9,'手工差异明确剔除后保留对应审核行');assert.equal(exportedDetails[0].length,11,'导出保留原有11列，不加入页面操作或分组列');
   await groupedContext.close();assert.deepEqual(errors,[]);
 
   const duplicateContext=await context(browser),duplicates=await opened(duplicateContext);duplicates.on('pageerror',error=>errors.push(error.message));
@@ -450,12 +468,12 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
     assert.equal(keep.length,row.supplier==='多来源分期'&&row.amount==='10.00'?3:2,'每个可合并来源均可选择保留');
     await choice.selectOption(keep[keep.length-1]);
    }
-   confirmed++;if(confirmed<multiRows.length)assert(await duplicates.locator('#download').isDisabled(),'不同金额的分组须分别确认');
+   confirmed++;if(confirmed<multiRows.length){await ready(duplicates);assert(!(await duplicates.locator('#download').isDisabled()),'未上传手工预算时重复提示不单独阻止下载');}
   }
   await ready(duplicates);
   const active=await duplicates.locator('#preview tr[data-record-id]').evaluateAll(rows=>rows.filter(row=>row.dataset.excluded==='否').map(row=>Number(row.cells[7].innerText.replaceAll(',',''))));
   assert.equal(active.reduce((sum,value)=>sum+value,0),45,'按组保留后金额正确，零金额仍保留一条');assert.equal(active.filter(value=>value===0).length,1);
-  await (await groupControl(duplicates,multiRows[0].id)).selectOption('');assert(await duplicates.locator('#download').isDisabled());
+  await (await groupControl(duplicates,multiRows[0].id)).selectOption('');await ready(duplicates);
   await duplicateContext.close();assert.deepEqual(errors,[]);
 
   const inferredContext=await context(browser),inferred=await opened(inferredContext);inferred.on('pageerror',error=>errors.push(error.message));
@@ -463,7 +481,7 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   await upload(inferred,'negotiated');
   await upload(inferred,'ledger',write(book(people.map(person=>['对账明细-'+person,[ledgerHeaders,...(person==='李奇'?[[inferredSupplier,'迈德斯特','',inferredSummary,14892,'','否',0,'否','']]:[])]]))),'missing-month-ledger.xlsx');
   await upload(inferred,'budget',write(book(people.slice(0,4).map(person=>[person,[budgetHeaders,...(person==='邢芳芳'?[[date('2026-12-01'),inferredSupplier+'\r','迈德斯特',inferredSummary,14892,'未支付','','']]:[])]]))),'missing-month-budget.xlsx');
-  await upload(inferred,'manualBudget',write(book([['Sheet1',[manualHeaders,['正常付款-预估付款','李奇',inferredSupplier,'迈德斯特','',inferredSummary,14892,date('2026-12-12'),'此款为预估']]]])),'missing-month-manual.xlsx');
+  await upload(inferred,'manualBudget',write(book([['Sheet1',[manualHeaders,['正常付款-预估付款','李奇',inferredSupplier,'迈德斯特','',inferredSummary,14892,date('2026-12-12'),'此款为预估'],['谈判付款-谈判付款表','李奇',unsafeSupplier,'迈德斯特','FP001','货款甲',100,date('2026-12-10'),'']]]])),'missing-month-manual.xlsx');
   const inferredGroups=await duplicateRows(inferred);assert.equal(inferredGroups.length,1,'同款唯一明确月份包含缺月份来源，三条只显示一组');
   assert.equal(inferredGroups[0].supplier,inferredSupplier);assert.deepEqual(inferredGroups[0].owners.sort(),['李奇','邢芳芳'].sort());assert(inferredGroups[0].months.includes('2026年12月'));
   assert.match(inferredGroups[0].text,/含月份未填来源/);assert.equal(inferredGroups[0].records.length,3);
@@ -552,14 +570,14 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   await columnFilter(quiet,16).selectOption({label:'已剔除'});assert.equal(await quiet.locator('#visible-count').innerText(),'1');assert.equal((await detailRecords(quiet))[0].id,quietRecord.id,'核对处理筛选只匹配当前状态，不匹配其他行未选择的剔除选项');await quiet.locator('#reset-filters').click();
   await upload(quiet,'manualBudget',write(book([['Sheet1',[manualHeaders,['正常付款-正常对账表','李奇','手工缺金额测试','迈德斯特','BAD01','无系统记录的金额异常',null,date('2026-12-10'),'']]]])),'manual-missing-only.xlsx');
   assert(await quiet.locator('#download').isDisabled());assert(await quiet.locator('#download-monthly').isDisabled());assert.match(await quiet.locator('#detail-issues').innerText(),/金额/);
-  await quiet.locator('#filter-result').selectOption('金额待核对');assert.equal(await comparisonRows(quiet).count(),1);assert.equal(await quiet.locator('#preview tr[data-record-id]').count(),0);
+  await quiet.locator('#filter-result').selectOption('不一致');await columnFilter(quiet,3).selectOption({label:'手工缺金额测试'});assert.equal(await comparisonRows(quiet).count(),1);assert.equal(await quiet.locator('#preview tr[data-record-id]').count(),0);assert.equal(await comparisonRows(quiet).locator('td').nth(12).innerText(),'金额待核对','金额异常归入不一致但保留具体提示');
   const missingManual=quiet.locator('#preview tr[data-manual-record-id]').filter({hasText:'手工缺金额测试'});
   await missingManual.locator('[data-action=reason]').fill('金额缺失暂不纳入系统');await missingManual.locator('[data-action=reason]').dispatchEvent('change');
   await missingManual.locator('[data-action=decision]').selectOption('是');
   assert(await quiet.locator('#download').isDisabled(),'剔除手工空金额不能绕过手工基准金额校验');assert.match(await quiet.locator('#detail-issues').innerText(),/金额/);
   const excludedMissingManual=quiet.locator('#preview tr[data-record-id]').filter({hasText:'手工缺金额测试'});assert.equal(await excludedMissingManual.getAttribute('data-excluded'),'是');
   assert.equal(await excludedMissingManual.locator('td').nth(9).innerText(),'0.00');assert.match(await excludedMissingManual.locator('td').nth(10).innerText(),/待核对/);
-  await quiet.locator('#filter-result').selectOption('非对比月份');assert(await quiet.locator('#download').isDisabled());assert.match(await quiet.locator('#detail-issues').innerText(),/金额/,'筛选不能隐藏无明细ID的全局阻塞错误');
+  await quiet.locator('#filter-result').selectOption('一致');assert.equal(await quiet.locator('#visible-count').innerText(),'0');assert(await quiet.locator('#download').isDisabled());assert(await quiet.locator('#download-monthly').isDisabled());assert.match(await quiet.locator('#detail-issues').innerText(),/金额/,'筛选不能隐藏无明细ID的全局阻塞错误');
   await quietContext.close();assert.deepEqual(errors,[]);
 
   const proofContext=await context(browser),proof=await opened(proofContext);proof.on('pageerror',error=>errors.push(error.message));
@@ -621,13 +639,13 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
    [individualSupplier,'迈德斯特','ONLYSYS02','第二笔配件款',15000,date('2026-12-20'),'否',0,'否']
   ]:[])]]))),'individual-ledger.xlsx');
   await upload(individual,'budget',write(book(people.slice(0,4).map(person=>[person,[budgetHeaders]]))),'individual-budget.xlsx');
-  await upload(individual,'manualBudget',write(book([['Sheet1',[manualHeaders]]])),'individual-manual.xlsx');await ready(individual);
+  await upload(individual,'manualBudget',write(book([['Sheet1',[manualHeaders]]])),'individual-manual.xlsx');assert(await individual.locator('#download').isDisabled(),'仅系统有也属于需确认的不一致');await confirmDifferenceRows(individual);await ready(individual);
   const individualRows=(await combinedDetails(individual,[60651750,0,60651750])).sort((a,b)=>Number(a[9].replaceAll(',',''))-Number(b[9].replaceAll(',','')));
   assert.equal(individualRows.length,2);assert(individualRows.every(row=>row[3]===individualSupplier));
   assert.deepEqual(individualRows.map(row=>row[8]),['2026-12-20','2026-12-10'],'日期与不同金额的原始行逐笔对应');
   assert.deepEqual(individualRows.map(row=>[row[7],...row.slice(9,13)]),[['15,000.00','15,000.00','0.00','15,000.00','仅系统有'],['591,517.50','591,517.50','0.00','591,517.50','仅系统有']],'同供应商不同金额各占完整一行，不显示606517.50合计代替单笔');
   assert.match(individualRows[0][13],/第3行/);assert.doesNotMatch(individualRows[0][13],/第2行/);assert.match(individualRows[1][13],/第2行/);assert.doesNotMatch(individualRows[1][13],/第3行/);
-  assert(individualRows.every(row=>row[14]===''));await individual.locator('#filter-result').selectOption('仅系统有');assert.equal(await individual.locator('#visible-count').innerText(),'2');
+  assert(individualRows.every(row=>row[14]===''));await individual.locator('#filter-result').selectOption('不一致');assert.equal(await individual.locator('#visible-count').innerText(),'2');
   if(process.env.QA_OUT){await individual.setViewportSize({width:1440,height:1000});await individual.locator('#preview').evaluate(el=>{el.scrollLeft=el.scrollWidth;});await individual.locator('#detail-panel').screenshot({path:path.join(process.env.QA_OUT,'quarter-budget-per-payment-only-system.png')});}
   const individualDownload=await download(individual),individualExport=X.utils.sheet_to_json(individualDownload.book.Sheets.下月预算对比,{header:1,defval:''}).filter(row=>row[1]===individualSupplier).sort((a,b)=>a[4]-b[4]);
   assert.deepEqual(individualExport.map(row=>row.slice(4,8)),[[15000,0,15000,'仅系统有'],[591517.5,0,591517.5,'仅系统有']]);
@@ -655,12 +673,78 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   assert.equal(pendingDetails.length,2);assert.equal(pendingDetails[1][2],'待核对');assert.equal(pendingDetails[1][5],311234);
   assert.deepEqual(pendingComparison.filter(row=>row[1]===pendingSupplier).map(row=>row.slice(4,8)),[[311234,311234,0,'一致']]);assert.deepEqual(pendingComparison.find(row=>row[1]==='合计').slice(4,7),[311234,311234,0]);
   if(process.env.QA_OUT){await pendingSubject.setViewportSize({width:1440,height:1000});await pendingSubject.locator('#preview').evaluate(el=>{el.scrollLeft=el.scrollWidth;});await pendingSubject.locator('#detail-panel').screenshot({path:path.join(process.env.QA_OUT,'quarter-budget-pending-subject-match.png')});}
-  await upload(pendingSubject,'manualBudget',pendingManual('26'),'pending-subject-different-date.xlsx');await ready(pendingSubject);
+  const matchedPendingRow=pendingSubject.locator('#preview tr[data-record-id]');await matchedPendingRow.locator('[data-action=decision]').selectOption('是');await ready(pendingSubject);
+  const inheritedPending=pendingSubject.locator('#preview tr[data-manual-record-id]');assert.equal(await inheritedPending.count(),1);assert.equal(await inheritedPending.locator('[data-action=decision]').count(),0,'对应系统记录已明确剔除，手工基准不要求第二次确认');assert.match(await inheritedPending.locator('.confirmed-choice').innerText(),/无需再次确认/);assert.deepEqual((await inheritedPending.locator('td').allTextContents()).slice(9,13),['0.00','311,234.00','-311,234.00','仅手工有']);
+  const inheritedDownload=await download(pendingSubject);assert.deepEqual(X.utils.sheet_to_json(inheritedDownload.book.Sheets.下月预算对比,{header:1,defval:''}).filter(row=>row[1]===pendingSupplier).map(row=>row.slice(4,8)),[[0,311234,-311234,'仅手工有']]);
+  await matchedPendingRow.locator('[data-action=decision]').selectOption('');await ready(pendingSubject);assert.equal(await inheritedPending.count(),0,'撤销剔除后恢复一致，自动通过');
+  await upload(pendingSubject,'manualBudget',pendingManual('26'),'pending-subject-different-date.xlsx');assert(await pendingSubject.locator('#download').isDisabled(),'日期不匹配的两条差异需明确确认');
   const separatePending=await combinedDetails(pendingSubject,[31123400,31123400,0]);assert.equal(separatePending.length,2,'具体付款日不同仍分开列出，不因同月同额而匹配');
   const systemPending=separatePending.find(row=>row[12]==='仅系统有'),manualPending=separatePending.find(row=>row[12]==='仅手工有');assert(systemPending&&manualPending);
   assert.equal(systemPending[8],'2026-12-25');assert.equal(manualPending[8],'2026-12-26');assert.deepEqual(systemPending.slice(9,12),['311,234.00','0.00','311,234.00']);assert.deepEqual(manualPending.slice(9,12),['0.00','311,234.00','-311,234.00']);
   assert.equal(await pendingSubject.locator('#record-count').innerText(),'1');assert.equal(await pendingSubject.locator('#preview tr[data-manual-record-id]').count(),1);
   await pendingSubjectContext.close();assert.deepEqual(errors,[]);
+
+  const crossContext=await context(browser),crossA=await opened(crossContext);crossA.on('pageerror',error=>errors.push(error.message));
+  const crossSupplier='跨标签三来源同款',crossSummary='2026.10月货款',crossDetails=tab=>detailRecords(tab,crossSupplier);
+  await crossA.locator('#budgetStartMonth').fill('2026-12');await crossA.locator('#budgetStartMonth').dispatchEvent('change');await upload(crossA,'negotiated');
+  await upload(crossA,'ledger',write(book(people.map(person=>['对账明细-'+person,[ledgerHeaders,...(person==='李奇'?[[crossSupplier,'迈德斯特','',crossSummary,14892,'','否',0,'否','']]:[])]]))),'cross-ledger.xlsx');
+  await upload(crossA,'budget',write(book(people.slice(0,4).map(person=>[person,[budgetHeaders,...(person==='邢芳芳'?[[date('2026-12-01'),crossSupplier,'迈德斯特',crossSummary,14892,'未支付','','']]:[])]]))),'cross-budget.xlsx');
+  await upload(crossA,'manualBudget',write(book([['Sheet1',[manualHeaders,['正常付款-预估付款','李奇',crossSupplier,'迈德斯特','',crossSummary,14892,date('2026-12-12'),'此款为预估'],['谈判付款-谈判付款表','李奇',unsafeSupplier,'迈德斯特','FP001','货款甲',100,date('2026-12-10'),'']]]])),'cross-manual.xlsx');
+  await crossA.waitForFunction(async()=>Object.keys((await QuarterBudgetCache.load()).files).length===4);
+  const crossB=await opened(crossContext);crossB.on('pageerror',error=>errors.push(error.message));assert.equal(await crossB.locator('#record-count').innerText(),'5');assert(await crossB.locator('#download').isDisabled());
+  const crossRows=await crossDetails(crossA),crossKept=crossRows.find(row=>row.source.includes('cross-ledger.xlsx'));assert(crossKept);assert.equal(crossRows.length,3);const crossChoice='keep:'+crossKept.id;
+  await mergeSelect(crossA).selectOption(crossChoice);await ready(crossA);
+  await crossB.waitForFunction(value=>document.querySelector('#preview [data-action=merge-group]')?.value===value,crossChoice);await ready(crossB);
+  for(const tab of [crossA,crossB]){assert.equal((await crossDetails(tab)).length,1,'同浏览器另一标签页无需重复确认');const row=tab.locator('#preview tr[data-record-id="'+crossKept.id+'"]');assert.deepEqual((await row.locator('td').allTextContents()).slice(9,13),['14,892.00','14,892.00','0.00','一致']);assert.equal(await row.locator('td').nth(8).innerText(),'');assert.equal(await row.locator('[data-action=decision]').count(),0);assert.equal(await row.locator('[data-action=reason]').count(),1);assert.equal(await row.locator('details.merged-sources [data-source-record-id]').count(),3);}
+  await crossB.reload();await crossB.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(crossB);assert.equal(await mergeSelect(crossB).inputValue(),crossChoice);
+  const crossRecordA=crossKept,crossRecordB=(await detailRecords(crossB,unsafeSupplier))[0];assert(crossRecordA&&crossRecordB);
+  const crossReason=(tab,id)=>tab.locator('#preview tr[data-record-id="'+id+'"] [data-action=reason]');
+  await Promise.all([
+   (async()=>{await crossReason(crossA,crossRecordA.id).fill('标签A的独立备注');await crossReason(crossA,crossRecordA.id).dispatchEvent('change');})(),
+   (async()=>{await crossReason(crossB,crossRecordB.id).fill('标签B的独立备注');await crossReason(crossB,crossRecordB.id).dispatchEvent('change');})()
+  ]);
+  await crossA.waitForFunction(async({a,b})=>{const d=(await QuarterBudgetCache.load()).settings.decisions;return d[a]?.reason.includes('标签A的独立备注')&&d[b]?.reason==='标签B的独立备注';},{a:crossRecordA.id,b:crossRecordB.id});
+  await crossA.waitForFunction(id=>document.querySelector('#preview tr[data-record-id="'+id+'"] [data-action=reason]')?.value==='标签B的独立备注',crossRecordB.id);
+  await crossB.waitForFunction(id=>document.querySelector('#preview tr[data-record-id="'+id+'"] [data-action=reason]')?.value.includes('标签A的独立备注'),crossRecordA.id);
+  await crossReason(crossA,crossRecordA.id).fill('标签A尚未提交的说明草稿');await crossReason(crossB,crossRecordB.id).fill('标签B第二次更新');await crossReason(crossB,crossRecordB.id).dispatchEvent('change');
+  await crossA.waitForFunction(async id=>(await QuarterBudgetCache.load()).settings.decisions[id]?.reason==='标签B第二次更新',crossRecordB.id);
+  await crossA.waitForTimeout(150);assert.equal(await crossReason(crossA,crossRecordA.id).inputValue(),'标签A尚未提交的说明草稿','收到另一页更新不能覆盖聚焦中的未提交说明');
+  await crossReason(crossA,crossRecordA.id).dispatchEvent('change');
+  await crossB.waitForFunction(async({a,b})=>{const d=(await QuarterBudgetCache.load()).settings.decisions;return d[a]?.reason.includes('标签A尚未提交的说明草稿')&&d[b]?.reason==='标签B第二次更新';},{a:crossRecordA.id,b:crossRecordB.id});
+  await crossA.waitForFunction(id=>document.querySelector('#preview tr[data-record-id="'+id+'"] [data-action=reason]')?.value==='标签B第二次更新',crossRecordB.id);
+  await crossB.waitForFunction(id=>document.querySelector('#preview tr[data-record-id="'+id+'"] [data-action=reason]')?.value.includes('标签A尚未提交的说明草稿'),crossRecordA.id);
+  assert.equal(await mergeSelect(crossA).inputValue(),crossChoice);assert.equal(await mergeSelect(crossB).inputValue(),crossChoice,'其它记录的并发更新不能丢失合并确认');
+  await crossA.evaluate(()=>{
+   const original=QuarterBudgetCache.updateChoices;window.__qaOriginalChoices=original;let calls=0;
+   const laterCalls=new Promise(resolve=>{window.__qaReleaseLaterChoices=resolve;});
+   QuarterBudgetCache.updateChoices=async(...args)=>{
+    if(++calls===1){const saved=await original(...args);window.__qaFirstChoiceCommitted=true;await new Promise(resolve=>{window.__qaReleaseFirstChoice=resolve;});return saved;}
+    // Delay later transactions too, so stale eagerly captured patches cannot win by timing.
+    await laterCalls;return original(...args);
+   };
+  });
+  await crossReason(crossA,crossRecordA.id).fill('重放测试：A第一笔');await crossReason(crossA,crossRecordA.id).dispatchEvent('change');
+  await crossA.waitForFunction(()=>window.__qaFirstChoiceCommitted&&window.__qaReleaseFirstChoice);
+  await crossReason(crossA,crossRecordB.id).fill('重放测试：A第二笔');await crossReason(crossA,crossRecordB.id).dispatchEvent('change');
+  await crossReason(crossB,crossRecordA.id).fill('重放测试：B较新第一笔');await crossReason(crossB,crossRecordA.id).dispatchEvent('change');
+  await crossB.waitForFunction(async id=>(await QuarterBudgetCache.load()).settings.decisions[id]?.reason.includes('重放测试：B较新第一笔'),crossRecordA.id);
+  await crossA.evaluate(()=>{window.__qaReleaseFirstChoice();window.__qaReleaseLaterChoices();});
+  await crossA.waitForFunction(async({a,b})=>{const d=(await QuarterBudgetCache.load()).settings.decisions;return d[a]?.reason.includes('重放测试：B较新第一笔')&&d[b]?.reason==='重放测试：A第二笔';},{a:crossRecordA.id,b:crossRecordB.id});
+  for(const tab of [crossA,crossB]){
+   await tab.waitForFunction(({a,b})=>document.querySelector('#preview tr[data-record-id="'+a+'"] [data-action=reason]')?.value.includes('重放测试：B较新第一笔')&&document.querySelector('#preview tr[data-record-id="'+b+'"] [data-action=reason]')?.value==='重放测试：A第二笔',{a:crossRecordA.id,b:crossRecordB.id});
+   assert.equal(await mergeSelect(tab).inputValue(),crossChoice,'保存队列放行后仍保留当前合并确认');
+  }
+  await crossA.evaluate(()=>{QuarterBudgetCache.updateChoices=window.__qaOriginalChoices;delete window.__qaOriginalChoices;delete window.__qaFirstChoiceCommitted;delete window.__qaReleaseFirstChoice;delete window.__qaReleaseLaterChoices;});
+  await crossReason(crossA,crossRecordB.id).fill('直接下载前的最新备注');
+  const blurDownload=await download(crossA),blurDetails=X.utils.sheet_to_json(blurDownload.book.Sheets.付款汇总明细,{header:1,defval:''});
+  assert(blurDetails.some(row=>row[1]===unsafeSupplier&&String(row[7]).includes('直接下载前的最新备注')),'说明失焦触发保存时，首次点击下载应等待保存并包含最新说明');
+  assert.deepEqual((await crossA.evaluate(async()=>(await QuarterBudgetCache.load()).settings.decisions))[crossRecordB.id],{excluded:'',reason:'直接下载前的最新备注'},'说明保留不隐式改变确认状态');
+  await upload(crossA,'manualBudget',write(book([['Sheet1',[manualHeaders]]])),'cross-tab-replacement.xlsx');assert(await crossA.locator('#download').isDisabled());assert.equal(await mergeSelect(crossA).inputValue(),'');assert.equal(await crossA.locator('#record-count').innerText(),'4');
+  await crossA.waitForFunction(async()=>{const c=await QuarterBudgetCache.load();return c.files.manualBudget.filename==='cross-tab-replacement.xlsx'&&Object.keys(c.settings.decisions).length===0;});
+  const newManualFingerprint=await crossA.evaluate(async()=>(await QuarterBudgetCache.load()).files.manualBudget.fingerprint);
+  await crossReason(crossB,crossRecordB.id).fill('旧文件标签页的过期说明');await crossReason(crossB,crossRecordB.id).dispatchEvent('change');await crossA.waitForTimeout(150);
+  const replacementCache=await crossA.evaluate(async()=>QuarterBudgetCache.load());assert.equal(replacementCache.files.manualBudget.fingerprint,newManualFingerprint);assert.equal(replacementCache.settings.fingerprints.manualBudget,newManualFingerprint);assert.deepEqual(replacementCache.settings.decisions,{},'旧来源标签页不能将旧确认写回新文件');assert.equal(await mergeSelect(crossA).inputValue(),'');assert.equal(await crossA.locator('#record-count').innerText(),'4');
+  await crossContext.close();assert.deepEqual(errors,[]);
 
   const migration=await context(browser),old=await opened(migration);
   await old.evaluate(async payload=>{
@@ -686,6 +770,6 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   await home.reload();await home.locator('iframe[data-tool="quarter-budget"]').waitFor();frame=await(await home.locator('iframe[data-tool="quarter-budget"]').elementHandle()).contentFrame();await frame.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(frame);assert.equal(await frame.locator('#record-count').innerText(),'5');
   const homeDownload=home.waitForEvent('download');await frame.locator('#download').click();assert.match((await homeDownload).suggestedFilename(),/_V1\.xlsx$/);
   await frame.locator('#clear-cache').click();await frame.locator('#cache-status').filter({hasText:'已清空'}).waitFor();assert.deepEqual(await home.evaluate(()=>PaymentCache.get('quarter-qa-sentinel')),{preserve:true});assert.deepEqual(homeErrors,[]);await homeContext.close();
-  console.log(JSON.stringify({status:'PASS',base:appURL,fourSlots:true,manualForecast:true,manualComparison:true,manualOnlyDecision:true,paymentTime:true,pendingSubjectMatch:true,keepUndatedLedger:true,headerFilters:true,monthlyDownload:true,uncomparedAmounts:true,remarkLedgerMatch:true,combinedDetails:true,perPaymentComparison:true,notesColumn:true,mergedSources:true,resultFilter:true,globalIssueGate:true,evidenceChoice:true,comparisonFilters:true,fixedSeventeenColumns:true,inlineReview:true,reviewMobile:true,duplicateGroups:true,inferredDuplicateMonth:true,duplicateGate:true,missingAmountGate:true,crossYear:true,manualMonthPriority:true,cacheMigration:true,cacheRestore:true,replacement:true,lateRead:true,export:true,version:true,mobile:true,home:true,storageFallback:true,errors}));
+  console.log(JSON.stringify({status:'PASS',base:appURL,fourSlots:true,manualForecast:true,manualComparison:true,manualOnlyDecision:true,paymentTime:true,pendingSubjectMatch:true,keepUndatedLedger:true,headerFilters:true,monthlyDownload:true,crossTabChoices:true,uncomparedAmounts:true,remarkLedgerMatch:true,combinedDetails:true,perPaymentComparison:true,notesColumn:true,mergedSources:true,resultFilter:true,globalIssueGate:true,evidenceChoice:true,comparisonFilters:true,fixedSeventeenColumns:true,inlineReview:true,reviewMobile:true,duplicateGroups:true,inferredDuplicateMonth:true,duplicateGate:true,missingAmountGate:true,crossYear:true,manualMonthPriority:true,cacheMigration:true,cacheRestore:true,replacement:true,lateRead:true,export:true,version:true,mobile:true,home:true,storageFallback:true,errors}));
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

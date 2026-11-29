@@ -6,10 +6,16 @@
   const previewHeaders = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理'];
   const columnFilters = previewHeaders.map(() => '');
   const selectColumns = new Set([0,1,2,3,4,12,16]), amountColumns = new Set([7,9,10,11]);
+  const resultFilterValues = ['一致','不一致'];
+  const differentResults = new Set(['金额差异','仅系统有','仅手工有','金额待核对']);
+  const resultFilterValue = status => status === '一致' ? '一致' : differentResults.has(status) ? '不一致' : '';
   let previewRows = [];
   const labels = {negotiated:'付款节奏',ledger:'资金台账',budget:'预估预算',manualBudget:'手工下月预算'};
   const sources = Object.fromEntries(roles.map(role => [role,{book:null,filename:'',fingerprint:'',importedAt:'',state:'empty',error:'',version:0,sheets:[]} ]));
   let result = null, decisions = {}, matches = {}, exporting = false, restoring = true, monthEdited = false;
+  let choiceGeneration = 0, pendingChoiceSaves = 0, syncingChoices = false, syncRequested = false;
+  let choiceSaveTask = null;
+  let unsavedChoicePatch = {decisions:{},matches:{}};
   const versionKey = 'quarter-budget-export-versions', memoryVersions = {};
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const message = value => typeof value === 'string' ? value : value?.message || String(value ?? '');
@@ -37,7 +43,64 @@
     try { await operation(); $('cache-status').textContent = '文件与核对选择已保存在本机浏览器；不上传服务器。'; return true; }
     catch (error) { $('cache-status').textContent = '本机缓存未能更新：' + message(error) + '。本次文件仍可使用；刷新后可能恢复上次缓存。'; return false; }
   }
-  function clearChoices() { decisions = {}; matches = {}; columnFilters.fill(''); }
+  function clearChoices() { choiceGeneration++; decisions = {}; matches = {}; unsavedChoicePatch = {decisions:{},matches:{}}; columnFilters.fill(''); }
+  function sameChoiceContext(saved) {
+    return saved?.schema === 2 && saved.budgetStartMonth === $('budgetStartMonth').value && roles.every(role => (saved.fingerprints?.[role] || '') === (sources[role].fingerprint || ''));
+  }
+  function hasReasonDraft() {
+    const el = document.activeElement;
+    return el?.dataset.action === 'reason' && el.value !== (decisions[el.dataset.recordId]?.reason || '');
+  }
+  function adoptChoices(saved) {
+    const nextDecisions = Object.fromEntries(Object.entries(saved.decisions || {}).filter(([,v]) => v && ['','是','否'].includes(v.excluded) && typeof v.reason === 'string'));
+    const nextMatches = Object.fromEntries(Object.entries(saved.matches || {}).filter(([,v]) => typeof v === 'string'));
+    if (JSON.stringify(decisions) === JSON.stringify(nextDecisions) && JSON.stringify(matches) === JSON.stringify(nextMatches)) return false;
+    const preview = $('preview'), left = preview.scrollLeft, top = preview.scrollTop;
+    decisions = nextDecisions; matches = nextMatches; refresh(); preview.scrollTo(left,top);
+    return true;
+  }
+  async function syncChoices() {
+    if (!syncRequested || syncingChoices || restoring || exporting || pendingChoiceSaves || Object.values(unsavedChoicePatch).some(patch => Object.keys(patch).length) || !result || hasReasonDraft()) return;
+    syncRequested = false; syncingChoices = true; controls();
+    const generation = choiceGeneration;
+    try {
+      const saved = await Cache.loadState();
+      if (generation !== choiceGeneration || exporting || pendingChoiceSaves || hasReasonDraft()) { syncRequested = true; return; }
+      if (!sameChoiceContext(saved)) {
+        $('cache-status').textContent = '其他页面已更新来源文件或预算起月；本页保留当前内容，请刷新后使用最新文件。';
+        return;
+      }
+      if (adoptChoices(saved)) $('cache-status').textContent = '已同步其他页面的核对选择，已确认的同笔款项无需再次确认。';
+    } catch (error) { $('cache-status').textContent = '暂时无法同步其他页面：' + message(error) + '。当前内容保留。'; }
+    finally { syncingChoices = false; controls(); if (syncRequested) void syncChoices(); }
+  }
+  function requestChoiceSync() { syncRequested = true; void syncChoices(); }
+  async function saveChoices(beforeDecisions,beforeMatches) {
+    const snapshot = settings(); choiceGeneration++;
+    const patch = (before,after) => Object.fromEntries([...new Set([...Object.keys(before),...Object.keys(after)])].filter(id => JSON.stringify(before[id]) !== JSON.stringify(after[id])).map(id => [id,after[id] ?? null]));
+    Object.assign(unsavedChoicePatch.decisions,patch(beforeDecisions,snapshot.decisions));
+    Object.assign(unsavedChoicePatch.matches,patch(beforeMatches,snapshot.matches));
+    return flushChoices();
+  }
+  function flushChoices() {
+    if (choiceSaveTask) return choiceSaveTask;
+    choiceSaveTask = (async () => {
+      pendingChoiceSaves++; controls();
+      let success = false;
+      try {
+        while (Object.values(unsavedChoicePatch).some(patch => Object.keys(patch).length)) {
+          const snapshot = settings(), generation = choiceGeneration, pendingPatch = structuredClone(unsavedChoicePatch), backlog = unsavedChoicePatch;
+          let saved;
+          success = await cacheWork(async () => { saved = await Cache.updateChoices(snapshot,pendingPatch); });
+          if (!success) break;
+          if (backlog !== unsavedChoicePatch || !sameChoiceContext(snapshot)) continue;
+          for (const kind of ['decisions','matches']) for (const [id,value] of Object.entries(pendingPatch[kind])) if (JSON.stringify(unsavedChoicePatch[kind][id]) === JSON.stringify(value)) delete unsavedChoicePatch[kind][id];
+          if (generation === choiceGeneration && sameChoiceContext(saved) && !exporting && !hasReasonDraft()) adoptChoices(saved);
+        }
+      } finally { pendingChoiceSaves--; controls(); if (success) requestChoiceSync(); }
+    })().finally(() => { choiceSaveTask = null; });
+    return choiceSaveTask;
+  }
   function clearResult() {
     result = null;
     previewRows = [];
@@ -112,24 +175,25 @@
     select.innerHTML = '<option value="">全部</option>' + [...new Set(values)].map(value => '<option value="' + esc(value) + '">' + esc(label(value)) + '</option>').join('');
     if ([...select.options].some(option => option.value === previous)) select.value = previous;
   }
-  function decisionControl(record) {
+  function decisionControl(record, merged = false, comparison = '') {
     const value = decisions[record.id]?.excluded || '';
     const manual = record.source?.role === 'manualBudget' && !record.isForecast;
-    const defaultLabel = manual ? '待核对（暂不计入系统预算）' : '按当前规则（' + (record.excluded === '是' ? '剔除' : '保留') + '）';
-    return '<select aria-label="' + esc(record.supplier + '：保留或剔除') + '" data-action="decision" data-record-id="' + esc(record.id) + '"><option value=""' + (!value ? ' selected' : '') + '>' + defaultLabel + '</option><option value="否"' + (value === '否' ? ' selected' : '') + '>' + (manual ? '保留，补入系统预算' : '保留') + '</option><option value="是"' + (value === '是' ? ' selected' : '') + '>' + (manual ? '剔除，不纳入系统预算' : '剔除') + '</option></select><input type="text" maxlength="2000" aria-label="' + esc(record.supplier + '：核对说明') + '" data-action="reason" data-record-id="' + esc(record.id) + '" placeholder="' + (manual ? '填写核对说明；仅填说明不会补入预算' : '剔除缺失金额或保留重复时必填原因') + '" value="' + esc(decisions[record.id]?.reason || '') + '">';
+    const defaultLabel = manual ? '待核对（暂不计入系统预算）' : comparison === '一致' ? '一致，自动通过' : differentResults.has(comparison) ? '待确认（当前保留）' : '按当前规则（' + (record.excluded === '是' ? '剔除' : '保留') + '）';
+    return (merged ? '<p class="confirmed-choice">' + (record.excluded === '是' ? '已按合并确认排除重复来源' : '已确认保留，无需再次确认') + '；需要修改时可调整上方合并选择。</p>' : '<select aria-label="' + esc(record.supplier + '：保留或剔除') + '" data-action="decision" data-record-id="' + esc(record.id) + '"><option value=""' + (!value ? ' selected' : '') + '>' + defaultLabel + '</option><option value="否"' + (value === '否' ? ' selected' : '') + '>' + (manual ? '保留，补入系统预算' : '保留') + '</option><option value="是"' + (value === '是' ? ' selected' : '') + '>' + (manual ? '剔除，不纳入系统预算' : '剔除') + '</option></select>') + '<input type="text" maxlength="2000" aria-label="' + esc(record.supplier + '：核对说明') + '" data-action="reason" data-record-id="' + esc(record.id) + '" placeholder="' + (manual ? '填写核对说明；仅填说明不会补入预算' : '填写核对说明；剔除异常金额时必填原因') + '" value="' + esc(decisions[record.id]?.reason || '') + '">';
   }
-  function reviewControl(record, group) {
+  function reviewControl(record, group, comparison = '') {
     const relevant = (result.issues || []).filter(i => (i.recordIds || []).includes(record.id));
     const candidates = new Map(relevant.flatMap(i => i.candidates || []).map(c => [c.id,c.label]));
     if (matches[record.id] && !candidates.has(matches[record.id])) candidates.set(matches[record.id],'已确认的付款凭据');
     const evidence = candidates.size ? '<label>付款凭据<select aria-label="' + esc(record.supplier + '：付款凭据') + '" data-action="evidence" data-record-id="' + esc(record.id) + '"><option value="">暂不指定，按现有证据核对</option>' + [...candidates].map(([key,label]) => '<option value="' + esc(key) + '"' + (matches[record.id] === key ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select></label>' : '';
-    const issueLabels = {duplicate:'疑似重复',amount:'金额异常',evidence:'付款依据待核对',error:'读取异常'};
+    const issueLabels = {duplicate:'疑似重复',comparison:'不一致行确认',amount:'金额异常',evidence:'付款依据待核对',error:'读取异常'};
     const notes = relevant.map(i => '<details class="review-note"' + (i.blocking && !i.resolved ? ' open' : '') + '><summary>' + esc(issueLabels[i.type] || '核对提示') + (i.blocking ? (i.resolved ? '（已处理）' : '（待处理）') : '') + '</summary><p>' + esc(i.message) + '</p></details>').join('');
-    return (group ? duplicateControl(group) : '') + decisionControl(record) + evidence + '<small>付款状态：' + esc(record.status || '未填写') + '；' + (record.excluded === '是' ? '已剔除' : '保留') + '</small>' + notes + '<p class="row-source record-source">' + esc(sourceText(record)) + '</p>';
+    const automatic = comparison === '一致' ? '<p class="confirmed-choice">金额一致，自动通过，无需确认。</p>' : '';
+    return automatic + (group ? duplicateControl(group,!differentResults.has(comparison)) : '') + decisionControl(record,group && duplicateSelection(group).startsWith('keep:'),comparison) + evidence + '<small>付款状态：' + esc(record.status || '未填写') + '；' + (record.excluded === '是' ? '已剔除' : '保留') + '</small>' + notes + '<p class="row-source record-source">' + esc(sourceText(record)) + '</p>';
   }
-  function duplicateControl(group) {
+  function duplicateControl(group, optional = false) {
     const first = group.records[0], value = duplicateSelection(group);
-    const options = '<option value=""' + (!value ? ' selected' : '') + '>待确认</option>' + (group.canMerge ? group.records.map(r => '<option value="' + esc('keep:' + r.id) + '"' + (value === 'keep:' + r.id ? ' selected' : '') + '>合并，保留' + esc((labels[r.source.role] || '来源') + ' / ' + r.source.sheet + ' 第' + r.source.row + '行' + (!r.monthKey ? '（月份待核对）' : '')) + '</option>').join('') : '') + '<option value="separate"' + (value === 'separate' ? ' selected' : '') + '>不合并，各自保留</option>' + (value === 'custom' ? '<option value="custom" selected disabled>已逐笔处理</option>' : '');
+    const options = '<option value=""' + (!value ? ' selected' : '') + '>' + (optional ? '未调整（可选）' : '待确认') + '</option>' + (group.canMerge ? group.records.map(r => '<option value="' + esc('keep:' + r.id) + '"' + (value === 'keep:' + r.id ? ' selected' : '') + '>合并，保留' + esc((labels[r.source.role] || '来源') + ' / ' + r.source.sheet + ' 第' + r.source.row + '行' + (!r.monthKey ? '（月份待核对）' : '')) + '</option>').join('') : '') + '<option value="separate"' + (value === 'separate' ? ' selected' : '') + '>不合并，各自保留</option>' + (value === 'custom' ? '<option value="custom" selected disabled>已逐笔处理</option>' : '');
     const keptId = value.startsWith('keep:') ? value.slice(5) : '';
     const source = '<details class="' + (keptId ? 'merged-sources' : 'duplicate-sources') + '"><summary>' + esc(keptId ? '已合并' + group.records.length + '条来源' : group.records.length + '条疑似重复来源') + '</summary>' + group.records.map(r => '<p class="row-source" data-source-record-id="' + esc(r.id) + '">' + esc([sourceText(r),'跟单员：' + ownerText(r),'付款月份：' + C.monthLabel(r),r.summary,r.category,(r.cents == null ? '金额待核对' : money(r.cents)) + ' / ' + (r.status || '状态未填'),r.oa ? 'OA：' + r.oa : '无OA号',keptId ? (r.id === keptId ? '本行保留' : '合并来源，不重复计入') : ''].filter(Boolean).join('\n')) + '</p>').join('') + '</details>';
     return '<label>是否重复<select aria-label="' + esc(first.supplier + '：是否合并') + '" data-action="merge-group" data-group-id="' + esc(group.id) + '">' + options + '</select></label>' + (group.restriction ? '<small>' + esc(group.restriction) + '</small>' : '') + (group.monthInferred ? '<small>分组含月份未填来源，原月份保留。</small>' : '') + source;
@@ -148,20 +212,23 @@
     if (record.monthKey !== result.comparison.monthKey) return '非对比月份';
     return record.excluded === '是' ? '已剔除' : '未参与对比';
   }
-  function reviewStatus(record, group) {
+  function reviewStatus(record, group, comparison = '') {
     if (record.excluded === '是') return '已剔除';
     if (group) {
       const choice = duplicateSelection(group);
-      return choice.startsWith('keep:') ? '已合并' : choice === 'separate' ? '不合并，各自保留' : choice === 'custom' ? '已逐笔处理' : '待确认是否重复';
+      if (choice.startsWith('keep:')) return '已合并';
+      if (choice === 'separate') return '不合并，各自保留';
     }
-    return decisions[record.id]?.excluded === '否' ? '已确认保留' : '保留（按当前规则）';
+    return decisions[record.id]?.excluded === '否' ? '已确认保留' : comparison === '一致' ? '一致，自动通过' : differentResults.has(comparison) ? '待确认不一致' : '保留（无需确认）';
   }
   function renderColumnFilters() {
     for (const select of $('preview').querySelectorAll('select[data-column-filter]')) {
       const col = Number(select.dataset.columnFilter);
-      const values = [...new Set(previewRows.map(row => row.values[col] || '@blank'))];
-      if (columnFilters[col] && !values.includes(columnFilters[col])) values.push(columnFilters[col]);
-      values.sort((a,b) => a.localeCompare(b,'zh-CN',{numeric:true}));
+      const values = col === 12 ? resultFilterValues : [...new Set(previewRows.map(row => row.values[col] || '@blank'))];
+      if (col !== 12) {
+        if (columnFilters[col] && !values.includes(columnFilters[col])) values.push(columnFilters[col]);
+        values.sort((a,b) => a.localeCompare(b,'zh-CN',{numeric:true}));
+      }
       select.innerHTML = '<option value="">全部</option>' + values.map(value => '<option value="' + esc(value) + '">' + esc(value === '@blank' ? '（空白）' : value) + '</option>').join('');
       select.value = columnFilters[col];
     }
@@ -172,7 +239,7 @@
     const normalize = (value,col) => amountColumns.has(col) ? value.replace(/[,，\s]/g,'') : value.toLocaleLowerCase();
     const filtered = previewRows.filter(row => columnFilters.every((query,col) => {
       if (!query.trim()) return true;
-      const value = row.values[col];
+      const value = col === 12 ? resultFilterValue(row.values[col]) : row.values[col];
       if (selectColumns.has(col)) return query === '@blank' ? !value : value === query;
       if (/^[（(]空白[）)]$/.test(query.trim())) return !value;
       return normalize(value,col).includes(normalize(query.trim(),col));
@@ -193,19 +260,19 @@
     }
     const comparison = result.comparison, recordsById = new Map(result.records.map(r => [r.id,r]));
     const comparisons = new Map((comparison?.rows || []).filter(row => row.systemRecordId || recordsById.has(row.manualRecordId)).map(row => [row.systemRecordId || row.manualRecordId,row]));
-    updateFilter('filter-result',[...(comparison?.rows || []).map(group => group.status),...result.records.map(r => comparisonStatus(r,comparisons.get(r.id)))],value => value);
+    updateFilter('filter-result',resultFilterValues,value => value);
     const matchesMonth = record => {
       const selected = $('filter-month').value, group = comparisons.get(record.id);
       return !selected || (record.monthKey || '@undated') === selected || !record.monthKey && group?.comparisonNote && group.monthKey === selected;
     };
-    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && matchesMonth(r) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && (!$('filter-result').value || comparisonStatus(r,comparisons.get(r.id)) === $('filter-result').value));
+    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && matchesMonth(r) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && (!$('filter-result').value || resultFilterValue(comparisonStatus(r,comparisons.get(r.id))) === $('filter-result').value));
     const comparisonCells = group => [...[group.systemCents,group.manualCents,group.differenceCents].map(v => v == null ? '金额待核对' : money(v)),group.status,...[group.systemSources,group.manualSources].map(list => (list || []).map(source => sourceText({source})).join('\n'))].map((v,i) => '<td class="comparison-cell' + (i < 3 ? ' detail-money' : '') + '">' + esc(v) + '</td>').join('');
     const detailRow = (record,group) => {
       const values = [C.monthLabel(record),record.category,record.owner,record.supplier,record.subject,record.oa,record.summary,record.cents == null ? '金额待核对' : money(record.cents),record.paymentTime || ''];
       const style = record.excluded === '是' ? 'excluded' : record.related ? 'related' : record.status === '已支付' ? 'paid' : '';
       const systemAmount = record.excluded === '是' ? money(0) : record.cents == null ? '金额待核对' : money(record.cents);
       const extra = group ? comparisonCells(group) : [systemAmount,'','',comparisonStatus(record),sourceText(record),''].map((v,i) => '<td' + (i === 0 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('');
-      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote].filter(Boolean).join('\n')) + '</td><td class="row-action" data-review-status="' + esc(reviewStatus(record,duplicateGroups.get(record.id))) + '">' + reviewControl(record,duplicateGroups.get(record.id)) + '</td></tr>';
+      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote].filter(Boolean).join('\n')) + '</td><td class="row-action" data-review-status="' + esc(reviewStatus(record,duplicateGroups.get(record.id),comparisonStatus(record,group))) + '">' + reviewControl(record,duplicateGroups.get(record.id),comparisonStatus(record,group)) + '</td></tr>';
     };
     const content = [], included = new Set(), visibleRecords = new Map(rows.map(r => [r.id,r]));
     for (const entry of comparison?.rows || []) {
@@ -217,11 +284,12 @@
       const existing = recordsById.get(entry.manualRecordId), visible = visibleRecords.get(entry.manualRecordId);
       if (visible) { included.add(visible.id); content.push(detailRow(visible,entry)); continue; }
       if (existing && !folded.has(existing.id)) continue;
-      if (($('filter-result').value && $('filter-result').value !== entry.status) || ($('filter-month').value && $('filter-month').value !== entry.monthKey) || ($('filter-category').value && $('filter-category').value !== (entry.category || '@empty')) || $('filter-status').value || $('filter-excluded').value) continue;
+      if (($('filter-result').value && $('filter-result').value !== resultFilterValue(entry.status)) || ($('filter-month').value && $('filter-month').value !== entry.monthKey) || ($('filter-category').value && $('filter-category').value !== (entry.category || '@empty')) || $('filter-status').value || $('filter-excluded').value) continue;
       const manual = (result.manualRecords || []).find(r => r.id === entry.manualRecordId);
       const values = [C.monthLabel(entry),entry.category,entry.owner,entry.supplier,entry.subject,entry.oa,entry.summary,entry.manualCents == null ? '金额待核对' : money(entry.manualCents),entry.paymentTime || ''];
-      const action = manual ? decisionControl(manual) + '<small>手工原金额保留；选择保留后补入系统预算。</small><p class="row-source record-source">' + esc(sourceText(manual)) + '</p>' : '请重新读取手工预算后核对。';
-      content.push('<tr class="manual-only comparison-difference" data-manual-record-id="' + esc(entry.manualRecordId) + '" data-comparison-key="' + esc(entry.id) + '">' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + comparisonCells(entry) + '<td class="row-notes">' + esc(entry.notes) + '</td><td class="row-action" data-review-status="待核对（仅手工）">' + action + (entry.status === '金额待核对' ? '<p>手工预算金额不可用，请修正来源文件后重新上传。</p>' : '') + '</td></tr>');
+      const inheritedReview = entry.reviewed && !['是','否'].includes(decisions[entry.manualRecordId]?.excluded);
+      const action = manual ? (inheritedReview ? '<p class="confirmed-choice">已沿用对应付款行的剔除确认，无需再次确认；需要修改时可调整原付款行。</p>' : decisionControl(manual)) + '<small>手工原金额保留；选择保留后补入系统预算。</small><p class="row-source record-source">' + esc(sourceText(manual)) + '</p>' : '请重新读取手工预算后核对。';
+      content.push('<tr class="manual-only comparison-difference" data-manual-record-id="' + esc(entry.manualRecordId) + '" data-comparison-key="' + esc(entry.id) + '">' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + comparisonCells(entry) + '<td class="row-notes">' + esc(entry.notes) + '</td><td class="row-action" data-review-status="' + (inheritedReview ? '已确认剔除' : '待核对（仅手工）') + '">' + action + (entry.status === '金额待核对' ? '<p>手工预算金额不可用，请修正来源文件后重新上传。</p>' : '') + '</td></tr>');
     }
     for (const record of rows) if (!included.has(record.id)) content.push(detailRow(record));
     $('preview').innerHTML = '<table class="combined-table" aria-label="付款明细核对"><thead><tr>' + previewHeaders.map((h,col) => '<th scope="col"><span class="column-title">' + esc(h) + '</span>' + (selectColumns.has(col) ? '<select' : '<input type="search" placeholder="输入筛选" title="输入关键词；输入（空白）筛选空单元格" value="' + esc(columnFilters[col]) + '"') + ' class="column-filter" data-column-filter="' + col + '" aria-label="筛选：' + esc(h) + '">' + (selectColumns.has(col) ? '</select>' : '') + '</th>').join('') + '</tr></thead><tbody>' + content.join('') + '</tbody></table><p id="preview-empty" class="empty" hidden>当前筛选没有记录。</p>';
@@ -247,7 +315,7 @@
     const warnings = [...new Set([...(result.warnings || []),...(result.comparison?.warnings || [])].map(message))];
     $('warnings').innerHTML = warnings.map(w => '<li>' + esc(w) + '</li>').join('');
     $('warning-count').textContent = warnings.length; $('warning-panel').hidden = !warnings.length;
-    const recordIds = new Set(result.records.map(r => r.id));
+    const recordIds = new Set([...result.records,...(result.manualRecords || [])].map(r => r.id));
     const globalIssues = (result.issues || []).filter(i => !(i.recordIds || []).some(id => recordIds.has(id)));
     $('detail-issues').innerHTML = globalIssues.map(i => '<p>' + esc(i.message) + '</p>').join('');
     $('detail-issues').hidden = !globalIssues.length;
@@ -257,7 +325,9 @@
     renderComparison();
     $('result').hidden = false;
     renderPreview();
-    $('status').textContent = result.canExport === false ? '已列出核对结果，请处理未确认的重复或金额问题后下载。' : '整理完成：' + result.records.length + ' 条明细；自动删除 ' + deleted.length + ' 条跨表重复记录。';
+    const pending = (result.issues || []).filter(i => i.type === 'comparison' && i.blocking && !i.resolved).length;
+    const invalid = (result.issues || []).some(i => i.type !== 'comparison' && i.blocking && !i.resolved);
+    $('status').textContent = result.canExport === false ? [pending ? '还有 ' + pending + ' 条不一致记录待确认；一致记录无需确认。' : '',invalid ? '请处理金额或文件错误后下载。' : '确认完成后即可下载。'].filter(Boolean).join(' ') : '核对完成，可以下载：' + result.records.length + ' 条明细；一致记录自动通过。';
   }
   function refresh() {
     clearResult();
@@ -338,6 +408,7 @@
   $('result').addEventListener('change',event => {
     const el = event.target, id = el.dataset.recordId, action = el.dataset.action;
     if (!action || !result || exporting) return;
+    const beforeDecisions = structuredClone(decisions), beforeMatches = {...matches};
     const scroll = el.closest('.preview');
     const position = scroll ? {selector:scroll.id ? '#' + scroll.id : '.review-scroll',left:scroll.scrollLeft,top:scroll.scrollTop} : null;
     if (action === 'merge-group') {
@@ -352,7 +423,7 @@
       } else if (action === 'reason') {
         const group = C.duplicateReviewGroups(result).find(group => group.records.some(r => r.id === id));
         const choice = group ? duplicateSelection(group) : '';
-        decisions[id] = {excluded:decisions[id]?.excluded || (record.source?.role === 'manualBudget' && !record.isForecast ? '' : record.excluded || '否'),reason:el.value.trim()};
+        decisions[id] = {excluded:decisions[id]?.excluded || '',reason:el.value.trim()};
         if (choice.startsWith('keep:')) decisions = C.applyDuplicateReviewDecision(result,decisions,group.id,choice);
       }
       else if (action === 'evidence') { if (el.value) matches[id] = el.value; else delete matches[id]; }
@@ -360,8 +431,12 @@
     }
     refresh();
     if (position) document.querySelector(position.selector)?.scrollTo(position.left,position.top);
-    void cacheWork(() => Cache.saveState(settings()));
+    void saveChoices(beforeDecisions,beforeMatches);
   });
+  Cache.onChange(requestChoiceSync);
+  window.addEventListener('focus',requestChoiceSync);
+  document.addEventListener('visibilitychange',() => { if (!document.hidden) requestChoiceSync(); });
+  document.addEventListener('focusout',() => { if (syncRequested) queueMicrotask(syncChoices); });
   for (const id of filterIds) $(id).addEventListener('change',renderPreview);
   for (const eventName of ['input','change']) $('preview').addEventListener(eventName,event => {
     const el = event.target;
@@ -397,12 +472,19 @@
   }
   async function downloadResult(months) {
     if (!result || result.canExport === false || exporting || restoring) return;
-    const snapshot = result, monthly = Array.isArray(months);
+    const monthly = Array.isArray(months);
     if (monthly && !months.length) return;
     exporting = true; controls(); $('status').textContent = '正在生成 Excel…';
     $('month-download-error').textContent = '';
     let url;
     try {
+      await flushChoices();
+      if (!Object.values(unsavedChoicePatch).some(patch => Object.keys(patch).length)) {
+        try { const saved = await Cache.loadState(); if (sameChoiceContext(saved)) adoptChoices(saved); }
+        catch (error) { $('cache-status').textContent = '未能读取最新缓存，本次下载使用当前页面的核对选择：' + message(error); }
+      }
+      if (!result || result.canExport === false) throw new Error('还有不一致记录或金额错误未完成核对');
+      const snapshot = result;
       const bytes = monthly ? await window.QuarterBudgetExport.byMonth(snapshot,{months,decisions:structuredClone(decisions)}) : await window.QuarterBudgetExport(snapshot);
       if (!bytes?.byteLength) throw new Error('没有生成有效的文件内容');
       const download = nextDownload(monthly);
@@ -418,7 +500,7 @@
       $('status').textContent = '导出失败：' + message(error) + '。可以重试下载。';
       if (monthly) $('month-download-error').textContent = $('status').textContent;
     }
-    finally { if (url) setTimeout(() => URL.revokeObjectURL(url),1000); exporting = false; controls(); }
+    finally { if (url) setTimeout(() => URL.revokeObjectURL(url),1000); exporting = false; controls(); if (syncRequested) void syncChoices(); }
   }
   $('download').addEventListener('click',() => void downloadResult());
   $('month-download-confirm').addEventListener('click',() => void downloadResult([...$('month-download-options').querySelectorAll('input:checked')].map(el => el.value)));
@@ -451,7 +533,7 @@
       } else if (!unchanged) { syncBudgetMonth(); await Cache.saveState(settings()); }
       $('cache-status').textContent = roles.some(role => sources[role].book) ? saved.migrated ? '已恢复原有三个来源；旧付款依据、已有明细和旧核对选择已清除，请重新核对。' : '已恢复本机文件和仍有效的核对选择，未上传服务器。' : '文件与核对选择仅缓存在当前浏览器，不上传服务器。';
     } catch (error) { $('cache-status').textContent = '未能读取本机缓存：' + message(error) + '。可以重新上传，本次整理仍可使用。'; }
-    finally { restoring = false; refresh(); window.QuarterBudgetToolReady = true; }
+    finally { restoring = false; refresh(); window.QuarterBudgetToolReady = true; if (syncRequested) void syncChoices(); }
   }
   syncBudgetMonth(); controls(); void restore();
 })();
