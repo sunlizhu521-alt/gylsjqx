@@ -88,6 +88,11 @@
     const d = new Date(Date.UTC(year, month - 1, day));
     return d.getUTCFullYear() === year && d.getUTCMonth() + 1 === month && d.getUTCDate() === day ? { year, month, day } : null;
   }
+  function paymentTime(value, date1904) {
+    const hasDay = typeof value === 'number' || /^\d{4}\s*(?:年|[-/.])\s*\d{1,2}\s*(?:月|[-/.])\s*\d{1,2}/.test(text(value).trim());
+    const d = hasDay && dated(value, date1904);
+    return d ? `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}` : text(value);
+  }
   function monthNumber(value) {
     if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 12) return value;
     const m = /^(\d{1,2})月(?:\d{1,2}日)?$/.exec(text(value).trim());
@@ -287,7 +292,7 @@
         }
         const person = people.find(person => sheetName === person || sheetName.endsWith('-' + person));
         const rec = { id: `${role}:${sourceId(source)}:${encodeURIComponent(sheetName)}:${row}:${part || 1}`, source: location(sheetName, row, part),
-          month: monthValue, monthKey: unavailable(monthCell) ? '' : keyFor(monthValue, options, date1904), monthDate1904: date1904, supplier: text(get(row, 'supplier')),
+          month: monthValue, monthKey: unavailable(monthCell) ? '' : keyFor(monthValue, options, date1904), monthDate1904: date1904, paymentTime: unavailable(monthCell) ? text(monthValue) : paymentTime(monthValue, date1904), supplier: text(get(row, 'supplier')),
           subject: text(get(row, 'subject')), oa: text(get(row, 'oa')), summary: text(get(row, 'summary')),
           amount: null, cents: null, status: unavailable(getCell(row, 'status')) ? '待核对' : status(get(row, 'status')), notes: originalNotes.join('\n'),
           category, originalCategory, forecastFromNotes: role === 'manualBudget' && forecastNote && !explicitForecast,
@@ -354,7 +359,7 @@
           schedule.push({ ...value, cell, col, coordinate: address(row, col), month: mo, monthKey: d ? `${d.year}-${String(d.month).padStart(2, '0')}` : '', used: false });
         }
         if (!parts.length) {
-          const rec = { ...recBase, month: null, monthKey: '', amount: null, cents: null, invalidAmount: true, status: '待核对', evidenceIds: [] };
+          const rec = { ...recBase, month: null, monthKey: '', paymentTime: '', amount: null, cents: null, invalidAmount: true, status: '待核对', evidenceIds: [] };
           rec.notes += `${rec.notes ? '\n' : ''}${ambiguousMerge ? '合并明细不能唯一分配' : nonempty(originalDetail) ? '谈判明细无法识别月份及金额' : '谈判明细为空'}${nonempty(originalDetail) ? `；原文：${originalDetail}` : ''}`;
           if (!ambiguousMerge) issue('warnings', 'MISSING_INSTALLMENTS', '缺少可解析的谈判分期，保留源行并待核对', sheetName, row);
           result.records.push(rec);
@@ -410,6 +415,13 @@
           else {
             const [year, month] = rec.monthKey.split('-').map(Number);
             rec.month = Math.round((Date.UTC(year, month - 1, 1) - Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : 30)) / 86400000);
+          }
+          const detailDate = /^((?:\d{4}年)?\d{1,2}月(?:(\d{1,2})日)?)/.exec(part.fragment);
+          rec.paymentTime = detailDate?.[1] || '';
+          if (rec.monthKey && detailDate) {
+            const date = detailDate[2] ? `${rec.monthKey}-${detailDate[2].padStart(2, '0')}` : '';
+            if (!date) rec.paymentTime = rec.monthKey;
+            else if (dated(date, date1904)) rec.paymentTime = date;
           }
           result.records.push(rec);
         }

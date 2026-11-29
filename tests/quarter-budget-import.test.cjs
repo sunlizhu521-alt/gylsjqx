@@ -47,9 +47,13 @@ test('month-only values require an explicit year and never use the filename year
 });
 test('original date values and 1904 epoch are supported without changing input', () => {
   const r = one([new Date('2026-11-01T00:00:00Z'), '甲', '', '', '', 1]).records[0];
-  assert.equal(r.month, '2026-11-01T00:00:00.000Z'); assert.equal(r.monthKey, '2026-11');
+  assert.equal(r.month, '2026-11-01T00:00:00.000Z'); assert.equal(r.monthKey, '2026-11');assert.equal(r.paymentTime,'2026-11-01');
   const input = source({ 明细: sheet([headers, [44865, '甲', '', '', '', 1]]) }, { Workbook: { WBProps: { date1904: true } } });
-  assert.equal(Import.parse(input, 'manualBudget').records[0].monthKey, '2026-11');
+  assert.equal(Import.parse(input, 'manualBudget').records[0].monthKey, '2026-11');assert.equal(Import.parse(input,'manualBudget').records[0].paymentTime,'2026-11-01');
+});
+test('payment time formats only real full dates, preserving month-only, empty and abnormal source values',()=>{
+ const cases=[['2026/12/18','2026-12-18'],['2026年12月8日','2026-12-08'],['2026-12-18T00:00:00.000Z','2026-12-18'],[46344.75,'2026-11-18'],['2026-12','2026-12'],['2026年12月','2026年12月'],['12月','12月'],[12,'12'],[null,''],[' ',' '],['2026-02-30','2026-02-30'],['未对账待定','未对账待定'],[0,'0'],[60,'60'],[{t:'e',v:7,w:'#DIV/0!'},'#DIV/0!'],[{f:'A1',t:'z'},'']];
+ for(const [value,expected] of cases){const input=source({明细:sheet([headers,[value,'甲','','','',1]])}),before=JSON.stringify(input),r=Import.parse(input,'manualBudget',{budgetStartMonth:'2026-12'}).records[0];assert.equal(r.paymentTime,expected,JSON.stringify(value));assert.equal(JSON.stringify(input),before);}
 });
 test('money uses exact decimal rounding while preserving original overprecision', () => {
   for (const [v, expected] of [[0.1, 10], [0.2, 20], [1.005, 101], [-1.005, -101], ['￥1,234.56', 123456], ['1e-3', 0], ['90071992547409.91', Number.MAX_SAFE_INTEGER]]) {
@@ -215,12 +219,27 @@ test('conflicting years for one payment month are never propagated to an undated
   const a = Import.parse(source({ 谈判付款: sheet([h, ['甲', '付款甲', 'OA1', '12月10日-100\n12月25日-200\n12月25日-300', 100, 200, 300]]) }), 'negotiated');
   assert.deepEqual(a.records.map(r => r.monthKey), ['', '2026-12', '2027-12']);
   assert.equal(a.records[0].month, '12月');
+  assert.deepEqual(a.records.map(r=>r.paymentTime),['12月10日','2026-12-25','2027-12-25']);
 });
 test('November December January installments retain the actual cross-year header association', () => {
   const h = ['供应商', '付款主体', '对公付款OA流程号', '谈判明细', '2026-11-16', '2026-12-14', '2027-01-18'];
   const a = Import.parse(source({ 谈判付款: sheet([h, ['甲', '付款甲', 'OA1', '11月25日-100\n12月25日-100\n1月25日-100', 100, 100, 100]]) }), 'negotiated');
   assert.deepEqual(a.records.map(r => r.monthKey), ['2026-11', '2026-12', '2027-01']);
   assert.deepEqual(a.records.map(r => r.month), [46327, 46357, 46388]);
+  assert.deepEqual(a.records.map(r=>r.paymentTime),['2026-11-25','2026-12-25','2027-01-25']);
+});
+test('legacy installment display keeps actual payment days rather than application headers or synthesized first days',()=>{
+ const h=['供应商','付款主体','对公付款OA流程号','谈判明细','2026-11-30','2026-12-21','2027-02-01','2027-02-15'];
+ const input=source({谈判付款:sheet([h,['甲','主体','OA1','12月10日-100；1月25日-200；2月-300；2月30日-400',100,200,300,400]])}),before=JSON.stringify(input);
+ const a=Import.parse(input,'negotiated',{budgetStartMonth:'2026-12'});
+ assert.deepEqual(a.records.map(r=>r.paymentTime),['2026-12-10','2027-01-25','2027-02','2月30日']);assert.deepEqual(a.records.map(r=>r.monthKey),['2026-12','2027-01','2027-02','2027-02']);assert.deepEqual(a.records.map(r=>r.month),[46357,46388,46419,46419]);assert.equal(JSON.stringify(input),before);
+ const unknown=Import.parse(input,'negotiated');assert.deepEqual(unknown.records.slice(0,2).map(r=>r.paymentTime),['12月10日','1月25日']);
+ const dated1904=source({谈判付款:sheet([h,['甲','主体','OA1','2026年12月10日-100',100]])},{Workbook:{WBProps:{date1904:true}}});const r=Import.parse(dated1904,'negotiated').records[0];assert.equal(r.paymentTime,'2026-12-10');assert.equal(r.month,44895);assert.equal(r.monthKey,'2026-12');
+});
+test('legacy unparsed or ambiguously merged details never inherit an unrelated payment time',()=>{
+ const h=['供应商','申请付款金额','预估付款月份','谈判明细','2026-12-07'];
+ const s=sheet([h,['甲',100,'2026-12-18','收到发票后付款',100],['乙',100,'2026-12-19','12月10日-100',100],['丙',100,'2026-12-20',null,100]]);s['!merges']=[{s:{r:2,c:3},e:{r:3,c:3}}];
+ const a=Import.parse(source({谈判付款:s}),'negotiated');assert.equal(a.records.length,3);assert(a.records.every(r=>r.paymentTime===''&&r.monthKey===''&&r.month===null));
 });
 
 const manualHeaders = ['分类','创跟单员','供应商','付款主体','对公付款0A流程号','摘要','OA-申请付款金额','付款时间','备注'];
@@ -239,6 +258,7 @@ test('new installment summary is authoritative, uses payment date and explicit b
   const before = JSON.stringify(input), result = Import.parse(input, 'negotiated', {budgetStartMonth:'2026-12'});
   assert.equal(result.records.length, 4); assert.deepEqual(result.records.map(r=>r.supplier),['甲','乙','丙','保留错误OA']);
   assert.deepEqual(result.records.map(r=>r.monthKey),['2026-12','2027-01','2026-12','2026-12']);
+  assert.deepEqual(result.records.map(r=>r.paymentTime),['2026-12-10','2027-01-10','2026-12-25','2026-12-25']);
   assert.deepEqual(result.records.map(r=>r.status),['未支付','已支付','待核对','待核对']);
   assert.equal(result.records[1].category,'正常付款-谈判付款表'); assert.equal(result.records[1].cents,0);
   assert.deepEqual(result.evidence.map(e=>e.status),['未支付','已支付']);
@@ -250,6 +270,7 @@ test('legacy two-row headers retain original schedule dates and classify normal 
     [null,null,null,null,'2026-11-30'], ['甲','主体','OA1','2026年12月10日-100',red(100),'否']]);
   const a = Import.parse(source({谈判付款:s}), 'negotiated');
   assert.equal(a.records[0].monthKey,'2026-12'); assert.equal(a.records[0].status,'已支付');
+  assert.equal(a.records[0].paymentTime,'2026-12-10');
   assert.equal(a.records[0].category,'正常付款-谈判付款表'); assert.equal(a.evidence[0].source.cell,'E3');
 });
 test('raw ledger selects the five personal sources, honors merged negotiated flags, and ignores historic summaries', () => {
@@ -277,6 +298,7 @@ test('ledger due date takes precedence and only truly blank due dates use estima
   const rows=[['甲',100,'否','2026-12-10','2027年1月',100,'是'],['乙',100,'否',' ','1月',0,'否'],['丙',100,'否','未发货','2027年1月'],['丁',100,'否',{f:'A1',t:'s',v:''},'2027年1月'],['戊',100,'否',{t:'e',v:7,w:'#DIV/0!'},'2027年1月']];
   const a=Import.parse(source({'对账明细-李奇':sheet([h,...rows])}),'ledger',{budgetStartMonth:'2026-12'});
   assert.deepEqual(a.records.map(r=>r.monthKey),['2026-12','2027-01','','','']);assert.equal(a.records[0].status,'已支付');
+  assert.deepEqual(a.records.map(r=>r.paymentTime),['2026-12-10','1月','未发货','','#DIV/0!']);
   assert.equal(a.records[2].month,'未发货');assert.equal(a.warnings.filter(w=>w.code==='UNKNOWN_MONTH_YEAR').length,3);
 });
 test('four forecast sheets with empty classification are merged, preserve explicit years and fill owners', () => {
@@ -285,6 +307,7 @@ test('four forecast sheets with empty classification are merged, preserve explic
   const a=Import.parse(input,'budget',{budgetStartMonth:'2026-12'});
   assert.equal(a.records.length,4);assert.equal(a.errors.length,0);assert.deepEqual(a.records.map(r=>r.monthKey),['2027-01','2027-05','','2026-04']);
   assert.deepEqual(a.records.map(r=>r.owner),['李奇','徐英','操思敏','邢芳芳']);assert(a.records.every(r=>r.status==='未支付'&&r.category==='正常付款-预估付款'));
+  assert.deepEqual(a.records.map(r=>r.paymentTime),['1月','5月','','2026.4月']);
 });
 test('month-only values roll within twelve months from the budget start without replacing explicit dates', () => {
   const input=source({预估预算:sheet([headers,...['12月','1月','5月','11月','2026.4月',0,'2027-02-30'].map(m=>[m,'甲','','','',10])])});

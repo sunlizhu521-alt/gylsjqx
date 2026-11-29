@@ -157,7 +157,7 @@
       const systemCents=s?s.cents??null:0,manualCents=m?m.cents??null:0;
       const differenceCents=systemCents==null||manualCents==null?null:safeCents(BigInt(systemCents)-BigInt(manualCents));
       const status=differenceCents==null?'金额待核对':!s?'仅手工有':!m?'仅系统有':differenceCents?'金额差异':'一致';
-      return {id:JSON.stringify([systemRecordId,manualRecordId]),systemRecordId,manualRecordId,monthKey,supplier:r.supplier,subject:entity(r.subject),category:r.category,summary:r.summary,owner:r.owner,oa:r.oa,notes:r.notes||'',cents:r.cents??null,amount:r.amount??null,systemCents,manualCents,differenceCents,status,systemSources:s?[{...s.source}]:[],manualSources:m?[{...m.source}]:[]};
+      return {id:JSON.stringify([systemRecordId,manualRecordId]),systemRecordId,manualRecordId,monthKey,supplier:r.supplier,subject:entity(r.subject),category:r.category,summary:r.summary,owner:r.owner,oa:r.oa,notes:r.notes||'',paymentTime:r.paymentTime||'',cents:r.cents??null,amount:r.amount??null,systemCents,manualCents,differenceCents,status,systemSources:s?[{...s.source}]:[],manualSources:m?[{...m.source}]:[]};
     });
     rows.sort((a,b)=>(a.status==='一致')-(b.status==='一致')||a.supplier.localeCompare(b.supplier,'zh-CN')||a.subject.localeCompare(b.subject,'zh-CN')||a.category.localeCompare(b.category,'zh-CN'));
     return {monthKey,rows,totals:{systemCents:totals.systemIncomplete?null:safeCents(totals.system),manualCents:totals.manualIncomplete?null:safeCents(totals.manual),differenceCents:totals.systemIncomplete||totals.manualIncomplete?null:safeCents(totals.system-totals.manual)},warnings};

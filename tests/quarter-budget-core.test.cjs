@@ -219,6 +219,12 @@ test('逐笔保留零值负值与空金额门禁，人工剔除后的手工单�
  const i=inputs([],[row(common)],[],[row({...common,owner:'手工跟单员',oa:'MANUAL001',summary:'手工原摘要',notes:'原手工备注'})]),id=build(i).records[0].id,only=build(i,{decisions:{[id]:{excluded:'是',reason:'不纳入'}}}).comparison.rows[0];
  assert.equal(only.systemRecordId,'');assert.notEqual(only.manualRecordId,'');assert.deepEqual([only.systemCents,only.manualCents,only.status],[0,10000,'仅手工有']);assert.deepEqual([only.summary,only.owner,only.oa,only.amount,only.notes],['手工原摘要','手工跟单员','MANUAL001',100,'原手工备注']);assert.equal(only.systemSources.length,0);assert.equal(only.manualSources.length,1);
 });
+test('付款时间展示保留实际日期及手工单侧日期，不改变月份对应、金额或11列导出行',()=>{
+ const category='正常付款-正常对账表',i=inputs([],[row({category,month:serial('2026-12-10')})],[],[row({category,month:serial('2026-12-18')})]),before=JSON.stringify(i),result=build(i);
+ assert.equal(result.records[0].paymentTime,'2026-12-10');assert.equal(result.manualRecords[0].paymentTime,'2026-12-18');assert.equal(result.records[0].month,serial('2026-12-10'));assert.equal(result.records[0].monthKey,'2026-12');assert.equal(result.comparison.rows.length,1);assert.equal(result.comparison.rows[0].paymentTime,'2026-12-10');assert.equal(result.comparison.rows[0].status,'一致');assert.equal(C.toRow(result.records[0]).length,11);assert.equal(JSON.stringify(i),before);
+ const manualOnly=inputs([],[],[],[row({category,month:serial('2026-12-18')})]),initial=build(manualOnly),id=initial.manualRecords[0].id;assert.equal(initial.comparison.rows[0].paymentTime,'2026-12-18');const kept=build(manualOnly,{decisions:{[id]:{excluded:'否'}}});assert.equal(kept.records[0].paymentTime,'2026-12-18');assert.equal(kept.comparison.rows[0].paymentTime,'2026-12-18');
+ const n=schedule([['合成供应商','合成主体','MDST-DGFK20261110001','12月10日-100',100,null,'合成货款']]),legacy=build({...inputs(),negotiated:n}).records[0];assert.equal(legacy.paymentTime,'2026-12-10');assert.equal(legacy.month,serial('2026-12-01'));assert.equal(C.toRow(legacy)[0],serial('2026-12-01'));
+});
 test('对比主体别名一致但分类独立、其他月份及未知月份提示且不混入本月',()=>{
  const result=build(inputs([row({subject:'浙江迈德斯特医疗器械科技有限公司',category:'正常付款-谈判付款表'})],[],[],[
   row({subject:'迈德斯特',category:'正常付款-正常对账表'}),row({month:serial('2027-01-01'),category:'正常付款-正常对账表'}),row({month:null,category:'正常付款-正常对账表'})
