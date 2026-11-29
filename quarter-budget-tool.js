@@ -131,8 +131,8 @@
     const entries = group.records.map(r => decisions[r.id]);
     if (entries.every(entry => !entry)) return '';
     if (entries.every(entry => entry?.excluded === '否' && entry.reason?.trim())) return 'separate';
-    const kept = group.records.filter(r => decisions[r.id]?.excluded === '否');
-    if (group.canMerge && kept.length === 1 && entries.every(entry => ['是','否'].includes(entry?.excluded))) return 'keep:' + kept[0].id;
+    const kept = C.confirmedDuplicateRecord(group,decisions);
+    if (kept) return 'keep:' + kept.id;
     return 'custom';
   }
   function comparisonStatus(record, group) {
@@ -152,14 +152,18 @@
     const comparison = result.comparison, recordsById = new Map(result.records.map(r => [r.id,r]));
     const comparisons = new Map((comparison?.rows || []).filter(row => row.systemRecordId || recordsById.has(row.manualRecordId)).map(row => [row.systemRecordId || row.manualRecordId,row]));
     updateFilter('filter-result',[...(comparison?.rows || []).map(group => group.status),...result.records.map(r => comparisonStatus(r,comparisons.get(r.id)))],value => value);
-    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && (!$('filter-month').value || (r.monthKey || '@undated') === $('filter-month').value) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && (!$('filter-result').value || comparisonStatus(r,comparisons.get(r.id)) === $('filter-result').value));
+    const matchesMonth = record => {
+      const selected = $('filter-month').value, group = comparisons.get(record.id);
+      return !selected || (record.monthKey || '@undated') === selected || !record.monthKey && group?.comparisonNote && group.monthKey === selected;
+    };
+    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && matchesMonth(r) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && (!$('filter-result').value || comparisonStatus(r,comparisons.get(r.id)) === $('filter-result').value));
     const comparisonCells = group => [...[group.systemCents,group.manualCents,group.differenceCents].map(v => v == null ? '金额待核对' : money(v)),group.status,...[group.systemSources,group.manualSources].map(list => (list || []).map(source => sourceText({source})).join('\n'))].map((v,i) => '<td class="comparison-cell' + (i < 3 ? ' detail-money' : '') + '">' + esc(v) + '</td>').join('');
     const detailRow = (record,group) => {
       const values = [C.monthLabel(record),record.category,record.owner,record.supplier,record.subject,record.oa,record.summary,record.cents == null ? '金额待核对' : money(record.cents),record.paymentTime || ''];
       const style = record.excluded === '是' ? 'excluded' : record.related ? 'related' : record.status === '已支付' ? 'paid' : '';
       const systemAmount = record.excluded === '是' ? money(0) : record.cents == null ? '金额待核对' : money(record.cents);
       const extra = group ? comparisonCells(group) : [systemAmount,'','',comparisonStatus(record),sourceText(record),''].map((v,i) => '<td' + (i === 0 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('');
-      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc(record.notes) + '</td><td class="row-action">' + reviewControl(record,duplicateGroups.get(record.id)) + '</td></tr>';
+      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote].filter(Boolean).join('\n')) + '</td><td class="row-action">' + reviewControl(record,duplicateGroups.get(record.id)) + '</td></tr>';
     };
     const content = [], included = new Set(), visibleRecords = new Map(rows.map(r => [r.id,r]));
     for (const entry of comparison?.rows || []) {
@@ -302,7 +306,12 @@
       if (action === 'decision') {
         if (!el.value) delete decisions[id];
         else decisions[id] = {excluded:el.value,reason:decisions[id]?.reason || ''};
-      } else if (action === 'reason') decisions[id] = {excluded:decisions[id]?.excluded || (record.source?.role === 'manualBudget' && !record.isForecast ? '' : record.excluded || '否'),reason:el.value.trim()};
+      } else if (action === 'reason') {
+        const group = C.duplicateReviewGroups(result).find(group => group.records.some(r => r.id === id));
+        const choice = group ? duplicateSelection(group) : '';
+        decisions[id] = {excluded:decisions[id]?.excluded || (record.source?.role === 'manualBudget' && !record.isForecast ? '' : record.excluded || '否'),reason:el.value.trim()};
+        if (choice.startsWith('keep:')) decisions = C.applyDuplicateReviewDecision(result,decisions,group.id,choice);
+      }
       else if (action === 'evidence') { if (el.value) matches[id] = el.value; else delete matches[id]; }
       else return;
     }
