@@ -113,8 +113,9 @@ function compareNegotiated(before,after){
   const normal=X.utils.sheet_to_json(saved.Sheets.正常付款,{header:1,defval:''});assert.deepEqual(normal[0],NORMAL_HEADERS);assert.deepEqual(normal.slice(1).map(row=>row[1]),coreResult.normalRows.map(row=>row[1].v));
   assert.deepEqual(normal.slice(1).map((_,i)=>X.utils.format_cell(saved.Sheets.正常付款[X.utils.encode_cell({r:i+1,c:NORMAL_HEADERS.indexOf('申请日期')})])),previewDates,'申请日期的预览与导出一致');
   assert.deepEqual(normal.slice(1).map(row=>row[NORMAL_HEADERS.indexOf('提交时间汇总')]),previewSubmissions,'提交时间汇总的预览与导出一致');
-  assert.deepEqual(normal.slice(1).map(row=>row[NORMAL_HEADERS.indexOf('申请付款的日期')]),previewWeeks,'申请付款的日期预览与导出一致');
-  if(!real)for(const row of normal.slice(1))assert.equal(row[NORMAL_HEADERS.indexOf('申请付款的日期')],'2026/10/26周');
+  const exportedWeeks=normal.slice(1).map((_,i)=>X.utils.format_cell(saved.Sheets.正常付款[X.utils.encode_cell({r:i+1,c:NORMAL_HEADERS.indexOf('申请付款的日期')})]));
+  assert.deepEqual(exportedWeeks,previewWeeks,'申请付款的日期预览与导出一致');
+  if(!real)for(const week of exportedWeeks)assert.equal(week,'2026/10/26周');
   const applicationReview=X.utils.sheet_to_json(saved.Sheets.付款申请核对,{header:1,defval:''});assert.deepEqual(applicationReview[0],REVIEW_HEADERS);
   assert.equal(applicationReview.length-1,coreResult.reviewRows.length,'核对导出与核心结果一致');
   assert.deepEqual(applicationReview.slice(1).reduce((counts,row)=>(counts[row[4]]=(counts[row[4]]||0)+1,counts),{}),coreResult.reviewRows.reduce((counts,row)=>(counts[row[4].v]=(counts[row[4].v]||0)+1,counts),{}));

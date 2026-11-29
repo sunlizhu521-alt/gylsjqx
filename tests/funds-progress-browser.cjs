@@ -69,7 +69,7 @@ const fill=c=>(c?.s?.fgColor?.rgb||'').replace(/^FF(?=.{6}$)/,'');
     assert.equal(ns.rows[p.r-1][p.c].color,color==='FF0000'?'rgb(255, 0, 0)':color==='FFFF00'?'rgb(255, 255, 0)':'rgb(255, 255, 255)');
     if(n[address].c)assert.equal(ns.rows[p.r-1][p.c].title,n[address].c.map(c=>c.t).join('\n').trim());
    }
-   const normal=out.Sheets.正常付款,normalRows=X.utils.sheet_to_json(normal);assert.deepEqual(normalRows.map(r=>r.供应商名称),['合成供应商2','合成供应商3']);assert.equal(normalRows[0].本次申请付款金额,200);assert.equal(normalRows[0].应付时间,'2026年11月9日');
+   const normal=out.Sheets.正常付款,normalRows=X.utils.sheet_to_json(normal);assert.deepEqual(normalRows.map(r=>r.供应商名称),['合成供应商2','合成供应商3']);assert.equal(normalRows[0].本次申请付款金额,200);const normalDue=normal[X.utils.encode_cell({r:1,c:C.NORMAL_HEADERS.indexOf('应付时间')})];assert.equal(normalDue.t,'n');assert(X.SSF.is_date(normalDue.z));assert.equal(X.utils.format_cell(normalDue),'2026年11月9日');
    for(let c=0;c<C.NORMAL_HEADERS.length;c++)assert.equal(fill(normal[X.utils.encode_cell({r:1,c})]),'FF0000','正常付款原整行红色保留');
    assert(!out.Sheets.总额校验核对,'下载不含总额校验核对，也不保留源文件中同名旧表');
    const totalSnap=await snapshot('totalValidationPreview');assert.deepEqual(totalSnap.headers,core.totalValidation.headers);assert.equal(totalSnap.rows.length,core.totalValidation.rows.length);

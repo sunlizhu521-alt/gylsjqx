@@ -164,7 +164,7 @@ window.FundsExport = async function(sourceBytes, result) {
   const date1904=['1','true'].includes(first(workbook,'workbookPr')?.getAttribute('date1904'));
   const textDateStyles=new Map();
   const writeCell=(doc,address,cell,styleId,convertDates=false,preserveDates=false)=>{
-    // Summary dates stay native; existing generated date fields keep their text format.
+    // Normal-payment and summary dates stay native; other sheets retain their existing date policy.
     if(typeof cell?.v==='number'&&cell.t!=='s'&&cell.z&&XLSX.SSF.is_date(cell.z)){
       if(!Number.isFinite(cell.v))throw Error('单元格 '+address+' 的日期不是有效数值');
       if(preserveDates){
@@ -596,7 +596,12 @@ window.FundsExport = async function(sourceBytes, result) {
     const allRows=[headers.map(v=>({t:'s',v})),...data];
     for(const [r,values] of allRows.entries()){
       const row=create(generated,'row',{r:r+1});
-      for(let c=0;c<headers.length;c++){const original=values[c]||{t:'s',v:''},cell=key==='Review'&&r>0&&headers[c]==='核对说明'?{...original,v:FundsCore.formatReviewText(original.v)}:key==='NegotiatedSummary'?{...original,f:undefined}:original;row.append(writeCell(generated,XLSX.utils.encode_cell({r,c}),cell,styleFor(cell.z||'',r===0,r>0&&(key==='Normal'&&appliedNormalRows.has(r+1)||key==='Progress'&&headers[c]==='是否已付款'&&cell.v==='已付款')),true,key==='NegotiatedSummary'));}
+      for(let c=0;c<headers.length;c++){
+        const original=values[c]||{t:'s',v:''};
+        const weekDate=key==='Normal'&&headers[c]==='申请付款的日期'&&typeof original.v==='string'?FundsCore.parsePaymentDate(original.v.replace(/^(\d{4})\/(\d{2})\/(\d{2})周$/,'$1-$2-$3')):null;
+        const cell=weekDate?{...weekDate,z:'yyyy/mm/dd"周"'}:key==='Review'&&r>0&&headers[c]==='核对说明'?{...original,v:FundsCore.formatReviewText(original.v)}:key==='NegotiatedSummary'?{...original,f:undefined}:original;
+        row.append(writeCell(generated,XLSX.utils.encode_cell({r,c}),cell,styleFor(cell.z||'',r===0,r>0&&(key==='Normal'&&appliedNormalRows.has(r+1)||key==='Progress'&&headers[c]==='是否已付款'&&cell.v==='已付款')),true,key==='NegotiatedSummary'||key==='Normal'));
+      }
       generatedData.append(row);
     }
     const range=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:allRows.length-1,c:headers.length-1}});

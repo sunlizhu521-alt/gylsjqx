@@ -68,6 +68,48 @@ const C=require('../funds-core.js'),{fixtures}=require('./funds-fixtures.cjs');
     await assert.rejects(()=>exportBytes(complex,result),/日期表头 F1.*共享或数组公式/,type+' 日期公式不静默改写');
    }
   }
+  // Only the generated normal-payment sheet switches back to native Excel dates.
+  for(const date1904 of [false,true]){
+   const serial=stamp=>(Date.parse(stamp+'T00:00:00Z')-Date.UTC(1899,11,30))/86400000,offset=date1904?1462:0;
+   const native=(stamp,month=false)=>({t:'n',v:serial(stamp),z:month?'yyyy"年"m"月"':C.DATE_FORMAT}),text=v=>({t:'s',v}),amount=v=>({t:'n',v,z:'#,##0.00'});
+   const headers=['登记月份','应付时间','预估时间','开票时间','申请日期','申请付款的日期','提交时间汇总','本次申请付款金额','已付金额','剩余金额','备注','对公付款0A流程号'];
+   const rows=[
+    [native('2026-11-01',true),native('2026-11-18'),text(''),native('2026-11-03'),native('2026-11-05'),text('2026/11/09周'),text('1、2026年11月5日－100.25'),amount(100.25),amount(25),{...amount(75.25),f:'H2-I2'},text('保留说明'),text('MDST-DGFK20261101001')],
+    [text(''),text(''),native('2026-12-15',true),text('11月6日'),text('2026年11月5日；2026年11月9日'),text('2026/12/14周'),text('1、2026年11月5日－0.00\n2、2026年11月9日－0.00'),amount(0),amount(0),amount(0),text('月份只显示年月'),text('00000123')],
+    [text('历史订单'),text('未对账待定'),text(''),text(''),text(''),text('日期待确认'),text(''),amount(1),amount(0),amount(1),text('异常日期保留原文'),text('未提交OA')],
+    [native('2027-01-01',true),text(''),native('2027-01-08'),text(''),text(''),text('2026/02/30周'),text(''),amount(2),amount(0),amount(2),text('非法周日期不猜测'),text('MDST-DGFK20270101001')]
+   ];
+   const source=X.utils.aoa_to_sheet([['供应商','原日期','金额'],['测试供应商',serial('2026-11-13')-offset,100.25]]);source.B2.z='yyyy-mm-dd';
+   const retained=X.utils.aoa_to_sheet([['原日期','说明'],[serial('2026-11-13')-offset,'原工作表内容']]);retained.A2.z='yyyy-mm-dd';retained.A2.f='DATE(2026,11,13)';
+   const book=X.utils.book_new();book.Workbook={WBProps:{date1904}};X.utils.book_append_sheet(book,source,'谈判付款');X.utils.book_append_sheet(book,retained,'原工作表');
+   const input=Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}));
+   const result={normalHeaders:headers,normalRows:rows,reviewHeaders:['核对说明'],reviewRows:[[text('保留核对说明')]],progressHeaders:['申请日期'],progressRows:[[native('2026-11-05')]],highlights:{normalRows:[2]},negotiated:{sheetName:'谈判付款',headerRow:0,headers:['供应商','原日期','金额'],rows:[],updates:[],managedColumns:[],columnOrder:[0,1,2],sourceRange:X.utils.decode_range(source['!ref'])}};
+   const originalResult=JSON.stringify(result),originalSourceDate=await xmlCell(input,'B2');
+   const expectedDates=[['A2','2026-11-01','2026年11月'],['B2','2026-11-18','2026年11月18日'],['D2','2026-11-03','2026年11月3日'],['E2','2026-11-05','2026年11月5日'],['F2','2026-11-09','2026/11/09周'],['C3','2026-12-15','2026年12月'],['F3','2026-12-14','2026/12/14周'],['A5','2027-01-01','2027年1月'],['C5','2027-01-08','2027年1月8日']];
+   const verify=async bytes=>{
+    const saved=X.read(bytes,{cellNF:true,cellStyles:true}),normal=saved.Sheets.正常付款;
+    assert.equal(saved.Workbook.WBProps.date1904,date1904);
+    for(const [address,stamp,display]of expectedDates){
+     const cell=normal[address];assert.equal(cell.t,'n',address+'应为真实Excel日期');assert.equal(cell.v,serial(stamp)-offset,address+'按目标工作簿日期体系保存');assert(X.SSF.is_date(cell.z),address+'应有日期格式');assert.equal(X.SSF.format(cell.z,cell.v,{date1904}),display);
+    }
+    for(const address of ['C2','A3','B3','C4','D4','E4'])assert.equal(normal[address]?.v??'','','空白日期不能补成零或默认日期');
+    for(const [address,value]of [['D3','11月6日'],['E3','2026年11月5日；2026年11月9日'],['A4','历史订单'],['B4','未对账待定'],['F4','日期待确认'],['F5','2026/02/30周']]){assert.equal(normal[address].t,'s');assert.equal(normal[address].v,value,'复合或异常日期必须保留原文');}
+    assert.equal(normal.G2.v,rows[0][6].v);assert.equal(normal.G3.v,rows[1][6].v,'日期加金额的汇总不是单一日期');
+    for(const [address,value]of [['H2',100.25],['I2',25],['J2',75.25],['H3',0]]){assert.equal(normal[address].t,'n');assert.equal(normal[address].v,value);assert.equal(normal[address].z,'#,##0.00');}
+    assert.equal(normal.J2.f,'H2-I2');assert.equal(normal.L3.t,'s');assert.equal(normal.L3.v,'00000123');
+    assert.equal(normal['!autofilter'].ref,'A1:L5');assert(normal['!cols'].every(c=>c.width>=12));
+    for(let c=0;c<headers.length;c++)assert.equal(normal[X.utils.encode_cell({r:1,c})].s.fgColor.rgb,'FF0000','整行标红仍覆盖日期列');
+    assert.equal(saved.Sheets.付款进度整理.A2.t,'s');assert.equal(saved.Sheets.付款进度整理.A2.v,'2026年11月5日');assert.equal(saved.Sheets.付款进度整理.A2.z,'@','其他生成sheet沿用现有文本日期规则');
+    assert.equal(await xmlCell(bytes,'B2'),originalSourceDate,'谈判原日期单元格不改变');
+    const originalXml=await page.evaluate(async({input,output})=>{
+     const before=await JSZip.loadAsync(Uint8Array.from(input)),after=await JSZip.loadAsync(Uint8Array.from(output));
+     return [await before.file('xl/worksheets/sheet2.xml').async('string'),await after.file('xl/worksheets/sheet2.xml').async('string')];
+    },{input:[...input],output:[...bytes]});
+    assert.equal(originalXml[1],originalXml[0],'原样保留工作表的日期、公式及XML不变');
+   };
+   const output=await exportBytes(input,result);await verify(output);await verify(await exportBytes(output,result));
+   assert.equal(JSON.stringify(result),originalResult,'导出不改核心日期、排序、金额或来源结果');
+  }
   const sample=await fixtures(),inputs=Object.fromEntries(['ledger','applications','negotiated','oa'].map(role=>[role,{name:role+'.xlsx',book:X.read(sample[role],{cellNF:true,cellStyles:true})}]));
   inputs.negotiated.sheetName=sample.sheetName;
   const schedule=inputs.negotiated.book.Sheets[sample.sheetName];schedule.P1.z='m/d/yy';schedule.Q1.z='yyyy"年"m"月"';
@@ -87,6 +129,6 @@ const C=require('../funds-core.js'),{fixtures}=require('./funds-fixtures.cjs');
   assert.deepEqual(rebuilt.negotiated.managedColumns,actualResult.negotiated.managedColumns,'文本日期回读不会丢失或增加业务列');
   const rebuiltOutput=X.read(await exportBytes(actualOutput,rebuilt),{cellNF:true});
   for(const address of ['P1','Q1'])assert.equal(rebuiltOutput.Sheets.谈判付款[address].v,reopened.Sheets.谈判付款[address].v);
-  console.log('PASS: date headers are text and excluded from numeric sums, with WPS 31/custom date formats, DATE formulas, 1900/1904 systems, shifted header row, text/blanks/zero, monetary values/formulas/comments, custom columns and repeated exports preserved');
+  console.log('PASS: normal-payment native dates and unchanged display across 1900/1904 systems; blanks/months/composite text/amounts/other sheets preserved; negotiated date headers remain text with formulas, comments, custom columns and repeated exports preserved');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
