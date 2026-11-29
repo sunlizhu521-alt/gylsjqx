@@ -191,36 +191,26 @@
     const value = decisions[record.id]?.estimatedPaymentDate;
     return '<label>预计付款日期（必填）<input type="date" min="1900-01-01" max="9999-12-31" required aria-label="' + esc(record.supplier + '：预计付款日期') + '" data-action="estimated-payment-date" data-record-id="' + esc(record.id) + '" value="' + esc(C.isAccuratePaymentDate(value) ? value : '') + '"></label><small>缺少准确付款日期；保留本笔时须补填后下载。</small>';
   }
-  function decisionControl(record, merged = false, comparison = '', includeDate = true) {
+  function decisionControl(record, comparison = '', includeDate = true) {
     const value = decisions[record.id]?.excluded || '';
     const manual = record.source?.role === 'manualBudget' && !record.isForecast;
     const defaultLabel = manual ? '待核对（暂不计入系统预算）' : comparison === '一致' ? '一致，自动通过' : differentResults.has(comparison) ? '待确认（当前保留）' : '按当前规则（' + (record.excluded === '是' ? '剔除' : '保留') + '）';
-    return (merged ? '<p class="confirmed-choice">' + (record.excluded === '是' ? '已按合并确认排除重复来源' : '已确认保留，无需再次确认') + '；需要修改时可调整上方合并选择。</p>' : '<select aria-label="' + esc(record.supplier + '：保留或剔除') + '" data-action="decision" data-record-id="' + esc(record.id) + '"><option value=""' + (!value ? ' selected' : '') + '>' + defaultLabel + '</option><option value="否"' + (value === '否' ? ' selected' : '') + '>' + (manual ? '保留，补入系统预算' : '保留') + '</option><option value="是"' + (value === '是' ? ' selected' : '') + '>' + (manual ? '剔除，不纳入系统预算' : '剔除') + '</option></select>') + '<input type="text" maxlength="2000" aria-label="' + esc(record.supplier + '：核对说明') + '" data-action="reason" data-record-id="' + esc(record.id) + '" placeholder="' + (manual ? '填写核对说明；仅填说明不会补入预算' : '填写核对说明；剔除异常金额时必填原因') + '" value="' + esc(decisions[record.id]?.reason || '') + '">' + (includeDate ? paymentDateControl(record) : '');
+    return '<select aria-label="' + esc(record.supplier + '：保留或删除') + '" data-action="decision" data-record-id="' + esc(record.id) + '"><option value="" disabled hidden' + (!value ? ' selected' : '') + '>' + defaultLabel + '</option><option value="否"' + (value === '否' ? ' selected' : '') + '>保留</option><option value="是"' + (value === '是' ? ' selected' : '') + '>删除（不计入预算）</option></select>' + '<input type="text" maxlength="2000" aria-label="' + esc(record.supplier + '：核对说明') + '" data-action="reason" data-record-id="' + esc(record.id) + '" placeholder="' + (manual ? '填写核对说明；仅填说明不会补入预算' : '填写核对说明；删除异常金额时必填原因') + '" value="' + esc(decisions[record.id]?.reason || '') + '">' + (includeDate ? paymentDateControl(record) : '');
   }
   function reviewControl(record, group, comparison = '', comparisonId = '') {
-    const relevant = (result.issues || []).filter(i => (i.recordIds || []).includes(record.id) && (i.type !== 'comparison' || i.comparisonId === comparisonId));
+    const relevant = (result.issues || []).filter(i => i.type !== 'duplicate' && (i.recordIds || []).includes(record.id) && (i.type !== 'comparison' || i.comparisonId === comparisonId));
     const candidates = new Map(relevant.flatMap(i => i.candidates || []).map(c => [c.id,c.label]));
     if (matches[record.id] && !candidates.has(matches[record.id])) candidates.set(matches[record.id],'已确认的付款凭据');
     const evidence = candidates.size ? '<label>付款凭据<select aria-label="' + esc(record.supplier + '：付款凭据') + '" data-action="evidence" data-record-id="' + esc(record.id) + '"><option value="">暂不指定，按现有证据核对</option>' + [...candidates].map(([key,label]) => '<option value="' + esc(key) + '"' + (matches[record.id] === key ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select></label>' : '';
-    const issueLabels = {duplicate:'疑似重复',comparison:'不一致行确认',amount:'金额异常',paymentDate:'付款日期待补填',evidence:'付款依据待核对',error:'读取异常'};
+    const issueLabels = {comparison:'不一致行确认',amount:'金额异常',paymentDate:'付款日期待补填',evidence:'付款依据待核对',error:'读取异常'};
     const notes = relevant.map(i => '<details class="review-note"' + (i.blocking && !i.resolved ? ' open' : '') + '><summary>' + esc(issueLabels[i.type] || '核对提示') + (i.blocking ? (i.resolved ? '（已处理）' : '（待处理）') : '') + '</summary><p>' + esc(i.message) + '</p></details>').join('');
     const automatic = comparison === '一致' ? '<p class="confirmed-choice">' + (record.excluded !== '是' && !C.isAccuratePaymentDate(record.paymentTime) ? '金额一致；仍须补填预计付款日期。' : '金额一致，自动通过，无需确认。') + '</p>' : '';
-    return automatic + (group ? duplicateControl(group,!differentResults.has(comparison)) : '') + decisionControl(record,group && duplicateSelection(group).startsWith('keep:'),comparison) + evidence + '<small>付款状态：' + esc(record.status || '未填写') + '；' + (record.excluded === '是' ? '已剔除' : '保留') + '</small>' + notes + '<p class="row-source record-source">' + esc(sourceText(record)) + '</p>';
+    return automatic + (group ? mergedSources(group) : '') + decisionControl(record,comparison) + evidence + '<small>付款状态：' + esc(record.status || '未填写') + '；' + (record.excluded === '是' ? '已剔除' : '保留') + '</small>' + notes + '<p class="row-source record-source">' + esc(sourceText(record)) + '</p>';
   }
-  function duplicateControl(group, optional = false) {
-    const first = group.records[0], value = duplicateSelection(group);
-    const options = '<option value=""' + (!value ? ' selected' : '') + '>' + (optional ? '未调整（可选）' : '待确认') + '</option>' + (group.canMerge ? group.records.map(r => '<option value="' + esc('keep:' + r.id) + '"' + (value === 'keep:' + r.id ? ' selected' : '') + '>合并，保留' + esc((labels[r.source.role] || '来源') + ' / ' + r.source.sheet + ' 第' + r.source.row + '行' + (!r.monthKey ? '（月份待核对）' : '')) + '</option>').join('') : '') + '<option value="separate"' + (value === 'separate' ? ' selected' : '') + '>不合并，各自保留</option>' + (value === 'custom' ? '<option value="custom" selected disabled>已逐笔处理</option>' : '');
-    const keptId = value.startsWith('keep:') ? value.slice(5) : '';
-    const source = '<details class="' + (keptId ? 'merged-sources' : 'duplicate-sources') + '"><summary>' + esc(keptId ? '已合并' + group.records.length + '条来源' : group.records.length + '条疑似重复来源') + '</summary>' + group.records.map(r => '<p class="row-source" data-source-record-id="' + esc(r.id) + '">' + esc([sourceText(r),'跟单员：' + ownerText(r),'付款月份：' + C.monthLabel(r),r.summary,r.category,(r.cents == null ? '金额待核对' : money(r.cents)) + ' / ' + (r.status || '状态未填'),r.oa ? 'OA：' + r.oa : '无OA号',keptId ? (r.id === keptId ? '本行保留' : '合并来源，不重复计入') : ''].filter(Boolean).join('\n')) + '</p>').join('') + '</details>';
-    return '<label>是否重复<select aria-label="' + esc(first.supplier + '：是否合并') + '" data-action="merge-group" data-group-id="' + esc(group.id) + '">' + options + '</select></label>' + (group.restriction ? '<small>' + esc(group.restriction) + '</small>' : '') + (group.monthInferred ? '<small>分组含月份未填来源，原月份保留。</small>' : '') + source;
-  }
-  function duplicateSelection(group) {
-    const entries = group.records.map(r => decisions[r.id]);
-    if (entries.every(entry => !entry?.excluded && !entry?.reason)) return '';
-    if (entries.every(entry => entry?.excluded === '否' && entry.reason?.trim())) return 'separate';
+  function mergedSources(group) {
     const kept = C.confirmedDuplicateRecord(group,decisions);
-    if (kept) return 'keep:' + kept.id;
-    return 'custom';
+    if (!kept) return '';
+    return '<details class="merged-sources"><summary>已合并' + group.records.length + '条来源</summary>' + group.records.map(r => '<p class="row-source" data-source-record-id="' + esc(r.id) + '">' + esc([sourceText(r),'跟单员：' + ownerText(r),'付款月份：' + C.monthLabel(r),r.summary,r.category,(r.cents == null ? '金额待核对' : money(r.cents)) + ' / ' + (r.status || '状态未填'),r.oa ? 'OA：' + r.oa : '无OA号',r.id === kept.id ? '本行保留' : '合并来源，不重复计入'].filter(Boolean).join('\n')) + '</p>').join('') + '</details>';
   }
   function comparisonStatus(record, group) {
     if (group) return group.status;
@@ -228,14 +218,9 @@
     if (record.monthKey !== result.comparison.monthKey) return '非对比月份';
     return record.excluded === '是' ? '已剔除' : '未参与对比';
   }
-  function reviewStatus(record, group, comparison = '') {
+  function reviewStatus(record, comparison = '') {
     if (record.excluded === '是') return '已剔除';
     if (!C.isAccuratePaymentDate(record.paymentTime)) return '待补填付款日期';
-    if (group) {
-      const choice = duplicateSelection(group);
-      if (choice.startsWith('keep:')) return '已合并';
-      if (choice === 'separate') return '不合并，各自保留';
-    }
     return decisions[record.id]?.excluded === '否' ? '已确认保留' : comparison === '一致' ? '一致，自动通过' : differentResults.has(comparison) ? '待确认不一致' : '保留（无需确认）';
   }
   function renderColumnFilters() {
@@ -312,8 +297,8 @@
     const duplicateGroups = new Map(), folded = new Set();
     for (const group of C.duplicateReviewGroups(result)) {
       for (const record of group.records) duplicateGroups.set(record.id,group);
-      const choice = duplicateSelection(group);
-      if (choice.startsWith('keep:')) for (const record of group.records) if (record.id !== choice.slice(5)) folded.add(record.id);
+      const kept = C.confirmedDuplicateRecord(group,decisions);
+      if (kept) for (const record of group.records) if (record.id !== kept.id) folded.add(record.id);
     }
     const comparison = result.comparison, recordsById = new Map(result.records.map(r => [r.id,r]));
     const shiftedManual = row => !row.systemRecordId && recordsById.get(row.manualRecordId)?.excluded === '否' && recordsById.get(row.manualRecordId).monthKey !== row.monthKey;
@@ -330,7 +315,7 @@
       const style = record.excluded === '是' ? 'excluded' : record.related ? 'related' : record.status === '已支付' ? 'paid' : '';
       const systemAmount = record.excluded === '是' ? money(0) : record.cents == null ? '金额待核对' : money(record.cents);
       const extra = group ? comparisonCells(group) : [systemAmount,'','',comparisonStatus(record),sourceText(record),''].map((v,i) => '<td' + (i === 0 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('');
-      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-pending="' + isPending(record.id,group) + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote].filter(Boolean).join('\n')) + '</td><td class="row-action" data-review-status="' + esc(reviewStatus(record,duplicateGroups.get(record.id),comparisonStatus(record,group))) + '">' + reviewControl(record,duplicateGroups.get(record.id),comparisonStatus(record,group),group?.id) + '</td></tr>';
+      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-pending="' + isPending(record.id,group) + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote].filter(Boolean).join('\n')) + '</td><td class="row-action" data-review-status="' + esc(reviewStatus(record,comparisonStatus(record,group))) + '">' + reviewControl(record,duplicateGroups.get(record.id),comparisonStatus(record,group),group?.id) + '</td></tr>';
     };
     const content = [], included = new Set(), visibleRecords = new Map(rows.map(r => [r.id,r]));
     for (const entry of comparison?.rows || []) {
@@ -346,7 +331,7 @@
       const manual = (result.manualRecords || []).find(r => r.id === entry.manualRecordId);
       const values = [C.monthLabel(entry),entry.category,entry.owner,entry.supplier,entry.subject,entry.oa,entry.summary,entry.manualCents == null ? '金额待核对' : money(entry.manualCents),paymentDateText(entry.paymentTime)];
       const inheritedReview = entry.reviewed && !['是','否'].includes(decisions[entry.manualRecordId]?.excluded);
-      const action = manual ? (shifted ? '<p class="confirmed-choice">系统预算已移至' + esc(C.monthLabel(existing)) + '；此处保留原手工预算对比。日期请在该月份付款行调整。</p>' + (entry.reviewed ? '' : decisionControl(existing,false,entry.status,false)) : inheritedReview ? '<p class="confirmed-choice">已沿用对应付款行的剔除确认，无需再次确认；需要修改时可调整原付款行。</p>' : decisionControl(manual)) + (shifted ? '' : '<small>手工原金额保留；选择保留后补入系统预算。</small>') + '<p class="row-source record-source">' + esc(sourceText(manual)) + '</p>' : '请重新读取手工预算后核对。';
+      const action = manual ? (shifted ? '<p class="confirmed-choice">系统预算已移至' + esc(C.monthLabel(existing)) + '；此处保留原手工预算对比。日期请在该月份付款行调整。</p>' + (entry.reviewed ? '' : decisionControl(existing,entry.status,false)) : inheritedReview ? '<p class="confirmed-choice">已沿用对应付款行的剔除确认，无需再次确认；需要修改时可调整原付款行。</p>' : decisionControl(manual)) + (shifted ? '' : '<small>手工原金额保留；选择保留后补入系统预算。</small>') + '<p class="row-source record-source">' + esc(sourceText(manual)) + '</p>' : '请重新读取手工预算后核对。';
       content.push('<tr class="manual-only comparison-difference" data-pending="' + isPending(entry.manualRecordId,entry) + '" data-manual-record-id="' + esc(entry.manualRecordId) + '" data-comparison-key="' + esc(entry.id) + '">' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + comparisonCells(entry) + '<td class="row-notes">' + esc(entry.notes) + '</td><td class="row-action" data-review-status="' + (shifted ? (entry.reviewed ? '已确认保留至' + C.monthLabel(existing) : '待确认不一致') : inheritedReview ? '已确认剔除' : '待核对（仅手工）') + '">' + action + (entry.status === '金额待核对' ? '<p>手工预算金额不可用，请修正来源文件后重新上传。</p>' : '') + '</td></tr>');
     }
     for (const record of rows) if (!included.has(record.id)) content.push(detailRow(record));
@@ -470,27 +455,21 @@
     const beforeDecisions = structuredClone(decisions), beforeMatches = {...matches};
     const scroll = el.closest('.preview');
     const position = scroll ? {selector:scroll.id ? '#' + scroll.id : '.review-scroll',left:scroll.scrollLeft,top:scroll.scrollTop} : null;
-    if (action === 'merge-group') {
-      try { decisions = C.applyDuplicateReviewDecision(result,decisions,el.dataset.groupId,el.value); }
-      catch (error) { renderPreview(); controls(); $('status').textContent = '核对未保存：' + message(error); return; }
-    } else {
-      const record = result.records.find(r => r.id === id) || (result.manualRecords || []).find(r => r.id === id);
-      if (!record) return;
-      if (action === 'decision') {
-        if (!el.value && !decisions[id]?.estimatedPaymentDate) delete decisions[id];
-        else decisions[id] = {...decisions[id],excluded:el.value,reason:decisions[id]?.reason || ''};
-      } else if (action === 'reason') {
-        const group = C.duplicateReviewGroups(result).find(group => group.records.some(r => r.id === id));
-        const choice = group ? duplicateSelection(group) : '';
-        decisions[id] = {...decisions[id],excluded:decisions[id]?.excluded || '',reason:el.value.trim()};
-        if (choice.startsWith('keep:')) decisions = C.applyDuplicateReviewDecision(result,decisions,group.id,choice);
-      }
-      else if (action === 'estimated-payment-date') {
-        decisions[id] = {...decisions[id],excluded:decisions[id]?.excluded || '',reason:decisions[id]?.reason || '',estimatedPaymentDate:el.value};
-      }
-      else if (action === 'evidence') { if (el.value) matches[id] = el.value; else delete matches[id]; }
-      else return;
-    }
+    const record = result.records.find(r => r.id === id) || (result.manualRecords || []).find(r => r.id === id);
+    if (!record) return;
+    if (action === 'decision') {
+      if (!['是','否'].includes(el.value)) return;
+      decisions[id] = {...decisions[id],excluded:el.value,reason:decisions[id]?.reason || ''};
+    } else if (action === 'reason') {
+      const group = C.duplicateReviewGroups(result).find(group => group.records.some(r => r.id === id));
+      const kept = group && C.confirmedDuplicateRecord(group,decisions);
+      decisions[id] = {...decisions[id],excluded:decisions[id]?.excluded || '',reason:el.value.trim()};
+      // Preserve saved merge provenance when a user edits only the note.
+      if (kept) decisions = C.applyDuplicateReviewDecision(result,decisions,group.id,'keep:' + kept.id);
+    } else if (action === 'estimated-payment-date') {
+      decisions[id] = {...decisions[id],excluded:decisions[id]?.excluded || '',reason:decisions[id]?.reason || '',estimatedPaymentDate:el.value};
+    } else if (action === 'evidence') { if (el.value) matches[id] = el.value; else delete matches[id]; }
+    else return;
     refresh();
     if (position) document.querySelector(position.selector)?.scrollTo(position.left,position.top);
     void saveChoices(beforeDecisions,beforeMatches);

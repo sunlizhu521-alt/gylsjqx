@@ -82,7 +82,7 @@ async function downloadMonth(page,key) {await page.locator('#download-monthly').
   await page.waitForFunction(async id=>{const d=(await QuarterBudgetCache.load()).settings.decisions[id];return d?.estimatedPaymentDate==='2027-01-05'&&d.reason==='日期已与供应商核实'&&d.excluded==='否';},blankId);
   await page.reload();await page.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(page);blank=await showRow(page,'空白日期');assert.equal(await dateInput(blank).inputValue(),'2027-01-05');assert.equal(await blank.locator('[data-action=reason]').inputValue(),'日期已与供应商核实');
   const full=await download(page),details=X.utils.sheet_to_json(full.Sheets.付款汇总明细,{header:1,defval:''}),blankIndex=details.findIndex(record=>record[1]==='空白日期');
-  assert.equal(details[0].length,13);assert.equal(details[0][6],'付款时间');assert.equal(details[0][12],'人工确认备注');assert.equal(full.Sheets.付款汇总明细['G'+(blankIndex+1)].t,'n');assert.equal(full.Sheets.付款汇总明细['G'+(blankIndex+1)].w,'2027年01月05日');assert.equal(details[blankIndex][12],'日期已与供应商核实');
+  assert.equal(details[0].length,13);assert.equal(details[0][6],'付款时间');assert.equal(details[0][12],'备注');assert.equal(full.Sheets.付款汇总明细['G'+(blankIndex+1)].t,'n');assert.equal(full.Sheets.付款汇总明细['G'+(blankIndex+1)].w,'2027年01月05日');assert.equal(details[blankIndex][12],'日期已与供应商核实');
   const january=await downloadMonth(page,'2027-01');assert.deepEqual(january.SheetNames,['2027年1月']);const januaryRows=X.utils.sheet_to_json(january.Sheets['2027年1月'],{header:1,defval:''});assert.equal(januaryRows.length,2);assert.equal(januaryRows[1][3],'空白日期');assert.equal(januaryRows[0].length,18);assert.equal(january.Sheets['2027年1月'].I2.w,'2027年01月05日');
   await ctx.close();
 

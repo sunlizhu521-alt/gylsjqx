@@ -271,7 +271,7 @@
           const label=group.map(r=>sourceLabel(r.source)).join('；');
           const resolved=group.every(r=>['是','否'].includes(decisions[r.id]?.excluded));
           issues.push({id:'duplicate:'+group[0].id,type:'duplicate',message:'疑似重复，供核对业务、金额和分期参考；仅下月对比不一致的行需要确认保留或剔除。'+label,recordIds:group.map(r=>r.id),blocking:false,resolved});
-          for(const r of group){r.related=true;append(r,'疑似重复（'+group.length+'条），请在付款明细的核对处理列确认来源。');}
+          for(const r of group){r.related=true;append(r,'存在'+group.length+'条相近来源，请按实际款项选择保留或删除；删除不计入预算。');}
         }
         return group;
       });

@@ -3,11 +3,11 @@
   else root.QuarterBudgetExport = factory(root.XLSX, root.JSZip, root.QuarterBudgetCore);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(X, Zip, Core) {
   'use strict';
-  const DETAIL_HEADERS = ['预估付款月份','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','是否已支付','备注','分类','跟单员','是否剔除','人工确认备注'];
+  const DETAIL_HEADERS = ['预估付款月份','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','是否已支付','备注与处理依据','分类','跟单员','是否剔除','备注'];
   const CLASSIFIED_HEADERS = ['付款月份','分类','申请总金额','已付款金额','剩余付款金额','备注'];
   const MONTHLY_HEADERS = ['付款月份','申请总金额','已付款金额','剩余付款金额','备注'];
   const COMPARISON_HEADERS = ['付款月份','供应商名称','付款主体','分类','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源'];
-  const PREVIEW_HEADERS = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理','人工确认备注'];
+  const PREVIEW_HEADERS = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理','备注'];
   const AMOUNT_FORMAT = '#,##0.00';
   const width = text => [...String(text)].reduce((n, c) => n + (c.codePointAt(0) > 255 ? 2 : 1), 0);
 
@@ -201,9 +201,8 @@
     const {record:r,group,manualOnly,movedRecord}=entry,d=decisions[r.id],kept=group&&Core.confirmedDuplicateRecord(group,decisions);
     let label='保留（无需确认）';
     if(r.excluded==='是'||d?.excluded==='是')label='已剔除';
-    else if(kept)label='已合并，保留本来源';
+    else if(kept)label='已确认保留';
     else if(movedRecord)label=entry.comparison.reviewed?'已确认保留至'+Core.monthLabel(movedRecord)+'，原月仅作手工基准，无需重复确认':'待确认不一致；系统预算已移至'+Core.monthLabel(movedRecord);
-    else if(group?.records.every(r=>decisions[r.id]?.excluded==='否'&&decisions[r.id]?.reason?.trim()))label='不合并，各自保留';
     else if(d?.excluded==='否')label='已确认保留';
     else if(entry.comparison?.status==='一致')label='一致，自动通过';
     else if(manualOnly&&entry.comparison?.reviewed)label='已沿用对应付款行的剔除确认，无需再次确认';
