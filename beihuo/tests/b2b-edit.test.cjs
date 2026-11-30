@@ -1,0 +1,321 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { test } = require('node:test');
+const XLSX = require('../vendor/xlsx.full.min.js');
+
+function loadApp() {
+  const elements = new Map();
+  const context = vm.createContext({
+    console,
+    document: { querySelector(selector) {
+      if (!elements.has(selector)) elements.set(selector, {});
+      return elements.get(selector);
+    } },
+    window: { XLSX: { ...XLSX } },
+  });
+  const source = fs.readFileSync(path.join(__dirname, '../file-library.js'), 'utf8');
+  vm.runInContext(source.replace(/\ninit\(\)\.catch\([\s\S]*$/, ''), context);
+  vm.runInContext('state.activeCategory = "b2b"; state.dirty = false; renderDemandDashboard = () => {}', context);
+  return { context, elements, run: code => vm.runInContext(code, context) };
+}
+
+function record(sheets, name = '合成需求.xlsx', id = 'demand-b2b') {
+  const book = XLSX.utils.book_new();
+  for (const [sheetName, rows] of Object.entries(sheets)) {
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), sheetName);
+  }
+  const bytes = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+  return { id, name, file: { name, arrayBuffer: async () => bytes } };
+}
+
+const SAMPLE_HEADER = ['MODEL', 'SKU', '产品名称', '物料编码', '下单sku', '数量', '采购 反馈', '对接采购', '采购反馈'];
+function fixture(demandRows = [
+  SAMPLE_HEADER,
+  ['M1', 'SOURCE-1', '源名称一', '0001', 'ORDER-1', 2, '备用配件', '徐英', '未交付足够'],
+  ['M1', 'SOURCE-1', '源名称一', '0001', 'ORDER-1', 3, '', '徐英', '第二批'],
+  ['M3', 'SOURCE-3', '源名称三', '0003', 'ORDER-3', 0, '', '操思敏', ''],
+]) {
+  return {
+    category: record({ 商品: [
+      ['物料编码', '', 'SKU', '物料名称', '销售系列', '采购组'],
+      ['0101', '', 'DIM-1', '维度名称一', '系列一', '组一'],
+      ['0202', '', 'DIM-2', '维度名称二', '系列二', '组二'],
+      ['0303', '', '', '', '系列三', '组三'],
+    ] }, '商品.xlsx', 'file-1'),
+    purchaseDivision: record({ 产品线明细: [
+      ['采购组', '备货OA物料编码', '正确物料编码', '采购下单人', '供应商简称', '起订量', '生产周期'],
+      ['组一', '0001', '0101', '李奇', '供应商甲', 5, '20天'],
+      ['组二', '0002', '0202', '邢芳芳', '供应商乙', 2, '30天'],
+      ['组三', '0003', '0303', '', '供应商丙', 0, ''],
+    ] }, '分工.xlsx', 'file-2'),
+    roster: record({ 花名册: [['姓名', '一级部门'], ['申请甲', '海外事业一部'], ['申请乙', '国内事业部']] }, '花名册.xlsx', 'file-3'),
+    demand: record({ Sheet1: demandRows }),
+    singapore: null,
+  };
+}
+
+async function prepared(records = fixture()) {
+  const app = loadApp();
+  app.context.records = records;
+  app.context.rows = await app.run('buildDemandAllocationRows(records, "b2b")');
+  app.run('state.demandRows = rows');
+  return app;
+}
+
+function edit(app, rowIndex, field, value) {
+  app.context.editId = app.context.rows[rowIndex].rowId;
+  app.context.editField = field;
+  app.context.editValue = value;
+  app.run('applyB2bEdit(editId, editField, editValue)');
+}
+
+function effective(app) { return app.run('getEffectiveDemandRows()'); }
+function validation(app) { return app.run('b2bValidationIssues()'); }
+
+test('2B reads source rows once, excludes numeric total and quantity-free auxiliary sheet', async () => {
+  const records = fixture();
+  const detail = [SAMPLE_HEADER,
+    ['M1', 'SOURCE', '源名称', '0001', 'ORDER', 100, '', '徐英', ''],
+    ['M1', 'SOURCE', '源名称', '0001', 'ORDER', 184, '', '徐英', ''],
+    [], ['', '', '', '', '', { t: 'n', v: 284, f: 'SUM(F2:F3)' }],
+  ];
+  records.demand = record({ Sheet1: detail, 配件说明: [
+    ['SPARE PART SKU', '配件名称', '适用产品 / 产品详情'], ['ORDER', '配件', 'M1'],
+  ] });
+  const app = await prepared(records);
+  assert.equal(app.context.rows.length, 2);
+  assert.equal(app.context.rows.reduce((sum, row) => sum + row.quantityNumber, 0), 284);
+  assert.deepEqual(Array.from(app.context.rows, row => row.sourceRowNumber), [2, 3]);
+  assert.notEqual(app.context.rows[0].rowId, app.context.rows[1].rowId, 'same material must retain independent editing identity');
+  assert.deepEqual(Array.from(app.context.rows, row => row.materialCode), ['0101', '0101']);
+});
+
+test('2B gives dimensions priority, retains both procurement feedback columns and uses source fallbacks', async () => {
+  const app = await prepared();
+  const [first, , fallback] = app.context.rows;
+  assert.deepEqual([first.buyer, first.sku, first.materialName, first.materialCode], ['李奇', 'DIM-1', '维度名称一', '0101']);
+  assert.equal(first.supplierShortName, '供应商甲');
+  assert.equal(first.productionCycle, '20天');
+  const remarkKey = app.run('B2B_COLUMNS.find(column => column.label === "备注信息").key');
+  assert.match(first[remarkKey], /备用配件/);
+  assert.match(first[remarkKey], /未交付足够/);
+  assert.deepEqual([fallback.buyer, fallback.sku, fallback.materialName], ['操思敏', 'ORDER-3', '源名称三']);
+  assert.equal(fallback.quantityNumber, 0);
+  assert.equal(fallback.minimumOrderStatus, '满足');
+  assert.equal(validation(app).length, 0);
+});
+
+test('2B falls back from blank 下单sku to SKU and retains rows with missing or invalid quantities', async () => {
+  const app = await prepared(fixture([SAMPLE_HEADER,
+    ['M3', 'SOURCE-3', '源名称', '0003', '', '', '', '操思敏', ''],
+    ['M1', 'SOURCE-1', '源名称', '0001', '', '不是数字', '', '徐英', ''],
+  ]));
+  assert.equal(app.context.rows.length, 2);
+  assert.equal(app.context.rows[0].sku, 'SOURCE-3');
+  assert(app.context.rows.every(row => !Number.isFinite(row.quantityNumber)), 'blank and invalid quantities are not zero');
+  assert.equal(new Set(Array.from(validation(app), issue => issue.rowId)).size, 2);
+  for (const issue of validation(app)) assert.equal(issue.field, 'quantity');
+});
+
+test('editing a corrected code updates unmodified dimension fields and preserves explicit overrides', async () => {
+  const app = await prepared();
+  edit(app, 0, 'buyer', '手动采购人');
+  edit(app, 0, 'materialName', '');
+  edit(app, 0, 'materialCode', '0202');
+  const row = effective(app)[0];
+  assert.deepEqual([row.buyer, row.materialName, row.sku, row.supplierShortName], ['手动采购人', '', 'DIM-2', '供应商乙']);
+  assert.equal(row.materialCode, '0202');
+  assert.equal(row.oaMaterialCode, '0001', 'source key is retained separately from manual corrected code');
+  assert.equal(row.productionCycle, '30天');
+  assert.equal(Number(row.minimumOrderQuantity), 2);
+  assert.equal(row.minimumOrderStatus, '满足');
+  assert.equal(row.materialCodeValid, '是');
+  assert.equal(effective(app)[1].materialCode, '0101', 'editing one source row does not modify same-material sibling');
+});
+
+test('unmatched manual code clears stale automatic fields but keeps deliberate manual values', async () => {
+  const app = await prepared();
+  edit(app, 0, 'supplierShortName', '人工供应商');
+  edit(app, 0, 'materialCode', '999999');
+  const row = effective(app)[0];
+  assert.equal(row.materialCode, '999999');
+  assert.equal(row.supplierShortName, '人工供应商');
+  assert.equal(row.sku, '', 'old-code automatic SKU cannot leak into new material');
+  assert.equal(row.productionCycle, '');
+  assert(row.materialCodeIssue, 'unmatched lookup must remain visible');
+  assert.notEqual(row.materialCodeValid, '是');
+});
+
+test('quantity and MOQ edits recalculate exact decimals, zero values and minimum-order state', async () => {
+  const app = await prepared();
+  edit(app, 0, 'quantity', '1.25');
+  edit(app, 0, 'minimumOrderQuantity', '1.5');
+  assert.equal(effective(app)[0].quantityNumber, 1.25);
+  assert.equal(effective(app)[0].minimumOrderStatus, '不满足');
+  edit(app, 0, 'quantity', '1.5');
+  assert.equal(effective(app)[0].minimumOrderStatus, '满足');
+  edit(app, 0, 'quantity', '0');
+  edit(app, 0, 'minimumOrderQuantity', '0');
+  assert.equal(effective(app)[0].quantityNumber, 0);
+  assert.equal(effective(app)[0].minimumOrderStatus, '满足');
+  assert.equal(validation(app).length, 0);
+});
+
+test('invalid numeric and date edits remain visible and disable download until corrected', async () => {
+  const app = await prepared();
+  for (const [field, value] of [['quantity', 'abc'], ['deliveryDays', '-1'], ['minimumOrderQuantity', 'NaN'], ['requiredReadyDate', '2026-02-30']]) {
+    edit(app, 0, field, value);
+  }
+  const fields = new Set(Array.from(validation(app), issue => issue.field));
+  for (const field of ['quantity', 'deliveryDays', 'minimumOrderQuantity', 'requiredReadyDate']) assert(fields.has(field));
+  app.run('state.filteredRows = getFilteredDemandRows(); updateDemandMetrics()');
+  assert.equal(app.elements.get('#downloadDetailButton').disabled, true);
+  assert.equal(app.elements.get('#downloadBuyerWorkbookButton').disabled, true);
+  for (const [field, value] of [['quantity', '0'], ['deliveryDays', '0'], ['minimumOrderQuantity', '0'], ['requiredReadyDate', '2026-12-01']]) {
+    edit(app, 0, field, value);
+  }
+  assert.equal(validation(app).length, 0);
+  app.run('state.filteredRows = getFilteredDemandRows(); updateDemandMetrics()');
+  assert.equal(app.elements.get('#downloadDetailButton').disabled, false);
+  assert.equal(app.elements.get('#downloadBuyerWorkbookButton').disabled, false);
+});
+
+test('batch fill covers filtered-out rows and only fills blanks across five editable fields', async () => {
+  const app = await prepared();
+  edit(app, 0, 'businessUnit', '已填事业部');
+  edit(app, 0, 'applicant', '已填申请人');
+  edit(app, 0, 'purchaseEntity', '已填采购主体');
+  edit(app, 0, 'oaProcessNo', '原OA号');
+  edit(app, 0, 'requiredReadyDate', '2026-12-02');
+  app.run('state.filters.get("businessUnit").add("已填事业部"); state.currentPage = 2');
+  app.context.bulk = {
+    businessUnit: '批量事业部', applicant: '批量申请人', purchaseEntity: '批量主体',
+    oaProcessNo: 'BATCH-OA', requiredReadyDate: '2026-12-25',
+  };
+  app.run('applyB2bBulk(bulk)');
+  const rows = effective(app);
+  assert.deepEqual([rows[0].businessUnit, rows[0].applicant, rows[0].purchaseEntity, rows[0].oaProcessNo, rows[0].requiredReadyDate],
+    ['已填事业部', '已填申请人', '已填采购主体', '原OA号', '2026-12-02']);
+  assert.deepEqual(Array.from(rows.slice(1), row => [row.businessUnit, row.applicant, row.purchaseEntity, row.oaProcessNo, row.requiredReadyDate]), [
+    ['批量事业部', '批量申请人', '批量主体', 'BATCH-OA', '2026-12-25'],
+    ['批量事业部', '批量申请人', '批量主体', 'BATCH-OA', '2026-12-25'],
+  ]);
+  app.run('rebuildFilterOptions()');
+  assert(app.run('state.filterOptions.businessUnit.includes("批量事业部")'));
+});
+
+test('edited buyer and applicant drive grouping and export naming instead of stale source data', async () => {
+  const app = await prepared();
+  edit(app, 0, 'buyer', '新采购人');
+  edit(app, 0, 'applicant', '新申请人');
+  app.context.exportRows = [effective(app)[0]];
+  const name = app.run('allocationFileName(exportRows, "2B订单", "2026-11-30")');
+  assert.match(name, /2B订单\+新申请人$/);
+  const { workbook } = app.run('buildDetailWorkbook(exportRows, true, B2B_COLUMNS)');
+  assert.deepEqual(Array.from(workbook.SheetNames), ['汇总', '新采购人']);
+});
+
+test('both 2B workbook modes have the same 19 columns, retain text identifiers and numeric quantities', async () => {
+  const app = await prepared();
+  const expected = ['采购单订单下单人', '事业部', '申请人', '采购主体', '供应商简称', '正确物料编码', 'SKU', '名称', '数量', '0A备货号', '采购分工明细是否存在', '今天日期', '天数', '供应商反馈交期', '要求货好时间', '起订量', '生产周期', '起订量是否满足', '备注信息'];
+  edit(app, 0, 'quantity', '2.5');
+  app.run('exportRows = getFilteredDemandRows()');
+  for (const combined of [false, true]) {
+    const { workbook } = app.run(`buildDetailWorkbook(exportRows, ${combined}, B2B_COLUMNS)`);
+    const result = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+    const rows = [];
+    for (const name of result.SheetNames) {
+      const sheet = result.Sheets[name];
+      const table = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+      assert.deepEqual(table[0], expected);
+      assert.equal(sheet['!autofilter'].ref, sheet['!ref']);
+      assert.equal(XLSX.utils.decode_range(sheet['!ref']).e.c, 18);
+      assert.equal(sheet.F2.t, 's');
+      assert.match(sheet.F2.v, /^0/);
+      assert.equal(sheet.I2.t, 'n');
+      if (name !== '汇总') rows.push(...table.slice(1));
+    }
+    assert.equal(rows.length, 3);
+    assert.equal(rows.reduce((total, row) => total + row[8], 0), 5.5);
+  }
+});
+
+test('2B reads native Excel dates independently of their two-digit-year display format', async () => {
+  const serial = (Date.UTC(2026, 11, 1) - Date.UTC(1899, 11, 30)) / 86400000;
+  const records = fixture([
+    ['物料编码', '数量', '要求货好时间'],
+    ['0001', 1, { t: 'n', v: serial, z: 'm/d/yy' }],
+  ]);
+  // Verify the fixture actually uses the previously unrecognized rendered text.
+  const input = XLSX.read(await records.demand.file.arrayBuffer(), { type: 'buffer', cellNF: true });
+  assert.equal(input.Sheets.Sheet1.C2.w, '12/1/26');
+  const app = await prepared(records);
+  assert.equal(effective(app)[0].requiredReadyDate, '2026-12-01');
+  assert.equal(validation(app).length, 0);
+  app.run('exportRows = getFilteredDemandRows()');
+  const { workbook } = app.run('buildDetailWorkbook(exportRows, false, B2B_COLUMNS)');
+  const output = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+  assert.equal(output.Sheets[output.SheetNames[0]].O2.v, '2026-12-01');
+});
+
+test('2B uses underlying quantity and MOQ values rather than rounded display strings', async () => {
+  const records = fixture([
+    ['物料编码', '数量'],
+    ['0001', { t: 'n', v: 1.25, z: '0' }],
+    ['0001', { t: 'n', v: 0, z: '0' }],
+  ]);
+  records.purchaseDivision = record({ 产品线明细: [
+    ['备货OA物料编码', '正确物料编码', '采购下单人', '供应商简称', '起订量'],
+    ['0001', '0101', '李奇', '供应商甲', { t: 'n', v: 1.2, z: '0' }],
+  ] }, '分工.xlsx', 'file-2');
+  const app = await prepared(records);
+  assert.deepEqual(Array.from(effective(app), row => row.quantityNumber), [1.25, 0]);
+  assert.equal(Number(effective(app)[0].minimumOrderQuantity), 1.2);
+  assert.deepEqual(Array.from(effective(app), row => row.minimumOrderStatus), ['满足', '不满足']);
+  assert.equal(validation(app).length, 0);
+  app.run('exportRows = getFilteredDemandRows()');
+  const { workbook } = app.run('buildDetailWorkbook(exportRows, false, B2B_COLUMNS)');
+  const output = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+  const sheet = output.Sheets[output.SheetNames[0]];
+  assert.equal(sheet.I2.v, 1.25);
+  assert.equal(sheet.P2.v, 1.2);
+});
+
+test('restoring the original corrected code restores its original OA-code-scoped division match', async () => {
+  const records = fixture();
+  records.purchaseDivision = record({ 产品线明细: [
+    ['备货OA物料编码', '正确物料编码', '采购下单人', '供应商简称', '起订量', '生产周期'],
+    ['0001', '0101', '李奇', '供应商甲', 5, '20天'],
+    ['0099', '0101', '徐英', '供应商乙', 10, '40天'],
+    ['0002', '0202', '邢芳芳', '供应商丙', 2, '30天'],
+    ['0003', '0303', '操思敏', '供应商丁', 0, ''],
+  ] }, '分工.xlsx', 'file-2');
+  const app = await prepared(records);
+  assert.equal(effective(app)[0].supplierShortName, '供应商甲');
+  edit(app, 0, 'materialCode', '0202');
+  assert.equal(effective(app)[0].supplierShortName, '供应商丙');
+  edit(app, 0, 'materialCode', '0101');
+  const row = effective(app)[0];
+  assert.deepEqual([row.buyer, row.supplierShortName, row.productionCycle], ['李奇', '供应商甲', '20天']);
+  assert.equal(Number(row.minimumOrderQuantity), 5);
+  assert.equal(row.materialCodeIssue, '');
+  assert.equal(row.materialCodeValid, '是');
+});
+
+test('quantity-only detail is retained unless a total label or formula proves it is a summary', async () => {
+  const app = await prepared(fixture([
+    ['物料编码', '数量'],
+    ['0001', 2],
+    ['', 5],
+    ['0002', 3],
+    ['', { t: 'n', v: 10, f: 'SUM(B2:B4)' }],
+    ['合计', 10],
+  ]));
+  assert.deepEqual(Array.from(effective(app), row => row.sourceRowNumber), [2, 3, 4]);
+  assert.deepEqual(Array.from(effective(app), row => row.quantityNumber), [2, 5, 3]);
+  assert.equal(effective(app).reduce((total, row) => total + row.quantityNumber, 0), 10);
+  assert.match(effective(app)[1].materialCodeIssue, /物料编码|采购分工/);
+  assert.notEqual(effective(app)[1].materialCodeValid, '是');
+});

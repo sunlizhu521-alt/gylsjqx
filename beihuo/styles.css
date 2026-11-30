@@ -941,3 +941,99 @@ h2 {
 .purchase-entity-field small { color: #64748b; line-height: 1.6; }
 
 .delivery-days { width: 100px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; text-align: center; }
+
+.b2b-bulk-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+  align-items: end;
+  margin: 16px 0;
+}
+
+.b2b-bulk-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.b2b-bulk-fields input,
+.b2b-cell-input {
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  color: var(--ink);
+  background: #fff;
+  font: inherit;
+  font-weight: 400;
+}
+
+.b2b-cell-input {
+  min-width: 150px;
+  text-align: left;
+}
+
+#categoryPanel[data-category="b2b"] .detail-table th,
+#categoryPanel[data-category="b2b"] .detail-table td {
+  white-space: nowrap;
+}
+
+.b2b-cell-input[data-b2b-field="quantity"],
+.b2b-cell-input[data-b2b-field="minimumOrderQuantity"],
+.b2b-cell-input[data-b2b-field="deliveryDays"] {
+  min-width: 100px;
+  text-align: right;
+}
+
+.b2b-cell-input[data-b2b-field="materialName"],
+.b2b-cell-input[data-b2b-field="supplierShortName"],
+.b2b-cell-input[data-b2b-field="purchaseEntity"],
+.b2b-cell-input[data-b2b-field="stockReason"],
+textarea.b2b-cell-input {
+  min-width: 240px;
+}
+
+textarea.b2b-cell-input {
+  min-height: 54px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.b2b-bulk-fields input:focus-visible,
+.b2b-cell-input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.b2b-cell-input[aria-invalid="true"] {
+  border-color: var(--red);
+  background: #fff6f6;
+}
+
+.b2b-edit-warnings {
+  padding: 10px 12px;
+  border: 1px solid #f0cd8b;
+  border-radius: 6px;
+  color: #784a00;
+  background: #fffaf0;
+  line-height: 1.6;
+}
+
+.b2b-source-rules {
+  margin-bottom: 0;
+  padding-left: 22px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+#regularPurchaseEntityField[hidden],
+#b2bBulkFields[hidden],
+#b2bEditHint[hidden],
+#b2bEditWarnings[hidden],
+#regularFieldSources[hidden],
+#b2bFieldSources[hidden] {
+  display: none;
+}

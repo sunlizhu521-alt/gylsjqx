@@ -65,6 +65,10 @@ const DETAIL_COLUMNS = [
 const EXPORT_COLUMNS = DETAIL_COLUMNS.filter(column => column.key !== "materialCodeValid");
 const COMBINED_EXPORT_COLUMNS = EXPORT_COLUMNS.flatMap(column => column.key === "purchaseOrderNo"
   ? [column, { key: "oaMaterialCode", label: "备货OA的物料编码" }] : [column]);
+const B2B_COLUMNS = DETAIL_COLUMNS.filter(column => !["singaporeOrder", "purchaseOrderNo"].includes(column.key))
+  .map(column => ({ ...column, label: ({ materialName: "名称", oaProcessNo: "0A备货号", stockReason: "备注信息" })[column.key] || column.label }));
+const B2B_READONLY = new Set(["materialCodeValid", "todayDate", "supplierDeliveryDate", "minimumOrderStatus"]);
+const B2B_BULK_KEYS = ["businessUnit", "applicant", "purchaseEntity", "oaProcessNo", "requiredReadyDate"];
 const TABLE_FIELD_ALIASES = {
   productLine: ["销售产品线", "产品线", "一级产品线", "销售线"],
   salesSeries: ["销售系列", "系列", "产品系列", "销售产品系列"],
@@ -83,6 +87,14 @@ const TABLE_FIELD_ALIASES = {
 };
 
 const els = {
+  detailTableHead: document.querySelector("#detailTableHead"),
+  regularPurchaseEntityField: document.querySelector("#regularPurchaseEntityField"),
+  b2bBulkFields: document.querySelector("#b2bBulkFields"),
+  applyB2bBulkButton: document.querySelector("#applyB2bBulkButton"),
+  b2bEditHint: document.querySelector("#b2bEditHint"),
+  b2bEditWarnings: document.querySelector("#b2bEditWarnings"),
+  regularFieldSources: document.querySelector("#regularFieldSources"),
+  b2bFieldSources: document.querySelector("#b2bFieldSources"),
   purchaseEntityInput: document.querySelector("#purchaseEntityInput"),
   slotGrid: document.querySelector("#slotGrid"),
   demandSlot: document.querySelector("#demandSlot"),
@@ -114,6 +126,7 @@ const els = {
 };
 
 function newCategoryView() { return {
+  b2bBulkValues: {},
   purchaseEntityOverride: "",
   demandRows: [],
   editRows: [],
@@ -134,10 +147,11 @@ const state = {
 function currentCategory() { return DEMAND_CATEGORIES.find(category => category.id === state.activeCategory); }
 function currentSlots() { return slots.filter(slot => !DEMAND_CATEGORIES.some(category => category.slotId === slot.id) || slot.id === currentCategory().slotId); }
 function saveCategoryView() { state.categoryViews.set(state.activeCategory, Object.fromEntries(VIEW_KEYS.map(key => [key, state[key]]))); }
-function invalidateSlot(slotId) {
+function invalidateSlot(slotId, preserveDemand = false) {
   saveCategoryView();
   const category = DEMAND_CATEGORIES.find(item => item.slotId === slotId);
-  if (category) state.categoryViews.set(category.id, newCategoryView());
+  if (category && preserveDemand) state.categoryViews.get(category.id).dirty = true;
+  else if (category) state.categoryViews.set(category.id, newCategoryView());
   else for (const view of state.categoryViews.values()) view.dirty = true;
   Object.assign(state, state.categoryViews.get(state.activeCategory));
   ++dashboardRevision;
@@ -166,6 +180,10 @@ async function init() {
 }
 
 function bindEvents() {
+  els.b2bBulkFields?.addEventListener("input", event => {
+    if (event.target.dataset.b2bBulk) state.b2bBulkValues[event.target.dataset.b2bBulk] = event.target.value;
+  });
+  els.applyB2bBulkButton?.addEventListener("click", () => applyB2bBulk(state.b2bBulkValues));
   els.categoryTabs?.addEventListener("click", event => { const id = event.target.closest("[data-category]")?.dataset.category; if (id) switchCategory(id); });
   els.categoryTabs?.addEventListener("keydown", event => {
     const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
@@ -175,6 +193,8 @@ function bindEvents() {
     const id = DEMAND_CATEGORIES[next].id; switchCategory(id); els.categoryTabs.querySelector(`[data-category="${id}"]`).focus();
   });
   els.detailTableBody?.addEventListener("change", event => {
+    const b2bInput = event.target.closest("[data-b2b-field]");
+    if (b2bInput) { applyB2bEdit(b2bInput.dataset.b2bRow, b2bInput.dataset.b2bField, b2bInput.value); return; }
     const input = event.target.closest("[data-delivery-days]");
     if (!input) return;
     if (!input.checkValidity()) { input.reportValidity(); return; }
@@ -353,7 +373,7 @@ async function applySlot(slotId, options = {}) {
   const db = await openDb();
   await putRecord(db, updatedRecord);
   db.close();
-  invalidateSlot(slotId);
+  invalidateSlot(slotId, slotId === "demand-b2b" && !record.pendingFile);
   if (!options.skipRefresh) await refresh();
   return true;
 }
@@ -452,10 +472,14 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   }
 
   try {
-    const rows = await buildDemandAllocationRows(records);
+    const rows = await buildDemandAllocationRows(records, categoryId);
     if (revision !== dashboardRevision || categoryId !== state.activeCategory) return;
     if (preserveEdits) {
-      const rowKey = row => JSON.stringify([row.businessUnit, row.materialCode, row.sourceSheet, row.sourceRowNumber, row.oaProcessNo]);
+      const rowKey = row => row.rowId || JSON.stringify([row.businessUnit, row.materialCode, row.sourceSheet, row.sourceRowNumber, row.oaProcessNo]);
+      if (categoryId === "b2b") {
+        const edits = new Map(previousRows.map(row => [row.rowId, row.overrides]));
+        rows.forEach(row => { row.overrides = { ...edits.get(row.rowId) }; refreshB2bRow(row); });
+      }
       const days = new Map(previousRows.map(row => [rowKey(row), row.deliveryDays]));
       rows.forEach(row => {
         if (days.has(rowKey(row))) row.deliveryDays = days.get(rowKey(row));
@@ -479,14 +503,15 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   renderDemandDashboard();
 }
 
-async function buildDemandAllocationRows(records) {
+async function buildDemandAllocationRows(records, categoryId = "regular") {
   const [categoryRows, divisionRows, rosterRows, demandRows, singaporeRows] = await Promise.all([
     readTableRows(records.category, "Dim-YL医疗器械商品分类"),
-    readTableRows(records.purchaseDivision, "产品线明细", true, true),
+    readTableRows(records.purchaseDivision, "产品线明细", true, true, categoryId === "b2b"),
     readTableRows(records.roster),
-    readTableRows(records.demand, "", false, true),
+    readTableRows(records.demand, "", false, true, categoryId === "b2b"),
     readTableRows(records.singapore, "Dim-新加坡公司下单"),
   ]);
+  if (categoryId === "b2b") return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows);
   const categoryIndex = buildCategoryIndex(categoryRows);
   const divisionIndex = buildPurchaseDivisionIndex(divisionRows);
   const minimumOrderIndex = buildMinimumOrderIndex(divisionRows);
@@ -588,6 +613,197 @@ async function buildDemandAllocationRows(records) {
   }));
 }
 
+function buildB2bProductIndex(tables) {
+  const byMaterial = new Map();
+  for (const { rows } of tables) {
+    const headerIndex = findHeaderRowIndex(rows, ["物料编码", "SKU", "物料名称", "金蝶名称", "销售系列"]);
+    if (headerIndex < 0) continue;
+    const cols = buildColumnMapByAliases(rows[headerIndex], {
+      materialCode: TABLE_FIELD_ALIASES.demandMaterialCode, sku: ["SKU"],
+      materialName: ["金蝶名称", "物料名称", "产品名称", "名称"],
+      productLine: TABLE_FIELD_ALIASES.productLine, salesSeries: TABLE_FIELD_ALIASES.salesSeries,
+      purchaseGroup: TABLE_FIELD_ALIASES.purchaseGroup,
+    });
+    for (const row of rows.slice(headerIndex + 1)) {
+      const key = normalizeLookupKey(getCellValue(row, cols.materialCode));
+      if (key) pushMapArray(byMaterial, key, Object.fromEntries(Object.entries(cols).map(([field, col]) => [field, getCellValue(row, col)])));
+    }
+  }
+  return { byMaterial };
+}
+
+function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables) {
+  const division = buildPurchaseDivisionIndex(divisionTables);
+  const byCorrectMaterial = new Map();
+  // Correct-code edits use a separate index; a corrected code must not be remapped as an OA original code.
+  for (const items of division.byMaterial.values()) for (const item of items) {
+    pushMapArray(byCorrectMaterial, normalizeLookupKey(item.correctMaterialCode), item);
+  }
+  const minimum = new Map();
+  for (const { rows } of divisionTables) {
+    const hi = findHeaderRowIndex(rows, TABLE_FIELD_ALIASES.divisionMaterialCode, 1);
+    if (hi < 0) continue;
+    const codeCol = findOaMaterialCodeColumn(rows[hi], TABLE_FIELD_ALIASES.divisionMaterialCode);
+    const cols = buildColumnMapByAliases(rows[hi], { moq: ["起订量", "起订数量", "最小起订量", "MOQ"] });
+    for (const row of rows.slice(hi + 1)) {
+      const key = normalizeLookupKey(getCellValue(row, codeCol)), raw = getCellValue(row, cols.moq);
+      if (key && raw) pushMapArray(minimum, key, raw);
+    }
+  }
+  const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables) };
+  const result = [];
+  let foundTable = false;
+  for (const { rows, source, totalRows = new Set() } of demandTables) {
+    const hi = rows.slice(0, 30).findIndex(row => findExactHeaderColumnIndex(row, "数量") !== undefined &&
+      row.some(value => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码", "SKU", "下单sku", "产品名称", "物料名称", "名称"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value))));
+    if (hi < 0) continue;
+    foundTable = true;
+    const header = rows[hi];
+    const cols = buildColumnMapByAliases(header, {
+      applicant: TABLE_FIELD_ALIASES.demandApplicant, businessUnit: ["事业部"],
+      purchaseEntity: TABLE_FIELD_ALIASES.demandPurchaseEntity,
+      oaProcessNo: ["0A备货号", "OA备货号", ...TABLE_FIELD_ALIASES.demandProcessNo],
+      requiredReadyDate: TABLE_FIELD_ALIASES.demandRequiredReadyDate,
+      buyer: ["对接采购", ...TABLE_FIELD_ALIASES.divisionBuyer],
+      materialName: ["产品名称", "物料名称", "名称"], sku: ["SKU"],
+      deliveryDays: ["天数"],
+    });
+    cols.oaMaterialCode = findOaMaterialCodeColumn(header, TABLE_FIELD_ALIASES.demandMaterialCode);
+    cols.correctMaterialCode = findExactHeaderColumnIndex(header, "正确物料编码");
+    cols.quantity = findDemandQuantityColumnIndex(header, cols);
+    const orderSkuCol = findExactHeaderColumnIndex(header, "下单sku");
+    const noteCols = header.flatMap((value, index) => ["采购反馈", "备注信息", "备注", "备货原因"].includes(normalizeDemandHeader(value)) ? [index] : []);
+    for (let index = hi + 1; index < rows.length; index++) {
+      const raw = rows[index];
+      if (!raw.some(value => String(value ?? "").trim())) continue;
+      const values = Object.fromEntries(Object.entries(cols).map(([key, col]) => [key, getCellValue(raw, col)]));
+      values.sku = getCellValue(raw, orderSkuCol) || getCellValue(raw, findExactHeaderColumnIndex(header, "SKU"));
+      values.stockReason = noteCols.map(col => getCellValue(raw, col)).filter(Boolean).join("；");
+      const identity = values.oaMaterialCode || values.correctMaterialCode || values.sku || values.materialName;
+      const totalLabel = /^(?:合计|总计|小计|总数量|数量合计|total|subtotal)$/i;
+      // A lone quantity may be incomplete demand. Only a total label or aggregate formula proves a total row.
+      if (!identity && (totalRows.has(index + 1) || raw.some(value => totalLabel.test(String(value).trim()))) && raw.every((value, col) => col === cols.quantity || !String(value ?? "").trim() || totalLabel.test(String(value).trim()))) continue;
+      if ([values.oaMaterialCode, values.correctMaterialCode, values.sku, values.materialName].some(value => totalLabel.test(value))) continue;
+      const row = {
+        rowId: JSON.stringify([source.slotId || "demand-b2b", source.sheetName, index + 1]),
+        sourceFile: source.fileName, sourceSheet: source.sheetName, sourceSlotId: source.slotId,
+        sourceRowNumber: index + 1, sourceValues: values, overrides: {}, lookup,
+      };
+      refreshB2bRow(row); result.push(row);
+    }
+  }
+  if (!foundTable) throw new Error("2B订单：未找到包含“数量”和物料编码／SKU／名称的明细表头，请检查上传文件。");
+  return result;
+}
+
+function refreshB2bRow(row) {
+  const { sourceValues: source, lookup, overrides } = row;
+  const issues = [];
+  const unique = (items, field, label) => {
+    const values = uniqueSortedValues(items.map(item => item[field]));
+    if (values.length > 1) { issues.push(`${label}存在多个候选：${values.join("、")}，请核实后逐行填写`); return null; }
+    return values[0] || "";
+  };
+  const originalKey = normalizeLookupKey(source.oaMaterialCode);
+  const originalProducts = lookup.category.byMaterial.get(originalKey) || [];
+  const group = unique(originalProducts, "purchaseGroup", "采购组");
+  const allOriginal = lookup.division.byMaterial.get(originalKey) || [];
+  const grouped = lookup.division.byGroupMaterial.get(makeGroupMaterialKey(group, source.oaMaterialCode)) || [];
+  let candidates = grouped.length ? grouped : allOriginal;
+  let materialCode = unique(candidates, "correctMaterialCode", "正确物料编码");
+  const originalCorrectCode = materialCode || (!lookup.division.usesCorrectedCodes ? source.oaMaterialCode : "");
+  const codeChanged = Object.hasOwn(overrides, "materialCode") && normalizeLookupKey(overrides.materialCode) !== normalizeLookupKey(originalCorrectCode);
+  const directCorrect = codeChanged || (!source.oaMaterialCode && source.correctMaterialCode);
+  if (directCorrect) {
+    materialCode = Object.hasOwn(overrides, "materialCode") ? overrides.materialCode : source.correctMaterialCode;
+    candidates = lookup.byCorrectMaterial.get(normalizeLookupKey(materialCode)) || [];
+    issues.length = 0;
+  } else if (!lookup.division.usesCorrectedCodes) materialCode = source.oaMaterialCode;
+  if (candidates.some(item => item.mappingIssue)) {
+    issues.push("分工表正确物料编码为空或缺失，请核对分工映射");
+    if (!directCorrect) materialCode = "";
+  }
+  if (!candidates.length) issues.push(`未找到${directCorrect ? "正确物料编码" : "备货OA物料编码"} ${materialCode || source.oaMaterialCode || "（空白）"} 对应的采购分工，请补充分工或逐行填写`);
+  const products = lookup.category.byMaterial.get(normalizeLookupKey(materialCode)) || [];
+  const moqValues = candidates.flatMap(item => (lookup.minimum.get(normalizeLookupKey(item.materialCode)) || []).map(value => ({ value })));
+  const dimensionOrSource = (items, field, label, fallback) => {
+    const value = unique(items, field, label);
+    return value === null ? "" : value || (codeChanged ? "" : fallback || "");
+  };
+  const applicant = overrides.applicant ?? source.applicant ?? "";
+  const automatic = {
+    materialCode: materialCode || "", oaMaterialCode: source.oaMaterialCode || "",
+    buyer: dimensionOrSource(candidates, "buyer", "采购下单人", source.buyer),
+    supplierShortName: unique(candidates, "supplierShortName", "供应商") || "",
+    sku: dimensionOrSource(products, "sku", "SKU", source.sku),
+    materialName: dimensionOrSource(products, "materialName", "名称", source.materialName),
+    productLine: unique(products, "productLine", "产品线"), salesSeries: unique(products, "salesSeries", "系列"),
+    purchaseGroup: unique(products, "purchaseGroup", "采购组"),
+    applicant, businessUnit: source.businessUnit || lookup.roster.byName.get(normalizeLookupKey(applicant)) || "",
+    purchaseEntity: source.purchaseEntity || "", oaProcessNo: source.oaProcessNo || "", stockReason: source.stockReason || "",
+    requiredReadyDate: b2bDate(source.requiredReadyDate) || source.requiredReadyDate || "",
+    deliveryDays: source.deliveryDays || "", quantity: source.quantity || "",
+    minimumOrderQuantity: unique(moqValues, "value", "起订量") || "", productionCycle: unique(candidates, "productionCycle", "生产周期") || "",
+  };
+  Object.assign(row, automatic, overrides);
+  row.quantityNumber = getDemandRowQuantity([row.quantity], { quantity: 0 });
+  if (Number.isFinite(row.quantityNumber)) row.quantity = String(row.quantityNumber);
+  const minimumNumber = getDemandRowQuantity([row.minimumOrderQuantity], { quantity: 0 });
+  row.minimumOrderStatus = getMinimumOrderStatus(row.quantityNumber, minimumNumber);
+  row.materialCodeIssue = issues.join("；");
+  row.materialCodeValid = !candidates.length ? "否" : issues.length ? "待核对" : "是";
+  row.sourceRows = [{ sourceFile: row.sourceFile, sourceSheet: row.sourceSheet, sourceRowNumber: row.sourceRowNumber,
+    sourceSlotId: row.sourceSlotId, applicant: row.applicant, oaProcessNo: row.oaProcessNo, oaMaterialCode: row.oaMaterialCode, quantityNumber: row.quantityNumber }];
+  return row;
+}
+
+function b2bDate(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  let match = text.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
+  if (!match) { const us = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (us) match = [us[0], us[3], us[1], us[2]]; }
+  if (!match) return "";
+  const [, y, m, d] = match.map(Number), date = new Date(Date.UTC(y, m - 1, d));
+  return y >= 1900 && y <= 9999 && date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : "";
+}
+
+function b2bValidationIssues() {
+  if (state.activeCategory !== "b2b") return [];
+  return state.demandRows.flatMap(row => {
+    const issues = [];
+    const add = (field, message) => issues.push({ rowId: row.rowId, field, message: `${row.sourceFile} / ${row.sourceSheet} 第 ${row.sourceRowNumber} 行：${message}` });
+    if (!Number.isFinite(row.quantityNumber) || row.quantityNumber < 0) add("quantity", "数量需填写非负数，空白或异常值不能当作0。");
+    if (row.minimumOrderQuantity !== "" && (!Number.isFinite(getDemandRowQuantity([row.minimumOrderQuantity], { quantity: 0 })) || Number(String(row.minimumOrderQuantity).replace(/,/g, "")) < 0)) add("minimumOrderQuantity", "起订量需填写非负数，或留空。");
+    if (row.deliveryDays !== "" && (!/^\d+$/.test(String(row.deliveryDays)) || Number(row.deliveryDays) > 36500)) add("deliveryDays", "天数需填写0至36500的整数，或留空。");
+    if (row.requiredReadyDate && !b2bDate(row.requiredReadyDate)) add("requiredReadyDate", "要求货好时间需填写完整有效日期，例如2026-12-01，或留空。");
+    return issues;
+  });
+}
+
+function applyB2bEdit(rowId, key, value) {
+  if (state.activeCategory !== "b2b" || B2B_READONLY.has(key) || !B2B_COLUMNS.some(column => column.key === key)) return;
+  const row = state.demandRows.find(item => item.rowId === rowId);
+  if (!row) return;
+  const text = String(value ?? "").trim();
+  row.overrides[key] = key === "requiredReadyDate" ? b2bDate(text) || text : text;
+  refreshB2bRow(row);
+  rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard();
+}
+
+function applyB2bBulk(values) {
+  if (state.activeCategory !== "b2b") return;
+  for (const row of state.demandRows) {
+    for (const key of B2B_BULK_KEYS) {
+      const text = String(values[key] ?? "").trim();
+      if (text && !String(row[key] ?? "").trim()) row.overrides[key] = key === "requiredReadyDate" ? b2bDate(text) || text : text;
+    }
+    refreshB2bRow(row);
+  }
+  rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard();
+}
+
+function getEffectiveDemandRows() { return state.demandRows; }
+
 function mergeDemandRowsByMaterial(rows) {
   const groups = new Map();
   rows.forEach((row) => {
@@ -632,15 +848,15 @@ function mergeDemandRowsByMaterial(rows) {
   });
 }
 
-async function readTableRows(record, preferredSheetName = "", onlyExactSheet = false, preserveSourceRows = false) {
+async function readTableRows(record, preferredSheetName = "", onlyExactSheet = false, preserveSourceRows = false, b2bValues = false) {
   if (!record) return [];
-  const workbook = await readWorkbook(record.file);
+  const workbook = await readWorkbook(record.file, b2bValues);
   if (onlyExactSheet && !workbook.SheetNames.includes(preferredSheetName)) {
     throw new Error(`${record.name}：缺少“${preferredSheetName}”工作表，请上传正确文件；不会读取其他 sheet`);
   }
   const sheetNames = onlyExactSheet ? [preferredSheetName] : getOrderedSheetNames(workbook, preferredSheetName);
   return sheetNames.map((sheetName) => ({
-    rows: sheetToRows(workbook.Sheets[sheetName], preserveSourceRows),
+    ...readAllocationSheet(workbook.Sheets[sheetName], preserveSourceRows, b2bValues, workbook.Workbook?.WBProps?.date1904),
     source: {
       fileName: record.name,
       slotId: record.id,
@@ -658,20 +874,44 @@ function getOrderedSheetNames(workbook, preferredSheetName) {
   return [preferred, ...sheetNames.filter((sheetName) => sheetName !== preferred)];
 }
 
-async function readWorkbook(file) {
+async function readWorkbook(file, cellNF = false) {
   const extension = String(file?.name || "").split(".").pop()?.toLowerCase();
   if (extension === "csv") {
     return window.XLSX.read(await file.text(), {
       type: "string",
       raw: false,
       cellText: true,
+      cellNF,
     });
   }
   return window.XLSX.read(await file.arrayBuffer(), {
     type: "array",
     cellText: true,
     cellStyles: true,
+    cellNF,
   });
+}
+
+function readAllocationSheet(sheet, preserveSourceRows, b2bValues, date1904) {
+  if (!b2bValues) return { rows: sheetToRows(sheet, preserveSourceRows) };
+  const rows = sheetToRows(sheet, true), totalRows = new Set();
+  const hi = findHeaderRowIndex(rows, ["数量", "起订量", "备货OA物料编码", "正确物料编码", "物料编码", "SKU", "产品名称"]);
+  const numberColumns = new Set((rows[hi] || []).flatMap((value, c) =>
+    ["数量", "天数", "起订量", "起订数量", "最小起订量", "MOQ"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value)) ? [c] : []));
+  for (const [address, cell] of Object.entries(sheet || {})) {
+    if (address.startsWith("!")) continue;
+    const { r, c } = window.XLSX.utils.decode_cell(address);
+    if (!rows[r] || r <= hi) continue;
+    if (numberColumns.has(c)) {
+      // Values, not display strings: 1.25 formatted as "0" must remain 1.25.
+      if (cell.t === "n" && Number.isFinite(cell.v)) rows[r][c] = cell.v;
+      if (/^\s*(?:_xlfn\.)?(?:SUM|SUBTOTAL|AGGREGATE)\s*\(/i.test(String(cell.f || "").replace(/^=/, ""))) totalRows.add(r + 1);
+    } else if (cell.t === "n" && window.XLSX.SSF.is_date(cell.z || "")) {
+      const date = window.XLSX.SSF.parse_date_code(cell.v, { date1904: Boolean(date1904) });
+      if (date) rows[r][c] = `${String(date.y).padStart(4, "0")}-${String(date.m).padStart(2, "0")}-${String(date.d).padStart(2, "0")}`;
+    }
+  }
+  return { rows, totalRows };
 }
 
 function sheetToRows(sheet, preserveSourceRows = false) {
@@ -1011,6 +1251,10 @@ function resetAllFilterState() {
 }
 
 function renderShell() {
+  const b2b = state.activeCategory === "b2b";
+  for (const element of [els.b2bBulkFields, els.b2bEditHint, els.b2bFieldSources]) if (element) element.hidden = !b2b;
+  for (const element of [els.regularPurchaseEntityField, els.regularFieldSources]) if (element) element.hidden = b2b;
+  els.b2bBulkFields?.querySelectorAll("[data-b2b-bulk]").forEach(input => { input.value = state.b2bBulkValues[input.dataset.b2bBulk] || ""; });
   if (els.slotCount) els.slotCount.textContent = String(currentSlots().length);
   if (els.uploadedCount) els.uploadedCount.textContent = String(countUploadedRecords());
   if (els.appliedCount) els.appliedCount.textContent = String(countAppliedRecords());
@@ -1019,7 +1263,10 @@ function renderShell() {
   if (els.demandSlot) els.demandSlot.innerHTML = renderSlot({ id: currentCategory().slotId, label: currentCategory().label + "备货需求表" });
   if (els.activeCategoryName) els.activeCategoryName.textContent = currentCategory().label;
   if (els.purchaseEntityInput) els.purchaseEntityInput.value = state.purchaseEntityOverride;
-  if (els.categoryPanel) els.categoryPanel.setAttribute("aria-labelledby", "category-tab-" + state.activeCategory);
+  if (els.categoryPanel) {
+    els.categoryPanel.setAttribute("aria-labelledby", "category-tab-" + state.activeCategory);
+    els.categoryPanel.setAttribute("data-category", state.activeCategory);
+  }
   els.categoryTabs?.querySelectorAll("[data-category]").forEach(button => {
     const active = button.dataset.category === state.activeCategory;
     button.setAttribute("aria-selected", String(active)); button.tabIndex = active ? 0 : -1;
@@ -1073,6 +1320,12 @@ function renderDemandDashboard(emptyMessage = state.emptyMessage) {
   renderFilterControls();
   renderDemandTable(emptyMessage);
   renderMaterialCodeWarnings();
+  const issues = b2bValidationIssues();
+  if (els.b2bEditWarnings) {
+    els.b2bEditWarnings.hidden = !issues.length;
+    els.b2bEditWarnings.innerHTML = issues.length ? `<strong>请修正以下内容后下载：</strong><ul>${issues.map(issue => `<li>${escapeHtml(issue.message)}</li>`).join("")}</ul>` : "";
+  }
+  if (els.applyB2bBulkButton) els.applyB2bBulkButton.disabled = state.loading || state.dirty || !state.demandRows.length;
   renderPagination();
 }
 
@@ -1105,7 +1358,8 @@ function getFilteredDemandRows() {
       return getRowFilterValues(row, filter.key).some((value) => selected.has(value));
     })
   ).map(row => ({ ...row, ...deliveryFields(row.deliveryDays),
-    purchaseEntity: row.purchaseEntity || state.purchaseEntityOverride,
+    ...(state.activeCategory === "b2b" ? { deliveryDays: row.deliveryDays } : {}),
+    purchaseEntity: state.activeCategory === "b2b" ? row.purchaseEntity : row.purchaseEntity || state.purchaseEntityOverride,
     deliveryRowIndex: state.demandRows.indexOf(row)
   })).sort((left, right) => {
     const a = String(left.supplierShortName ?? "").trim();
@@ -1124,7 +1378,7 @@ function updateDemandMetrics() {
   if (els.beihuoTotal) els.beihuoTotal.textContent = unresolvedCount ? "待核对" : formatMetricNumber(total);
   if (els.quantityTotal) els.quantityTotal.textContent = `数量合计：${formatMetricNumber(total)}${quantityWarning}`;
   if (els.supplierCount) els.supplierCount.textContent = formatMetricNumber(supplierCount);
-  const disabled = state.dirty || state.loading || state.exporting || libraryPending > 0 || !state.filteredRows.length || !window.XLSX;
+  const disabled = state.dirty || state.loading || state.exporting || libraryPending > 0 || !state.filteredRows.length || !window.XLSX || b2bValidationIssues().length > 0;
   if (els.downloadDetailButton) els.downloadDetailButton.disabled = disabled;
   if (els.downloadBuyerWorkbookButton) els.downloadBuyerWorkbookButton.disabled = disabled;
 }
@@ -1226,6 +1480,7 @@ function closeFilterMenus() {
 
 function renderDemandTable(emptyMessage) {
   if (!els.detailTableBody || !els.detailEmpty) return;
+  if (els.detailTableHead) els.detailTableHead.innerHTML = getPreviewColumns().map(column => `<th>${escapeHtml(column.label)}</th>`).join("");
   const rows = getCurrentPageRows();
   els.detailTableBody.innerHTML = rows.map(renderDemandTableRow).join("");
   els.detailEmpty.hidden = state.filteredRows.length > 0;
@@ -1273,7 +1528,19 @@ function renderPagination() {
   if (els.nextPageButton) els.nextPageButton.disabled = state.currentPage >= pageCount;
 }
 
+function getPreviewColumns() { return state.activeCategory === "b2b" ? B2B_COLUMNS : DETAIL_COLUMNS.filter(column => column.key !== "stockReason"); }
+
 function renderDemandTableRow(row) {
+  if (state.activeCategory === "b2b") {
+    const invalid = new Set(b2bValidationIssues().filter(issue => issue.rowId === row.rowId).map(issue => issue.field));
+    return `<tr>${B2B_COLUMNS.map(column => {
+      const value = escapeHtml(row[column.key] ?? "");
+      if (B2B_READONLY.has(column.key)) return `<td>${value}</td>`;
+      const attrs = `class="b2b-cell-input" data-b2b-row="${escapeHtml(row.rowId)}" data-b2b-field="${column.key}" aria-label="${escapeHtml(row.materialCode || row.sourceRowNumber)} ${column.label}" aria-invalid="${invalid.has(column.key)}"`;
+      return column.key === "stockReason" ? `<td><textarea ${attrs} rows="2">${value}</textarea></td>`
+        : `<td><input ${attrs} type="text" ${["quantity", "minimumOrderQuantity", "deliveryDays"].includes(column.key) ? 'inputmode="decimal"' : ''} value="${value}"${column.key === "requiredReadyDate" ? ' placeholder="YYYY-MM-DD"' : ''}></td>`;
+    }).join("")}</tr>`;
+  }
   return `
     <tr>
       ${DETAIL_COLUMNS.filter(column => column.key !== "stockReason").map((column) => column.key === "deliveryDays"
@@ -1285,6 +1552,7 @@ function renderDemandTableRow(row) {
 
 async function downloadDetailWorkbook(splitIntoSheets = false) {
   if (state.exporting || state.loading || state.dirty || libraryPending) return;
+  if (b2bValidationIssues().length) { renderDemandDashboard(); return; }
   const invalidDays = document.querySelector('.delivery-days:invalid');
   if (invalidDays?.reportValidity) { invalidDays.reportValidity(); return; }
   if (state.filteredRows.some(row => row.deliveryRowIndex !== undefined)) {
@@ -1302,6 +1570,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
   // Capture the category and rows before ZIP generation can yield to a tab switch.
   const exportRows = state.filteredRows.map(row => ({ ...row, sourceRows: row.sourceRows?.map(source => ({ ...source })) }));
   const category = currentCategory().label, today = deliveryFields("").todayDate;
+  const columns = state.activeCategory === "b2b" ? B2B_COLUMNS : splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS;
   const groups = new Map();
   for (const row of exportRows) {
     const buyer = String(row.buyer ?? '').trim();
@@ -1311,7 +1580,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
   state.exporting = true; updateDemandMetrics();
   try {
     if (splitIntoSheets) {
-      const { workbook, sheetShapes } = buildDetailWorkbook(exportRows, true);
+      const { workbook, sheetShapes } = buildDetailWorkbook(exportRows, true, columns);
       const fileName = allocationFileName(exportRows, category, today) + '.xlsx';
       await writeStyledDetailWorkbook(workbook, sheetShapes, fileName);
       return;
@@ -1319,7 +1588,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
     const archive = groups.size > 1 ? new window.JSZip() : null;
     let index = 0;
     for (const [buyer, rows] of groups) {
-      const { workbook, sheetShapes } = buildDetailWorkbook(rows);
+      const { workbook, sheetShapes } = buildDetailWorkbook(rows, false, columns);
       const safeBuyer = (buyer || '未填写采购下单人').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80);
       const fileName = `${allocationFileName(rows, category, today)}-${++index}-${safeBuyer}.xlsx`;
       if (archive) {
@@ -1345,9 +1614,9 @@ function allocationFileName(rows, category, today) {
   return `${today}-备货分配分配-${category}+${applicants.join('&')}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
 }
 
-function buildDetailWorkbook(rows, splitIntoSheets = false) {
+function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS) {
   const workbook = window.XLSX.utils.book_new();
-  const columns = splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS;
+  const b2b = columns === B2B_COLUMNS;
   // WPS saves its native row/column reading highlight in this boolean custom property.
   workbook.Custprops = { KSOReadingLayout: true };
   workbook.Workbook = { CalcPr: { calcMode: "auto", fullCalcOnLoad: true, forceFullCalc: true } };
@@ -1358,6 +1627,10 @@ function buildDetailWorkbook(rows, splitIntoSheets = false) {
     const sheetRows = [
       columns.map((column) => column.label),
       ...buyerRows.map((row) => columns.map((column) => {
+        if (b2b && ["minimumOrderQuantity", "deliveryDays"].includes(column.key)) {
+          const value = getDemandRowQuantity([row[column.key]], { quantity: 0 });
+          return Number.isFinite(value) ? value : "";
+        }
         if (column.key !== "quantity") {
           const value = row[column.key] ?? "";
           return typeof value === "string" ? value.replace(/[\r\n\u2028\u2029]+/g, " ") : value;
@@ -1371,13 +1644,13 @@ function buildDetailWorkbook(rows, splitIntoSheets = false) {
     const quantityColumn = columns.findIndex((column) => column.key === "quantity");
     for (let rowIndex = 1; rowIndex < sheetRows.length; rowIndex += 1) {
       const cell = worksheet[window.XLSX.utils.encode_cell({ r: rowIndex, c: quantityColumn })];
-      if (cell?.t === "n") cell.z = "0";
+      if (cell?.t === "n") cell.z = b2b ? "General" : "0";
     }
     addDeliveryFormulas(worksheet, buyerRows, columns);
     worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
     worksheet["!autofilter"] = { ref: worksheet["!ref"] };
     window.XLSX.utils.book_append_sheet(workbook, worksheet, makeUniqueSheetName(name, usedSheetNames));
-    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns });
+    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b });
   }
 
   return { workbook, sheetShapes };
@@ -1506,7 +1779,8 @@ function styleDetailWorksheetXml(xml, shape) {
     const row = ensureWorksheetRow(documentXml, sheetData, rowIndex);
     for (let columnIndex = 1; columnIndex <= shape.columnCount; columnIndex += 1) {
       const cell = ensureWorksheetCell(documentXml, row, rowIndex, columnIndex);
-      cell.setAttribute("s", detailExportStyle(rowIndex, columns[columnIndex-1]?.key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
+      const key = columns[columnIndex-1]?.key;
+      cell.setAttribute("s", detailExportStyle(rowIndex, shape.b2b && key === "quantity" ? "b2bQuantity" : key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
     }
   }
 

@@ -78,14 +78,19 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
    await choose(category);assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(),true);
    assert.equal(await page.evaluate(()=>state.demandRows.length),0);
    await upload(categories[category][1],demand(category+'.xlsx',quantity,count,applicants));await expectRows(quantity,count);
-   await page.locator('#purchaseEntityInput').fill(category+'手填主体');
-   await page.locator('[data-delivery-days="0"]').fill('3');await page.locator('[data-delivery-days="0"]').press('Tab');
+   if(category==='b2b'){
+    await page.locator('[data-b2b-bulk="purchaseEntity"]').fill(category+'手填主体');await page.locator('#applyB2bBulkButton').click();
+    await page.locator('[data-b2b-field="deliveryDays"]').first().fill('3');await page.locator('[data-b2b-field="deliveryDays"]').first().press('Tab');
+   }else{
+    await page.locator('#purchaseEntityInput').fill(category+'手填主体');
+    await page.locator('[data-delivery-days="0"]').fill('3');await page.locator('[data-delivery-days="0"]').press('Tab');
+   }
   }
   await choose('regular');await expectRows(10,25);assert.deepEqual(await snapshot(),regularSnapshot,'category switches preserve edits, filters and page');
-  await choose('b2b');await expectRows(100,2);assert.equal(await page.locator('#purchaseEntityInput').inputValue(),'b2b手填主体');
-  assert.equal(await page.locator('[data-delivery-days="0"]').inputValue(),'3');
+  await choose('b2b');await expectRows(100,2);assert.equal(await page.locator('[data-b2b-bulk="purchaseEntity"]').inputValue(),'b2b手填主体');
+  assert.equal(await page.locator('[data-b2b-field="deliveryDays"]').first().inputValue(),'3');
   const beforeSingapore=await snapshot();await upload('file-5',shared['file-5']);
-  await page.waitForFunction(()=>state.demandRows.every(r=>r.singaporeOrder==='是'));assert.deepEqual(await snapshot(),beforeSingapore);
+  await page.waitForFunction(()=>!state.loading&&!state.dirty&&!libraryPending);assert.deepEqual(await snapshot(),beforeSingapore);
   for(const category of ['electronic','parts','regular']){await choose(category);await page.waitForFunction(()=>state.demandRows.length&&state.demandRows.every(r=>r.singaporeOrder==='是'));}
   await upload('file-2',division('新采购'));await page.waitForFunction(()=>state.demandRows.every(r=>r.buyer.startsWith('新采购')));
   for(const category of ['b2b','electronic','parts']){await choose(category);await page.waitForFunction(()=>state.demandRows.length&&state.demandRows.every(r=>r.buyer.startsWith('新采购')));}
@@ -98,7 +103,7 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
   const combined=await download();assert.equal(combined.name,'2026-11-30-备货分配分配-2B订单+张三&李四.xlsx');
   const workbook=X.read(combined.bytes,{cellNF:true,cellStyles:true});assert.deepEqual(workbook.SheetNames,['汇总','新采购甲','新采购乙']);
   for(const sheet of Object.values(workbook.Sheets))assert.equal(sheet['!autofilter']?.ref,sheet['!ref']);
-  assert.deepEqual(X.utils.sheet_to_json(workbook.Sheets.汇总,{header:1}).slice(1).map(r=>r[9]),[100,101]);
+  assert.deepEqual(X.utils.sheet_to_json(workbook.Sheets.汇总,{header:1}).slice(1).map(r=>r[8]),[100,101]);
   const zipped=await download('#downloadDetailButton');assert.equal(zipped.name,'2026-11-30-备货分配分配-2B订单+张三&李四.zip');
   const zipNames=await page.evaluate(async bytes=>Object.keys((await JSZip.loadAsync(new Uint8Array(bytes))).files),[...zipped.bytes]);
   assert.deepEqual(zipNames,['2026-11-30-备货分配分配-2B订单+张三-1-新采购甲.xlsx','2026-11-30-备货分配分配-2B订单+李四-2-新采购乙.xlsx']);
@@ -146,7 +151,7 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
   await choose('regular');await expectRows(10,25);assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(),true);
   await page.evaluate(()=>window.qaReleaseExport());const frozen=await downloading;
   assert.equal(frozen.suggestedFilename(),'2026-11-30-备货分配分配-2B订单+张三&李四.xlsx');
-  const frozenBook=X.read(await fs.readFile(await frozen.path()));assert.deepEqual(X.utils.sheet_to_json(frozenBook.Sheets.汇总,{header:1}).slice(1).map(r=>r[9]),[600,601]);
+  const frozenBook=X.read(await fs.readFile(await frozen.path()));assert.deepEqual(X.utils.sheet_to_json(frozenBook.Sheets.汇总,{header:1}).slice(1).map(r=>r[8]),[600,601]);
   await page.evaluate(()=>{JSZip.prototype.generateAsync=window.qaOriginalGenerate;});
   await choose('parts');await page.locator('[data-delete="demand-parts"]').click();
   await page.waitForFunction(()=>!state.records.get('demand-parts'));assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(),true);
@@ -160,10 +165,10 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
   await home.goto(base,{waitUntil:'networkidle'});await home.locator('.tool-tab[data-tool="beihuo"]').click();
   const embedded=home.frameLocator('iframe[data-tool="beihuo"]');await embedded.locator('#demandSlot [data-upload]').waitFor();
   await embedded.locator('[data-category="b2b"]').click();await embedded.locator('#categoryTabs [data-category="b2b"][aria-selected="true"]').waitFor();
-  await embedded.locator('#detailTableBody tr').first().waitFor();await embedded.locator('#purchaseEntityInput').fill('首页保留主体');
+  await embedded.locator('#detailTableBody tr').first().waitFor();await embedded.locator('[data-b2b-bulk="purchaseEntity"]').fill('首页保留主体');await embedded.locator('#applyB2bBulkButton').click();
   await home.locator('.tool-tab[data-tool="funds"]').click();await home.locator('.tool-tab[data-tool="beihuo"]').click();
   assert.equal(await embedded.locator('#categoryTabs [aria-selected="true"]').innerText(),'2B订单');
-  assert.equal(await embedded.locator('#purchaseEntityInput').inputValue(),'首页保留主体');
+  assert.equal(await embedded.locator('[data-b2b-bulk="purchaseEntity"]').inputValue(),'首页保留主体');
   assert.equal(await embedded.locator('#detailTableBody tr').count(),2);await home.close();
   page.once('dialog',async dialog=>{assert.match(dialog.message(),/四|所有|全部/);await dialog.accept();});await page.locator('#clearCacheButton').click();
   await page.waitForFunction(()=>state.records.size===0);

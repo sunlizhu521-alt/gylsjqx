@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>备货分配｜供应链数据清洗</title>
-    <link rel="stylesheet" href="./styles.css?v=category-pages-20261130" />
+    <link rel="stylesheet" href="./styles.css?v=b2b-edit-20261130" />
   </head>
   <body>
     <div class="app-shell">
@@ -96,11 +96,21 @@
           <div id="categoryPanel" role="tabpanel" aria-labelledby="category-tab-regular" tabindex="0">
           <p class="source-note category-summary">当前类别：<strong id="activeCategoryName">常规备货</strong>。切换类别保留本次筛选及手填内容；刷新页面后恢复已上传文件。</p>
           <div class="demand-slot" id="demandSlot"></div>
-          <div class="purchase-entity-field">
+          <div class="purchase-entity-field" id="regularPurchaseEntityField">
             <label for="purchaseEntityInput">采购主体（仅补充明细空白）</label>
             <input id="purchaseEntityInput" type="text" placeholder="例如：浙江迈德斯特医疗器械科技有限公司" aria-describedby="purchaseEntityHint" />
             <small id="purchaseEntityHint">以备货需求明细中的采购主体为准；仅在明细为空时使用手填值。</small>
           </div>
+          <div class="b2b-bulk-fields" id="b2bBulkFields" aria-label="2B订单批量补充空白" hidden>
+            <label for="b2bBulkBusinessUnit">事业部<input id="b2bBulkBusinessUnit" type="text" data-b2b-bulk="businessUnit" /></label>
+            <label for="b2bBulkApplicant">申请人<input id="b2bBulkApplicant" type="text" data-b2b-bulk="applicant" /></label>
+            <label for="b2bBulkPurchaseEntity">采购主体<input id="b2bBulkPurchaseEntity" type="text" data-b2b-bulk="purchaseEntity" /></label>
+            <label for="b2bBulkOaProcessNo">0A备货号<input id="b2bBulkOaProcessNo" type="text" data-b2b-bulk="oaProcessNo" /></label>
+            <label for="b2bBulkRequiredReadyDate">要求货好时间<input id="b2bBulkRequiredReadyDate" type="text" data-b2b-bulk="requiredReadyDate" placeholder="YYYY-MM-DD" /></label>
+            <button id="applyB2bBulkButton" class="secondary-button" type="button">批量补充空白</button>
+          </div>
+          <p class="source-note" id="b2bEditHint" hidden>维度表优先，每条需求独立保留。业务字段可逐行修改；今天日期、供应商反馈交期、采购分工明细是否存在、起订量是否满足自动计算。批量填充仅补本类别全部明细的空白，跨分页生效。切换类别保留编辑，刷新页面后仅恢复上传文件，请先下载保存修改。</p>
+          <div class="source-note b2b-edit-warnings" id="b2bEditWarnings" role="status" aria-live="polite" hidden></div>
           <p class="source-note">逐行填写天数后自动计算交期（按自然日，0 表示今天）；留空不计算。下载表格保留 TODAY() 和日期加天数公式，修改天数后自动更新交期。</p>
           <details id="materialCodeWarnings" class="source-note" hidden></details>
           <div class="detail-filter-row" aria-label="明细筛选器">
@@ -118,7 +128,7 @@
           <div class="table-wrap">
             <table class="detail-table">
               <thead>
-                <tr>
+                <tr id="detailTableHead">
                   <th>采购单订单下单人</th>
                   <th>是否新加坡公司下单</th>
                   <th>事业部</th>
@@ -155,7 +165,7 @@
           </div>
         </section>
 
-        <section class="panel field-source-panel" aria-labelledby="fieldSourceTitle">
+        <section class="panel field-source-panel" id="regularFieldSources" aria-labelledby="fieldSourceTitle">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Field Sources</p>
@@ -202,12 +212,22 @@
             </table>
           </div>
         </section>
+        <section class="panel field-source-panel" id="b2bFieldSources" aria-labelledby="b2bFieldSourceTitle" hidden>
+          <div class="panel-heading"><h2 id="b2bFieldSourceTitle">2B订单字段来源与编辑规则</h2></div>
+          <p class="field-source-note">按表头读取需求明细，排除空行、合计行及无数量列的配件说明。相同物料逐行保留，不合并数量或交期。</p>
+          <ul class="b2b-source-rules">
+            <li>正确物料编码取采购分工的编码映射；采购人、供应商、起订量、生产周期优先取采购分工，SKU和名称优先取商品维度。</li>
+            <li>维度信息缺失时，采购人补用“对接采购”，SKU依次补用“下单sku／SKU”，名称补用“产品名称”。两列采购反馈的非空内容按原顺序用分号合入“备注信息”。</li>
+            <li>修改正确物料编码后，重新匹配未手动修改的关联资料；手填字段保留。匹配缺失或冲突时提示核对，不任取候选。</li>
+            <li>数量、起订量及天数变更后同步计算判断和交期。筛选、按采购人分表及下载名称均使用编辑后的结果。</li>
+          </ul>
+        </section>
       </main>
     </div>
 
     <script src="./vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="./vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=category-pages-init-20261130"></script>
+    <script src="./file-library.js?v=b2b-edit-20261130"></script>
   </body>
 </html>
