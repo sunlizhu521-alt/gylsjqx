@@ -30,7 +30,7 @@
     </div></div>
     <div class="actions"><button id="download" disabled>下载整理结果</button><button id="clear-cache" class="secondary" disabled>清空本工具文件与选择</button><p id="status" role="status" aria-live="polite">正在加载工具…</p></div>
     <div class="source-footer"><p id="cache-status" role="status" aria-live="polite">文件与核对选择仅缓存在当前浏览器，不上传服务器。</p>
-    <details class="rules"><summary>使用说明</summary><ul><li>只写月份的预估按预算起月顺延十二个月；下月预算对比仅比较此月。</li><li>每项最多上传一个 60 MB 以内的 Excel 文件。补充文件如有读取错误，请重新选择或移除。</li><li>只需确认“不一致”的行，一致记录自动通过；选择保留或删除一次即可；删除不计入预算，但保留核对痕迹。非对比月份不要求确认。金额缺失或异常仍需修正来源，或按提示剔除并填写原因；原文件不修改。</li><li>网页筛选只改变显示范围，下载仍包含全部整理结果。保留、删除、预计付款日期及付款凭据在明细末列“核对处理”中操作。</li><li>文件与核对选择保存在本机浏览器，刷新后自动恢复，相同文件与起月的其他页面自动同步确认。替换、移除文件或修改预算起月会清除之前的核对选择。</li><li>明细备注保留来源文件、工作表和行号。手工预算按月份、供应商、主体及分类对比，差额为系统预算减手工预算；导出金额为固定值。</li></ul></details>
+    <details class="rules"><summary>使用说明</summary><ul><li>只写月份的预估按预算起月顺延十二个月；下月预算对比仅比较此月。</li><li>每项最多上传一个 60 MB 以内的 Excel 文件。补充文件如有读取错误，请重新选择或移除。</li><li>只需确认“不一致”的行，一致记录自动通过；选择保留或删除一次即可；删除不计入预算，但保留核对痕迹。非对比月份不要求确认。金额缺失或异常仍需修正来源，或按提示剔除并填写原因；原文件不修改。</li><li>网页筛选只改变显示范围，下载仍包含全部整理结果。保留、删除、预计付款日期及付款凭据在明细末列“核对处理”中操作。</li><li>文件与核对选择保存在本机浏览器，刷新后自动恢复，相同文件与起月的其他页面自动同步确认。替换、移除文件或修改预算起月会清除之前的核对选择。</li><li>明细备注保留来源文件、工作表和行号。手工预算按月份、供应商、主体及分类对比，差额为系统预算减手工预算；导出金额为固定值。完整下载也会按月份单列瑞朗德明细，汇总仍包含全部主体，明细不重复计入。</li></ul></details>
     <details id="warning-panel" hidden><summary>需要留意（<span id="warning-count">0</span> 项）</summary><ul id="warnings"></ul></details></div>
   </section>
   <div id="result" hidden>
@@ -47,7 +47,7 @@
   </div>
   <dialog id="month-download-dialog" aria-labelledby="month-download-title" aria-describedby="month-download-help">
     <h2 id="month-download-title">选择下载月份</h2>
-    <p id="month-download-help">每个月单独一个工作表，包含该月全部付款明细，不受页面筛选影响。按当前付款月份分表，月份为空的单列“月份待核对”；已确认合并的款项只保留一笔。</p>
+    <p id="month-download-help">按付款月份分表；瑞朗德主体单独放入“2026年12月-瑞朗德”等工作表，同月其他主体保留原月份表名。包含所选月份全部付款明细，不受页面筛选影响。按当前付款月份分表，月份为空的单列“月份待核对”；已确认合并的款项只保留一笔。</p>
     <div class="actions"><button id="month-download-all" class="secondary">全选</button><button id="month-download-none" class="secondary">全不选</button></div>
     <div id="month-download-options"></div>
     <p id="month-download-error" role="alert"></p>
@@ -59,7 +59,7 @@
 <script src="quarter-budget-cache.js?v=quarter-budget-required-date-20261130"></script>
 <script src="quarter-budget-import.js?v=quarter-budget-confirmed-pairs-20261129"></script>
 <script src="quarter-budget-core.js?v=quarter-budget-simple-review-20261130"></script>
-<script src="quarter-budget-export.js?v=quarter-budget-simple-review-20261130"></script>
+<script src="quarter-budget-export.js?v=quarter-budget-ruilangde-sheets-20261130"></script>
 <script src="quarter-budget-tool.js?v=quarter-budget-simple-review-20261130"></script>
 </body>
 </html>

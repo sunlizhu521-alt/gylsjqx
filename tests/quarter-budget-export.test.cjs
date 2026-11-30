@@ -416,3 +416,71 @@ test('按月下载支持1904来源的真实日期，浏览器API与旧导出同�
  const bytes=await context.QuarterBudgetExport.byMonth(data,{months:['2026-12']}),book=X.read(bytes,{type:'array',cellNF:true});assert.deepEqual(book.SheetNames,['2026年12月']);assert.equal(book.Sheets['2026年12月'].I2.v,46374);assert.equal(book.Sheets['2026年12月'].I2.z,'yyyy"年"mm"月"dd"日"');assert.equal(book.Sheets['2026年12月'].I2.w,'2026年12月18日');assert.equal(data.records[0].month,44912);
  const old=X.read(await context.QuarterBudgetExport(data),{type:'array'});assert.deepEqual(old.SheetNames,['付款汇总明细','付款预算汇总','下月预算对比']);assert.equal(old.Sheets.付款汇总明细['!ref'],'A1:M2');
 });
+
+function ruilangdeExportFixture(){
+ const ledger=[
+  exportRow({supplier:'供应商名字含瑞朗德',subject:'国源',oa:'RLDTEST001',amount:100.25,notes:'普通主体原备注'}),
+  exportRow({supplier:'简称零金额',subject:'瑞朗德',oa:'RLDTEST002',amount:0,notes:'简称原备注'}),
+  exportRow({supplier:'科技全称负金额',subject:'河北瑞朗德医疗器械科技有限公司',oa:'RLDTEST003',amount:-12.34,status:'已支付',notes:'负金额原备注'}),
+  exportRow({supplier:'集团全称关联款',subject:'河北瑞朗德医疗器械科技集团有限公司',oa:'RLDTEST004',amount:23.45,notes:'关联款原备注'}),
+  exportRow({supplier:'规范化主体',subject:'　瑞 朗 德　',oa:'RLDTEST005',amount:30,notes:'兼容汉字及空白'}),
+  exportRow({supplier:'非精确主体',subject:'瑞朗德分公司',oa:'RLDTEST006',amount:40,summary:'摘要含瑞朗德',notes:'备注也含瑞朗德'}),
+  exportRow({supplier:'跨年已付款',subject:'瑞朗德',oa:'RLDTEST007',month:'2027-01-05',amount:50,status:'已支付',notes:'一月已付备注'}),
+  exportRow({supplier:'跨年普通主体',subject:'国源',oa:'RLDTEST008',month:'2027-01-06',amount:66,notes:'一月普通原备注'}),
+  exportRow({supplier:'缺月删除审计',subject:'瑞朗德',oa:'RLDTEST009',month:null,amount:7,excluded:'是',notes:'来源明确不纳入'}),
+  exportRow({supplier:'同月删除审计',subject:'瑞朗德',oa:'RLDTEST010',amount:8,excluded:'是',notes:'删除仍保留原行'})
+ ];
+ const inputs=exportInputs(ledger),sourceBefore=JSON.stringify(inputs),{data,decisions}=confirmedExport(inputs);
+ data.records.find(r=>r.supplier==='集团全称关联款').related=true;
+ const expected=new Map([
+  ['供应商名字含瑞朗德','普通'],['简称零金额','2026年12月-瑞朗德'],['科技全称负金额','2026年12月-瑞朗德'],['集团全称关联款','2026年12月-瑞朗德'],['规范化主体','2026年12月-瑞朗德'],['非精确主体','普通'],['跨年已付款','2027年1月-瑞朗德'],['跨年普通主体','普通'],['缺月删除审计','月份待核对-瑞朗德'],['同月删除审计','2026年12月-瑞朗德']
+ ]);
+ assert.equal(data.canExport,true);return {inputs,sourceBefore,data,decisions,expected};
+}
+test('完整下载按瑞朗德精确付款主体和月份拆13列，普通主体留原表且汇总对比不变',async()=>{
+ const {inputs,sourceBefore,data,decisions,expected}=ruilangdeExportFixture(),before=JSON.stringify(data),saved=JSON.stringify(decisions),{book,zip}=await read(data,{decisions});
+ assert.deepEqual(book.SheetNames,['付款汇总明细','付款预算汇总','下月预算对比','2026年12月-瑞朗德','2027年1月-瑞朗德','月份待核对-瑞朗德']);
+ const detailNames=['付款汇总明细','2026年12月-瑞朗德','2027年1月-瑞朗德','月份待核对-瑞朗德'],seen=[],styles=stylesFrom(await zip.file('xl/styles.xml').async('string'));
+ for(const name of detailNames){
+  const sheet=book.Sheets[name],rows=X.utils.sheet_to_json(sheet,{header:1,defval:''}),content=await xml(zip,book.SheetNames.indexOf(name)+1);
+  assert.equal(rows[0].length,13);assert.equal(rows[0][8],'备注与处理依据');assert.equal(rows[0][12],'备注');assert.equal(sheet['!ref'],'A1:M'+rows.length);assert.equal(sheet['!autofilter'].ref,sheet['!ref']);assert.match(content,/<pane[^>]*ySplit="1"[^>]*state="frozen"/);assert(rows.length>1);
+  for(const [index,row]of rows.slice(1).entries()){
+   const r=data.records.find(r=>r.supplier===row[1]),number=index+2;assert(r);seen.push(r.id);assert.equal(expected.get(r.supplier)==='普通'?'付款汇总明细':expected.get(r.supplier),name);assert.equal(row[2],r.subject);assert.equal(row[5],r.amount);assert.equal(row[8],r.notes);assert.equal(row[11],r.excluded);assert.equal(row[12],decisions[r.id]?.excluded==='否'?decisions[r.id].reason.trim():'');assert.equal(sheet['F'+number].t,'n');assert.equal(sheet['F'+number].z,'#,##0.00');
+   if(r.paymentTime){assert.equal(sheet['G'+number].t,'n');assert.equal(sheet['G'+number].z,'yyyy"年"mm"月"dd"日"');}else assert.equal(sheet['G'+number].v,'');
+   for(let col=0;col<13;col++){const red=r.related||r.excluded==='是'||r.status==='已支付'&&[5,7].includes(col);assert.equal(styleAt(content,styles,X.utils.encode_col(col)+number).color,red?'FFFFC7CE':'FFFFFFFF',r.supplier+' '+col);}
+  }
+ }
+ assert.deepEqual(seen.sort(),data.records.map(r=>r.id).sort());assert.equal(new Set(seen).size,data.records.length);
+ const totals=X.utils.sheet_to_json(book.Sheets.付款预算汇总,{header:1,defval:''}).filter(row=>row[0]==='合计'),target=['totalCents','paidCents','remainingCents'].map(k=>data.summary.totals[k]/100);assert.deepEqual(totals[0].slice(2,5),target);assert.deepEqual(totals[1].slice(1,4),target);
+ const comp=X.utils.sheet_to_json(book.Sheets.下月预算对比,{header:1,defval:''});assert.equal(comp.length,data.comparison.rows.length+2);assert.deepEqual(comp.at(-1).slice(4,7),['systemCents','manualCents','differenceCents'].map(k=>data.comparison.totals[k]/100));
+ for(const sheet of Object.values(book.Sheets))for(const [address,cell]of Object.entries(sheet))if(!address.startsWith('!'))assert.equal(cell.f,undefined);
+ assert.equal(JSON.stringify(data),before);assert.equal(JSON.stringify(decisions),saved);assert.equal(JSON.stringify(inputs),sourceBefore);
+});
+test('按月下载瑞朗德独立18列，月份选择不扩展、无空分组且金额日期样式按原行对应',async()=>{
+ const {inputs,sourceBefore,data,decisions,expected}=ruilangdeExportFixture(),before=JSON.stringify(data),choices=Export.months(data,decisions),{book,zip}=await readMonths(data,['@undated','2027-01','2026-12','2026-12'],decisions);
+ assert.deepEqual(choices.map(r=>[r.key,r.count]),[['2026-12',7],['2027-01',2],['@undated',1]]);
+ assert.deepEqual(book.SheetNames,['2026年12月','2026年12月-瑞朗德','2027年1月','2027年1月-瑞朗德','月份待核对-瑞朗德']);assert(!book.Sheets.月份待核对);
+ const seen=[],styles=stylesFrom(await zip.file('xl/styles.xml').async('string'));
+ for(const name of book.SheetNames){
+  const sheet=book.Sheets[name],rows=X.utils.sheet_to_json(sheet,{header:1,defval:''}),content=await xml(zip,book.SheetNames.indexOf(name)+1);assert.equal(rows[0].length,18);assert.equal(rows[0][15],'备注与处理依据');assert.equal(rows[0][17],'备注');assert.equal(sheet['!ref'],'A1:R'+rows.length);assert.equal(sheet['!autofilter'].ref,sheet['!ref']);assert(rows.length>1);assert.match(content,/<pane[^>]*ySplit="1"[^>]*state="frozen"/);
+  for(const [index,row]of rows.slice(1).entries()){
+   const r=data.records.find(r=>r.supplier===row[3]),number=index+2,c=data.comparison.rows.find(c=>c.systemRecordId===r.id),target=expected.get(r.supplier)==='普通'?Core.monthLabel(r):expected.get(r.supplier);seen.push(r.id);assert.equal(name,target);assert.equal(row[4],r.subject);assert.equal(row[7],r.amount);assert.equal(row[9],r.excluded==='是'?0:r.amount);assert.equal(row[15],r.notes);assert.equal(row[17],decisions[r.id]?.excluded==='否'?decisions[r.id].reason.trim():'');assert.equal(sheet['H'+number].t,'n');assert.equal(sheet['H'+number].z,'#,##0.00');
+   if(r.paymentTime){assert.equal(sheet['I'+number].t,'n');assert.equal(sheet['I'+number].z,'yyyy"年"mm"月"dd"日"');}else assert.equal(sheet['I'+number].v,'');
+   if(r.excluded==='是')assert.match(row[16],/已剔除/);
+   for(let col=0;col<18;col++){const red=r.related||r.excluded==='是'||r.status==='已支付'&&[7,16].includes(col)||c&&c.status!=='一致';assert.equal(styleAt(content,styles,X.utils.encode_col(col)+number).color,red?'FFFFC7CE':'FFFFFFFF',r.supplier+' '+col);}
+  }
+ }
+ assert.deepEqual(seen.sort(),data.records.map(r=>r.id).sort());assert.equal(new Set(seen).size,data.records.length);
+ assert.deepEqual((await readMonths(data,['2027-01'],decisions)).book.SheetNames,['2027年1月','2027年1月-瑞朗德']);assert.deepEqual((await readMonths(data,['@undated'],decisions)).book.SheetNames,['月份待核对-瑞朗德']);
+ const plain=confirmedExport(exportInputs([exportRow({subject:'国源',supplier:'瑞朗德仅在供应商名中'})]));assert.deepEqual((await readMonths(plain.data,['2026-12'],plain.decisions)).book.SheetNames,['2026年12月']);
+ assert.equal(JSON.stringify(data),before);assert.equal(JSON.stringify(inputs),sourceBefore);
+});
+test('瑞朗德仅手工基准与跨月补入分别保留原月和新月，两个入口系统金额不重复',async()=>{
+ const category='正常付款-正常对账表',shared={supplier:'仅手工基准',subject:'瑞朗德',oa:'RLD-BASE001',amount:7,category},inputs=exportInputs([exportRow({...shared,notes:'删除的台账原行'})],[],[exportRow({...shared,notes:'仅手工原基准备注'}),exportRow({supplier:'跨月手工瑞朗德',subject:'河北瑞朗德医疗器械科技有限公司',month:'2026年12月',amount:123.45,category,notes:'跨月手工原备注'})]),before=JSON.stringify(inputs),initial=exportBuild(inputs),ledgerId=initial.records[0].id,movedId=initial.manualRecords.find(r=>r.supplier==='跨月手工瑞朗德').id;
+ const decisions={[ledgerId]:{excluded:'是',reason:'确认删除台账行'},[movedId]:{excluded:'否',reason:'纳入次月预算',estimatedPaymentDate:'2027-01-05'}},data=exportBuild(inputs,decisions),snapshot=JSON.stringify(data);assert.equal(data.canExport,true);assert.equal(data.summary.totals.totalCents,12345);assert.deepEqual(data.comparison.totals,{systemCents:0,manualCents:13045,differenceCents:-13045});
+ const full=(await read(data,{decisions})).book;assert.equal(full.Sheets.付款汇总明细['!ref'],'A1:M1');assert.deepEqual(full.SheetNames,['付款汇总明细','付款预算汇总','下月预算对比','2026年12月-瑞朗德','2027年1月-瑞朗德']);assert.equal(full.Sheets['2026年12月-瑞朗德'].F2.v,7);assert.equal(full.Sheets['2026年12月-瑞朗德'].L2.v,'是');assert.equal(full.Sheets['2027年1月-瑞朗德'].F2.v,123.45);assert.equal(full.Sheets['2027年1月-瑞朗德'].G2.w,'2027年01月05日');assert.equal(full.Sheets['2027年1月-瑞朗德'].M2.v,'纳入次月预算');
+ const {book}=await readMonths(data,['2026-12','2027-01'],decisions);assert.deepEqual(book.SheetNames,['2026年12月-瑞朗德','2027年1月-瑞朗德']);const dec=X.utils.sheet_to_json(book.Sheets['2026年12月-瑞朗德'],{header:1,defval:''}),jan=X.utils.sheet_to_json(book.Sheets['2027年1月-瑞朗德'],{header:1,defval:''});assert.equal(dec.length,4);assert.equal(jan.length,2);assert.equal(dec[0].length,18);assert.equal(jan[0].length,18);
+ const only=dec.find(r=>r[3]==='仅手工基准'&&r[13]==='');assert(only);assert.deepEqual(only.slice(9,13),[0,7,-7,'仅手工有']);assert.match(only[14],/manualBudget.xlsx.*Sheet1.*第2行/);assert.match(only[15],/仅手工原基准备注/);
+ const moved=dec.find(r=>r[3]==='跨月手工瑞朗德');assert.deepEqual(moved.slice(9,13),[0,123.45,-123.45,'仅手工有']);assert.equal(moved[8],'2026年12月');assert.equal(jan[1][3],'跨月手工瑞朗德');assert.equal(jan[1][9],123.45);assert.equal(jan[1][10],'');assert.equal(book.Sheets['2027年1月-瑞朗德'].I2.w,'2027年01月05日');assert.equal([...dec.slice(1),...jan.slice(1)].reduce((n,r)=>n+r[9],0),123.45);
+ assert.deepEqual((await readMonths(data,['2027-01'],decisions)).book.SheetNames,['2027年1月-瑞朗德']);assert.equal(data.manualRecords[1].monthKey,'2026-12');assert.equal(JSON.stringify(inputs),before);assert.equal(JSON.stringify(data),snapshot);
+});

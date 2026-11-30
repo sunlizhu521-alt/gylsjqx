@@ -657,6 +657,44 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   for(const sheet of Object.values(remarkDownload.book.Sheets))for(const [address,cell]of Object.entries(sheet))if(/^[A-Z]+\d+$/.test(address))assert.equal(cell.f,undefined);
   await remarkContext.close();assert.deepEqual(errors,[]);
 
+  const subjectContext=await context(browser),subjectSplit=await opened(subjectContext);subjectSplit.on('pageerror',error=>errors.push(error.message));
+  const subjectRows=[
+   ['主体简称测试','瑞朗德','RLD001',10,'2026-12-10'],
+   ['主体公司全称测试','河北瑞朗德医疗器械科技有限公司','RLD002',20,'2026-12-11'],
+   ['主体集团全称测试','河北瑞朗德医疗器械科技集团有限公司','RLD003',30,'2026-12-12'],
+   ['供应商名含瑞朗德但主体不同','迈德斯特','RLD004',40,'2026-12-13'],
+   ['瑞朗德次月付款','瑞朗德','RLD005',50,'2027-01-10'],
+   ['瑞朗德已删除记录','瑞朗德','RLD006',60,'2026-12-14']
+  ];
+  await subjectSplit.locator('#budgetStartMonth').fill('2026-12');await subjectSplit.locator('#budgetStartMonth').dispatchEvent('change');
+  await upload(subjectSplit,'negotiated',write(book([['谈判付款付款表付款节奏',[scheduleHeaders]]])),'subject-schedule.xlsx');
+  await upload(subjectSplit,'ledger',write(book(people.map(person=>['对账明细-'+person,[[...ledgerHeaders,'备注'],...(person==='李奇'?subjectRows.map(([supplier,subject,oa,amount,paymentDate])=>[supplier,subject,oa,'分主体合成货款',amount,date(paymentDate),'否',0,'否','','来源备注-'+oa]):[])]]))),'subject-ledger.xlsx');
+  await upload(subjectSplit,'budget',write(book(people.slice(0,4).map(person=>[person,[budgetHeaders]]))),'subject-budget.xlsx');
+  await upload(subjectSplit,'manualBudget',write(book([['Sheet1',[manualHeaders,...subjectRows.filter(row=>row[2]!=='RLD006').map(([supplier,subject,oa,amount,paymentDate])=>['正常付款-正常对账表','李奇',supplier,subject,oa,'分主体合成货款',amount,date(paymentDate),'手工基准备注-'+oa])]]])),'subject-manual.xlsx');assert(await subjectSplit.locator('#download').isDisabled(),'仅系统有的删除样本仍需明确核对');
+  const subjectDeleted=subjectSplit.locator('#preview tr[data-record-id]').filter({hasText:'瑞朗德已删除记录'}),subjectKept=subjectSplit.locator('#preview tr[data-record-id]').filter({hasText:'主体简称测试'});
+  await subjectDeleted.locator('[data-action=reason]').fill('不计入预算，保留核对痕迹');await subjectDeleted.locator('[data-action=reason]').dispatchEvent('change');await subjectDeleted.locator('[data-action=decision]').selectOption('是');
+  await subjectKept.locator('[data-action=reason]').fill('本月明确保留');await subjectKept.locator('[data-action=reason]').dispatchEvent('change');await subjectKept.locator('[data-action=decision]').selectOption('否');await ready(subjectSplit);
+  const subjectFull=await download(subjectSplit),subjectSheetNames=['付款汇总明细','付款预算汇总','下月预算对比','2026年12月-瑞朗德','2027年1月-瑞朗德'];assert.deepEqual([...subjectFull.book.SheetNames].sort(),subjectSheetNames.sort());
+  const subjectFullDetails=['付款汇总明细','2026年12月-瑞朗德','2027年1月-瑞朗德'].flatMap(name=>{
+   const sheet=subjectFull.book.Sheets[name],rows=X.utils.sheet_to_json(sheet,{header:1,defval:''});assert.equal(rows[0].length,13);assert.equal(rows[0][6],'付款时间');assert.equal(rows[0][12],'备注');assert.equal(sheet['!autofilter'].ref,sheet['!ref']);
+   for(const [index,row]of rows.slice(1).entries()){const cell=sheet['G'+(index+2)],source=subjectRows.find(source=>source[2]===row[3]);assert(source);assert.equal(cell.t,'n');assert.equal(cell.w,source[4].replace(/^(\d{4})-(\d{2})-(\d{2})$/,'$1年$2月$3日'));assert.match(row[8],new RegExp('来源备注-'+row[3]));}
+   if(name==='付款汇总明细')assert.deepEqual(rows.slice(1).map(row=>row[3]),['RLD004'],'供应商名称含瑞朗德不影响按付款主体分表');
+   else assert(rows.slice(1).every(row=>row[2].includes('瑞朗德')));
+   return rows.slice(1);
+  });
+  assert.deepEqual(subjectFullDetails.map(row=>row[3]).sort(),subjectRows.map(row=>row[2]).sort(),'完整下载分表后各来源恰好一行');assert.equal(subjectFullDetails.filter(row=>row[11]!=='是').reduce((sum,row)=>sum+row[5],0),150);
+  assert.equal(subjectFullDetails.find(row=>row[3]==='RLD001')[12],'本月明确保留');const deletedFull=subjectFullDetails.find(row=>row[3]==='RLD006');assert.equal(deletedFull[11],'是');assert.equal(deletedFull[12],'');assert.match(deletedFull[8],/不计入预算，保留核对痕迹/);
+  const subjectTotals=X.utils.sheet_to_json(subjectFull.book.Sheets.付款预算汇总,{header:1,defval:''}).filter(row=>row[0]==='合计');assert.equal(subjectTotals.length,2);assert.equal(subjectTotals[0][2],150);assert.equal(subjectTotals[1][1],150,'全下载汇总仍覆盖全部主体');
+  const subjectComparison=X.utils.sheet_to_json(subjectFull.book.Sheets.下月预算对比,{header:1,defval:''});assert.deepEqual(subjectComparison.find(row=>row[1]==='合计').slice(4,7),[100,100,0]);assert.equal(subjectComparison.filter(row=>row[1]&&row[1]!=='供应商名称'&&row[1]!=='合计').length,4);
+  await subjectSplit.locator('#filter-month').selectOption('2026-12');await subjectSplit.locator('#download-monthly').click();assert.deepEqual(await subjectSplit.locator('#month-download-options input:checked').evaluateAll(elements=>elements.map(el=>el.value)),['2026-12']);
+  const subjectMonth=await download(subjectSplit,'#month-download-confirm');assert.deepEqual([...subjectMonth.book.SheetNames].sort(),['2026年12月','2026年12月-瑞朗德']);
+  const subjectMonthRows=subjectMonth.book.SheetNames.flatMap(name=>{const sheet=subjectMonth.book.Sheets[name],rows=X.utils.sheet_to_json(sheet,{header:1,defval:''});assert.deepEqual(rows[0],[...detailHeaders,'备注']);for(const [index,row]of rows.slice(1).entries()){assert.equal(sheet['I'+(index+2)].t,'n');assert.match(row[15],new RegExp('来源备注-'+row[5]));}return rows.slice(1);});
+  assert.deepEqual(subjectMonthRows.map(row=>row[5]).sort(),['RLD001','RLD002','RLD003','RLD004','RLD006']);assert.equal(subjectMonthRows.reduce((sum,row)=>sum+row[9],0),100);assert.equal(subjectMonthRows.find(row=>row[5]==='RLD001')[17],'本月明确保留');assert.match(subjectMonthRows.find(row=>row[5]==='RLD006')[16],/剔除|删除/);
+  await subjectSplit.locator('#download-monthly').click();await subjectSplit.locator('#month-download-all').click();const subjectAllMonths=await download(subjectSplit,'#month-download-confirm');assert.deepEqual([...subjectAllMonths.book.SheetNames].sort(),['2026年12月','2026年12月-瑞朗德','2027年1月-瑞朗德']);
+  const subjectAllRows=subjectAllMonths.book.SheetNames.flatMap(name=>X.utils.sheet_to_json(subjectAllMonths.book.Sheets[name],{header:1,defval:''}).slice(1));assert.deepEqual(subjectAllRows.map(row=>row[5]).sort(),subjectRows.map(row=>row[2]).sort());assert.equal(subjectAllRows.reduce((sum,row)=>sum+row[9],0),150);
+  for(const workbook of [subjectFull.book,subjectMonth.book,subjectAllMonths.book])for(const sheet of Object.values(workbook.Sheets))for(const [address,cell]of Object.entries(sheet))if(/^[A-Z]+\d+$/.test(address))assert.equal(cell.f,undefined);
+  await subjectContext.close();assert.deepEqual(errors,[]);
+
   const individualContext=await context(browser),individual=await opened(individualContext);individual.on('pageerror',error=>errors.push(error.message));
   const individualSupplier='逐笔金额测试供应商';
   await individual.locator('#budgetStartMonth').fill('2026-12');await individual.locator('#budgetStartMonth').dispatchEvent('change');
@@ -797,6 +835,6 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   await home.reload();await home.locator('iframe[data-tool="quarter-budget"]').waitFor();frame=await(await home.locator('iframe[data-tool="quarter-budget"]').elementHandle()).contentFrame();await frame.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(frame);assert.equal(await frame.locator('#record-count').innerText(),'5');
   const homeDownload=home.waitForEvent('download');await frame.locator('#download').click();assert.match((await homeDownload).suggestedFilename(),/_V1\.xlsx$/);
   await frame.locator('#clear-cache').click();await frame.locator('#cache-status').filter({hasText:'已清空'}).waitFor();assert.deepEqual(await home.evaluate(()=>PaymentCache.get('quarter-qa-sentinel')),{preserve:true});assert.deepEqual(homeErrors,[]);await homeContext.close();
-  console.log(JSON.stringify({status:'PASS',base:appURL,fourSlots:true,manualForecast:true,manualComparison:true,manualOnlyDecision:true,paymentTime:true,pendingSubjectMatch:true,keepUndatedLedger:true,headerFilters:true,monthlyDownload:true,crossTabChoices:true,uncomparedAmounts:true,remarkLedgerMatch:true,combinedDetails:true,perPaymentComparison:true,notesColumn:true,mergedSources:true,resultFilter:true,globalIssueGate:true,evidenceChoice:true,comparisonFilters:true,fixedSeventeenColumns:true,inlineReview:true,reviewMobile:true,duplicateGroups:true,inferredDuplicateMonth:true,duplicateGate:true,missingAmountGate:true,crossYear:true,manualMonthPriority:true,cacheMigration:true,cacheRestore:true,replacement:true,lateRead:true,export:true,version:true,mobile:true,home:true,storageFallback:true,errors}));
+  console.log(JSON.stringify({status:'PASS',base:appURL,fourSlots:true,manualForecast:true,manualComparison:true,manualOnlyDecision:true,paymentTime:true,pendingSubjectMatch:true,keepUndatedLedger:true,headerFilters:true,monthlyDownload:true,subjectSplitDownload:true,crossTabChoices:true,uncomparedAmounts:true,remarkLedgerMatch:true,combinedDetails:true,perPaymentComparison:true,notesColumn:true,mergedSources:true,resultFilter:true,globalIssueGate:true,evidenceChoice:true,comparisonFilters:true,fixedSeventeenColumns:true,inlineReview:true,reviewMobile:true,duplicateGroups:true,inferredDuplicateMonth:true,duplicateGate:true,missingAmountGate:true,crossYear:true,manualMonthPriority:true,cacheMigration:true,cacheRestore:true,replacement:true,lateRead:true,export:true,version:true,mobile:true,home:true,storageFallback:true,errors}));
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
