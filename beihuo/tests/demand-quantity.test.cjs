@@ -31,6 +31,25 @@ function allocationRecord(rows, sheetName = '需求') {
   return { name: `${sheetName}.xlsx`, file: { name: `${sheetName}.xlsx`, arrayBuffer: async () => bytes } };
 }
 
+test('首次缓存读取中切换类别后，各页仍会使用恢复的文件重新计算', async () => {
+  const { context, run } = loadApp();
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  context.openDb = async () => ({ close() {} });
+  context.getRecord = async () => { await ready; return null; };
+  context.renderShell = () => {};
+  context.refreshed = [];
+  run('refreshDemandDashboard = async () => { refreshed.push(state.activeCategory); state.dirty = false; }');
+  const loading = run('refresh()');
+  await Promise.resolve();
+  // Before cache completion, visiting empty views can mark them as already calculated.
+  run('state.activeCategory = "b2b"; state.dirty = false; for (const view of state.categoryViews.values()) view.dirty = false');
+  release(); await loading;
+  assert.deepEqual(Array.from(context.refreshed), ['b2b']);
+  assert.equal(run('state.categoryViews.get("parts").dirty'), true);
+  assert.equal(run('state.categoryViews.get("regular").dirty'), true);
+});
+
 test('division OA-to-correct mapping drives allocation and exports without mixing suppliers of the corrected code', async () => {
   const { context, run } = loadApp();
   context.records = {

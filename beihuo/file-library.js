@@ -250,11 +250,17 @@ function bindEvents() {
 
 async function refresh() {
   const revision = ++refreshRevision;
+  const initialLoad = state.records.size === 0;
   const db = await openDb();
   const entries = await Promise.all(slots.map(async (slot) => [slot.id, await getRecord(db, slot.id)]));
   db.close();
   if (revision !== refreshRevision) return;
   state.records = new Map(entries);
+  if (initialLoad) {
+    // Tabs visited while IndexedDB was loading must not keep an empty cached result.
+    for (const view of state.categoryViews.values()) view.dirty = true;
+    state.dirty = true;
+  }
   renderShell();
   if (state.dirty) await refreshDemandDashboard({ preserveEdits: true });
 }
