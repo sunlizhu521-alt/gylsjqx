@@ -36,6 +36,9 @@ window.FundsExport = async function(sourceBytes, result) {
   if(managedColumns&&result.negotiated.columnOrder?.some((c,i)=>c!==i))throw Error('谈判付款原列顺序不能变更，未生成移动保留列的文件');
   const managedColumn=c=>!managedColumns||managedColumns.has(c);
   const managedAddress=address=>managedColumn(XLSX.utils.decode_cell(address).c);
+  const manualAddresses=result.manualBatchCells??[];
+  if(!Array.isArray(manualAddresses)||manualAddresses.some(address=>typeof address!=='string'||!/^[A-Z]+[1-9]\d*$/.test(address)))throw Error('人工付款批注位置无效');
+  const manualBatchCells=new Set(manualAddresses);
   const preserveRowLayout=managedColumns&&Array.from({length:originalRange.e.c+1},(_,c)=>c).some(c=>!managedColumn(c));
   const quote=name=>"'"+name.replace(/'/g,"''")+"'";
   const renameSelf=formula=>formula.split(/("(?:[^"]|"")*")/g).map((part,index)=>{
@@ -127,7 +130,7 @@ window.FundsExport = async function(sourceBytes, result) {
   const restoredStyles=new Map(),appliedStyles=new Map();
   // Hidden native cell styles keep the previous fill with the cell, including after sorting/save.
   for(const c of elements(sheetData,'c')){
-    if(!managedAddress(c.getAttribute('r')))continue;
+    if(!managedAddress(c.getAttribute('r'))||manualBatchCells.has(c.getAttribute('r')))continue;
     const id=Number(c.getAttribute('s')||0),xf=xfs.children[id],parent=Number(xf?.getAttribute('xfId')||0);if(!ownedBases.has(parent))continue;
     if(!restoredStyles.has(id)){
       const base=baseXfs.children[parent];if(!base)throw Error('付款申请标色的原样式缺失');
@@ -389,8 +392,9 @@ window.FundsExport = async function(sourceBytes, result) {
   const commentPrefix='申请日期（付款节奏跟进）：',commentAuthor='付款节奏跟进';
   const commentPrefixes=['批次（付款节奏跟进）：',commentPrefix,'OA备注时间（付款节奏跟进）：','付款时间（付款节奏跟进）：'];
   const prefixOf=line=>typeof line!=='string'?undefined:line.startsWith('申请日期（资金整理）：')?commentPrefix:commentPrefixes.find(prefix=>line.startsWith(prefix));
-  const updatesByAddress=new Map(Object.entries(result.applicationComments||{}).map(([address,message])=>[address,[message]]));
+  const updatesByAddress=new Map(Object.entries(result.applicationComments||{}).filter(([address])=>!manualBatchCells.has(address)).map(([address,message])=>[address,[message]]));
   for(const [address,messages] of Object.entries(result.batchComments||{})){
+    if(manualBatchCells.has(address))continue;
     if(!Array.isArray(messages))throw Error('付款批次批注数据无效');
     const merged=new Map((updatesByAddress.get(address)||[]).map(message=>[prefixOf(message),message]));
     for(const message of messages){if(typeof message!=='string'||!prefixOf(message)||/[\r\n]/.test(message))throw Error('付款批次批注数据无效');merged.set(prefixOf(message),message);}
@@ -547,6 +551,7 @@ window.FundsExport = async function(sourceBytes, result) {
   fitSheet(sheet,{r:maxRow,c:maxColumn},result.negotiated.headerRow||0);
   const appliedCells=highlightedCells.flatMap(address=>{
     if(typeof address!=='string'||!/^[A-Z]+[1-9]\d*$/.test(address))throw Error('谈判付款标红地址无效');
+    if(manualBatchCells.has(address))return [];
     if(!managedAddress(address))throw Error('谈判付款标红超出业务列：'+address+'，未改动保留列');
     const point=XLSX.utils.decode_cell(address);if(point.r<=(result.negotiated.headerRow||0))return [];
     if(point.r>maxRow||point.c>maxColumn)throw Error('谈判付款标红地址超出明细范围');

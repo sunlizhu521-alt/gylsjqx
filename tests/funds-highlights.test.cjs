@@ -17,6 +17,37 @@ function fixture(plans=[100],amounts=[100]){
 const sheet=(i,role)=>i[role].book.Sheets[i[role].book.SheetNames[0]];
 const reviews=r=>r.reviewRows.filter(row=>row[5].v.startsWith('申请标红核对：'));
 const state=r=>r.negotiated.rows[0][r.negotiated.headers.indexOf('是否提交付款申请单')].v;
+test('保留人工批注及底色时，仍核对实际付款信息冲突',()=>{
+ const i=fixture(),s=sheet(i,'negotiated'),a=sheet(i,'applications');
+ s.L2.c=[{a:'用户',t:'申请日期（付款节奏跟进）：2026年10月20日（批次归属待核对）\n付款时间（付款节奏跟进）：2026年11月26日支付\n11月27日核实-未支付'}];
+ X.utils.sheet_add_aoa(a,[['是否已付款'],['2026-11-26']],{origin:'G1'});
+ const r=C.build(i);assert.deepEqual(r.manualBatchCells,['L2']);assert.equal(r.batchComments.L2,undefined);
+ assert(r.reviewRows.some(row=>row[5].v.includes('原人工批注包含未付')));
+ s.L2.c[0].t=s.L2.c[0].t.replace('\n11月27日核实-未支付','');
+ X.utils.sheet_add_aoa(a,[[...X.utils.sheet_to_json(a,{header:1})[1].slice(0,6),'否']],{origin:-1});
+ const conflict=C.build(i);assert.deepEqual(conflict.manualBatchCells,['L2']);assert.equal(conflict.applicationComments.L2,undefined);
+ assert(conflict.reviewRows.some(row=>row[5].v.includes('同批申请的“是否已付款”存在相反或异常内容')));
+});
+test('人工补写明确付款日期的批注保留，原申请日期可唯一定位同额批次',()=>{
+ const i=fixture([40,40,20],[40,40]),s=sheet(i,'negotiated'),a=sheet(i,'applications');
+ s.L2.c=[{a:'原作者',t:'申请日期（付款节奏跟进）：2026年10月20日'}];
+ const note='人工保留说明\n批次（付款节奏跟进）：共3批，第2批\n申请日期（付款节奏跟进）：2026年10月21日（批次归属待核对）\nOA备注时间（付款节奏跟进）：未记录\n付款时间（付款节奏跟进）：2026年11月26日支付';
+ s.M2.c=[{a:'用户',t:note}];s.M2.s={patternType:'solid',fgColor:{rgb:'00FF00'}};
+ X.utils.sheet_add_aoa(a,[['是否已付款'],['否'],['否']],{origin:'G1'});
+ const before=JSON.stringify(i),r=C.build(i);
+ assert.deepEqual(r.manualBatchCells,['M2']);assert.equal(reviews(r).length,0);assert.equal(r.batchComments.M2,undefined);assert.equal(r.applicationComments.M2,undefined);
+ assert.deepEqual(r.highlights.negotiatedCells,['L2','M2']);assert.deepEqual(r.highlights.negotiatedPaidCells,[]);
+ assert.equal(r.negotiated.rows[0][12].c[0].t,note);assert.equal(r.negotiated.rows[0][12].s.fgColor.rgb,'00FF00');
+ assert.equal(r.progressRows[1][C.PROGRESS_HEADERS.indexOf('是否已付款')].v,'未付款','人工批注不改申请汇总的付款状态');assert.equal(JSON.stringify(i),before);
+});
+test('普通工具日期、无年份或异常人工付款日期不解除同额批次待核对',()=>{
+ for(const payment of ['2026年11月26日','11月26日支付','2026年2月30日支付','2026年11月26日未支付']){
+  const i=fixture([40,40,20],[40,40]),s=sheet(i,'negotiated'),a=sheet(i,'applications');
+  s.L2.c=[{a:'工具',t:'申请日期（付款节奏跟进）：2026年10月20日'}];s.M2.c=[{a:'用户',t:'申请日期（付款节奏跟进）：2026年10月21日（批次归属待核对）\n付款时间（付款节奏跟进）：'+payment}];
+  X.utils.sheet_add_aoa(a,[['是否已付款'],['是'],['是']],{origin:'G1'});
+  const r=C.build(i);assert.deepEqual(r.manualBatchCells,[],payment);assert(reviews(r).length>0,payment);
+ }
+});
 test('重新申请不生成标红批次核对，同额普通申请仍独立核对且不改变金额状态',()=>{
  for(const amounts of [[60],[60,60],[60,40]]){
   const i=fixture([100],amounts),before=C.build(i),s=sheet(i,'applications');

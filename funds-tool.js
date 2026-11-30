@@ -80,6 +80,7 @@
     const bands=id==='negotiatedPreview'?(result?.negotiated.headerBands||[]):[],lowerHead=bands.length?table.tHead.insertRow():null;
     if(lowerHead)table.classList.add('month-header-preview');
     const appliedRows = new Set(result?.highlights?.normalRows || []), appliedCells = new Set(result?.highlights?.negotiatedCells || []), paidCells = new Set(result?.highlights?.negotiatedPaidCells || []);
+    const manualBatchCells = new Set(result?.manualBatchCells || []);
     const singleLineHeaders=['流程编号','付款自然周','申请付款的日期',...(id==='progressPreview'?['对公付款OA号','申请日期','应付时间']:[]),...(id==='normalPreview'?['对公付款0A流程号','应付时间','预估时间','开票时间','OA合同编号']:[]),...(id==='negotiatedSummaryPreview'?['对公付款0A流程号']:[])];
     const hiddenColumns=headers.map(title=>id==='normalPreview'&&FundsCore.NORMAL_HIDDEN_HEADERS.includes(title));
     const flowColumn=headers.map(title=>singleLineHeaders.includes(String(title).normalize('NFKC').replace(/\s+/g,'')));
@@ -93,10 +94,17 @@
       for (let i=0;i<headers.length;i++){
         const td=tr.insertCell(),text=valueText(row[i],date1904);td.hidden=hiddenColumns[i];td.textContent=id!=='negotiatedPreview'&&flowColumn[i]?text.replace(/\r\n|[\r\n]/g,'；'):text;if(flowColumn[i])td.className='flow-code';if(headers[i]==='谈判明细')td.className='batch-detail';if(id==='reviewPreview'&&headers[i]==='核对说明')td.className='review-detail';
         const address=id==='negotiatedPreview'?XLSX.utils.encode_cell({r:r+result.negotiated.headerRow+1,c:result.negotiated.columnOrder[i]}):'';
-        const applied=id==='normalPreview'?appliedRows.has(r+2):id==='negotiatedPreview'&&appliedCells.has(address);
+        const manualBatch=id==='negotiatedPreview'&&manualBatchCells.has(address);
+        const applied=id==='normalPreview'?appliedRows.has(r+2):id==='negotiatedPreview'&&!manualBatch&&appliedCells.has(address);
         if(id==='progressPreview'&&headers[i]==='是否已付款'&&row[i]?.v==='已付款'){td.classList.add('funds-applied');td.title=result?.progressEvidence?.[r]||(String(row[headers.indexOf('当前节点')]?.v??'').replace(/\s+/g,'')==='办理人执行'?'OA当前节点：办理人执行':'OA流程状态：归档');}
         if(applied){td.classList.add(id==='negotiatedPreview'&&!paidCells.has(address)?'funds-requested':'funds-applied');td.title='已匹配本次付款申请';}
         if(id==='negotiatedPreview'){
+          if(manualBatch){
+            const source=inputs.negotiated?.book.Sheets[result.negotiated.sheetName]?.[address]||row[i],color=source?.s?.fgColor?.rgb;
+            if(typeof color==='string'&&/^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color))td.style.backgroundColor='#'+color.slice(-6);
+            td.title=(source?.c||[]).map(note=>note.t||'').join('\n');
+            continue;
+          }
           const lines=result.batchComments?.[address]||[result.applicationComments?.[address]].filter(Boolean);
           const original=(row[i]?.c||[]).map(note=>note.t||'').join('\n');
           // Updated tool lines share one preview with the preserved manual note.

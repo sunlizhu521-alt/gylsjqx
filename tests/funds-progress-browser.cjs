@@ -136,6 +136,35 @@ const fill=c=>(c?.s?.fgColor?.rgb||'').replace(/^FF(?=.{6}$)/,'');
   set(input,'negotiated','对公付款0A流程号',2,'不支付');await upload('negotiated');await analyze();const excluded=await download(14);await verifyExcluded(excluded,0);
   await upload('negotiated',excluded);await analyze();await verifyExcluded(await download(15),0);
   assert.deepEqual(await frame.locator('#negotiatedSheet').evaluate(el=>[...el.options].map(option=>option.value).filter(Boolean)),['谈判付款']);
-  assert.deepEqual(errors,[]);console.log(JSON.stringify({base,progressColumns:13,negotiatedSummaryColumns:11,sheets:C.OUTPUT_SHEETS,latestApplicationStatus:true,fourNotes:true,yellowRed:true,normalPreserved:true,summaryPreview:true,summaryReupload:true,summaryInstallments:true,summaryAutoStatus:true,crossMonthDates:true,notPayExcluded:true,emptySummary:true,excludedReupload:true,totalPreviewPreserved:true,totalSheetRemoved:true,errors}));
+  // A split ledger can identify one owner without selecting a row as the payment-date source.
+  Object.assign(input,fixture());sourceClasses();
+  const applicationRows=X.utils.sheet_to_json(input.applications.book.Sheets.付款申请汇总,{header:1,raw:true});
+  input.applications.book.Sheets.付款申请汇总=X.utils.aoa_to_sheet(applicationRows.slice(0,2));
+  set(input,'applications','付款主体',2,'迈德斯特');
+  const ledgerRows=X.utils.sheet_to_json(input.ledger.book.Sheets['对账明细-李奇'],{header:1,raw:true}),ledgerHeaders=ledgerRows[0];
+  const split=(amount,due)=>ledgerHeaders.map((header,c)=>['开票金额','申请付款金额','合同总金额','剩余金额'].includes(header)?amount:header==='应付款时间'?due:ledgerRows[1][c]);
+  const split45=split(45,46329),split55=split(55,46335);
+  input.ledger.book.Sheets['对账明细-李奇']=X.utils.aoa_to_sheet([ledgerHeaders,split45,split55,...ledgerRows.slice(2)]);
+  async function verifySplitOwner(version,owner,source,needsReview){
+   const preview=await snapshot('progressPreview'),out=X.read(await download(version),{cellNF:true,cellStyles:true});
+   const progress=out.Sheets.付款进度整理,records=X.utils.sheet_to_json(progress,{defval:''});
+   assert.equal(records.length,1,'一笔40元申请保留一行，不按台账45/55拆分或重复');
+   const record=records[0];assert.equal(record.跟单员,owner);assert.equal(record.付款来源,source);
+   assert.equal(record.对公付款OA号,ID(1));assert.equal(record.供应商名称,'合成供应商1');assert.equal(record.付款主体,'迈德斯特');
+   assert.equal(record.申请付款金额,40);assert.equal(record.应付时间,'2026年11月6日','仍取谈判日期，不任取11月3日或11月9日的台账分期');
+   assert.equal(record.是否已付款,'待核对','同一跟单员不证明已付款');assert.equal(record.流程状态,'归档');
+   assert.notEqual(fill(progress.M2),'FF0000');
+   for(let c=0;c<C.PROGRESS_HEADERS.length;c++)assert.equal(preview.rows[0][c].text,X.utils.format_cell(progress[X.utils.encode_cell({r:1,c})]),'预览和下载一致');
+   const ownerNotes=X.utils.sheet_to_json(out.Sheets.付款申请核对,{defval:''}).map(row=>row.核对说明).filter(text=>/跟单员\/资金台账/.test(text));
+   const reviewPreview=await frame.locator('#reviewPreview').innerText();
+   if(needsReview){assert(ownerNotes.length>0,'不同跟单员仍列入付款申请核对');assert.match(ownerNotes.join('\n'),/对账明细-李奇/);assert.match(ownerNotes.join('\n'),/对账明细-徐英/);assert.match(reviewPreview,/跟单员\/资金台账/);}
+   else{assert.deepEqual(ownerNotes,[],'同一跟单员的拆分台账不产生多来源核对');assert.doesNotMatch(reviewPreview,/跟单员\/资金台账/);}
+   const raw=out.Sheets.谈判付款;assert.equal(raw.D2.v,100);assert.equal(raw.E2.v,0);assert.equal(raw.F2.v,100);assert.equal(raw.F2.f,'D2-E2');assert.deepEqual([raw.M2.v,raw.N2.v],[40,60]);
+  }
+  for(const role of ['ledger','applications','oa','negotiated'])await upload(role);await analyze();await verifySplitOwner(16,'李奇','谈判付款表-谈判付款',false);
+  set(input,'applications','付款分类',2,'正常付款-谈判付款表');await upload('applications');await analyze();await verifySplitOwner(17,'李奇','谈判付款表-正常付款',false);
+  input.ledger.book.Sheets['对账明细-李奇']=X.utils.aoa_to_sheet([ledgerHeaders,split45,...ledgerRows.slice(2)]);
+  append(input,'ledger',split55,'对账明细-徐英');await upload('ledger');await analyze();await verifySplitOwner(18,'','谈判付款表-正常付款',true);
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({base,progressColumns:13,negotiatedSummaryColumns:11,sheets:C.OUTPUT_SHEETS,latestApplicationStatus:true,fourNotes:true,yellowRed:true,normalPreserved:true,summaryPreview:true,summaryReupload:true,summaryInstallments:true,summaryAutoStatus:true,crossMonthDates:true,notPayExcluded:true,emptySummary:true,excludedReupload:true,totalPreviewPreserved:true,totalSheetRemoved:true,splitLedgerSameOwner:true,splitLedgerDifferentOwnersReviewed:true,splitLedgerDatesAndAmountsPreserved:true,errors}));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

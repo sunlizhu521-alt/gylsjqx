@@ -91,6 +91,22 @@ test('分批申请优先编号名称主体、候选多笔才用金额区分，�
  set(i,'applications','付款主体',2,'国源');p=records(C.build(i));assert.equal(p[0]['跟单员'].v,'');assert.equal(p[0]['应付时间'].v,'');
  set(i,'applications','供应商全称',3,'另一个供应商');assert.equal(records(C.build(i))[1]['跟单员'].v,'');
 });
+test('谈判来源同OA拆笔只读取共同跟单员，不任取台账日期或改变付款状态',()=>{
+ for(const type of ['谈判付款','正常付款-谈判付款表']){
+  const i=fixture(),s=i.ledger.book.Sheets['对账明细-李奇'],part=X.utils.sheet_to_json(s,{header:1})[1];
+  set(i,'ledger','申请付款金额',2,45);append(i,'ledger',part.map((v,c)=>c===7?55:c===8?46335:v));
+  set(i,'applications','付款分类',2,type);const before=JSON.stringify(i),r=C.build(i),p=records(r)[0];
+  assert.equal(p['跟单员'].v,'李奇');assert.equal(p['申请付款金额'].v,40);assert.equal(display(p['应付时间']),'2026年11月6日');assert.equal(p['是否已付款'].v,'待核对');
+  assert(!review(r).some(row=>row[8].v===2&&/跟单员\/资金台账/.test(row[5].v)));assert.equal(JSON.stringify(i),before);
+  set(i,'applications','申请日期',2,'2026-11-19');set(i,'applications','应付时间',2,'2026-12-05');assert.equal(display(records(C.build(i))[0]['应付时间']),'2026年12月5日');
+  set(i,'ledger','付款主体',4,'');assert.match(review(C.build(i)).find(row=>row[8].v===2)[5].v,/跟单员\/资金台账对应多笔/);
+ }
+});
+test('正常台账来源仍要求唯一记录，不能以同跟单员掩盖不同应付日期',()=>{
+ const i=fixture(),s=i.ledger.book.Sheets['对账明细-李奇'],part=X.utils.sheet_to_json(s,{header:1})[1];
+ set(i,'ledger','申请付款金额',2,45);append(i,'ledger',part.map((v,c)=>c===7?55:c===8?46335:v));set(i,'applications','付款分类',2,'正常付款');
+ const r=C.build(i);assert.equal(records(r)[0]['应付时间'].v,'');assert.match(review(r).find(row=>row[8].v===2)[5].v,/跟单员\/资金台账对应多笔/);
+});
 test('没有OA按名称金额匹配来源，错误OA不降级名称匹配，缺失流程一律待核对',()=>{
  for(const code of ['',ID(99),'未提交OA']){
   const i=fixture();set(i,'applications','流程编码',3,code);const r=C.build(i),p=records(r)[1];
