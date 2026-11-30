@@ -309,15 +309,16 @@ test('preview and export table headers, rendered values and exported cells follo
   const header = html.match(/<table class="detail-table">([\s\S]*?)<\/thead>/)[1];
   assert.deepEqual([...header.matchAll(/<th>(.*?)<\/th>/g)].map(match => match[1]), expected.filter(item => item[1] !== 'stockReason').map(item => item[0]));
   context.row = Object.fromEntries(expected.map(([, key], index) => [key, `value-${index + 1}`]));
+  context.row.supplierDeliveryDate = '2026-12-15';
   const cells = [...run('renderDemandTableRow(row)').matchAll(/<td>(.*?)<\/td>/g)].map(match => match[1].startsWith('<input') ? match[1].match(/value="([^"]*)"/)[1] : match[1].startsWith('<textarea') ? match[1].match(/>(.*?)<\/textarea>/)[1] : match[1]);
-  assert.deepEqual(cells, expected.map(([, key], index) => key === 'stockReason' ? null : `value-${index + 1}`).filter(value => value !== null));
+  assert.deepEqual(cells, expected.filter(([, key]) => key !== 'stockReason').map(([, key]) => context.row[key]));
   let exported;
   context.window.XLSX.writeFile = (output) => { exported = output; };
   run('state.filteredRows = [row]');
   await run('downloadDetailWorkbook()');
   const output = XLSX.utils.sheet_to_json(exported.Sheets[exported.SheetNames[0]], { header: 1 });
   assert.deepEqual(output[0], expected.filter(item => item[1] !== "materialCodeValid").map(item => item[0]));
-  assert.deepEqual(output[1], expected.map(([,key],i) => key === 'quantity' ? '' : `value-${i+1}`).filter((_,i) => i !== 11));
+  assert.deepEqual(output[1], expected.filter(([, key]) => key !== 'materialCodeValid').map(([, key]) => key === 'quantity' ? '' : context.row[key]));
 });
 
 test('per-buyer workbooks preserve rows, reasons, manual feedback and WPS highlight',()=>{

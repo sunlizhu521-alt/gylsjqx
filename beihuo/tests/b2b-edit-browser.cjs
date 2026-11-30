@@ -82,6 +82,10 @@ const demand = (name, count = 43) => file(name, [
     assert.equal(await field('productionCycle').inputValue(), '30天');
     assert.equal(await page.evaluate(id => state.demandRows.find(row => row.rowId === id).minimumOrderStatus, id), '不满足');
     await edit('minimumOrderQuantity', '8');
+    assert.equal(await field('supplierDeliveryDate').getAttribute('type'), 'date');
+    await edit('supplierDeliveryDate', '2026-12-01');
+    await edit('supplierDeliveryDate', '');
+    assert.equal(await field('supplierDeliveryDate').inputValue(), '');
     await edit('supplierDeliveryDate', '2026-12-03');
     await edit('supplierRemarks', '手工供应商备注');
     assert.equal(await page.evaluate(id => state.demandRows.find(row => row.rowId === id).minimumOrderStatus, id), '满足');
@@ -119,7 +123,12 @@ const demand = (name, count = 43) => file(name, [
     assert.equal(await field('materialName').inputValue(), '手工名称');
 
     for (const [key, bad, good] of [['quantity','abc','8.5'],['supplierDeliveryDate','2026-02-30','2026-12-03'],['requiredReadyDate','2026-02-30','2026-12-10']]) {
-      await edit(key, bad);
+      if (key === 'supplierDeliveryDate') {
+        await page.evaluate(({ id, key, bad }) => applyB2bEdit(id, key, bad), { id, key, bad });
+        assert.equal(await page.evaluate(id => state.demandRows.find(row => row.rowId === id).supplierDeliveryDate, id), bad);
+        assert.equal(await field(key).inputValue(), '');
+        assert.match(await field(key).locator('..').innerText(), /原值：2026-02-30.*重新选择日期/);
+      } else await edit(key, bad);
       assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(), true, key + ' invalid disables download');
       assert.equal(await page.locator('#b2bEditWarnings').isVisible(), true);
       await edit(key, good);

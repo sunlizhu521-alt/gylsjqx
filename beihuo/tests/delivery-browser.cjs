@@ -20,6 +20,7 @@ const X = require('../vendor/xlsx.full.min.js');
     assert(!headers.includes('今天日期'));
     assert(!headers.includes('天数'));
     assert.equal(headers[headers.indexOf('供应商反馈交期') + 1], '供应商备注');
+    assert.equal(await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().getAttribute('type'), 'date');
     const edit = async (key, index, value) => {
       const input = page.locator(`[data-supplier-field="${key}"]`).nth(index);
       await input.fill(value); await input.press('Tab');
@@ -28,9 +29,14 @@ const X = require('../vendor/xlsx.full.min.js');
     await edit('supplierDeliveryDate', 0, '2026-11-04');
     await edit('supplierRemarks', 0, '已与供应商确认');
     await edit('supplierRemarks', 1, '交期待反馈');
-    await edit('supplierDeliveryDate', 1, '2026-02-30');
+    // Invalid uploaded values must survive even though a native calendar cannot accept them.
+    await page.evaluate(() => applySupplierEdit(getSupplierRowId(state.demandRows[1]), 'supplierDeliveryDate', '2026-02-30'));
+    assert.equal(await page.evaluate(() => state.demandRows[1].supplierDeliveryDate), '2026-02-30');
+    assert.equal(await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(1).inputValue(), '');
+    assert.match(await page.locator('#detailTableBody tr').nth(1).innerText(), /原值：2026-02-30.*重新选择日期/);
     assert.equal(await page.locator('#downloadDetailButton').isDisabled(), true);
     assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(), true);
+    await edit('supplierDeliveryDate', 1, '2026-12-10');
     await edit('supplierDeliveryDate', 1, '');
     assert.equal(await page.locator('#downloadDetailButton').isEnabled(), true);
     for (const button of ['#downloadDetailButton', '#downloadBuyerWorkbookButton']) {
@@ -52,6 +58,21 @@ const X = require('../vendor/xlsx.full.min.js');
     }
     await edit('supplierDeliveryDate', 0, '');
     assert.equal(await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().inputValue(), '');
-    console.log('PASS editable supplier dates and remarks, blank/invalid dates, both downloads use values without date formulas');
+    await page.evaluate(() => {
+      saveCategoryView();
+      for (const category of ['electronic', 'parts']) {
+        const view = state.categoryViews.get(category);
+        view.dirty = false;
+        view.demandRows = state.demandRows.map(row => ({ ...row, sourceRows: row.sourceRows.map(source => ({ ...source })) }));
+      }
+    });
+    for (const category of ['electronic', 'parts']) {
+      await page.locator(`[data-category="${category}"]`).click();
+      await page.waitForFunction(id => state.activeCategory === id && !state.loading && !state.dirty, category);
+      assert.equal(await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().getAttribute('type'), 'date');
+      await edit('supplierDeliveryDate', 0, '2026-12-11');
+      await edit('supplierDeliveryDate', 0, '');
+    }
+    console.log('PASS native calendar dates in regular/electronic/parts, remarks, blank/invalid source dates preserved, both downloads use values without date formulas');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1572,8 +1572,9 @@ function renderDemandTableRow(row) {
       const value = escapeHtml(row[column.key] ?? "");
       if (B2B_READONLY.has(column.key)) return `<td>${value}</td>`;
       const attrs = `class="b2b-cell-input" data-b2b-row="${escapeHtml(row.rowId)}" data-b2b-field="${column.key}" aria-label="${escapeHtml(row.materialCode || row.sourceRowNumber)} ${column.label}" aria-invalid="${invalid.has(column.key)}"`;
+      if (column.key === "supplierDeliveryDate") return `<td>${renderSupplierDateInput(row[column.key], attrs)}</td>`;
       return ["stockReason", "supplierRemarks"].includes(column.key) ? `<td><textarea ${attrs} rows="2">${value}</textarea></td>`
-        : `<td><input ${attrs} type="text" ${["quantity", "minimumOrderQuantity"].includes(column.key) ? 'inputmode="decimal"' : ''} value="${value}"${["requiredReadyDate", "supplierDeliveryDate"].includes(column.key) ? ' placeholder="YYYY-MM-DD"' : ''}></td>`;
+        : `<td><input ${attrs} type="text" ${["quantity", "minimumOrderQuantity"].includes(column.key) ? 'inputmode="decimal"' : ''} value="${value}"${column.key === "requiredReadyDate" ? ' placeholder="YYYY-MM-DD"' : ''}></td>`;
     }).join("")}</tr>`;
   }
   return `
@@ -1590,7 +1591,13 @@ function renderSupplierCell(row, column) {
   const invalid = column.key === "supplierDeliveryDate" && value !== "" && !b2bDate(row[column.key]);
   const attrs = `class="supplier-field" data-supplier-row="${escapeHtml(getSupplierRowId(row))}" data-supplier-field="${column.key}" aria-label="${escapeHtml(row.materialCode || "")} ${column.label}" aria-invalid="${Boolean(invalid)}"`;
   return column.key === "supplierRemarks" ? `<td><textarea ${attrs} rows="2">${value}</textarea></td>`
-    : `<td><input ${attrs} type="text" value="${value}" placeholder="YYYY-MM-DD"></td>`;
+    : `<td>${renderSupplierDateInput(row[column.key], attrs)}</td>`;
+}
+
+function renderSupplierDateInput(value, attrs) {
+  const date = b2bDate(value);
+  return `<input ${attrs} type="date" value="${escapeHtml(date)}">${value && !date
+    ? `<div class="source-note">原值：${escapeHtml(value)}；请重新选择日期。</div>` : ""}`;
 }
 
 async function downloadDetailWorkbook(splitIntoSheets = false) {
