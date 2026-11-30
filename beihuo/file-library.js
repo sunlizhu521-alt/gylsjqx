@@ -1,6 +1,12 @@
 // Isolated toolbox cache: one latest file per upload slot.
 const DB_NAME = "gylsjqx-beihuo-latest-files";
 const STORE_NAME = "files";
+const DEMAND_CATEGORIES = [
+  { id: "regular", label: "常规备货", slotId: "file-4" },
+  { id: "b2b", label: "2B订单", slotId: "demand-b2b" },
+  { id: "electronic", label: "电控部门订单", slotId: "demand-electronic" },
+  { id: "parts", label: "配件需求", slotId: "demand-parts" },
+];
 
 const slots = [
   { id: "file-1", label: "Dim-YL医疗器械商品分类" },
@@ -8,6 +14,7 @@ const slots = [
   { id: "file-3", label: "Dim-花名册（姓名&一级部门）" },
   { id: "file-4", label: "备货需求表" },
   { id: "file-5", label: "新加坡公司明细" },
+  ...DEMAND_CATEGORIES.slice(1).map(category => ({ id: category.slotId, label: category.label + "备货需求表" })),
 ];
 
 const TABLE_FILE_ACCEPT = ".xlsx,.xls,.xlsm,.csv";
@@ -78,6 +85,10 @@ const TABLE_FIELD_ALIASES = {
 const els = {
   purchaseEntityInput: document.querySelector("#purchaseEntityInput"),
   slotGrid: document.querySelector("#slotGrid"),
+  demandSlot: document.querySelector("#demandSlot"),
+  categoryTabs: document.querySelector("#categoryTabs"),
+  activeCategoryName: document.querySelector("#activeCategoryName"),
+  categoryPanel: document.querySelector("#categoryPanel"),
   applyAllButton: document.querySelector("#applyAllButton"),
   clearCacheButton: document.querySelector("#clearCacheButton"),
   libraryState: document.querySelector("#libraryState"),
@@ -102,15 +113,51 @@ const els = {
   nextPageButton: document.querySelector("#nextPageButton"),
 };
 
-const state = {
-  records: new Map(),
+function newCategoryView() { return {
   purchaseEntityOverride: "",
   demandRows: [],
+  editRows: [],
   filteredRows: [],
   currentPage: 1,
   filterOptions: Object.fromEntries(FILTER_DEFINITIONS.map((filter) => [filter.key, []])),
   filters: new Map(FILTER_DEFINITIONS.map((filter) => [filter.key, new Set()])),
+  dirty: true,
+  loading: false,
+  emptyMessage: "暂无匹配数据",
+}; }
+const VIEW_KEYS = Object.keys(newCategoryView());
+const state = {
+  records: new Map(), activeCategory: "regular", exporting: false,
+  categoryViews: new Map(DEMAND_CATEGORIES.map(category => [category.id, newCategoryView()])),
+  ...newCategoryView(),
 };
+function currentCategory() { return DEMAND_CATEGORIES.find(category => category.id === state.activeCategory); }
+function currentSlots() { return slots.filter(slot => !DEMAND_CATEGORIES.some(category => category.slotId === slot.id) || slot.id === currentCategory().slotId); }
+function saveCategoryView() { state.categoryViews.set(state.activeCategory, Object.fromEntries(VIEW_KEYS.map(key => [key, state[key]]))); }
+function invalidateSlot(slotId) {
+  saveCategoryView();
+  const category = DEMAND_CATEGORIES.find(item => item.slotId === slotId);
+  if (category) state.categoryViews.set(category.id, newCategoryView());
+  else for (const view of state.categoryViews.values()) view.dirty = true;
+  Object.assign(state, state.categoryViews.get(state.activeCategory));
+  ++dashboardRevision;
+}
+async function switchCategory(id) {
+  if (id === state.activeCategory || !DEMAND_CATEGORIES.some(category => category.id === id)) return;
+  ++dashboardRevision;
+  saveCategoryView(); state.activeCategory = id;
+  Object.assign(state, state.categoryViews.get(id));
+  if (els.purchaseEntityInput) els.purchaseEntityInput.value = state.purchaseEntityOverride;
+  renderShell();
+  if (state.dirty) await refreshDemandDashboard({ preserveEdits: true });
+}
+let libraryQueue = Promise.resolve(), libraryPending = 0, refreshRevision = 0;
+function changeLibrary(action) {
+  ++libraryPending; updateDemandMetrics();
+  const operation = libraryQueue.then(action);
+  libraryQueue = operation.catch(error => { console.warn(error); setLibraryState(error.message || "文件操作失败"); });
+  return libraryQueue.finally(() => { --libraryPending; updateDemandMetrics(); });
+}
 
 async function init() {
   bindEvents();
@@ -119,6 +166,14 @@ async function init() {
 }
 
 function bindEvents() {
+  els.categoryTabs?.addEventListener("click", event => { const id = event.target.closest("[data-category]")?.dataset.category; if (id) switchCategory(id); });
+  els.categoryTabs?.addEventListener("keydown", event => {
+    const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault(); const index = DEMAND_CATEGORIES.findIndex(category => category.id === state.activeCategory);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? 3 : (index + (event.key === "ArrowRight" ? 1 : 3)) % 4;
+    const id = DEMAND_CATEGORIES[next].id; switchCategory(id); els.categoryTabs.querySelector(`[data-category="${id}"]`).focus();
+  });
   els.detailTableBody?.addEventListener("change", event => {
     const input = event.target.closest("[data-delivery-days]");
     if (!input) return;
@@ -132,49 +187,55 @@ function bindEvents() {
     state.purchaseEntityOverride = els.purchaseEntityInput.value.trim();
     renderDemandDashboard();
   });
-  els.slotGrid?.addEventListener("change", async (event) => {
+  for (const container of [els.slotGrid, els.demandSlot]) {
+  container?.addEventListener("change", async (event) => {
     const input = event.target.closest("[data-upload]");
     if (!input) return;
-    await savePendingFile(input.dataset.upload, input.files?.[0]);
+    const slotId = input.dataset.upload, file = input.files?.[0];
+    await changeLibrary(() => savePendingFile(slotId, file));
     input.value = "";
   });
 
-  els.slotGrid?.addEventListener("click", async (event) => {
+  container?.addEventListener("click", async (event) => {
     const applyButton = event.target.closest("[data-apply]");
     if (applyButton) {
-      await applySlot(applyButton.dataset.apply);
+      const slotId = applyButton.dataset.apply;
+      await changeLibrary(() => applySlot(slotId));
       return;
     }
 
     const deleteButton = event.target.closest("[data-delete]");
     if (deleteButton) {
-      await deleteSlot(deleteButton.dataset.delete);
+      const slotId = deleteButton.dataset.delete;
+      await changeLibrary(() => deleteSlot(slotId));
     }
   });
 
-  els.slotGrid?.addEventListener("dragover", (event) => {
+  container?.addEventListener("dragover", (event) => {
     const card = event.target.closest("[data-drop]");
     if (!card) return;
     event.preventDefault();
     card.classList.add("drag-over");
   });
 
-  els.slotGrid?.addEventListener("dragleave", (event) => {
+  container?.addEventListener("dragleave", (event) => {
     const card = event.target.closest("[data-drop]");
     if (!card || card.contains(event.relatedTarget)) return;
     card.classList.remove("drag-over");
   });
 
-  els.slotGrid?.addEventListener("drop", async (event) => {
+  container?.addEventListener("drop", async (event) => {
     const card = event.target.closest("[data-drop]");
     if (!card) return;
     event.preventDefault();
     card.classList.remove("drag-over");
-    await savePendingFile(card.dataset.drop, event.dataTransfer?.files?.[0]);
+    const slotId = card.dataset.drop, file = event.dataTransfer?.files?.[0];
+    await changeLibrary(() => savePendingFile(slotId, file));
   });
+  }
 
-  els.applyAllButton?.addEventListener("click", applyAllSlots);
-  els.clearCacheButton?.addEventListener("click", clearLibraryCache);
+  els.applyAllButton?.addEventListener("click", () => { const ids = currentSlots().map(slot => slot.id); changeLibrary(() => applyAllSlots(ids)); });
+  els.clearCacheButton?.addEventListener("click", () => changeLibrary(clearLibraryCache));
   els.filterToolbar?.addEventListener("click", handleFilterToolbarClick);
   els.filterToolbar?.addEventListener("change", handleFilterToolbarChange);
   els.clearFiltersButton?.addEventListener("click", clearAllFilters);
@@ -187,13 +248,15 @@ function bindEvents() {
   });
 }
 
-async function refresh({ preserveEdits = false } = {}) {
+async function refresh() {
+  const revision = ++refreshRevision;
   const db = await openDb();
   const entries = await Promise.all(slots.map(async (slot) => [slot.id, await getRecord(db, slot.id)]));
   db.close();
+  if (revision !== refreshRevision) return;
   state.records = new Map(entries);
   renderShell();
-  await refreshDemandDashboard({ preserveEdits });
+  if (state.dirty) await refreshDemandDashboard({ preserveEdits: true });
 }
 
 async function savePendingFile(slotId, file) {
@@ -242,7 +305,8 @@ async function savePendingFile(slotId, file) {
     setLibraryState("文件保存失败，原文件保留：" + error.message);
     return;
   } finally { db.close(); }
-  await refresh({ preserveEdits: slotId === SLOT_IDS.singapore });
+  invalidateSlot(slotId);
+  await refresh();
 }
 
 function getInvalidFileMessage(file) {
@@ -283,12 +347,13 @@ async function applySlot(slotId, options = {}) {
   const db = await openDb();
   await putRecord(db, updatedRecord);
   db.close();
-  if (!options.skipRefresh) await refresh({ preserveEdits: slotId === SLOT_IDS.singapore });
+  invalidateSlot(slotId);
+  if (!options.skipRefresh) await refresh();
   return true;
 }
 
-async function applyAllSlots() {
-  const targetSlotIds = slots
+async function applyAllSlots(slotIds = currentSlots().map(slot => slot.id)) {
+  const targetSlotIds = slots.filter(slot => slotIds.includes(slot.id))
     .filter((slot) => {
       const record = state.records.get(slot.id);
       return record?.pendingFile || record?.file;
@@ -316,21 +381,23 @@ async function deleteSlot(slotId) {
   const db = await openDb();
   await deleteRecord(db, slotId);
   db.close();
-  await refresh({ preserveEdits: slotId === SLOT_IDS.singapore });
+  invalidateSlot(slotId);
+  await refresh();
 }
 
 async function clearLibraryCache() {
-  const confirmed = window.confirm("确认清空此工具保存的文件吗？清空后需要重新上传。");
+  const confirmed = window.confirm("确认清空四个类别的备货需求及全部共用维度文件吗？清空后需要重新上传。");
   if (!confirmed) return;
 
   if (els.clearCacheButton) els.clearCacheButton.disabled = true;
   setLibraryState("清除中");
   try {
     await deleteLibraryDatabase();
+    ++refreshRevision; ++dashboardRevision;
     state.records = new Map();
-    state.demandRows = [];
-    state.filteredRows = [];
-    resetAllFilterState();
+    state.categoryViews = new Map(DEMAND_CATEGORIES.map(category => [category.id, newCategoryView()]));
+    Object.assign(state, state.categoryViews.get(state.activeCategory));
+    if (els.purchaseEntityInput) els.purchaseEntityInput.value = "";
     renderShell();
     setLibraryState("已清空保存的文件");
   } catch (error) {
@@ -345,13 +412,17 @@ async function clearLibraryCache() {
 let dashboardRevision = 0;
 async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   const revision = ++dashboardRevision;
-  const previousRows = preserveEdits ? state.demandRows : [];
+  const categoryId = state.activeCategory;
+  const previousRows = preserveEdits ? (state.demandRows.length ? state.demandRows : state.editRows) : [];
+  state.editRows = previousRows;
   const previousPage = state.currentPage;
   state.demandRows = [];
   state.filteredRows = [];
+  state.loading = true;
   renderDemandDashboard("正在读取本次文件…");
   state.currentPage = 1;
   if (!window.XLSX) {
+    state.loading = false;
     state.demandRows = [];
     state.filteredRows = [];
     renderDemandDashboard("Excel 解析组件未加载，请刷新页面后重试");
@@ -360,31 +431,35 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
 
   const records = Object.fromEntries(
     Object.entries(SLOT_IDS).map(([key, slotId]) => {
-      const record = state.records.get(slotId);
+      const record = state.records.get(key === "demand" ? currentCategory().slotId : slotId);
       return [key, record?.applied && record?.file && isSupportedTableFile(record.name) ? record : null];
     })
   );
 
   if (Object.entries(records).some(([key, record]) => key !== "singapore" && !record)) {
+    state.loading = false; state.dirty = false;
     state.demandRows = [];
     state.filteredRows = [];
     resetAllFilterState();
-    renderDemandDashboard("请上传前 4 份分配文件后生成明细；新加坡公司明细为选填");
+    renderDemandDashboard("请上传商品分类、采购分工、花名册及本类别备货需求表；新加坡公司明细为选填");
     return;
   }
 
   try {
     const rows = await buildDemandAllocationRows(records);
-    if (revision !== dashboardRevision) return;
+    if (revision !== dashboardRevision || categoryId !== state.activeCategory) return;
     if (preserveEdits) {
-      rows.forEach((row, index) => {
-        if (previousRows[index]?.materialCode === row.materialCode) row.deliveryDays = previousRows[index].deliveryDays;
+      const rowKey = row => JSON.stringify([row.businessUnit, row.materialCode, row.sourceSheet, row.sourceRowNumber, row.oaProcessNo]);
+      const days = new Map(previousRows.map(row => [rowKey(row), row.deliveryDays]));
+      rows.forEach(row => {
+        if (days.has(rowKey(row))) row.deliveryDays = days.get(rowKey(row));
       });
       state.currentPage = previousPage;
     }
     state.demandRows = rows;
   } catch (error) {
-    if (revision !== dashboardRevision) return;
+    if (revision !== dashboardRevision || categoryId !== state.activeCategory) return;
+    state.loading = false; state.dirty = false;
     console.warn("build demand allocation failed", error);
     state.demandRows = [];
     resetAllFilterState();
@@ -392,6 +467,7 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
     setLibraryState(error.message || "文件读取失败");
     return;
   }
+  state.loading = false; state.dirty = false; state.editRows = []; state.emptyMessage = "暂无匹配数据";
   rebuildFilterOptions();
   pruneFilterSelections();
   renderDemandDashboard();
@@ -541,6 +617,7 @@ function mergeDemandRowsByMaterial(rows) {
       sourceSheet: row.sourceSheet,
       sourceSlotId: row.sourceSlotId,
       sourceRowNumber: row.sourceRowNumber,
+      applicant: row.applicant,
       oaProcessNo: row.oaProcessNo,
       oaMaterialCode: row.oaMaterialCode,
       quantityNumber: row.quantityNumber,
@@ -928,11 +1005,19 @@ function resetAllFilterState() {
 }
 
 function renderShell() {
-  if (els.slotCount) els.slotCount.textContent = String(slots.length);
+  if (els.slotCount) els.slotCount.textContent = String(currentSlots().length);
   if (els.uploadedCount) els.uploadedCount.textContent = String(countUploadedRecords());
   if (els.appliedCount) els.appliedCount.textContent = String(countAppliedRecords());
   if (els.sourceNote) els.sourceNote.textContent = `最近上传（浏览器已保存）｜引用时间：${getLatestAppliedTime()}`;
-  if (els.slotGrid) els.slotGrid.innerHTML = slots.map(renderSlot).join("");
+  if (els.slotGrid) els.slotGrid.innerHTML = slots.filter(slot => !DEMAND_CATEGORIES.some(category => category.slotId === slot.id)).map(renderSlot).join("");
+  if (els.demandSlot) els.demandSlot.innerHTML = renderSlot({ id: currentCategory().slotId, label: currentCategory().label + "备货需求表" });
+  if (els.activeCategoryName) els.activeCategoryName.textContent = currentCategory().label;
+  if (els.purchaseEntityInput) els.purchaseEntityInput.value = state.purchaseEntityOverride;
+  if (els.categoryPanel) els.categoryPanel.setAttribute("aria-labelledby", "category-tab-" + state.activeCategory);
+  els.categoryTabs?.querySelectorAll("[data-category]").forEach(button => {
+    const active = button.dataset.category === state.activeCategory;
+    button.setAttribute("aria-selected", String(active)); button.tabIndex = active ? 0 : -1;
+  });
   renderDemandDashboard();
   setLibraryState("已恢复最近上传文件");
   updateApplyAllButton();
@@ -974,7 +1059,8 @@ function renderSlot(slot) {
   `;
 }
 
-function renderDemandDashboard(emptyMessage = "暂无匹配数据") {
+function renderDemandDashboard(emptyMessage = state.emptyMessage) {
+  state.emptyMessage = emptyMessage;
   state.filteredRows = getFilteredDemandRows();
   clampCurrentPage();
   updateDemandMetrics();
@@ -1032,8 +1118,9 @@ function updateDemandMetrics() {
   if (els.beihuoTotal) els.beihuoTotal.textContent = unresolvedCount ? "待核对" : formatMetricNumber(total);
   if (els.quantityTotal) els.quantityTotal.textContent = `数量合计：${formatMetricNumber(total)}${quantityWarning}`;
   if (els.supplierCount) els.supplierCount.textContent = formatMetricNumber(supplierCount);
-  if (els.downloadDetailButton) els.downloadDetailButton.disabled = !state.filteredRows.length || !window.XLSX;
-  if (els.downloadBuyerWorkbookButton) els.downloadBuyerWorkbookButton.disabled = !state.filteredRows.length || !window.XLSX;
+  const disabled = state.dirty || state.loading || state.exporting || libraryPending > 0 || !state.filteredRows.length || !window.XLSX;
+  if (els.downloadDetailButton) els.downloadDetailButton.disabled = disabled;
+  if (els.downloadBuyerWorkbookButton) els.downloadBuyerWorkbookButton.disabled = disabled;
 }
 
 function renderFilterControls() {
@@ -1136,7 +1223,7 @@ function renderDemandTable(emptyMessage) {
   const rows = getCurrentPageRows();
   els.detailTableBody.innerHTML = rows.map(renderDemandTableRow).join("");
   els.detailEmpty.hidden = state.filteredRows.length > 0;
-  els.detailEmpty.textContent = state.demandRows.length ? emptyMessage : "请上传全部 4 份文件后生成明细";
+  els.detailEmpty.textContent = emptyMessage;
   if (els.detailState) {
     const startRow = (state.currentPage - 1) * DETAIL_PAGE_SIZE + 1;
     const endRow = Math.min(state.currentPage * DETAIL_PAGE_SIZE, state.filteredRows.length);
@@ -1191,6 +1278,7 @@ function renderDemandTableRow(row) {
 }
 
 async function downloadDetailWorkbook(splitIntoSheets = false) {
+  if (state.exporting || state.loading || state.dirty || libraryPending) return;
   const invalidDays = document.querySelector('.delivery-days:invalid');
   if (invalidDays?.reportValidity) { invalidDays.reportValidity(); return; }
   if (state.filteredRows.some(row => row.deliveryRowIndex !== undefined)) {
@@ -1205,17 +1293,20 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
     return;
   }
 
+  // Capture the category and rows before ZIP generation can yield to a tab switch.
+  const exportRows = state.filteredRows.map(row => ({ ...row, sourceRows: row.sourceRows?.map(source => ({ ...source })) }));
+  const category = currentCategory().label, today = deliveryFields("").todayDate;
   const groups = new Map();
-  for (const row of state.filteredRows) {
+  for (const row of exportRows) {
     const buyer = String(row.buyer ?? '').trim();
     if (!groups.has(buyer)) groups.set(buyer, []);
     groups.get(buyer).push(row);
   }
-  const stamp = formatFileTimestamp(new Date());
+  state.exporting = true; updateDemandMetrics();
   try {
     if (splitIntoSheets) {
-      const { workbook, sheetShapes } = buildDetailWorkbook(state.filteredRows, true);
-      const fileName = `${deliveryFields("").todayDate}-备货分配分配.xlsx`;
+      const { workbook, sheetShapes } = buildDetailWorkbook(exportRows, true);
+      const fileName = allocationFileName(exportRows, category, today) + '.xlsx';
       await writeStyledDetailWorkbook(workbook, sheetShapes, fileName);
       return;
     }
@@ -1224,7 +1315,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
     for (const [buyer, rows] of groups) {
       const { workbook, sheetShapes } = buildDetailWorkbook(rows);
       const safeBuyer = (buyer || '未填写采购下单人').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80);
-      const fileName = `备货需求分配明细_${++index}_${safeBuyer}_${stamp}.xlsx`;
+      const fileName = `${allocationFileName(rows, category, today)}-${++index}-${safeBuyer}.xlsx`;
       if (archive) {
         const blob = await writeStyledDetailWorkbook(workbook, sheetShapes);
         archive.file(fileName, await blob.arrayBuffer());
@@ -1232,11 +1323,20 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
         await writeStyledDetailWorkbook(workbook, sheetShapes, fileName);
       }
     }
-    if (archive) downloadBlob(await archive.generateAsync({ type: 'blob' }), `备货需求分配明细_按采购下单人_${stamp}.zip`);
+    if (archive) downloadBlob(await archive.generateAsync({ type: 'blob' }), allocationFileName(exportRows, category, today) + '.zip');
   } catch (error) {
     console.error('buyer workbook export failed', error);
     window.alert('导出失败：' + error.message + '，请重试。');
+  } finally {
+    state.exporting = false; updateDemandMetrics();
   }
+}
+
+function allocationFileName(rows, category, today) {
+  const applicants = [...new Set(rows.flatMap(row => row.sourceRows?.length
+    ? row.sourceRows.map(source => String(source.applicant ?? '').trim() || '未填写申请人')
+    : String(row.applicant ?? '').split('、').map(name => name.trim() || '未填写申请人')))];
+  return `${today}-备货分配分配-${category}+${applicants.join('&')}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
 }
 
 function buildDetailWorkbook(rows, splitIntoSheets = false) {
@@ -1547,14 +1647,14 @@ function getDisplayRecord(record) {
 }
 
 function countUploadedRecords() {
-  return slots.filter((slot) => {
+  return currentSlots().filter((slot) => {
     const record = state.records.get(slot.id);
     return record?.file || record?.pendingFile;
   }).length;
 }
 
 function countAppliedRecords() {
-  return slots.filter((slot) => state.records.get(slot.id)?.applied).length;
+  return currentSlots().filter((slot) => state.records.get(slot.id)?.applied).length;
 }
 
 function updateApplyAllButton() {
@@ -1592,7 +1692,7 @@ function getMonthFromDate(value) {
 }
 
 function getLatestAppliedTime() {
-  const times = slots
+  const times = currentSlots()
     .map((slot) => state.records.get(slot.id)?.appliedAt)
     .filter(Boolean)
     .sort();

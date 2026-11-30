@@ -370,6 +370,38 @@ h2 {
   padding-bottom: 4px;
 }
 
+.category-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 3px 3px 8px;
+  margin-bottom: 12px;
+}
+
+.category-tabs button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.category-tabs button[aria-selected="true"] {
+  border-color: var(--teal);
+  color: #fff;
+  background: var(--teal);
+}
+
+.category-tabs button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.category-summary {
+  margin: 0 0 12px;
+}
+
+.demand-slot {
+  margin-bottom: 18px;
+}
+
 .slot-card {
   display: grid;
   gap: 14px;

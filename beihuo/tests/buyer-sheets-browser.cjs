@@ -57,7 +57,7 @@ function uploadFile(rows, sheetName, name) {
       const event = page.waitForEvent('download');
       await page.locator('#downloadBuyerWorkbookButton').click();
       const download = await event;
-      assert.equal(download.suggestedFilename(), '2026-11-06-备货分配分配.xlsx');
+      assert.equal(download.suggestedFilename(), '2026-11-06-备货分配分配-常规备货+测试申请人.xlsx');
       const bytes = await fs.readFile(await download.path());
       const workbook = XLSX.read(bytes, { type: 'buffer', cellNF: true, cellStyles: true });
       const { xmls, styles } = await page.evaluate(async bytes => {

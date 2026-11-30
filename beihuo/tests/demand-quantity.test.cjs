@@ -17,6 +17,7 @@ function loadApp() {
   });
   const source = fs.readFileSync(path.join(__dirname, '../file-library.js'), 'utf8');
   vm.runInContext(source.replace(/\ninit\(\)\.catch\([\s\S]*$/, ''), context);
+  vm.runInContext('state.dirty = false', context); // Export unit fixtures represent a completed calculation.
   // Unit checks inspect the workbook passed to the styled writer; browser checks verify the actual ZIP/styles.
   context.window.JSZip = {};
   context.writeStyledDetailWorkbook = async (workbook, shapes, filename) => context.window.XLSX.writeFile(workbook, filename);
@@ -409,7 +410,7 @@ test('combined download exports only filtered rows and guards empty selection', 
   assert.deepEqual(exported.SheetNames, ['汇总', '李奇']);
   assert.deepEqual(XLSX.utils.sheet_to_json(exported.Sheets.汇总, { header: 1 }), XLSX.utils.sheet_to_json(exported.Sheets.李奇, { header: 1 }));
   assert.equal(exported.Sheets.李奇.G2.v, '保留');
-  assert.match(fileName, /^\d{4}-\d{2}-\d{2}-备货分配分配\.xlsx$/);
+  assert.match(fileName, /^\d{4}-\d{2}-\d{2}-备货分配分配-常规备货\+未填写申请人\.xlsx$/);
 });
 
 test('missing ZIP exporter blocks every download mode instead of emitting an unstyled workbook',async()=>{

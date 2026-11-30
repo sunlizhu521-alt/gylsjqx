@@ -247,7 +247,7 @@ function fileForSlot(slot, value) {
       const sheet = w.Sheets[w.SheetNames[0]], data = X.utils.sheet_to_json(sheet, {header: 1});
       assert.deepEqual(data.slice(1).map(r => [r[2], r[6], r[9]]), expectedGroups);
       assert.deepEqual([sheet.M2.v, sheet.M3.v], [2, 5]);
-      assert.equal(sheet.N3.f, 'IF(M3="","",L3+M3)');
+      assert.equal(sheet.N3.f, 'IF(M3="","",TEXT(DATE(VALUE(LEFT(L3,4)),VALUE(MID(L3,6,2)),VALUE(RIGHT(L3,2)))+M3,"yyyy-mm-dd"))');
     }
     await page.locator('[data-filter-button="businessUnit"]').click();
     await page.locator('[data-filter-key="businessUnit"][value="其他事业部"]').check();

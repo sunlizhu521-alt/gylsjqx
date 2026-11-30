@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>备货分配｜供应链数据清洗</title>
-    <link rel="stylesheet" href="./styles.css?v=20261106-single-row-slots" />
+    <link rel="stylesheet" href="./styles.css?v=category-pages-20261130" />
   </head>
   <body>
     <div class="app-shell">
@@ -31,26 +31,26 @@
           </div>
           <div class="topbar-actions">
             <button id="applyAllButton" class="primary-button" type="button">一键刷新应用</button>
-            <button id="clearCacheButton" class="danger-button" type="button">清空保存的文件</button>
+            <button id="clearCacheButton" class="danger-button" type="button" title="清除四类备货需求及共用维度文件">清空全部类别及共用文件</button>
           </div>
         </header>
 
-        <p class="source-note">采购分工文件仅引用“产品线明细”sheet。每个上传位置自动保存最后一次上传的文件，重新打开或刷新页面时恢复。上传新文件后立即替换旧文件；本地文件后续修改后需重新选择上传。</p>
+        <p class="source-note">四类需求共用商品分类、采购分工、花名册及新加坡公司明细；采购分工仅引用“产品线明细”sheet。各类备货需求分别上传并自动保存最新文件，刷新后恢复。原有需求归入“常规备货”；本地文件修改后需重新上传。</p>
         <section class="summary-grid" aria-label="文件库概览">
           <article class="metric">
-            <span>文件槽位</span>
+            <span>当前页文件槽位</span>
             <strong id="slotCount">5</strong>
-            <small>分配文件</small>
+            <small>4 份共用文件＋本类需求</small>
           </article>
           <article class="metric">
             <span>已上传</span>
             <strong id="uploadedCount">0</strong>
-            <small>含待应用文件</small>
+            <small>当前类别及共用文件</small>
           </article>
           <article class="metric">
             <span>已引用</span>
             <strong id="appliedCount">0</strong>
-            <small>当前生效文件</small>
+            <small>当前类别生效文件</small>
           </article>
           <article class="metric result-metric">
             <span>备货总数</span>
@@ -68,11 +68,11 @@
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Files</p>
-              <h2>文件上传与应用</h2>
+              <h2>共用维度文件</h2>
             </div>
             <span class="upload-state" id="libraryState">读取中</span>
           </div>
-          <div class="slot-grid" id="slotGrid" role="region" aria-label="文件上传槽位，可左右滚动" tabindex="0"></div>
+          <div class="slot-grid" id="slotGrid" role="region" aria-label="共用维度文件上传槽位，可左右滚动" tabindex="0"></div>
         </section>
 
         <section class="panel detail-panel">
@@ -87,6 +87,15 @@
               <span class="upload-state" id="detailState">暂无数据</span>
             </div>
           </div>
+          <div class="category-tabs" id="categoryTabs" role="tablist" aria-label="备货需求类别">
+            <button id="category-tab-regular" type="button" role="tab" data-category="regular" aria-controls="categoryPanel" aria-selected="true" tabindex="0">常规备货</button>
+            <button id="category-tab-b2b" type="button" role="tab" data-category="b2b" aria-controls="categoryPanel" aria-selected="false" tabindex="-1">2B订单</button>
+            <button id="category-tab-electronic" type="button" role="tab" data-category="electronic" aria-controls="categoryPanel" aria-selected="false" tabindex="-1">电控部门订单</button>
+            <button id="category-tab-parts" type="button" role="tab" data-category="parts" aria-controls="categoryPanel" aria-selected="false" tabindex="-1">配件需求</button>
+          </div>
+          <div id="categoryPanel" role="tabpanel" aria-labelledby="category-tab-regular" tabindex="0">
+          <p class="source-note category-summary">当前类别：<strong id="activeCategoryName">常规备货</strong>。切换类别保留本次筛选及手填内容；刷新页面后恢复已上传文件。</p>
+          <div class="demand-slot" id="demandSlot"></div>
           <div class="purchase-entity-field">
             <label for="purchaseEntityInput">采购主体（仅补充明细空白）</label>
             <input id="purchaseEntityInput" type="text" placeholder="例如：浙江迈德斯特医疗器械科技有限公司" aria-describedby="purchaseEntityHint" />
@@ -143,6 +152,7 @@
               <button id="nextPageButton" type="button" aria-label="下一页">下一页</button>
             </div>
           </nav>
+          </div>
         </section>
 
         <section class="panel field-source-panel" aria-labelledby="fieldSourceTitle">
@@ -198,6 +208,6 @@
     <script src="./vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="./vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=all-sheet-filters-20261122"></script>
+    <script src="./file-library.js?v=category-pages-20261130"></script>
   </body>
 </html>
