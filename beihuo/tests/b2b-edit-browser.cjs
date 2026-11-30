@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const X = require('../vendor/xlsx.full.min.js');
 const MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const HEADERS = ['采购单订单下单人','事业部','申请人','采购主体','供应商简称','正确物料编码','SKU','名称','数量','0A备货号','采购分工明细是否存在','今天日期','天数','供应商反馈交期','要求货好时间','起订量','生产周期','起订量是否满足','备注信息'];
+const HEADERS = ['采购单订单下单人','事业部','申请人','采购主体','供应商简称','正确物料编码','SKU','名称','数量','0A备货号','采购分工明细是否存在','供应商反馈交期','供应商备注','要求货好时间','起订量','生产周期','起订量是否满足','备注信息'];
 function file(name, rows, sheet = '数据', extra = {}) {
   const book = X.utils.book_new();
   X.utils.book_append_sheet(book, X.utils.aoa_to_sheet(rows), sheet);
@@ -82,7 +82,8 @@ const demand = (name, count = 43) => file(name, [
     assert.equal(await field('productionCycle').inputValue(), '30天');
     assert.equal(await page.evaluate(id => state.demandRows.find(row => row.rowId === id).minimumOrderStatus, id), '不满足');
     await edit('minimumOrderQuantity', '8');
-    await edit('deliveryDays', '3');
+    await edit('supplierDeliveryDate', '2026-12-03');
+    await edit('supplierRemarks', '手工供应商备注');
     assert.equal(await page.evaluate(id => state.demandRows.find(row => row.rowId === id).minimumOrderStatus, id), '满足');
     assert.equal(await page.evaluate(id => state.filteredRows.find(row => row.rowId === id).supplierDeliveryDate, id), '2026-12-03');
     const values = { businessUnit: '批量事业部', applicant: '批量申请人', purchaseEntity: '批量主体', oaProcessNo: 'OA-批量', requiredReadyDate: '2026-12-20' };
@@ -100,7 +101,7 @@ const demand = (name, count = 43) => file(name, [
     const laterId = await page.locator('[data-b2b-field="quantity"]').first().getAttribute('data-b2b-row');
     await edit('quantity', '9', laterId);
     await choose('regular');
-    assert.equal(await page.locator('#detailTableHead th').count(), 20);
+    assert.equal(await page.locator('#detailTableHead th').count(), 19);
     assert.equal(await page.locator('#b2bBulkFields').isHidden(), true);
     await choose('b2b');
     assert.equal(await page.evaluate(() => state.currentPage), 2);
@@ -117,7 +118,7 @@ const demand = (name, count = 43) => file(name, [
     assert.equal(await field('quantity').inputValue(), '8.5');
     assert.equal(await field('materialName').inputValue(), '手工名称');
 
-    for (const [key, bad, good] of [['quantity','abc','8.5'],['deliveryDays','-1','3'],['requiredReadyDate','2026-02-30','2026-12-10']]) {
+    for (const [key, bad, good] of [['quantity','abc','8.5'],['supplierDeliveryDate','2026-02-30','2026-12-03'],['requiredReadyDate','2026-02-30','2026-12-10']]) {
       await edit(key, bad);
       assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(), true, key + ' invalid disables download');
       assert.equal(await page.locator('#b2bEditWarnings').isVisible(), true);
@@ -148,7 +149,10 @@ const demand = (name, count = 43) => file(name, [
     assert.equal(book.Sheets.手工采购人.I2.v, 8.5);
     assert.equal(book.Sheets.手工采购人.I2.w, '8.5');
     assert.equal(book.Sheets.手工采购人.H2.v, '手工名称');
-    assert.equal(book.Sheets.手工采购人.L2.f, 'TEXT(TODAY(),"yyyy-mm-dd")');
+    const deliveryCol = HEADERS.indexOf('供应商反馈交期'), noteCol = HEADERS.indexOf('供应商备注');
+    assert.equal(exported[1][deliveryCol], '2026-12-03');
+    assert.equal(exported[1][noteCol], '手工供应商备注');
+    for (const sheet of Object.values(book.Sheets)) assert(!Object.values(sheet).some(cell => cell?.f), 'manual delivery export has no TODAY or date arithmetic formulas');
     const zipped = await download('#downloadDetailButton');
     assert.match(zipped.name, /2B订单\+手工申请人&批量申请人\.zip$/);
     const members = await page.evaluate(async bytes => {
@@ -181,6 +185,6 @@ const demand = (name, count = 43) => file(name, [
     assert.equal(await page.evaluate(() => state.demandRows.find(row => row.sourceRowNumber === 3).quantityNumber), 4);
     assert.equal(await page.locator('#materialCodeWarnings').isVisible(), true);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ status: 'PASS', target, sourceRows: 43, originalQuantity: 284, footerExcluded: true, columns: 19, editsAndReLookup: true, manualPreservation: true, bulkAcrossPages: true, filtersAndTabs: true, invalidValuesBlock: true, combinedAndZip: true, sourceReplacement: true, errors }));
+    console.log(JSON.stringify({ status: 'PASS', target, sourceRows: 43, originalQuantity: 284, footerExcluded: true, columns: 18, editsAndReLookup: true, manualPreservation: true, bulkAcrossPages: true, filtersAndTabs: true, invalidValuesBlock: true, combinedAndZip: true, sourceReplacement: true, errors }));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

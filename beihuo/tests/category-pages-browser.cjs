@@ -64,13 +64,14 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
   };
   const snapshot=()=>page.evaluate(()=>({
    entity:state.purchaseEntityOverride,page:state.currentPage,filters:[...state.filters].map(([k,v])=>[k,[...v]]),
-   rows:state.demandRows.map(({materialCode,quantityNumber,deliveryDays})=>({materialCode,quantityNumber,deliveryDays})),
+   rows:state.demandRows.map(({materialCode,quantityNumber,supplierDeliveryDate,supplierRemarks})=>({materialCode,quantityNumber,supplierDeliveryDate,supplierRemarks})),
   }));
   assert.equal(await page.evaluate(()=>state.activeCategory),'regular');await expectRows(10,25);
   assert.equal(await page.locator('#slotGrid [data-upload]').count(),4);
   await page.locator('#purchaseEntityInput').fill('常规手填主体');
   await page.locator('#nextPageButton').click();assert.equal(await page.evaluate(()=>state.currentPage),2);
-  await page.locator('[data-delivery-days="20"]').fill('8');await page.locator('[data-delivery-days="20"]').press('Tab');
+  await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().fill('2026-12-08');await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().press('Tab');
+  await page.locator('[data-supplier-field="supplierRemarks"]').first().fill('常规手填反馈');await page.locator('[data-supplier-field="supplierRemarks"]').first().press('Tab');
   await page.locator('[data-filter-button="salesSeries"]').click();await page.locator('[data-filter-key="salesSeries"][value="系列甲"]').check();
   await page.locator('#nextPageButton').click();
   const regularSnapshot=await snapshot();
@@ -80,15 +81,18 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
    await upload(categories[category][1],demand(category+'.xlsx',quantity,count,applicants));await expectRows(quantity,count);
    if(category==='b2b'){
     await page.locator('[data-b2b-bulk="purchaseEntity"]').fill(category+'手填主体');await page.locator('#applyB2bBulkButton').click();
-    await page.locator('[data-b2b-field="deliveryDays"]').first().fill('3');await page.locator('[data-b2b-field="deliveryDays"]').first().press('Tab');
+    await page.locator('[data-b2b-field="supplierDeliveryDate"]').first().fill('2026-12-03');await page.locator('[data-b2b-field="supplierDeliveryDate"]').first().press('Tab');
+    await page.locator('[data-b2b-field="supplierRemarks"]').first().fill(category+'备注');await page.locator('[data-b2b-field="supplierRemarks"]').first().press('Tab');
    }else{
     await page.locator('#purchaseEntityInput').fill(category+'手填主体');
-    await page.locator('[data-delivery-days="0"]').fill('3');await page.locator('[data-delivery-days="0"]').press('Tab');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().fill('2026-12-03');await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().press('Tab');
+    await page.locator('[data-supplier-field="supplierRemarks"]').first().fill(category+'备注');await page.locator('[data-supplier-field="supplierRemarks"]').first().press('Tab');
    }
   }
   await choose('regular');await expectRows(10,25);assert.deepEqual(await snapshot(),regularSnapshot,'category switches preserve edits, filters and page');
   await choose('b2b');await expectRows(100,2);assert.equal(await page.locator('[data-b2b-bulk="purchaseEntity"]').inputValue(),'b2b手填主体');
-  assert.equal(await page.locator('[data-b2b-field="deliveryDays"]').first().inputValue(),'3');
+  assert.equal(await page.locator('[data-b2b-field="supplierDeliveryDate"]').first().inputValue(),'2026-12-03');
+  assert.equal(await page.locator('[data-b2b-field="supplierRemarks"]').first().inputValue(),'b2b备注');
   const beforeSingapore=await snapshot();await upload('file-5',shared['file-5']);
   await page.waitForFunction(()=>!state.loading&&!state.dirty&&!libraryPending);assert.deepEqual(await snapshot(),beforeSingapore);
   for(const category of ['electronic','parts','regular']){await choose(category);await page.waitForFunction(()=>state.demandRows.length&&state.demandRows.every(r=>r.singaporeOrder==='是'));}

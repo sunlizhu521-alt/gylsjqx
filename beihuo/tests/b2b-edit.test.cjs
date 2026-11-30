@@ -165,15 +165,15 @@ test('quantity and MOQ edits recalculate exact decimals, zero values and minimum
 
 test('invalid numeric and date edits remain visible and disable download until corrected', async () => {
   const app = await prepared();
-  for (const [field, value] of [['quantity', 'abc'], ['deliveryDays', '-1'], ['minimumOrderQuantity', 'NaN'], ['requiredReadyDate', '2026-02-30']]) {
+  for (const [field, value] of [['quantity', 'abc'], ['supplierDeliveryDate', '2026-02-30'], ['minimumOrderQuantity', 'NaN'], ['requiredReadyDate', '2026-02-30']]) {
     edit(app, 0, field, value);
   }
   const fields = new Set(Array.from(validation(app), issue => issue.field));
-  for (const field of ['quantity', 'deliveryDays', 'minimumOrderQuantity', 'requiredReadyDate']) assert(fields.has(field));
+  for (const field of ['quantity', 'supplierDeliveryDate', 'minimumOrderQuantity', 'requiredReadyDate']) assert(fields.has(field));
   app.run('state.filteredRows = getFilteredDemandRows(); updateDemandMetrics()');
   assert.equal(app.elements.get('#downloadDetailButton').disabled, true);
   assert.equal(app.elements.get('#downloadBuyerWorkbookButton').disabled, true);
-  for (const [field, value] of [['quantity', '0'], ['deliveryDays', '0'], ['minimumOrderQuantity', '0'], ['requiredReadyDate', '2026-12-01']]) {
+  for (const [field, value] of [['quantity', '0'], ['supplierDeliveryDate', '2026-12-03'], ['minimumOrderQuantity', '0'], ['requiredReadyDate', '2026-12-01']]) {
     edit(app, 0, field, value);
   }
   assert.equal(validation(app).length, 0);
@@ -217,10 +217,13 @@ test('edited buyer and applicant drive grouping and export naming instead of sta
   assert.deepEqual(Array.from(workbook.SheetNames), ['汇总', '新采购人']);
 });
 
-test('both 2B workbook modes have the same 19 columns, retain text identifiers and numeric quantities', async () => {
+test('both 2B workbook modes have the same 18 columns and manual feedback dates without TODAY formulas', async () => {
   const app = await prepared();
-  const expected = ['采购单订单下单人', '事业部', '申请人', '采购主体', '供应商简称', '正确物料编码', 'SKU', '名称', '数量', '0A备货号', '采购分工明细是否存在', '今天日期', '天数', '供应商反馈交期', '要求货好时间', '起订量', '生产周期', '起订量是否满足', '备注信息'];
+  const expected = ['采购单订单下单人', '事业部', '申请人', '采购主体', '供应商简称', '正确物料编码', 'SKU', '名称', '数量', '0A备货号', '采购分工明细是否存在', '供应商反馈交期', '供应商备注', '要求货好时间', '起订量', '生产周期', '起订量是否满足', '备注信息'];
   edit(app, 0, 'quantity', '2.5');
+  edit(app, 0, 'supplierDeliveryDate', '2026-12-03');
+  edit(app, 0, 'supplierRemarks', '供应商确认分两次交货');
+  app.run('state.demandRows[0].todayDate = "2026-11-30"; state.demandRows[0].deliveryDays = 99');
   app.run('exportRows = getFilteredDemandRows()');
   for (const combined of [false, true]) {
     const { workbook } = app.run(`buildDetailWorkbook(exportRows, ${combined}, B2B_COLUMNS)`);
@@ -231,33 +234,41 @@ test('both 2B workbook modes have the same 19 columns, retain text identifiers a
       const table = XLSX.utils.sheet_to_json(sheet, { header: 1 });
       assert.deepEqual(table[0], expected);
       assert.equal(sheet['!autofilter'].ref, sheet['!ref']);
-      assert.equal(XLSX.utils.decode_range(sheet['!ref']).e.c, 18);
+      assert.equal(XLSX.utils.decode_range(sheet['!ref']).e.c, 17);
       assert.equal(sheet.F2.t, 's');
       assert.match(sheet.F2.v, /^0/);
       assert.equal(sheet.I2.t, 'n');
+      for (const [address, cell] of Object.entries(sheet)) {
+        if (!address.startsWith('!')) assert.equal(cell.f, undefined, `${name}!${address} must not generate date arithmetic`);
+      }
       if (name !== '汇总') rows.push(...table.slice(1));
     }
     assert.equal(rows.length, 3);
     assert.equal(rows.reduce((total, row) => total + row[8], 0), 5.5);
+    assert.equal(rows.find(row => row[8] === 2.5)[11], '2026-12-03');
+    assert.equal(rows.find(row => row[8] === 2.5)[12], '供应商确认分两次交货');
   }
 });
 
 test('2B reads native Excel dates independently of their two-digit-year display format', async () => {
   const serial = (Date.UTC(2026, 11, 1) - Date.UTC(1899, 11, 30)) / 86400000;
   const records = fixture([
-    ['物料编码', '数量', '要求货好时间'],
-    ['0001', 1, { t: 'n', v: serial, z: 'm/d/yy' }],
+    ['物料编码', '数量', '要求货好时间', '供应商反馈交期'],
+    ['0001', 1, { t: 'n', v: serial, z: 'm/d/yy' }, { t: 'n', v: serial + 1, z: 'm/d/yy' }],
   ]);
   // Verify the fixture actually uses the previously unrecognized rendered text.
   const input = XLSX.read(await records.demand.file.arrayBuffer(), { type: 'buffer', cellNF: true });
   assert.equal(input.Sheets.Sheet1.C2.w, '12/1/26');
   const app = await prepared(records);
   assert.equal(effective(app)[0].requiredReadyDate, '2026-12-01');
+  assert.equal(effective(app)[0].supplierDeliveryDate, '2026-12-02');
   assert.equal(validation(app).length, 0);
   app.run('exportRows = getFilteredDemandRows()');
   const { workbook } = app.run('buildDetailWorkbook(exportRows, false, B2B_COLUMNS)');
   const output = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
-  assert.equal(output.Sheets[output.SheetNames[0]].O2.v, '2026-12-01');
+  assert.equal(output.Sheets[output.SheetNames[0]].N2.v, '2026-12-01');
+  assert.equal(output.Sheets[output.SheetNames[0]].L2.v, '2026-12-02');
+  assert.equal(output.Sheets[output.SheetNames[0]].L2.f, undefined);
 });
 
 test('2B uses underlying quantity and MOQ values rather than rounded display strings', async () => {
@@ -280,7 +291,43 @@ test('2B uses underlying quantity and MOQ values rather than rounded display str
   const output = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
   const sheet = output.Sheets[output.SheetNames[0]];
   assert.equal(sheet.I2.v, 1.25);
-  assert.equal(sheet.P2.v, 1.2);
+  assert.equal(sheet.O2.v, 1.2);
+});
+
+test('manual supplier feedback and its separate remarks survive code changes, batch fill and category switching', async () => {
+  const app = await prepared();
+  const initialNote = effective(app)[0].stockReason;
+  assert.equal(effective(app)[0].supplierDeliveryDate, '');
+  assert.equal(effective(app)[0].supplierRemarks, '');
+  assert.equal(validation(app).length, 0, 'blank manual feedback date is allowed');
+  edit(app, 0, 'supplierDeliveryDate', '2026年12月8日');
+  edit(app, 0, 'supplierRemarks', '本批先发，余货待确认');
+  edit(app, 0, 'materialCode', '0202');
+  app.context.bulk = { businessUnit: '批量事业部', requiredReadyDate: '2026-12-25' };
+  app.run('applyB2bBulk(bulk)');
+  app.run('state.categoryViews.get("regular").dirty = false; renderShell = () => {}');
+  await app.run('switchCategory("regular")');
+  await app.run('switchCategory("b2b")');
+  const row = effective(app)[0];
+  assert.equal(row.supplierDeliveryDate, '2026-12-08');
+  assert.equal(row.supplierRemarks, '本批先发，余货待确认');
+  assert.equal(row.stockReason, initialNote, 'supplier remarks do not overwrite original procurement feedback');
+  assert.equal(row.requiredReadyDate, '2026-12-25');
+  assert.equal(validation(app).length, 0);
+});
+
+test('source supplier feedback date and remarks are retained independently from procurement notes', async () => {
+  const app = await prepared(fixture([
+    ['物料编码', '数量', '供应商反馈交期', '供应商备注', '采购反馈'],
+    ['0001', 1, '2026/12/12', '供应商提醒提前订车', '原采购备注'],
+    ['0002', 1, '', '', '第二笔采购备注'],
+  ]));
+  assert.equal(effective(app)[0].supplierDeliveryDate, '2026-12-12');
+  assert.equal(effective(app)[0].supplierRemarks, '供应商提醒提前订车');
+  assert.equal(effective(app)[0].stockReason, '原采购备注');
+  assert.equal(effective(app)[1].supplierDeliveryDate, '');
+  assert.equal(effective(app)[1].supplierRemarks, '');
+  assert.equal(validation(app).length, 0);
 });
 
 test('restoring the original corrected code restores its original OA-code-scoped division match', async () => {

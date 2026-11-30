@@ -778,18 +778,21 @@ h2 {
   width: 100%;
   min-width: 980px;
   border-collapse: collapse;
+  border: 2px solid #64748b;
   font-size: 13px;
 }
 
 .detail-table th,
 .detail-table td {
   padding: 8px 9px;
-  border: 1px solid var(--line);
+  border: 1px solid #8492a6;
   text-align: center;
   vertical-align: middle;
 }
 
 .detail-table th {
+  border-color: #64748b;
+  border-bottom-width: 2px;
   color: var(--ink);
   background: #eef5ff;
   font-weight: 800;
@@ -940,8 +943,6 @@ h2 {
 .purchase-entity-field input { box-sizing: border-box; width: 100%; max-width: 620px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; background: #fff; color: #172033; }
 .purchase-entity-field small { color: #64748b; line-height: 1.6; }
 
-.delivery-days { width: 100px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; text-align: center; }
-
 .b2b-bulk-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
@@ -958,7 +959,8 @@ h2 {
 }
 
 .b2b-bulk-fields input,
-.b2b-cell-input {
+.b2b-cell-input,
+.supplier-field {
   min-width: 0;
   width: 100%;
   padding: 8px 10px;
@@ -970,7 +972,8 @@ h2 {
   font-weight: 400;
 }
 
-.b2b-cell-input {
+.b2b-cell-input,
+.supplier-field {
   min-width: 150px;
   text-align: left;
 }
@@ -981,8 +984,7 @@ h2 {
 }
 
 .b2b-cell-input[data-b2b-field="quantity"],
-.b2b-cell-input[data-b2b-field="minimumOrderQuantity"],
-.b2b-cell-input[data-b2b-field="deliveryDays"] {
+.b2b-cell-input[data-b2b-field="minimumOrderQuantity"] {
   min-width: 100px;
   text-align: right;
 }
@@ -991,23 +993,29 @@ h2 {
 .b2b-cell-input[data-b2b-field="supplierShortName"],
 .b2b-cell-input[data-b2b-field="purchaseEntity"],
 .b2b-cell-input[data-b2b-field="stockReason"],
-textarea.b2b-cell-input {
+.b2b-cell-input[data-b2b-field="supplierRemarks"],
+.supplier-field[data-supplier-field="supplierRemarks"],
+textarea.b2b-cell-input,
+textarea.supplier-field {
   min-width: 240px;
 }
 
-textarea.b2b-cell-input {
+textarea.b2b-cell-input,
+textarea.supplier-field {
   min-height: 54px;
   resize: vertical;
   line-height: 1.5;
 }
 
 .b2b-bulk-fields input:focus-visible,
-.b2b-cell-input:focus-visible {
+.b2b-cell-input:focus-visible,
+.supplier-field:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 1px;
 }
 
-.b2b-cell-input[aria-invalid="true"] {
+.b2b-cell-input[aria-invalid="true"],
+.supplier-field[aria-invalid="true"] {
   border-color: var(--red);
   background: #fff6f6;
 }

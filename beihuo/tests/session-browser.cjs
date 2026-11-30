@@ -86,8 +86,8 @@ function fileForSlot(slot, value) {
     assert.equal(await page.locator('#uploadedCount').innerText(), '4');
 
     await page.locator('#purchaseEntityInput').fill('手填采购主体');
-    await page.locator('[data-delivery-days="0"]').fill('9');
-    await page.locator('[data-delivery-days="0"]').press('Tab');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(0).fill('2026-12-09');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(0).press('Tab');
     await page.locator('[data-filter-button="buyer"]').click();
     await page.locator('[data-filter-key="buyer"][value="采购甲"]').check();
     await page.waitForFunction(() => state.filteredRows.length === 2);
@@ -101,7 +101,7 @@ function fileForSlot(slot, value) {
     assert.deepEqual(await statuses(), ['是', '否', '否', '是'], 'supplier and series must match the same source row, not a cross product');
     assert.equal(await page.locator('.detail-table th').nth(1).innerText(), '是否新加坡公司下单');
     assert.deepEqual(await page.locator('#detailTableBody tr td:nth-child(2)').allTextContents(), ['是', '否']);
-    assert.deepEqual(await snapshot(), beforeSingapore, 'Singapore upload preserves quantities, manual entity, days and filters');
+    assert.deepEqual(await snapshot(), beforeSingapore, 'Singapore upload preserves quantities, manual entity, supplier dates and filters');
     if (process.env.QA_ARTIFACT_DIR) {
       await fs.mkdir(process.env.QA_ARTIFACT_DIR, { recursive: true });
       await page.locator('.detail-panel h2').click();
@@ -117,11 +117,14 @@ function fileForSlot(slot, value) {
     assert.equal(sheet.B1.v, '是否新加坡公司下单');
     assert.deepEqual([sheet.B2.v, sheet.B3.v], ['是', '否']);
     assert.equal(sheet.E2.v, '手填采购主体');
-    assert.equal(sheet.M2.v, 9);
-    assert.equal(sheet.O1.v, '采购单订单号');
-    assert.equal(sheet.P1.v, '备货OA的物料编码');
-    assert.deepEqual([sheet.P2.v, sheet.P3.v], ['0001', '0002']);
-    assert.equal(sheet.P2.t, 's');
+    const exportRows = X.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+    const column = label => exportRows[0].indexOf(label);
+    assert.equal(exportRows[1][column('供应商反馈交期')], '2026-12-09');
+    assert.equal(column('供应商备注'), column('供应商反馈交期') + 1);
+    assert.equal(column('备货OA的物料编码'), column('采购单订单号') + 1);
+    assert.deepEqual(exportRows.slice(1).map(row => row[column('备货OA的物料编码')]), ['0001', '0002']);
+    assert.equal(sheet[X.utils.encode_cell({ r: 1, c: column('备货OA的物料编码') })].t, 's');
+    assert(!Object.values(sheet).some(cell => cell?.f));
     assert.equal(sheet.G1.v, '正确物料编码');
     assert.equal(await page.locator('.detail-table th').nth(6).innerText(), '正确物料编码');
     assert.deepEqual([sheet.G2.v, sheet.G3.v], ['TEST-001', 'TEST-002']);
@@ -150,8 +153,8 @@ function fileForSlot(slot, value) {
     assert.equal(await page.locator('#uploadedCount').innerText(), '5');
     assert.equal(await page.locator('#appliedCount').innerText(), '5');
 
-    await page.locator('[data-delivery-days="0"]').fill('7');
-    await page.locator('[data-delivery-days="0"]').press('Tab');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(0).fill('2026-12-07');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(0).press('Tab');
     await page.locator('[data-filter-button="buyer"]').click();
     await page.locator('[data-filter-key="buyer"][value="采购甲"]').check();
     await page.waitForFunction(() => state.filteredRows.length === 2);
@@ -212,7 +215,7 @@ function fileForSlot(slot, value) {
     const blankDownload = await blankDownloadEvent;
     const blankWorkbook = X.read(await fs.readFile(await blankDownload.path()), { type: 'buffer' });
     const blanks = X.utils.sheet_to_json(blankWorkbook.Sheets.未填写下单人, { header: 1, defval: '' });
-    assert.deepEqual(blanks.slice(1).map(row => [row[6], row[9], row[15]]), [['', 0, '0002'], ['', 1.5, '0002']]);
+    assert.deepEqual(blanks.slice(1).map(row => ['正确物料编码', '数量', '备货OA的物料编码'].map(label => row[blanks[0].indexOf(label)])), [['', 0, '0002'], ['', 1.5, '0002']]);
     assert.equal(blankWorkbook.Sheets.采购甲.G2.v, 'TEST-001');
     await page.locator('[data-upload="file-2"]').setInputFiles(missingMappingFile(false));
     await page.waitForFunction(() => state.demandRows.length === 3 && state.demandRows.every(row => !row.materialCode && row.materialCodeIssue.includes('缺少')));
@@ -235,10 +238,10 @@ function fileForSlot(slot, value) {
     await page.waitForFunction(() => state.demandRows.length === 2 && state.demandRows[0].quantityNumber === 5);
     assert.deepEqual(await page.evaluate(() => state.demandRows.map(r => [r.businessUnit, r.materialCode, r.quantityNumber])), expectedGroups);
     assert.deepEqual(await page.locator('#detailTableBody tr td:nth-child(3)').allTextContents(), ['测试事业部', '其他事业部']);
-    await page.locator('[data-delivery-days="0"]').fill('2');
-    await page.locator('[data-delivery-days="0"]').press('Tab');
-    await page.locator('[data-delivery-days="1"]').fill('5');
-    await page.locator('[data-delivery-days="1"]').press('Tab');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(0).fill('2026-12-02');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(0).press('Tab');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(1).fill('2026-12-05');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').nth(1).press('Tab');
     for (const button of ['#downloadDetailButton', '#downloadBuyerWorkbookButton']) {
       const event = page.waitForEvent('download');
       await page.locator(button).click();
@@ -246,8 +249,9 @@ function fileForSlot(slot, value) {
       const w = X.read(await fs.readFile(await file.path()), {type: 'buffer'});
       const sheet = w.Sheets[w.SheetNames[0]], data = X.utils.sheet_to_json(sheet, {header: 1});
       assert.deepEqual(data.slice(1).map(r => [r[2], r[6], r[9]]), expectedGroups);
-      assert.deepEqual([sheet.M2.v, sheet.M3.v], [2, 5]);
-      assert.equal(sheet.N3.f, 'IF(M3="","",TEXT(DATE(VALUE(LEFT(L3,4)),VALUE(MID(L3,6,2)),VALUE(RIGHT(L3,2)))+M3,"yyyy-mm-dd"))');
+      const dateCol = data[0].indexOf('供应商反馈交期');
+      assert.deepEqual(data.slice(1).map(row => row[dateCol]), ['2026-12-02', '2026-12-05']);
+      assert(!Object.values(sheet).some(cell => cell?.f));
     }
     await page.locator('[data-filter-button="businessUnit"]').click();
     await page.locator('[data-filter-key="businessUnit"][value="其他事业部"]').check();

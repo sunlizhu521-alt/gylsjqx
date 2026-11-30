@@ -1,2 +1,57 @@
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),X=require('../vendor/xlsx.full.min.js');
-(async()=>{const b=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});try{const p=await b.newPage();await p.clock.install({time:new Date('2026-10-15T04:00:00Z')});await p.goto((process.env.QA_URL||'http://127.0.0.1:8940/')+'beihuo/index.html');await p.waitForFunction(()=>document.querySelectorAll('[data-upload]').length===5);await p.evaluate(()=>{state.demandRows=[{materialCode:'TEST-A',supplierShortName:'供应商甲',quantityNumber:2},{materialCode:'TEST-B',supplierShortName:'供应商乙',quantityNumber:3}];renderDemandDashboard();});const headers=await p.locator('.detail-table th').allTextContents();assert(!headers.includes('规格型号'));assert.deepEqual(headers.slice(12,15),['今天日期','天数','供应商反馈交期']);const cells=()=>p.locator('#detailTableBody tr').first().locator('td');assert.equal(await cells().nth(12).innerText(),'2026-10-15');await p.locator('[data-delivery-days="0"]').fill('20');await p.locator('[data-delivery-days="0"]').press('Tab');await p.waitForFunction(()=>document.querySelector('#detailTableBody tr').children[14].textContent==='2026-11-04');await p.locator('[data-delivery-days="1"]').fill('0');await p.locator('[data-delivery-days="1"]').press('Tab');const event=p.waitForEvent('download');await p.locator('#downloadDetailButton').click();const dl=await event;const file=await dl.path();if(process.env.QA_EXPORT_PATH) await dl.saveAs(process.env.QA_EXPORT_PATH);const w=X.read(await fs.readFile(file),{type:'buffer',cellNF:true}),rows=X.utils.sheet_to_json(w.Sheets[w.SheetNames[0]],{header:1});assert.equal(w.Custprops?.KSOReadingLayout,true);assert.equal(rows[1][12],20);assert.equal(rows[1][13],'2026-11-04');assert.equal(rows[2][12],0);assert.equal(rows[2][13],'2026-10-15');const sheet=w.Sheets[w.SheetNames[0]];assert.equal(sheet.L2.f,'TEXT(TODAY(),"yyyy-mm-dd")');assert.equal(sheet.N2.f,'IF(M2="","",TEXT(DATE(VALUE(LEFT(L2,4)),VALUE(MID(L2,6,2)),VALUE(RIGHT(L2,2)))+M2,"yyyy-mm-dd"))');assert.equal(sheet.N2.z,'@');assert.equal(sheet.N2.t,'s');assert.equal(sheet.L2.t,'s');await p.locator('[data-delivery-days="0"]').fill('');await p.locator('[data-delivery-days="0"]').press('Tab');assert.equal(await cells().nth(14).innerText(),'');console.log('PASS dates, editable days, zero, clear, exported values, specification removed');}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const assert = require('node:assert/strict'), fs = require('node:fs/promises');
+const X = require('../vendor/xlsx.full.min.js');
+(async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  try {
+    const page = await browser.newPage();
+    await page.goto((process.env.QA_URL || 'http://127.0.0.1:8940/') + 'beihuo/index.html');
+    await page.waitForFunction(() => document.querySelectorAll('[data-upload]').length === 5 && !state.loading && !state.dirty);
+    await page.evaluate(() => {
+      state.demandRows = [{ materialCode: 'TEST-A', supplierShortName: '供应商甲', quantityNumber: 2 }, { materialCode: 'TEST-B', supplierShortName: '供应商乙', quantityNumber: 3 }];
+      state.demandRows.forEach((row, index) => {
+        const source = { sourceSlotId: 'file-4', sourceSheet: '合成需求', sourceRowNumber: index + 2, oaMaterialCode: row.materialCode };
+        Object.assign(row, source); row.sourceRows = [source];
+      });
+      renderDemandDashboard();
+    });
+    const headers = await page.locator('.detail-table th').allTextContents();
+    assert(!headers.includes('规格型号'));
+    assert(!headers.includes('今天日期'));
+    assert(!headers.includes('天数'));
+    assert.equal(headers[headers.indexOf('供应商反馈交期') + 1], '供应商备注');
+    const edit = async (key, index, value) => {
+      const input = page.locator(`[data-supplier-field="${key}"]`).nth(index);
+      await input.fill(value); await input.press('Tab');
+      await page.waitForFunction(({ key, index, value }) => state.filteredRows[index]?.[key] === value, { key, index, value });
+    };
+    await edit('supplierDeliveryDate', 0, '2026-11-04');
+    await edit('supplierRemarks', 0, '已与供应商确认');
+    await edit('supplierRemarks', 1, '交期待反馈');
+    await edit('supplierDeliveryDate', 1, '2026-02-30');
+    assert.equal(await page.locator('#downloadDetailButton').isDisabled(), true);
+    assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(), true);
+    await edit('supplierDeliveryDate', 1, '');
+    assert.equal(await page.locator('#downloadDetailButton').isEnabled(), true);
+    for (const button of ['#downloadDetailButton', '#downloadBuyerWorkbookButton']) {
+      const pending = page.waitForEvent('download'); await page.locator(button).click();
+      const download = await pending;
+      if (process.env.QA_EXPORT_PATH) await download.saveAs(process.env.QA_EXPORT_PATH);
+      const book = X.read(await fs.readFile(await download.path()), { type: 'buffer', cellNF: true });
+      assert.equal(book.Custprops?.KSOReadingLayout, true);
+      for (const sheet of Object.values(book.Sheets)) {
+        const rows = X.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+        const dateCol = rows[0].indexOf('供应商反馈交期'), noteCol = rows[0].indexOf('供应商备注');
+        assert.equal(noteCol, dateCol + 1);
+        assert(!rows[0].includes('今天日期')); assert(!rows[0].includes('天数'));
+        assert.deepEqual(rows.slice(1).map(row => [row[dateCol], row[noteCol]]), [['2026-11-04', '已与供应商确认'], ['', '交期待反馈']]);
+        assert(!Object.values(sheet).some(cell => cell?.f));
+        const dateCell = sheet[X.utils.encode_cell({ r: 1, c: dateCol })];
+        assert.equal(dateCell.t, 's'); assert.equal(dateCell.v, '2026-11-04');
+      }
+    }
+    await edit('supplierDeliveryDate', 0, '');
+    assert.equal(await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().inputValue(), '');
+    console.log('PASS editable supplier dates and remarks, blank/invalid dates, both downloads use values without date formulas');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

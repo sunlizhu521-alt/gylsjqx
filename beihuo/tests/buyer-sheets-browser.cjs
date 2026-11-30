@@ -50,8 +50,10 @@ function uploadFile(rows, sheetName, name) {
     assert.equal(headers.indexOf('起订量') + 1, headers.indexOf('生产周期'));
     assert.deepEqual(await page.locator(`#detailTableBody tr td:nth-child(${headers.indexOf('生产周期') + 1})`).allTextContents(), records.slice(0, 20).map(record => String(record.productionCycle)));
     assert.deepEqual(await page.locator('#detailTableBody tr td:nth-child(5)').allTextContents(), records.slice(0, 20).map(record => record.purchaseEntity || '手填采购主体'));
-    await page.locator('[data-delivery-days]').first().fill('2');
-    await page.locator('[data-delivery-days]').first().press('Tab');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().fill('2026-11-08');
+    await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().press('Tab');
+    await page.locator('[data-supplier-field="supplierRemarks"]').first().fill('供应商已确认');
+    await page.locator('[data-supplier-field="supplierRemarks"]').first().press('Tab');
 
     async function downloadCombined() {
       const event = page.waitForEvent('download');
@@ -106,14 +108,15 @@ function uploadFile(rows, sheetName, name) {
     for (const name of workbook.SheetNames) {
       const sheet = workbook.Sheets[name];
       const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-      assert.equal(rows[0].length, 21);
+      assert.equal(rows[0].length, 20);
+      assert(!rows[0].includes('今天日期'));assert(!rows[0].includes('天数'));
+      const col = label => rows[0].indexOf(label);
       assert.equal(rows[0][1], '是否新加坡公司下单');
       assert.equal(rows[0][0], '采购单订单下单人');
       assert.deepEqual(rows[0].slice(4, 6), ['采购主体', '供应商简称']);
       assert.equal(rows[0][6], '正确物料编码');
-      assert.equal(rows[0][20], '备货原因');
-      assert.equal(rows[0][14], '采购单订单号');
-      assert.equal(rows[0][15], '备货OA的物料编码');
+      assert.equal(rows[0].at(-1), '备货原因');
+      assert.equal(rows[0][col('采购单订单号') + 1], '备货OA的物料编码');
       assert(!rows[0].includes('采购分工明细是否存在'));
       if (name !== '汇总') assert.equal(new Set(rows.slice(1).map(row => row[0])).size, 1, `one buyer per sheet: ${name}`);
       assert(sheet['!cols'].every(column => column.width > 0));
@@ -123,18 +126,17 @@ function uploadFile(rows, sheetName, name) {
         assert.equal(row[0], source.buyer);
         assert.equal(row[9], source.quantity);
         assert.equal(row[4], source.purchaseEntity || '手填采购主体');
-        assert.equal(row[15], source.code, 'legacy source code is retained');
-        assert.equal(sheet[`P${index + 2}`].t, 's');
-        assert.equal(row[17], '10');
-        assert.equal(rows[0][18], '生产周期');
-        assert.equal(row[18], String(source.productionCycle));
-        assert.equal(row[20], source.reason.replace(/\n/g, ' '));
+        assert.equal(row[col('备货OA的物料编码')], source.code, 'legacy source code is retained');
+        assert.equal(sheet[XLSX.utils.encode_cell({ r: index + 1, c: col('备货OA的物料编码') })].t, 's');
+        assert.equal(row[col('起订量')], '10');
+        assert.equal(row[col('生产周期')], String(source.productionCycle));
+        assert.equal(row[col('备货原因')], source.reason.replace(/\n/g, ' '));
         assert(row.every(value => typeof value !== 'string' || !/[\r\n\u2028\u2029]/.test(value)));
         assert.equal(row[1], '', 'optional Singapore source is not uploaded');
         const r = index + 2;
-        assert.equal(sheet[`L${r}`].f, 'TEXT(TODAY(),"yyyy-mm-dd")');
-        assert.equal(sheet[`N${r}`].f, `IF(M${r}="","",TEXT(DATE(VALUE(LEFT(L${r},4)),VALUE(MID(L${r},6,2)),VALUE(RIGHT(L${r},2)))+M${r},"yyyy-mm-dd"))`);
-        assert.equal(sheet[`N${r}`].z, '@');assert.equal(sheet[`N${r}`].t,'s');assert.equal(sheet[`L${r}`].t,'s');
+        assert.equal(row[col('供应商反馈交期')], source === records[0] ? '2026-11-08' : '');
+        assert.equal(row[col('供应商备注')], source === records[0] ? '供应商已确认' : '');
+        assert(!Object.values(sheet).some(cell => cell?.f));
         assert.equal(sheet[`J${r}`].z, '0');
         if (source.quantity !== '') assert.equal(sheet[`J${r}`].t, 'n');
         if (name !== '汇总') seen.push(row[6]);
@@ -142,12 +144,13 @@ function uploadFile(rows, sheetName, name) {
     }
     assert.deepEqual([...seen].sort(), records.map(record => record.code).sort());
     assert.equal(XLSX.utils.decode_range(workbook.Sheets['李奇']['!ref']).e.r, 23, 'include rows beyond the first preview page');
-    assert.equal(workbook.Sheets['李奇'].M2.v, 2);
+    assert.equal(workbook.Sheets['李奇'].L2.v, '2026-11-08');
+    assert.equal(workbook.Sheets['李奇'].M2.v, '供应商已确认');
     assert.equal(xmls.length, 8);
     for (const { text } of xmls) {
       assert.match(text, /<c[^>]*r="A1"[^>]*s="1"/);
-      assert.match(text, /<c[^>]*r="U2"[^>]*s="3"/);
-      assert.match(text, /<c[^>]*r="P2"[^>]*s="2"/);
+      assert.match(text, /<c[^>]*r="T2"[^>]*s="3"/);
+      assert.match(text, /<c[^>]*r="O2"[^>]*s="2"/);
       assert.match(text, /<c[^>]*r="J2"[^>]*s="4"/);
     }
 
@@ -213,7 +216,7 @@ function uploadFile(rows, sheetName, name) {
     }
     assert.equal(homepageWorkbook.SheetNames.slice(1).reduce((count, name) => count + XLSX.utils.decode_range(homepageWorkbook.Sheets[name]['!ref']).e.r, 0), records.length);
     assert.deepEqual(errors, []);
-    console.log('PASS four uploads, one XLSX with summary plus seven buyer sheets, 29 rows beyond pagination, blank/invalid/long names, production cycle/formulas/styles/MOQ/reasons, manual entity, filtering, cache restoration, phone buttons and homepage embedded download');
+    console.log('PASS four uploads, one XLSX with summary plus seven buyer sheets, 29 rows beyond pagination, blank/invalid/long names, production cycle/manual delivery/remarks/styles/MOQ/reasons, manual entity, filtering, cache restoration, phone buttons and homepage embedded download');
   } finally {
     await browser.close();
   }
