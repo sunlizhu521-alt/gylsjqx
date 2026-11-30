@@ -148,6 +148,21 @@ const MARKER='N("GYLSJQX_FUNDS_APPLIED_V1")=0';
    const fill=fills.children[Number(xf.getAttribute('fillId'))].cloneNode(true);for(const tag of ['fgColor','bgColor'])all(fill,tag)[0].setAttribute('rgb',color);xf.setAttribute('fillId',fills.children.length);fills.append(fill);fills.setAttribute('count',fills.children.length);zip.file('xl/styles.xml',s.serializeToString(styles));return [...await zip.generateAsync({type:'uint8array'})];
   },{bytes:[...output],color}));
   const noMatch={...next,applicationComments:undefined,batchComments:undefined,highlights:undefined},v2Red=await legacyStyle('FFFF0000'),v2Yellow=await legacyStyle('FFFFFF00');
+  // A user changes a generated yellow cell to red without editing its date-only note.
+  const manualRed=Buffer.from(await page.evaluate(async bytes=>{
+   const zip=await JSZip.loadAsync(new Uint8Array(bytes)),p=new DOMParser(),s=new XMLSerializer(),all=(d,n)=>[...d.getElementsByTagNameNS('*',n)];
+   const styles=p.parseFromString(await zip.file('xl/styles.xml').async('string'),'application/xml'),sheet=p.parseFromString(await zip.file('xl/worksheets/sheet1.xml').async('string'),'application/xml');
+   const xfs=all(styles,'cellXfs')[0],fills=all(styles,'fills')[0],cell=all(sheet,'c').find(n=>n.getAttribute('r')==='C2'),xf=xfs.children[Number(cell.getAttribute('s'))].cloneNode(true);
+   const fill=fills.children[Number(xf.getAttribute('fillId'))].cloneNode(true);all(fill,'fgColor')[0].setAttribute('rgb','FFFF0000');
+   xf.setAttribute('fillId',fills.children.length);fills.append(fill);fills.setAttribute('count',fills.children.length);cell.setAttribute('s',xfs.children.length);xfs.append(xf);xfs.setAttribute('count',xfs.children.length);
+   zip.file('xl/styles.xml',s.serializeToString(styles));zip.file('xl/worksheets/sheet1.xml',s.serializeToString(sheet));return [...await zip.generateAsync({type:'uint8array'})];
+  },[...output]));
+  const pendingData={...next,highlights:{negotiatedCells:['C2'],normalRows:[]}};
+  const preservedRed=await exportBytes(manualRed,pendingData);
+  for(const bytes of [preservedRed,await exportBytes(preservedRed,pendingData),await exportBytes(preservedRed,noMatch)]){
+   assert.equal((await inspect(bytes)).sheets['xl/worksheets/sheet1.xml'].cells.C2.fill,'FFFF0000','Manual red survives pending matches, re-upload and removal of the application');
+   assert.equal(X.read(bytes).Sheets.谈判付款.C2.v,10);
+  }
   assert.equal((await inspect(await exportBytes(v2Red,noMatch))).sheets['xl/worksheets/sheet1.xml'].cells.C2.fill,'FF00FF00','V2 red restores its original fill');
   assert.equal((await inspect(await exportBytes(v2Yellow,noMatch))).sheets['xl/worksheets/sheet1.xml'].cells.C2.fill,'FFFFFF00','V2 manual yellow is retained');
   const v2Matched=await exportBytes(v2Yellow,next);assert.equal((await inspect(v2Matched)).sheets['xl/worksheets/sheet1.xml'].cells.C2.fill,'FFFF0000');assert.equal((await inspect(await exportBytes(v2Matched,noMatch))).sheets['xl/worksheets/sheet1.xml'].cells.C2.fill,'FFFFFF00','A new matched status remembers the preceding manual yellow');

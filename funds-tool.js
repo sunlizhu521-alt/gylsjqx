@@ -75,7 +75,7 @@
     if (cell.v == null) return cell.f ? '公式结果待核对' : '';
     try { return cell.z ? XLSX.SSF.format(cell.z, cell.v,{date1904}) : String(cell.v); } catch (_) { return String(cell.v); }
   }
-  function preview(id, headers, rows, date1904=false) {
+  function preview(id, headers, rows, date1904=false, exported=false) {
     const table = document.createElement('table'), head = table.createTHead().insertRow(), body = table.createTBody();
     const bands=id==='negotiatedPreview'?(result?.negotiated.headerBands||[]):[],lowerHead=bands.length?table.tHead.insertRow():null;
     if(lowerHead)table.classList.add('month-header-preview');
@@ -99,6 +99,8 @@
         if(id==='progressPreview'&&headers[i]==='是否已付款'&&row[i]?.v==='已付款'){td.classList.add('funds-applied');td.title=result?.progressEvidence?.[r]||(String(row[headers.indexOf('当前节点')]?.v??'').replace(/\s+/g,'')==='办理人执行'?'OA当前节点：办理人执行':'OA流程状态：归档');}
         if(applied){td.classList.add(id==='negotiatedPreview'&&!paidCells.has(address)?'funds-requested':'funds-applied');td.title='已匹配本次付款申请';}
         if(id==='negotiatedPreview'){
+          const exportedColor=exported&&row[i]?.s?.fgColor?.rgb;
+          if(typeof exportedColor==='string'&&/^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(exportedColor))td.style.backgroundColor='#'+exportedColor.slice(-6);
           if(manualBatch){
             const source=inputs.negotiated?.book.Sheets[result.negotiated.sheetName]?.[address]||row[i],color=source?.s?.fgColor?.rgb;
             if(typeof color==='string'&&/^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color))td.style.backgroundColor='#'+color.slice(-6);
@@ -219,7 +221,7 @@
         const bytes = await blob.arrayBuffer();
         if (revision !== sourceRevision) return;
         if (!currentSources()) { invalidate(); $('status').textContent = '来源文件已更换，请重新选择最新文件后整理。'; return; }
-        const saved = XLSX.read(bytes,{type:'array',cellNF:true});
+        const saved = XLSX.read(bytes,{type:'array',cellNF:true,cellStyles:true});
         const expectedSheets=FundsCore.outputSheetPlan(inputs.negotiated.book.SheetNames,result.negotiated.sheetName).map(item=>item.name);
         if (saved.SheetNames.join('|') !== expectedSheets.join('|')) throw Error('导出工作表检查未通过，原工作表未完整保留');
         const summary=saved.Sheets['谈判付款付款表付款节奏'],summaryRange=XLSX.utils.decode_range(summary['!ref']);
@@ -235,7 +237,7 @@
         const sheet = saved.Sheets['谈判付款'];
         const exportedHeaderRow=result.negotiated.headerRow;
         const rows = result.negotiated.rows.map((_,index)=>result.negotiated.headers.map((_,col)=>sheet[XLSX.utils.encode_cell({r:index+exportedHeaderRow+1,c:col})]));
-        preview('negotiatedPreview',negotiatedHeaders,rows,Boolean(saved.Workbook?.WBProps?.date1904));
+        preview('negotiatedPreview',negotiatedHeaders,rows,Boolean(saved.Workbook?.WBProps?.date1904),true);
         preparedBlob = blob;
         $('status').textContent = '核对及导出检查已完成，预览与下载使用同一份结果。';
       }

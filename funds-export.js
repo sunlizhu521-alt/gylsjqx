@@ -127,11 +127,15 @@ window.FundsExport = async function(sourceBytes, result) {
     if(pendingFillId===undefined){const fill=create(styles,'fill'),pattern=create(styles,'patternFill',{patternType:'solid'});pattern.append(create(styles,'fgColor',{rgb:'FFFFFF00'}),create(styles,'bgColor',{rgb:'FFFFFF00'}));fill.append(pattern);pendingFillId=[...fills.children].findIndex(existing=>existing.isEqualNode(fill));if(pendingFillId<0)pendingFillId=append('fills',fill);}
     return pendingFillId;
   };
-  const restoredStyles=new Map(),appliedStyles=new Map();
+  const restoredStyles=new Map(),appliedStyles=new Map(),manualRedCells=new Set();
   // Hidden native cell styles keep the previous fill with the cell, including after sorting/save.
   for(const c of elements(sheetData,'c')){
     if(!managedAddress(c.getAttribute('r'))||manualBatchCells.has(c.getAttribute('r')))continue;
-    const id=Number(c.getAttribute('s')||0),xf=xfs.children[id],parent=Number(xf?.getAttribute('xfId')||0);if(!ownedBases.has(parent))continue;
+    const id=Number(c.getAttribute('s')||0),xf=xfs.children[id],parent=Number(xf?.getAttribute('xfId')||0);
+    const sourcePattern=first(fills.children[Number(xf?.getAttribute('fillId')||0)],'patternFill');
+    // A red fill differing from our last applied color is a manual edit, not payment evidence.
+    if(sourcePattern?.getAttribute('patternType')==='solid'&&first(sourcePattern,'fgColor')?.getAttribute('rgb')?.toUpperCase().slice(-6)==='FF0000'&&ownedBases.get(parent)!=='FFFF0000')manualRedCells.add(c.getAttribute('r'));
+    if(!ownedBases.has(parent))continue;
     if(!restoredStyles.has(id)){
       const base=baseXfs.children[parent];if(!base)throw Error('付款申请标色的原样式缺失');
       const restored=xf.cloneNode(true),pattern=first(fills.children[Number(xf.getAttribute('fillId')||0)],'patternFill');
@@ -551,7 +555,7 @@ window.FundsExport = async function(sourceBytes, result) {
   fitSheet(sheet,{r:maxRow,c:maxColumn},result.negotiated.headerRow||0);
   const appliedCells=highlightedCells.flatMap(address=>{
     if(typeof address!=='string'||!/^[A-Z]+[1-9]\d*$/.test(address))throw Error('谈判付款标红地址无效');
-    if(manualBatchCells.has(address))return [];
+    if(manualBatchCells.has(address)||manualRedCells.has(address))return [];
     if(!managedAddress(address))throw Error('谈判付款标红超出业务列：'+address+'，未改动保留列');
     const point=XLSX.utils.decode_cell(address);if(point.r<=(result.negotiated.headerRow||0))return [];
     if(point.r>maxRow||point.c>maxColumn)throw Error('谈判付款标红地址超出明细范围');
