@@ -3,7 +3,7 @@ const JSZip=require('../vendor/jszip.min.js'),{PDFDocument}=require('../vendor/p
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const expectedDate=month=>new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),10)).toISOString().slice(0,10);
 const headers=['供应商','采购组织','源单编号','业务日期','物料编码','物料名称','计价数量','含税单价','价税合计','金额','备注'];
-function synthetic(){const b=X.utils.book_new(),rows=[];for(let i=0;i<70;i++)rows.push(['合成供应商甲','合成采购组织甲',i===0?'AP00026828,AP00026694,AP00026545,AP00026371,AP0002':'RK'+i,'2026/6/30','001'+String(i).padStart(4,'0'),'内部交易合成物料'+i,2,0.1695,0.34,0.3,'采购备注 '+i+'；完整保留规格及中文说明']);rows.push([...rows[0]],[...rows[1]]);rows.push(['合成供应商乙','合成采购组织甲','RK72','2026/6/29','00001','另一个供应商',-1,1.23,-1.23,-1,'退货']);rows.push(['合成供应商甲','合成采购组织乙','RK73','2026/6/29','00001','另一个采购组织',10,1.23,12.3,10,'']);rows.push(['合成供应商甲','合成采购组织甲','RK74','2026/12/1','00001','年末入库',3,1.23,3.69,3,'跨年']);X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([headers,...rows]),'Sheet1');return Buffer.from(X.write(b,{type:'buffer',bookType:'xlsx'}));}
+function synthetic(){const b=X.utils.book_new(),rows=[];for(let i=0;i<70;i++)rows.push(['合成供应商甲','合成采购组织甲',i===0?'AP00026828,AP00026694,AP00026545,AP00026371,AP0002':'AP'+i,'2026/6/30','001'+String(i).padStart(4,'0'),'内部交易合成物料'+i,2,0.1695,0.34,0.3,'采购备注 '+i+'；完整保留规格及中文说明']);rows.push([...rows[0]],[...rows[1]]);rows.push(['合成供应商乙','合成采购组织甲','AP72','2026/6/29','00001','另一个供应商',-1,1.23,-1.23,-1,'退货']);rows.push(['合成供应商甲','合成采购组织乙','AP73','2026/6/29','00001','另一个采购组织',10,1.23,12.3,10,'']);rows.push(['合成供应商甲','合成采购组织甲','AP74','2026/12/1','00001','年末应付',3,1.23,3.69,3,'跨年']);rows.push(['合成供应商甲','合成采购组织甲','CGRK41921','2026/6/30','99901','不得纳入的采购入库',35,706.25,24718.75,24718.75,'排除测试']);rows.push(['仅入库供应商','仅入库组织','CGRK41357','2026/7/1','99902','不得创建分组',-1,10,-10,-10,'']);X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([headers,...rows]),'Sheet1');return Buffer.from(X.write(b,{type:'buffer',bookType:'xlsx'}));}
 (async()=>{
  const base=process.env.QA_URL||'http://127.0.0.1:8940/';if(process.env.QA_SOURCE&&!/^http:\/\/(127\.0\.0\.1|localhost):/.test(base))throw Error('真实文件仅限本地验收');
  const bytes=process.env.QA_SOURCE?await fs.readFile(process.env.QA_SOURCE):synthetic(),expected=C.parse(X.read(bytes),'应付单列表.xlsx');
@@ -12,6 +12,7 @@ function synthetic(){const b=X.utils.book_new(),rows=[];for(let i=0;i<70;i++)row
   const page=await browser.newPage({viewport:{width:1500,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(base,{waitUntil:'networkidle'});
   await page.locator('.tool-tab[data-tool="internal-statement"]').click();const frame=page.frameLocator('iframe[data-tool="internal-statement"]');await frame.locator('#sourceFile:not([disabled])').setInputFiles({name:'应付单列表.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:bytes});
   await frame.locator('#buyers button:not([disabled])').first().waitFor();assert.equal(await frame.locator('#statement option').count(),expected.groups.length);const status=await frame.locator('#status').innerText();assert(status.includes(expected.count+' 条明细'));assert(status.includes(C.amountText(expected.amount)));
+  if(!process.env.QA_SOURCE){assert.equal(expected.count,75);assert.equal(expected.groups.length,4);assert.equal(expected.amount,'3924');assert((await frame.locator('#warnings').innerText()).includes('2 条 CGRK'));}
   const buyers=[...new Set(expected.groups.map(g=>g.buyer))];assert.equal(await frame.locator('#buyers .buyer').count(),buyers.length);
   const options=id=>frame.locator('#'+id+' option').evaluateAll(nodes=>nodes.map(n=>n.value));
   async function checkSelection(index,groups=expected.groups){
@@ -24,8 +25,8 @@ function synthetic(){const b=X.utils.book_new(),rows=[];for(let i=0;i<70;i++)row
   }
   await checkSelection(0);assert.equal(await frame.locator('#receipts,#afterSales').count(),0);
   // Observe the actual model supplied to the renderer, not only selector labels.
-  await frame.locator('body').evaluate(()=>{const draw=InternalStatementDocument.draw;InternalStatementDocument.draw=(model,p,canvas)=>{window.__lastStatementDraw={key:model.group.key,page:p,pages:model.pages.length,note:model.settings.note,date:model.settings.reconcileDate,footerAligned:model.rows.filter(r=>r.sourceRow>=44&&r.sourceRow<=47).every(r=>r.objects[0].c===0&&r.objects[0].span===1&&r.objects[0].align==='left'&&r.objects[0].lines.length===1&&r.objects[1].c===1&&r.objects[1].align==='left')};return draw(model,p,canvas);};});
-  async function checkDraw(index,p=0){const actual=await frame.locator('body').evaluate(()=>window.__lastStatementDraw);assert.equal(actual.key,expected.groups[index].key);assert.equal(actual.page,p);assert(actual.footerAligned);assert.equal(actual.date,expectedDate(expected.groups[index].month));assert(await frame.locator('#preview').isVisible());assert.equal(await frame.locator('#pageInfo').innerText(),`第 ${p+1} / ${actual.pages} 页`);}
+  await frame.locator('body').evaluate(()=>{const draw=InternalStatementDocument.draw;InternalStatementDocument.draw=(model,p,canvas)=>{window.__lastStatementDraw={key:model.group.key,page:p,pages:model.pages.length,note:model.settings.note,date:model.settings.reconcileDate,sourceNumbers:model.group.items.map(item=>item.sourceNo),footerAligned:model.rows.filter(r=>r.sourceRow>=44&&r.sourceRow<=47).every(r=>r.objects[0].c===0&&r.objects[0].span===1&&r.objects[0].align==='left'&&r.objects[0].lines.length===1&&r.objects[1].c===1&&r.objects[1].align==='left')};return draw(model,p,canvas);};});
+  async function checkDraw(index,p=0){const actual=await frame.locator('body').evaluate(()=>window.__lastStatementDraw);assert.equal(actual.key,expected.groups[index].key);assert.equal(actual.page,p);assert(actual.footerAligned);assert(actual.sourceNumbers.every(no=>/^AP/i.test(no)));assert.equal(actual.date,expectedDate(expected.groups[index].month));assert(await frame.locator('#preview').isVisible());assert.equal(await frame.locator('#pageInfo').innerText(),`第 ${p+1} / ${actual.pages} 页`);}
   for(const buyer of buyers){
    await frame.locator('#previewBuyer').selectOption(buyer);await checkSelection(expected.groups.findIndex(g=>g.buyer===buyer));
    for(const supplier of new Set(expected.groups.filter(g=>g.buyer===buyer).map(g=>g.supplier))){
@@ -77,7 +78,7 @@ function synthetic(){const b=X.utils.book_new(),rows=[];for(let i=0;i<70;i++)row
        subtotals[key]=r;assert.equal(s['A'+r].v,isReturn?'退货合计':'送货合计');assert.equal(s['D'+r].v,'/');assert.equal(s['E'+r].v,Number(g[key+'Quantity']));assert.equal(s['F'+r].v,Number(C.amountText(g[key+'Amount'])));assert.equal(s['F'+r].f,start<r?`SUM(F${start}:F${r-1})`:'0');assert(s['!merges'].some(m=>m.s.r===r-1&&m.s.c===0&&m.e.c===2));r++;
       }
       for(let row=r;row<=r+3;row++)assert(s['!merges'].some(m=>m.s.r===row-1&&m.s.c===1&&m.e.c===3));const t=r+3;assert.equal(s['B'+r].v,0);assert.equal(s['B'+(r+1)].v,Number(C.amountText(g.deliveryAmount)));assert.equal(s['B'+(r+1)].f,`F${subtotals.delivery}`);assert.equal(s['B'+(r+2)].v,Number(C.amountText(g.returnAmount)));assert.equal(s['B'+(r+2)].f,`F${subtotals.return}`);assert.equal(s['B'+t].v,Number(C.amountText(g.amount)));assert.equal(s['B'+t].f,`B${r+1}+B${r+2}`);assert(s['!merges'].some(m=>m.s.r===0&&m.e.c===6));
-      for(const cell of Object.values(s))if(cell?.t==='s')assert(!/数量及金额合计|本期收款|售后异常费用/.test(cell.v));
+      for(const cell of Object.values(s))if(cell?.t==='s'){assert(!/数量及金额合计|本期收款|售后异常费用/.test(cell.v));assert(!/CGRK|不得纳入的采购入库|不得创建分组/.test(cell.v));}
 
      }
     }else{
@@ -101,7 +102,7 @@ function synthetic(){const b=X.utils.book_new(),rows=[];for(let i=0;i<70;i++)row
   const batchEvent=page.waitForEvent('download',{timeout:180000});await frame.locator('#downloadAllPdf').click();const batch=await batchEvent;
   assert.equal(batch.suggestedFilename(),'内部交易对账单-PDF.zip');assert.equal(batchDownloads.length,1);page.off('download',onBatchDownload);
   const archiveBytes=await fs.readFile(await batch.path()),archive=await JSZip.loadAsync(archiveBytes),names=C.statementFileNames(expected.groups),calls=await frame.locator('body').evaluate(()=>window.__batchCalls);
-  assert.deepEqual(Object.keys(archive.files),names.map(n=>n+'.pdf'));assert.equal(calls.length,expected.groups.length);
+  assert.deepEqual(Object.keys(archive.files),names.map(n=>n+'.pdf'));assert.equal(calls.length,expected.groups.length);assert(!Object.keys(archive.files).some(name=>/仅入库/.test(name)));
   for(const [i,g]of expected.groups.entries()){
    assert.deepEqual(calls[i].groups,[{key:g.key,buyer:g.buyer,supplier:g.supplier,amount:g.amount,count:g.items.length,date:i===0?'2027-02-12':expectedDate(g.month),note:i===0?'本次手动备注':''}]);
    const bytes=await archive.file(names[i]+'.pdf').async('uint8array');assert.equal(createHash('sha256').update(bytes).digest('hex'),calls[i].sha);
@@ -110,10 +111,10 @@ function synthetic(){const b=X.utils.book_new(),rows=[];for(let i=0;i<70;i++)row
   if(out)await fs.writeFile(out+'/batch.zip',archiveBytes);
   if(out){await frame.locator('#preview').screenshot({path:out+'/preview.png'});await frame.locator('#previewSection').scrollIntoViewIfNeeded();await page.screenshot({path:out+'/ui.png'});}
   await frame.locator('#statement').selectOption(String(expected.groups.length-1));
-  await frame.locator('#sourceFile').setInputFiles({name:'最新入库.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:synthetic()});await frame.locator('#buyers button:not([disabled])').first().waitFor();assert.equal(await frame.locator('#note').inputValue(),'');assert.equal(await frame.locator('#statement option').count(),4);await checkSelection(0,C.parse(X.read(synthetic()),'最新入库.xlsx').groups);
+  await frame.locator('#sourceFile').setInputFiles({name:'最新应付.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:synthetic()});await frame.locator('#buyers button:not([disabled])').first().waitFor();assert.equal(await frame.locator('#note').inputValue(),'');assert.equal(await frame.locator('#statement option').count(),4);await checkSelection(0,C.parse(X.read(synthetic()),'最新应付.xlsx').groups);
   await page.setViewportSize({width:390,height:844});await frame.locator('#sourceFile').scrollIntoViewIfNeeded();
   assert(await frame.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'手机宽度不挤出页面');
-  await frame.locator('#previewBuyer').selectOption('合成采购组织乙');await checkSelection(2,C.parse(X.read(synthetic()),'最新入库.xlsx').groups);
+  await frame.locator('#previewBuyer').selectOption('合成采购组织乙');await checkSelection(2,C.parse(X.read(synthetic()),'最新应付.xlsx').groups);
   if(out){await frame.locator('#previewBuyer').scrollIntoViewIfNeeded();await page.screenshot({path:out+'/mobile.png'});}
   const invalid=X.utils.book_new();X.utils.book_append_sheet(invalid,X.utils.aoa_to_sheet([['无效表头']]),'Sheet1');
   await frame.locator('#sourceFile').setInputFiles({name:'错误文件.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(X.write(invalid,{type:'buffer',bookType:'xlsx'}))});

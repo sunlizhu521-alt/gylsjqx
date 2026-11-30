@@ -1,6 +1,6 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'));else root.InternalStatement=factory(root.XLSX);})(globalThis,function(X){
 'use strict';
-const HEADERS=['入库单号','物料编码','名称','单价','数量','总计','备注'];
+const HEADERS=['应付单号','物料编码','名称','单价','数量','总计','备注'];
 const REQUIRED=['供应商','采购组织','业务日期','源单编号','物料编码','物料名称','计价数量','含税单价','价税合计'];
 const text=c=>String(c?.v??'').trim(),norm=s=>String(s??'').normalize('NFKC').replace(/\s+/g,'');
 function decimal(value,label='数值',precision=8){
@@ -50,7 +50,7 @@ function headerColumns(sheet,r,range,name){
  return map;
 }
 function parse(book,fileName){
- const groups=new Map(),warnings=[];let count=0,grandQuantity=0n,grandAmount=0n,matchedSheets=0;
+ const groups=new Map(),warnings=[];let count=0,grandQuantity=0n,grandAmount=0n,matchedSheets=0,excludedReceipts=0,excludedOther=0;
  for(const name of book.SheetNames){
   const sheet=book.Sheets[name];if(!sheet['!ref'])continue;const range=X.utils.decode_range(sheet['!ref']);
   if(range.e.r>100000||range.e.c>300)throw Error(name+'：工作表范围过大，请删除无用途空行列');
@@ -69,6 +69,10 @@ function parse(book,fileName){
    for(const h of ['物料编码','源单编号'])if(at(h).t==='n'&&!Number.isSafeInteger(at(h).v))throw Error(pos(h)+'不是完整整数，请将源编码保存为文本');
    const qty=decimal(at('计价数量'),pos('计价数量')),price=decimal(at('含税单价'),pos('含税单价')),gross=decimal(at('价税合计'),pos('价税合计'),2);
    if(qty>0n&&gross<0n||qty<0n&&gross>0n)throw Error(pos('计价数量')+'与明细价税合计正负方向不一致，请核实');
+   // Source totals cover all original details; statement totals only include AP bills.
+   quantity+=qty;amount+=gross;
+   const prefix=sourceNo.normalize('NFKC').toUpperCase();
+   if(!prefix.startsWith('AP')){if(prefix.startsWith('CGRK'))excludedReceipts++;else excludedOther++;continue;}
    const isReturn=gross<0n||gross===0n&&qty<0n;
    const key=JSON.stringify([norm(buyer),norm(supplier),month]);
    if(!groups.has(key))groups.set(key,{key,buyer,supplier,month,items:new Map(),count:0,quantity:0n,amount:0n,deliveryQuantity:0n,deliveryAmount:0n,returnQuantity:0n,returnAmount:0n});
@@ -77,13 +81,15 @@ function parse(book,fileName){
    const item=group.items.get(itemKey);item.names.add(text(at('物料名称')));if(map.备注!==undefined&&text(at('备注')))item.notes.add(text(at('备注')));
    item.quantity+=qty;item.amount+=gross;item.sources.push({sheet:name,row:r+1});group.count++;group.quantity+=qty;group.amount+=gross;
    group[isReturn?'returnQuantity':'deliveryQuantity']+=qty;group[isReturn?'returnAmount':'deliveryAmount']+=gross;
-   quantity+=qty;amount+=gross;count++;grandQuantity+=qty;grandAmount+=gross;
+   count++;grandQuantity+=qty;grandAmount+=gross;
   }
   if(totals.length===1){const total=totals[0];for(const [field,cell,expected,precision]of [['计价数量',total.quantity,quantity,8],['价税合计',total.amount,amount,2]]){const n=decimal(cell,`${name} 第 ${total.r+1} 行 ${field}`,precision);if(n!==null&&n!==expected)throw Error(`${name}：${field}合计不一致，明细 ${decimalText(expected,precision)}，源表合计 ${decimalText(n,precision)}，请核实后上传`);}}
   else if(totals.length>1)throw Error(name+'：存在多个合计或小计行，请提供仅含明细及一个总计的导出表');
  }
  if(!matchedSheets)throw Error('未找到应付单列表表头，需要：'+REQUIRED.join('、'));
- if(!count)throw Error('文件没有有效应付单明细');
+ if(!count)throw Error('文件没有 AP 开头的有效应付单明细，采购入库单及其他非 AP 单据不纳入对账单');
+ if(excludedReceipts)warnings.push(`已排除 ${excludedReceipts} 条 CGRK 开头的采购入库单明细；对账单仅保留 AP 开头的应付单。`);
+ if(excludedOther)warnings.push(`已排除 ${excludedOther} 条其他非 AP 开头的单据明细；未计入对账单及金额合计。`);
  const result=[...groups.values()].map(g=>({...g,quantity:decimalText(g.quantity),amount:g.amount.toString(),deliveryQuantity:decimalText(g.deliveryQuantity),deliveryAmount:g.deliveryAmount.toString(),returnQuantity:decimalText(g.returnQuantity),returnAmount:g.returnAmount.toString(),items:[...g.items.values()].map(item=>{if(item.names.size>1)warnings.push(g.buyer+' / '+g.supplier+'：物料 '+item.code+' 存在不同名称，已全部保留');return {sourceNo:item.sourceNo,code:item.code,isReturn:item.isReturn,name:[...item.names].join('\n'),price:decimalText(item.price),quantity:decimalText(item.quantity),amount:item.amount.toString(),note:[...item.notes].join('\n'),sources:item.sources};})}));
  return {groups:result,count,quantity:decimalText(grandQuantity),amount:grandAmount.toString(),warnings};
 }

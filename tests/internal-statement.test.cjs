@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),X=require('../vendor/xlsx.full.min.js'),C=require('../internal-statement-core.js');
 const headers=['供应商','采购组织','源单编号','业务日期','物料编码','物料名称','计价数量','含税单价','价税合计','金额','备注'];
-const row=(overrides={})=>Object.assign({供应商:'供应商甲',采购组织:'采购组织甲',源单编号:'RK001',业务日期:'2026/6/30',物料编码:'00123',物料名称:'测试物料',计价数量:2,含税单价:0.1695,价税合计:0.34,金额:0.3,备注:'原备注'},overrides);
+const row=(overrides={})=>Object.assign({供应商:'供应商甲',采购组织:'采购组织甲',源单编号:'AP001',业务日期:'2026/6/30',物料编码:'00123',物料名称:'测试物料',计价数量:2,含税单价:0.1695,价税合计:0.34,金额:0.3,备注:'原备注'},overrides);
 function book(rows){const b=X.utils.book_new();X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([headers,...rows.map(r=>headers.map(h=>r[h]??''))]),'Sheet1');return b;}
 test('按采购组织供应商月份隔离，同编码同单价精确合计，备注去重且保留源顺序与前导零',()=>{
  const b=book([row(),row({计价数量:3,价税合计:0.51,备注:'另一备注'}),row({计价数量:1,价税合计:0.17}),row({含税单价:0.2,价税合计:0.4}),row({采购组织:'采购组织乙'}),row({供应商:'供应商乙'}),row({业务日期:'2026/7/1'})]);
@@ -54,7 +54,7 @@ test('简称或文件名清理后重名仍独立输出，不覆盖不同分组',
  assert.deepEqual(C.statementFileNames([{...group,buyer:'测试/A'}, {...group,buyer:'测试:A'}]),['测试_A&瑞朗德-2026年6月','测试_A&瑞朗德-2026年6月（2）']);
 });
 test('不同源单编号、正负方向不合并；零金额按数量方向，均为零保留送货',()=>{
- const result=C.parse(book([row(),row({源单编号:'RK002'}),row({计价数量:-2,价税合计:-.34}),row({计价数量:-1,价税合计:0}),row({源单编号:'RK003',计价数量:0,价税合计:0})]),'源.xlsx'),g=result.groups[0];
+ const result=C.parse(book([row(),row({源单编号:'AP002'}),row({计价数量:-2,价税合计:-.34}),row({计价数量:-1,价税合计:0}),row({源单编号:'AP003',计价数量:0,价税合计:0})]),'源.xlsx'),g=result.groups[0];
  assert.equal(g.items.length,4);assert.equal(g.deliveryQuantity,'4');assert.equal(g.returnQuantity,'-3');assert.equal(g.deliveryAmount,'68');assert.equal(g.returnAmount,'-34');assert.equal(g.quantity,'1');assert.equal(g.amount,'34');assert.equal(g.items.at(-1).isReturn,false);assert.equal(g.items.at(-1).amount,'0');
  for(const r of [row({计价数量:-1}),row({价税合计:-1})])assert.throws(()=>C.parse(book([r]),'源.xlsx'),/正负方向不一致/);
  assert.throws(()=>C.parse(book([row({源单编号:''})]),'源.xlsx'),/源单编号.*为空/);
@@ -75,3 +75,32 @@ test('只有退货或只有送货时，另一分类合计仍为明确零',()=>{
  for(const negative of [false,true]){const g=C.parse(book([row({计价数量:negative?-2:2,价税合计:negative?-.34:.34})]),'源.xlsx').groups[0];assert.equal(g[negative?'deliveryAmount':'returnAmount'],'0');assert.equal(g[negative?'deliveryQuantity':'returnQuantity'],'0');}
 });
 module.exports={book,row,headers};
+
+test('只保留AP应付单，CGRK及其他来源不进入分组或合计，源表总计仍按完整明细核验',()=>{
+ const b=book([
+  row({源单编号:'AP00025117',计价数量:60,含税单价:706.25,价税合计:42375}),
+  row({源单编号:'CGRK41921',计价数量:35,含税单价:706.25,价税合计:24718.75}),
+  row({源单编号:'CGRK41357',采购组织:'仅入库组织',供应商:'仅入库供应商',计价数量:40,含税单价:706.25,价税合计:28250}),
+  row({源单编号:'QT001',业务日期:'2026/7/1',计价数量:1,含税单价:1,价税合计:1}),
+  {供应商:'合计',计价数量:136,价税合计:95344.75}
+ ]),before=JSON.stringify(b),result=C.parse(b,'混合.xlsx');
+ assert.equal(result.count,1);assert.equal(result.groups.length,1);assert.equal(result.quantity,'60');assert.equal(result.amount,'4237500');
+ const g=result.groups[0];assert.equal(g.deliveryQuantity,'60');assert.equal(g.deliveryAmount,'4237500');assert.equal(g.returnAmount,'0');
+ assert.deepEqual(g.items.map(i=>i.sourceNo),['AP00025117']);assert.equal(C.footer(g,C.defaults(g.month)).total,'42375.00');
+ assert(result.warnings.some(w=>/2 条 CGRK/.test(w)));assert(result.warnings.some(w=>/1 条其他非 AP/.test(w)));
+ assert.equal(C.HEADERS[0],'应付单号');assert.equal(JSON.stringify(b),before);
+ b.Sheets.Sheet1.I6.v=95344.74;assert.throws(()=>C.parse(b,'错误总计.xlsx'),/价税合计合计不一致/);
+});
+test('AP零金额及负数退货保留，前后空格大小写兼容，排除采购入库正负数',()=>{
+ const result=C.parse(book([
+  row({源单编号:' ap0001 ',计价数量:0,价税合计:0}),
+  row({源单编号:'AP0002',计价数量:-2,价税合计:-.34}),
+  row({源单编号:' cgrk001 ',计价数量:2,价税合计:.34}),
+  row({源单编号:'CGRK002',计价数量:-2,价税合计:-.34})
+ ]),'零和负数.xlsx');
+ assert.equal(result.count,2);assert.equal(result.quantity,'-2');assert.equal(result.amount,'-34');assert.equal(result.groups[0].deliveryAmount,'0');assert.equal(result.groups[0].returnAmount,'-34');
+ assert.deepEqual(result.groups[0].items.map(i=>i.sourceNo),['ap0001','AP0002']);
+});
+test('仅含采购入库或其他来源时明确提示没有AP应付明细，不生成空对账单',()=>{
+ for(const sourceNo of ['CGRK001','QT001'])assert.throws(()=>C.parse(book([row({源单编号:sourceNo})]),'无应付.xlsx'),/没有 AP 开头/);
+});

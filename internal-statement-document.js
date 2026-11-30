@@ -19,7 +19,7 @@ function layout(group,settings){
    const span=(merged?.[1]??c)-c+1,width=widths.slice(c,c+span).reduce((a,b)=>a+b,0),cell=cells[c];
    const value=cell.t==='n'?XLSX.SSF.format(cell.format||'General',cell.v):cell.v;
    const single=config.detail&&[1,3,4,5].includes(c);let size=font;
-   if(single){measure.font=size+'px '+FONT;size=Math.min(size,(width-8)/Math.max(1,measure.measureText(value).width)*size);if(size<7)throw Error('第 '+(rows.length+1)+' 行的入库单号、物料编码或数值过长，无法完整排版');}
+   if(single){measure.font=size+'px '+FONT;size=Math.min(size,(width-8)/Math.max(1,measure.measureText(value).width)*size);if(size<7)throw Error('第 '+(rows.length+1)+' 行的应付单号、物料编码或数值过长，无法完整排版');}
    const lines=wrap(value,width-8,size);if(value!=='')height=Math.max(height,lines.length*(size*1.25)+4);
    objects.push({c,span,value,lines,font:size,single,bold:!!config.bold,align:config.align||(config.detail?(c===2||c===6?'left':c<=1?'center':'right'):'left'),border:!!config.border||!!config.invoice&&c>=4});
   }
