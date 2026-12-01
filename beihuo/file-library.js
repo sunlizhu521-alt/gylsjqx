@@ -1858,6 +1858,8 @@ function allocationFileName(rows, category, today, shortName = "备货") {
 function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS) {
   const workbook = window.XLSX.utils.book_new();
   const electronic = columns === ELECTRONIC_COLUMNS, b2b = columns === B2B_COLUMNS || electronic;
+  if (electronic) columns = columns.flatMap(column => column.key === "supplierDeliveryDate"
+    ? [column, { key: "purchaseOrderNo", label: "采购订单号" }] : [column]);
   // WPS saves its native row/column reading highlight in this boolean custom property.
   workbook.Custprops = { KSOReadingLayout: true };
   workbook.Workbook = { CalcPr: { calcMode: "auto", fullCalcOnLoad: true, forceFullCalc: true } };
@@ -1891,6 +1893,7 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     }
     const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
     const daysColumn = columns.findIndex(column => column.key === "deliveryDays");
+    const orderNoColumn = columns.findIndex(column => column.key === "purchaseOrderNo");
     for (let r = 1; r < sheetRows.length; r++) {
       const address = window.XLSX.utils.encode_cell({ r, c: deliveryColumn });
       const row = buyerRows[r - 1];
@@ -1905,6 +1908,7 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
       }
       const cell = worksheet[address];
       if (cell) cell.z = "@";
+      if (electronic) worksheet[window.XLSX.utils.encode_cell({ r, c: orderNoColumn })].z = "@";
     }
     worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
     worksheet["!autofilter"] = { ref: worksheet["!ref"] };
@@ -2011,7 +2015,7 @@ function detailExportContentAxes(values, shape) {
 function detailExportStyle(rowIndex, key, hasBorder) {
   if (rowIndex === 1) return "1";
   if (key === "electronicNumber") return hasBorder ? "10" : "11";
-  const style = ["quantity", "deliveryDays"].includes(key) ? 4 : key === "supplierDeliveryDate" ? 5 : key === "stockReason" ? 3 : 2;
+  const style = ["quantity", "deliveryDays"].includes(key) ? 4 : ["supplierDeliveryDate", "electronicOrderNo"].includes(key) ? 5 : key === "stockReason" ? 3 : 2;
   return String(style + (hasBorder ? 0 : 4));
 }
 
@@ -2036,7 +2040,8 @@ function styleDetailWorksheetXml(xml, shape) {
       const cell = ensureWorksheetCell(documentXml, row, rowIndex, columnIndex);
       const numeric = (!cell.getAttribute("t") || cell.getAttribute("t") === "n") && cell.querySelector("v")?.textContent;
       const field = columns[columnIndex-1]?.key;
-      const key = shape.electronic && numeric && !["quantity", "deliveryDays"].includes(field) ? "electronicNumber" : field;
+      const key = shape.electronic && field === "purchaseOrderNo" ? "electronicOrderNo"
+        : shape.electronic && numeric && !["quantity", "deliveryDays"].includes(field) ? "electronicNumber" : field;
       cell.setAttribute("s", detailExportStyle(rowIndex, key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
     }
   }

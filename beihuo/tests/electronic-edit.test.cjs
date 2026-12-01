@@ -102,18 +102,38 @@ test('共享维度刷新电控不合并，手填字段随来源行保留',async(
   assert.deepEqual(Array.from(app.run('state.demandRows'), r=>[r.materialCode,r.supplierRemarks]),[['0001','第一条'],['0001','第二条']]);
 });
 
-test('电控两种导出均21列、数量整数格式和真实精度、编码文本、规格单位、日期文本与筛选完整',async()=>{
+test('电控导出均22列且交期后订单号为空白文本，预览不增列，数字格式及筛选完整',async()=>{
   const app=loadApp();app.context.rows=await build(app,fixtures([[1,'0001','甲','14.8V',1.2345,'pcs'],[2,'0002','乙','M2.5*5',0,'个']]));
   app.context.rows[0].supplierDeliveryDate='2026-12-20';
   for(const split of [false,true]){
     const {workbook,sheetShapes}=app.run(`buildDetailWorkbook(rows,${split},ELECTRONIC_COLUMNS)`);
     const book=X.read(X.write(workbook,{type:'buffer',bookType:'xlsx'}),{cellNF:true});
-    const sheet=book.Sheets[book.SheetNames[0]], data=X.utils.sheet_to_json(sheet,{header:1,defval:''});
-    assert.equal(data[0].length,21);assert.equal(data[0][8],'规格型号');assert.equal(data[0][10],'单位');assert.equal(data[0][15],'供应商备注');
-    assert.equal(sheet.F2.v,'0001');assert.equal(sheet.F2.t,'s');assert.equal(sheet.I2.v,'14.8V');assert.equal(sheet.K2.v,'pcs');
-    assert.equal(sheet.J2.v,1.2345);assert.equal(sheet.J2.z,'0');assert.equal(sheet.R2.t,'n');assert.equal(sheet.R2.z,'0.00');assert.equal(sheet.S2.z,'0.00');
-    assert.equal(sheet.O2.v,'2026-12-20');assert.equal(sheet.O2.t,'s');assert.equal(sheet['!autofilter'].ref,'A1:U3');
-    assert.equal(sheetShapes[0].electronic,true);assert.equal(app.run('detailExportStyle(2,"electronicNumber",true)'),'10');
+    assert.equal(book.SheetNames.length,split?3:1);
+    for(const [index,name] of book.SheetNames.entries()){
+      const sheet=book.Sheets[name],data=X.utils.sheet_to_json(sheet,{header:1,defval:''});
+      assert.equal(data[0].length,22);assert.equal(data[0][8],'规格型号');assert.equal(data[0][10],'单位');
+      assert.deepEqual(data[0].slice(14,17),['供应商反馈交期','采购订单号','供应商备注']);
+      assert.equal(sheet['!autofilter'].ref,`A1:V${data.length}`);
+      assert.equal(sheetShapes[index].electronic,true);assert.equal(sheetShapes[index].columnCount,22);
+      assert.deepEqual(Array.from(sheetShapes[index].columns.slice(14,17),c=>c.key),['supplierDeliveryDate','purchaseOrderNo','supplierRemarks']);
+      for(let r=2;r<=data.length;r++){
+        assert.equal(sheet[`F${r}`].t,'s');assert.equal(sheet[`J${r}`].z,'0');
+        assert.equal(sheet[`P${r}`].v,'');assert.equal(sheet[`P${r}`].t,'s');assert.equal(sheet[`P${r}`].z,'@');
+        assert.equal(sheet[`P${r}`].f,undefined);
+        assert.equal(sheet[`S${r}`].t,'n');assert.equal(sheet[`S${r}`].z,'0.00');
+        if(sheet[`F${r}`].v==='0001'){
+          assert.equal(sheet[`I${r}`].v,'14.8V');assert.equal(sheet[`K${r}`].v,'pcs');
+          assert.equal(sheet[`J${r}`].v,1.2345);assert.equal(sheet[`T${r}`].v,30);assert.equal(sheet[`T${r}`].z,'0.00');
+          assert.equal(sheet[`O${r}`].v,'2026-12-20');assert.equal(sheet[`O${r}`].t,'s');assert.equal(sheet[`O${r}`].f,undefined);
+        }else{
+          assert.equal(sheet[`J${r}`].v,0);assert.equal(sheet[`T${r}`].v,'20天');
+          assert(sheet[`O${r}`].f.includes(`N${r}`));assert(!sheet[`O${r}`].f.includes('!'));
+        }
+      }
+    }
+    assert.equal(app.run('ELECTRONIC_COLUMNS.length'),21);
+    assert.equal(app.run('ELECTRONIC_COLUMNS.some(c=>c.key==="purchaseOrderNo")'),false);
+    assert.equal(app.run('detailExportStyle(2,"electronicNumber",true)'),'10');
     assert.match(app.run('buildDetailWorkbookStylesXml()'), /numFmtId="2"/);
   }
 });

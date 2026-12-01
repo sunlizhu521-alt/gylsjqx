@@ -234,6 +234,7 @@
             <li>数量为“/”或空白的物料不参与本次分配，在导入说明中列出。零值保留，负数或异常数量需修正后下载；只剩序号的空行忽略。</li>
             <li>编码先匹配采购分工的备货OA物料编码，未找到再查正确物料编码。多个候选提示人工核对，不任取供应商。数量和交付天数显示整数，其余普通数值显示两位小数，保留原始精度。</li>
             <li>仅电控部门订单：下载 Excel 后填写“交付天数”，空白交期或由天数生成的交期按当天＋天数自动计算；公式随打开／重算当天更新。来源已有或手选的交期保留，也可直接覆盖公式填写日期。</li>
+            <li>电控导出表在“供应商反馈交期”后增加“采购订单号”，留空供填写。</li>
           </ul>
         </section>
       </main>
@@ -242,6 +243,6 @@
     <script src="./vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="./vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=electronic-excel-delivery-20261201"></script>
+    <script src="./file-library.js?v=electronic-order-column-20261201"></script>
   </body>
 </html>
