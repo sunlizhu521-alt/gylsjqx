@@ -620,7 +620,10 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
     readTableRows(records.demand, "", false, true, categoryId === "electronic" ? "electronic" : categoryId === "b2b" ? true : "supplierDates"),
     readTableRows(records.singapore, "Dim-新加坡公司下单"),
   ]);
-  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId);
+  // 使用本次上传日，恢复缓存或更新维度时不顺延已生成的交期。
+  const uploadedAt = new Date(records.demand.savedAt);
+  const deliveryBaseDate = Number.isFinite(uploadedAt.getTime()) ? getBeijingToday(uploadedAt) : getBeijingToday();
+  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId, deliveryBaseDate);
   const categoryIndex = buildCategoryIndex(categoryRows);
   const divisionIndex = buildPurchaseDivisionIndex(divisionRows);
   const minimumOrderIndex = buildMinimumOrderIndex(divisionRows);
@@ -711,7 +714,8 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
         quantity,
         requiredReadyDate,
         deliveryDays: getCellValue(row, columnMap.deliveryDays),
-        supplierDeliveryDate: b2bDate(getCellValue(row, columnMap.supplierDeliveryDate)) || getCellValue(row, columnMap.supplierDeliveryDate),
+        supplierDeliveryDate: b2bDate(getCellValue(row, columnMap.supplierDeliveryDate)) || getCellValue(row, columnMap.supplierDeliveryDate)
+          || calculateSupplierDeliveryDate(getCellValue(row, columnMap.deliveryDays), deliveryBaseDate),
         supplierRemarks: getCellValue(row, columnMap.supplierRemarks),
         minimumOrderQuantity,
         productionCycle: joinUnique(buyerRows.map(item => item.productionCycle)),
@@ -758,7 +762,7 @@ function findEditorHeaderIndex(rows, electronic = false) {
     row.some(value => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码", "SKU", "下单sku", "产品名称", "物料名称", "名称"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value))));
 }
 
-function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b") {
+function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b", deliveryBaseDate = getBeijingToday()) {
   const electronic = categoryId === "electronic";
   const division = buildPurchaseDivisionIndex(divisionTables);
   const byCorrectMaterial = new Map();
@@ -816,6 +820,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       const raw = rows[index];
       if (!raw.some(value => String(value ?? "").trim())) continue;
       const values = Object.fromEntries(Object.entries(cols).map(([key, col]) => [key, getCellValue(raw, col)]));
+      if (!values.supplierDeliveryDate) values.supplierDeliveryDate = calculateSupplierDeliveryDate(values.deliveryDays, deliveryBaseDate);
       values.sku = getCellValue(raw, orderSkuCol) || getCellValue(raw, findExactHeaderColumnIndex(header, "SKU"));
       values.stockReason = noteCols.map(col => getCellValue(raw, col)).filter(Boolean).join("；");
       const identity = values.oaMaterialCode || values.correctMaterialCode || values.sku || values.materialName;
