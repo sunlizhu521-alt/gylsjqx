@@ -620,10 +620,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
     readTableRows(records.demand, "", false, true, categoryId === "electronic" ? "electronic" : categoryId === "b2b" ? true : "supplierDates"),
     readTableRows(records.singapore, "Dim-新加坡公司下单"),
   ]);
-  // 使用本次上传日，恢复缓存或更新维度时不顺延已生成的交期。
-  const uploadedAt = new Date(records.demand.savedAt);
-  const deliveryBaseDate = Number.isFinite(uploadedAt.getTime()) ? getBeijingToday(uploadedAt) : getBeijingToday();
-  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId, deliveryBaseDate);
+  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId);
   const categoryIndex = buildCategoryIndex(categoryRows);
   const divisionIndex = buildPurchaseDivisionIndex(divisionRows);
   const minimumOrderIndex = buildMinimumOrderIndex(divisionRows);
@@ -714,8 +711,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
         quantity,
         requiredReadyDate,
         deliveryDays: getCellValue(row, columnMap.deliveryDays),
-        supplierDeliveryDate: b2bDate(getCellValue(row, columnMap.supplierDeliveryDate)) || getCellValue(row, columnMap.supplierDeliveryDate)
-          || calculateSupplierDeliveryDate(getCellValue(row, columnMap.deliveryDays), deliveryBaseDate),
+        supplierDeliveryDate: b2bDate(getCellValue(row, columnMap.supplierDeliveryDate)) || getCellValue(row, columnMap.supplierDeliveryDate),
         supplierRemarks: getCellValue(row, columnMap.supplierRemarks),
         minimumOrderQuantity,
         productionCycle: joinUnique(buyerRows.map(item => item.productionCycle)),
@@ -762,7 +758,7 @@ function findEditorHeaderIndex(rows, electronic = false) {
     row.some(value => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码", "SKU", "下单sku", "产品名称", "物料名称", "名称"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value))));
 }
 
-function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b", deliveryBaseDate = getBeijingToday()) {
+function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b") {
   const electronic = categoryId === "electronic";
   const division = buildPurchaseDivisionIndex(divisionTables);
   const byCorrectMaterial = new Map();
@@ -820,7 +816,6 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       const raw = rows[index];
       if (!raw.some(value => String(value ?? "").trim())) continue;
       const values = Object.fromEntries(Object.entries(cols).map(([key, col]) => [key, getCellValue(raw, col)]));
-      if (!values.supplierDeliveryDate) values.supplierDeliveryDate = calculateSupplierDeliveryDate(values.deliveryDays, deliveryBaseDate);
       values.sku = getCellValue(raw, orderSkuCol) || getCellValue(raw, findExactHeaderColumnIndex(header, "SKU"));
       values.stockReason = noteCols.map(col => getCellValue(raw, col)).filter(Boolean).join("；");
       const identity = values.oaMaterialCode || values.correctMaterialCode || values.sku || values.materialName;
@@ -998,6 +993,9 @@ function applyB2bEdit(rowId, key, value, render = true) {
   if (!row) return;
   const text = String(value ?? "").trim();
   Object.assign(row.overrides, key === "requiredReadyDate" ? { [key]: b2bDate(text) || text } : supplierEditValues(key, text));
+  if (state.activeCategory === "electronic" && ["deliveryDays", "supplierDeliveryDate"].includes(key)) {
+    row.overrides.supplierDeliveryDateCalculated = key === "deliveryDays" && !!calculateSupplierDeliveryDate(text);
+  }
   refreshB2bRow(row);
   saveCurrentDraft();
   if (render) { rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard(); }
@@ -1892,8 +1890,20 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
       else if (electronic) cell.z = "0.00";
     }
     const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
+    const daysColumn = columns.findIndex(column => column.key === "deliveryDays");
     for (let r = 1; r < sheetRows.length; r++) {
-      const cell = worksheet[window.XLSX.utils.encode_cell({ r, c: deliveryColumn })];
+      const address = window.XLSX.utils.encode_cell({ r, c: deliveryColumn });
+      const row = buyerRows[r - 1];
+      // 手填或来源已有的交期保留；空白或由天数计算的交期才使用联动公式。
+      if (electronic && (row.supplierDeliveryDateCalculated === true
+        || (!row.supplierDeliveryDate && !Object.hasOwn(row.overrides || {}, "supplierDeliveryDate")))) {
+        const days = window.XLSX.utils.encode_cell({ r, c: daysColumn });
+        worksheet[address] = {
+          t: "s", v: calculateSupplierDeliveryDate(row.deliveryDays),
+          f: `IFERROR(IF(AND(ISNUMBER(${days}),${days}>=0,MOD(${days},1)=0,${days}<=DATE(9999,12,31)-TODAY()),TEXT(TODAY()+${days},"yyyy-mm-dd"),""),"")`,
+        };
+      }
+      const cell = worksheet[address];
       if (cell) cell.z = "@";
     }
     worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
@@ -1912,6 +1922,13 @@ async function writeStyledDetailWorkbook(workbook, sheetShapes, fileName) {
   });
   const zip = await window.JSZip.loadAsync(workbookArray);
   zip.file("xl/styles.xml", buildDetailWorkbookStylesXml());
+  if (sheetShapes.some(shape => shape.electronic)) {
+    // 当前 Excel 库不写出 CalcPr，需在实际文件中启用公式自动重算。
+    const path = "xl/workbook.xml", xml = await zip.file(path).async("string");
+    const calcPr = '<calcPr calcMode="auto" fullCalcOnLoad="1" forceFullCalc="1"/>';
+    zip.file(path, /<calcPr\b[^>]*\/>/.test(xml)
+      ? xml.replace(/<calcPr\b[^>]*\/>/, calcPr) : xml.replace("</workbook>", calcPr + "</workbook>"));
+  }
 
   await Promise.all(sheetShapes.map(async (shape, index) => {
     const path = `xl/worksheets/sheet${index + 1}.xml`;

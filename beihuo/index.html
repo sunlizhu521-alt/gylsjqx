@@ -117,7 +117,7 @@
           </div>
           <p class="source-note" id="b2bEditHint" hidden>维度表优先，每条需求独立保留。业务字段可逐行修改；采购分工明细是否存在、起订量是否满足自动计算。批量填充仅补本类别全部明细的空白，跨分页生效。填写内容自动保存到当前浏览器，重新上传本类需求表会清空旧填写。</p>
           <div class="source-note b2b-edit-warnings" id="b2bEditWarnings" role="status" aria-live="polite" hidden></div>
-          <p class="source-note">上传已有交付天数且交期为空时，按上传当天（北京时间）＋天数自动生成交期。手动修改天数按修改当天计算；已有交期保留，刷新不顺延。交期也可用日历修改；清空天数保留已有交期。</p>
+          <p class="source-note">交付天数填写非负整数，按填写当天（北京时间）＋天数计算供应商反馈交期；计算结果自动保存，刷新不顺延。交期也可用日历修改；清空天数保留已有交期。供应商备注紧随交期。</p>
           <details id="materialCodeWarnings" class="source-note" hidden></details>
           <details id="electronicImportNotes" class="source-note" hidden></details>
           <p class="source-note">筛选器相互联动，可多选；其他筛选项随当前条件更新，下载仅包含筛选后的明细。</p>
@@ -208,7 +208,7 @@
                 <tr><td>OA备货流程号</td><td>备货需求表</td><td>流程号 / OA备货流程号等</td><td>同一事业部、同一正确物料编码的流程号去重后按来源顺序用“/”连接。</td></tr>
                 <tr><td>采购分工明细是否存在</td><td>系统计算</td><td>备货OA物料编码</td><td>按原编码查询采购分工；新格式映射缺失或冲突时显示“待核对”。</td></tr>
                 <tr><td>交付天数</td><td>来源明细 / 人工填写</td><td>交付天数</td><td>填写非负整数，按填写当天＋天数计算交期，0表示当天；空白不当作0。</td></tr>
-                <tr><td>供应商反馈交期</td><td>来源明细 / 交付天数 / 人工填写</td><td>供应商反馈交期</td><td>上传时交期为空且天数有效，按上传当天＋天数补算；已有交期及人工修改保留，刷新不顺延。手动修改天数按修改当天重新计算，也可点击日历修改。</td></tr>
+                <tr><td>供应商反馈交期</td><td>来源明细 / 交付天数 / 人工填写</td><td>供应商反馈交期</td><td>填写交付天数时计算并保存，也可点击日历修改；刷新不自动顺延。</td></tr>
                 <tr><td>供应商备注</td><td>来源明细 / 人工填写</td><td>供应商备注</td><td>放在供应商反馈交期后一列，保留填写内容，留空保持空白。</td></tr>
                 <tr><td>采购单订单号</td><td>人工填写</td><td>—</td><td>默认留空，供导出后填写采购单订单号。</td></tr>
                 <tr><td>要求货好时间</td><td>备货需求表</td><td>要求货好时间 / 要求货好日期等</td><td>直接读取要求货好时间类字段。</td></tr>
@@ -233,6 +233,7 @@
             <li>电控BOM兼容“需求数量”，本模板第二行的无表头第二列按物料编码读取；其他结构不猜测编码位置。规格型号、单位保留源值并可编辑。</li>
             <li>数量为“/”或空白的物料不参与本次分配，在导入说明中列出。零值保留，负数或异常数量需修正后下载；只剩序号的空行忽略。</li>
             <li>编码先匹配采购分工的备货OA物料编码，未找到再查正确物料编码。多个候选提示人工核对，不任取供应商。数量和交付天数显示整数，其余普通数值显示两位小数，保留原始精度。</li>
+            <li>仅电控部门订单：下载 Excel 后填写“交付天数”，空白交期或由天数生成的交期按当天＋天数自动计算；公式随打开／重算当天更新。来源已有或手选的交期保留，也可直接覆盖公式填写日期。</li>
           </ul>
         </section>
       </main>
@@ -241,6 +242,6 @@
     <script src="./vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="./vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=allocation-import-delivery-20261201"></script>
+    <script src="./file-library.js?v=electronic-excel-delivery-20261201"></script>
   </body>
 </html>
