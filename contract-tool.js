@@ -943,20 +943,23 @@
 
   async function prepareWordPdfFonts(blob) {
     const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const pdfFonts = new Map([['宋体', 'Noto Serif SC'], ['SimSun', 'Noto Serif SC'], ['黑体', 'Noto Sans SC'], ['SimHei', 'Noto Sans SC']]);
     let changed = false;
     for (const file of Object.values(zip.files)) {
       if (file.dir || !/^word\/.*\.xml$/.test(file.name)) continue;
       const xml = await file.async('string');
-      if (!xml.includes('宋体')) continue;
+      if (!/宋体|SimSun|黑体|SimHei/.test(xml)) continue;
       const doc = parseXml(xml);
       let partChanged = false;
       const replaceFont = (node, namespace, attribute) => {
-        if (node.getAttributeNS(namespace, attribute) !== '宋体') return false;
-        node.setAttributeNS(namespace, namespace ? `w:${attribute}` : attribute, 'SimSun');
+        const name = node.getAttributeNS(namespace, attribute);
+        const mapped = pdfFonts.get(name);
+        if (!mapped) return false;
+        node.setAttributeNS(namespace, namespace ? `w:${attribute}` : attribute, mapped);
         partChanged = true;
         return true;
       };
-      // ONLYOFFICE's Chinese alias can lose bold glyph widths; SimSun resolves to the same font.
+      // Use the converter's actual font families so aliases share one shaping/font-loading identity.
       for (const fonts of all(doc, 'rFonts')) {
         for (const attribute of ['ascii', 'hAnsi', 'eastAsia', 'cs']) replaceFont(fonts, W, attribute);
       }
