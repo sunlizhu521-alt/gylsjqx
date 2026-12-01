@@ -1,6 +1,7 @@
 // Isolated toolbox cache: one latest file per upload slot.
 const DB_NAME = "gylsjqx-beihuo-latest-files";
 const STORE_NAME = "files";
+const DRAFT_PREFIX = "gylsjqx-beihuo-draft-v1:";
 const DEMAND_CATEGORIES = [
   { id: "regular", label: "常规备货", slotId: "file-4" },
   { id: "b2b", label: "2B订单", slotId: "demand-b2b" },
@@ -91,6 +92,7 @@ const els = {
   applyB2bBulkButton: document.querySelector("#applyB2bBulkButton"),
   b2bEditHint: document.querySelector("#b2bEditHint"),
   b2bEditWarnings: document.querySelector("#b2bEditWarnings"),
+  draftStatus: document.querySelector("#draftStatus"),
   regularFieldSources: document.querySelector("#regularFieldSources"),
   b2bFieldSources: document.querySelector("#b2bFieldSources"),
   purchaseEntityInput: document.querySelector("#purchaseEntityInput"),
@@ -125,6 +127,7 @@ const els = {
 };
 
 function newCategoryView() { return {
+  draftStatus: "上传文件及填写内容自动保存在当前浏览器。",
   b2bBulkValues: {},
   purchaseEntityOverride: "",
   demandRows: [],
@@ -150,6 +153,66 @@ function usesRowEditor(categoryId = state.activeCategory) { return categoryId ==
 function getEditorColumns() { return state.activeCategory === "electronic" ? ELECTRONIC_COLUMNS : B2B_COLUMNS; }
 function currentSlots() { return slots.filter(slot => !DEMAND_CATEGORIES.some(category => category.slotId === slot.id) || slot.id === currentCategory().slotId); }
 function saveCategoryView() { state.categoryViews.set(state.activeCategory, Object.fromEntries(VIEW_KEYS.map(key => [key, state[key]]))); }
+
+function draftKey(record, categoryId = state.activeCategory) {
+  // 绑定本次上传，旧窗口的填写不能套用到同名的新文件。
+  return DRAFT_PREFIX + categoryId + ":" + (record.uploadId || JSON.stringify([record.name, record.size, record.savedAt]));
+}
+
+function collectDraftEdits(rows, categoryId = state.activeCategory) {
+  const edits = new Map();
+  rows.forEach(row => {
+    if (usesRowEditor(categoryId)) edits.set(row.rowId, { ...row.overrides });
+    else (row.sourceRows?.length ? row.sourceRows : [row]).forEach(source => {
+      const id = getSupplierRowId(source);
+      edits.set(id, { ...(row.supplierSourceOverrides?.[id] || row.supplierOverrides) });
+    });
+  });
+  return [...edits].filter(([, values]) => Object.keys(values).length);
+}
+
+function renderDraftStatus() {
+  if (els.draftStatus) els.draftStatus.textContent = state.draftStatus;
+}
+
+function saveCurrentDraft() {
+  const record = state.records.get(currentCategory().slotId);
+  if (!record?.file || state.loading || state.dirty) return;
+  try {
+    // 同步写入轻量填写数据，刷新前无需等待文件重新写入 IndexedDB。
+    window.localStorage.setItem(draftKey(record), JSON.stringify({
+      version: 1, edits: collectDraftEdits(state.demandRows.length ? state.demandRows : state.editRows),
+      bulk: state.b2bBulkValues, entity: state.purchaseEntityOverride,
+    }));
+    state.draftStatus = "本次上传及填写内容已自动保存，重新打开可继续填写。";
+  } catch (error) {
+    state.draftStatus = "填写内容保存失败，请先下载备份；刷新或关闭页面会丢失未保存内容。";
+  }
+  renderDraftStatus();
+}
+
+function readCurrentDraft(record) {
+  if (!record?.file) return null;
+  try {
+    const draft = JSON.parse(window.localStorage.getItem(draftKey(record)) || "null");
+    if (!draft) return null;
+    if (draft.version !== 1 || !Array.isArray(draft.edits)) throw new Error("填写缓存格式无效");
+    state.draftStatus = "已恢复本次上传及保存的填写内容，可继续填写。";
+    return draft;
+  } catch (error) {
+    state.draftStatus = "保存的填写内容读取失败，已保留上传文件，请核对填写内容。";
+    return null;
+  }
+}
+
+function clearCategoryDrafts(categoryId = "") {
+  const prefix = DRAFT_PREFIX + (categoryId ? categoryId + ":" : "");
+  try {
+    Object.keys(window.localStorage).filter(key => key.startsWith(prefix)).forEach(key => window.localStorage.removeItem(key));
+  } catch (error) {
+    state.draftStatus = "旧填写缓存清理失败；新上传文件仍单独保存，不会套用旧填写。";
+  }
+}
 function invalidateSlot(slotId, preserveDemand = false) {
   saveCategoryView();
   const category = DEMAND_CATEGORIES.find(item => item.slotId === slotId);
@@ -185,6 +248,7 @@ async function init() {
 function bindEvents() {
   els.b2bBulkFields?.addEventListener("input", event => {
     if (event.target.dataset.b2bBulk) state.b2bBulkValues[event.target.dataset.b2bBulk] = event.target.value;
+    saveCurrentDraft();
   });
   els.applyB2bBulkButton?.addEventListener("click", () => applyB2bBulk(state.b2bBulkValues));
   els.categoryTabs?.addEventListener("click", event => { const id = event.target.closest("[data-category]")?.dataset.category; if (id) switchCategory(id); });
@@ -195,15 +259,19 @@ function bindEvents() {
     const next = event.key === "Home" ? 0 : event.key === "End" ? 3 : (index + (event.key === "ArrowRight" ? 1 : 3)) % 4;
     const id = DEMAND_CATEGORIES[next].id; switchCategory(id); els.categoryTabs.querySelector(`[data-category="${id}"]`).focus();
   });
-  els.detailTableBody?.addEventListener("change", event => {
+  const editDetail = event => {
+    const render = event.type === "change";
     const b2bInput = event.target.closest("[data-b2b-field]");
-    if (b2bInput) { applyB2bEdit(b2bInput.dataset.b2bRow, b2bInput.dataset.b2bField, b2bInput.value); return; }
+    if (b2bInput) { applyB2bEdit(b2bInput.dataset.b2bRow, b2bInput.dataset.b2bField, b2bInput.value, render); return; }
     const input = event.target.closest("[data-supplier-field]");
     if (!input) return;
-    applySupplierEdit(input.dataset.supplierRow, input.dataset.supplierField, input.value);
-  });
+    applySupplierEdit(input.dataset.supplierRow, input.dataset.supplierField, input.value, render);
+  };
+  els.detailTableBody?.addEventListener("input", editDetail);
+  els.detailTableBody?.addEventListener("change", editDetail);
   els.purchaseEntityInput?.addEventListener("input", () => {
     state.purchaseEntityOverride = els.purchaseEntityInput.value.trim();
+    saveCurrentDraft();
     renderDemandDashboard();
   });
   for (const container of [els.slotGrid, els.demandSlot]) {
@@ -298,6 +366,7 @@ async function savePendingFile(slotId, file) {
   const record = {
     ...existing,
     id: slotId,
+    uploadId: window.crypto?.randomUUID?.() || now + "-" + Math.random(),
     applied: true,
     appliedAt: now,
     file,
@@ -330,6 +399,8 @@ async function savePendingFile(slotId, file) {
     setLibraryState("文件保存失败，原文件保留：" + error.message);
     return;
   } finally { db.close(); }
+  const category = DEMAND_CATEGORIES.find(item => item.slotId === slotId);
+  if (category) clearCategoryDrafts(category.id);
   invalidateSlot(slotId);
   await refresh();
 }
@@ -406,6 +477,8 @@ async function deleteSlot(slotId) {
   const db = await openDb();
   await deleteRecord(db, slotId);
   db.close();
+  const category = DEMAND_CATEGORIES.find(item => item.slotId === slotId);
+  if (category) clearCategoryDrafts(category.id);
   invalidateSlot(slotId);
   await refresh();
 }
@@ -418,6 +491,7 @@ async function clearLibraryCache() {
   setLibraryState("清除中");
   try {
     await deleteLibraryDatabase();
+    clearCategoryDrafts();
     ++refreshRevision; ++dashboardRevision;
     state.records = new Map();
     state.categoryViews = new Map(DEMAND_CATEGORIES.map(category => [category.id, newCategoryView()]));
@@ -462,6 +536,14 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
     })
   );
 
+  const draft = readCurrentDraft(records.demand);
+  if (!previousRows.length && draft) {
+    state.b2bBulkValues = { ...draft.bulk };
+    state.purchaseEntityOverride = draft.entity || "";
+    els.b2bBulkFields?.querySelectorAll?.("[data-b2b-bulk]").forEach(input => { input.value = state.b2bBulkValues[input.dataset.b2bBulk] || ""; });
+    if (els.purchaseEntityInput) els.purchaseEntityInput.value = state.purchaseEntityOverride;
+  }
+
   if (Object.entries(records).some(([key, record]) => key !== "singapore" && !record)) {
     state.loading = false; state.dirty = false;
     state.demandRows = [];
@@ -474,18 +556,13 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   try {
     const rows = await buildDemandAllocationRows(records, categoryId);
     if (revision !== dashboardRevision || categoryId !== state.activeCategory) return;
-    if (preserveEdits) {
+    if (preserveEdits || draft) {
+      const edits = new Map([...(draft?.edits || []), ...collectDraftEdits(previousRows, categoryId)]);
       if (usesRowEditor(categoryId)) {
-        const edits = new Map(previousRows.map(row => [row.rowId, row.overrides]));
         rows.forEach(row => { row.overrides = { ...edits.get(row.rowId) }; refreshB2bRow(row); });
       }
       if (!usesRowEditor(categoryId)) {
         // 按原始来源行保留手填，维度映射造成合并或拆分时也不丢失。
-        const edits = new Map();
-        previousRows.forEach(row => (row.sourceRows?.length ? row.sourceRows : [row]).forEach(source => {
-          const id = getSupplierRowId(source);
-          edits.set(id, row.supplierSourceOverrides?.[id] || row.supplierOverrides || {});
-        }));
         rows.forEach(row => {
           row.supplierSourceOverrides = Object.fromEntries((row.sourceRows?.length ? row.sourceRows : [row]).map(source => {
             const id = getSupplierRowId(source);
@@ -849,7 +926,7 @@ function getSupplierRowId(row) {
   ).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
 }
 
-function applySupplierEdit(rowId, key, value) {
+function applySupplierEdit(rowId, key, value, render = true) {
   if (!["supplierDeliveryDate", "supplierRemarks"].includes(key)) return;
   const row = state.demandRows.find(item => getSupplierRowId(item) === rowId);
   if (!row) return;
@@ -861,17 +938,19 @@ function applySupplierEdit(rowId, key, value) {
     row.supplierSourceOverrides[id] = { ...(row.supplierSourceOverrides[id] || row.supplierOverrides), [key]: row.supplierOverrides[key] };
   }
   Object.assign(row, row.supplierOverrides);
-  renderDemandDashboard();
+  saveCurrentDraft();
+  if (render) renderDemandDashboard();
 }
 
-function applyB2bEdit(rowId, key, value) {
+function applyB2bEdit(rowId, key, value, render = true) {
   if (!usesRowEditor() || B2B_READONLY.has(key) || !getEditorColumns().some(column => column.key === key)) return;
   const row = state.demandRows.find(item => item.rowId === rowId);
   if (!row) return;
   const text = String(value ?? "").trim();
   row.overrides[key] = ["requiredReadyDate", "supplierDeliveryDate"].includes(key) ? b2bDate(text) || text : text;
   refreshB2bRow(row);
-  rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard();
+  saveCurrentDraft();
+  if (render) { rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard(); }
 }
 
 function applyB2bBulk(values) {
@@ -883,6 +962,7 @@ function applyB2bBulk(values) {
     }
     refreshB2bRow(row);
   }
+  saveCurrentDraft();
   rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard();
 }
 
@@ -1401,6 +1481,7 @@ function renderSlot(slot) {
 }
 
 function renderDemandDashboard(emptyMessage = state.emptyMessage) {
+  renderDraftStatus();
   state.emptyMessage = emptyMessage;
   state.filteredRows = getFilteredDemandRows();
   clampCurrentPage();

@@ -94,8 +94,9 @@
             <button id="category-tab-parts" type="button" role="tab" data-category="parts" aria-controls="categoryPanel" aria-selected="false" tabindex="-1">配件需求</button>
           </div>
           <div id="categoryPanel" role="tabpanel" aria-labelledby="category-tab-regular" tabindex="0">
-          <p class="source-note category-summary">当前类别：<strong id="activeCategoryName">常规备货</strong>。切换类别保留本次筛选及手填内容；刷新页面后恢复已上传文件。</p>
+          <p class="source-note category-summary">当前类别：<strong id="activeCategoryName">常规备货</strong>。切换类别保留本次筛选及手填内容；刷新或重新打开后可继续填写。</p>
           <div class="demand-slot" id="demandSlot"></div>
+          <p class="source-note" id="draftStatus" role="status" aria-live="polite">上传文件及填写内容自动保存在当前浏览器。</p>
           <div class="purchase-entity-field" id="regularPurchaseEntityField">
             <label for="purchaseEntityInput">采购主体（仅补充明细空白）</label>
             <input id="purchaseEntityInput" type="text" placeholder="例如：浙江迈德斯特医疗器械科技有限公司" aria-describedby="purchaseEntityHint" />
@@ -109,7 +110,7 @@
             <label for="b2bBulkRequiredReadyDate">要求货好时间<input id="b2bBulkRequiredReadyDate" type="text" data-b2b-bulk="requiredReadyDate" placeholder="YYYY-MM-DD" /></label>
             <button id="applyB2bBulkButton" class="secondary-button" type="button">批量补充空白</button>
           </div>
-          <p class="source-note" id="b2bEditHint" hidden>维度表优先，每条需求独立保留。业务字段可逐行修改；采购分工明细是否存在、起订量是否满足自动计算。批量填充仅补本类别全部明细的空白，跨分页生效。切换类别保留编辑，刷新页面后仅恢复上传文件，请先下载保存修改。</p>
+          <p class="source-note" id="b2bEditHint" hidden>维度表优先，每条需求独立保留。业务字段可逐行修改；采购分工明细是否存在、起订量是否满足自动计算。批量填充仅补本类别全部明细的空白，跨分页生效。填写内容自动保存到当前浏览器，重新上传本类需求表会清空旧填写。</p>
           <div class="source-note b2b-edit-warnings" id="b2bEditWarnings" role="status" aria-live="polite" hidden></div>
           <p class="source-note">供应商反馈交期可点击日历选择日期，也可清空；供应商备注填写在交期后一列。切换类别保留本次填写，下载前请确认内容。</p>
           <details id="materialCodeWarnings" class="source-note" hidden></details>
@@ -233,6 +234,6 @@
     <script src="./vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="./vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=electronic-bom-20261201"></script>
+    <script src="./file-library.js?v=allocation-drafts-20261201"></script>
   </body>
 </html>
