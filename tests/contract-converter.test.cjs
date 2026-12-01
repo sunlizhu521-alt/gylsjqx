@@ -70,6 +70,7 @@ test('转换组件漏发 ready 时，主动状态响应仍可完成完整转换'
   assert.equal(h.pending(), 0);
   assert.equal(h.timers.size, 0);
   assert.equal(h.frames.length, 1);
+  assert.equal(frame.removed, true);
 });
 
 test('组件先触发 load 后才监听消息，轮询可重试；其他窗口和来源不能冒充就绪', async () => {
@@ -89,11 +90,83 @@ test('组件先触发 load 后才监听消息，轮询可重试；其他窗口�
   assert.equal(h.timers.size, 0);
 });
 
-test('原有 ready 通知仍可直接使用，重复生成复用已就绪组件', async () => {
+test('同一转换会话内可直接使用 ready 通知及已就绪组件', async () => {
   const h = harness(), ready = h.ensureConverterFrame(), frame = h.frames[0];
   h.receive(frame, 'document:ready'); await ready;
   await h.ensureConverterFrame();
   assert.equal(h.frames.length, 1);
+  assert.equal(h.timers.size, 0);
+});
+
+test('同页面连续生成使用独立组件，旧窗口消息不能完成或中断新转换', async () => {
+  const h = harness();
+  const firstBytes = '%PDF-1.7\n' + 'first'.repeat(30);
+  const first = h.convertContractToPdf(new Blob(['synthetic first']), '第一份.xlsx');
+  const old = h.frames[0];
+  h.receive(old, 'document:ready'); await flush();
+  h.receive(old, 'document:opened', old.messages[0].id); await flush();
+  h.receive(old, 'document:saved', old.messages[1].id, { file: new Blob([firstBytes]) });
+  assert.equal(await (await first).text(), firstBytes);
+  assert.equal(old.removed, true);
+  assert.equal(h.pending(), 0);
+  assert.equal(h.timers.size, 0);
+
+  let settled = false;
+  const secondBytes = '%PDF-1.7\n' + 'second'.repeat(30);
+  const second = h.convertContractToPdf(new Blob(['synthetic second']), '第二份.xlsx');
+  second.then(() => { settled = true; }, () => { settled = true; });
+  const frame = h.frames[1];
+  assert.equal(h.frames.length, 2);
+  assert.notEqual(frame, old);
+  frame.emit('load');
+  h.receive(old, 'document:ready');
+  h.receive(old, 'document:state', frame.messages[0].id);
+  old.emit('error');
+  await flush();
+  assert.equal(frame.dataset.ready, undefined);
+  assert.equal(frame.messages.length, 1);
+  assert.equal(settled, false);
+
+  h.receive(frame, 'document:ready'); await flush();
+  const open = frame.messages.find(item => item.type === 'document:open-buffer');
+  assert(open);
+  h.receive(old, 'document:opened', open.id);
+  h.receive(old, 'document:error', open.id, { message: '旧转换迟到的错误' });
+  await flush();
+  assert.equal(h.pending(), 1);
+  assert.equal(frame.messages.some(item => item.type === 'document:save'), false);
+
+  h.receive(frame, 'document:opened', open.id); await flush();
+  const save = frame.messages.find(item => item.type === 'document:save');
+  h.receive(old, 'document:saved', save.id, { file: new Blob([firstBytes]) });
+  h.receive(old, 'document:error', save.id, { message: '旧转换迟到的错误' });
+  await flush();
+  assert.equal(settled, false);
+  assert.equal(h.pending(), 1);
+  h.receive(frame, 'document:saved', save.id, { file: new Blob([secondBytes]) });
+  const pdf = await second;
+  assert.equal(pdf.name, '第二份.pdf');
+  assert.equal(await pdf.text(), secondBytes);
+  assert.equal(frame.removed, true);
+  assert.equal(h.pending(), 0);
+  assert.equal(h.timers.size, 0);
+});
+
+for (const phase of ['open', 'save']) test(`${phase} 组件报错保留原错误并释放整个转换会话`, async () => {
+  const h = harness();
+  const result = h.convertContractToPdf(new Blob(['synthetic']), '合同.xlsx');
+  const failed = assert.rejects(result, { message: 'PDF转换失败：合成字体处理失败' });
+  const frame = h.frames[0];
+  h.receive(frame, 'document:ready'); await flush();
+  if (phase === 'save') {
+    h.receive(frame, 'document:opened', frame.messages[0].id); await flush();
+  }
+  const request = frame.messages.at(-1);
+  assert.equal(request.type, phase === 'open' ? 'document:open-buffer' : 'document:save');
+  h.receive(frame, 'document:error', request.id, { message: '合成字体处理失败' });
+  await failed;
+  assert.equal(frame.removed, true);
+  assert.equal(h.pending(), 0);
   assert.equal(h.timers.size, 0);
 });
 

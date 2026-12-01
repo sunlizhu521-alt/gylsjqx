@@ -1002,9 +1002,9 @@
         }
       }
       throw lastError || new Error('PDF转换组件没有返回有效文件');
-    } catch (error) {
-      resetConverter(error);
-      throw error;
+    } finally {
+      // The converter retains font/WASM state across documents; a fresh session avoids corrupt glyph metrics.
+      resetConverter(new Error('PDF转换会话已结束'));
     }
   }
 
