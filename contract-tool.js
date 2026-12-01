@@ -941,7 +941,40 @@
     return { document: null, lastError };
   }
 
+  async function prepareWordPdfFonts(blob) {
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    let changed = false;
+    for (const file of Object.values(zip.files)) {
+      if (file.dir || !/^word\/.*\.xml$/.test(file.name)) continue;
+      const xml = await file.async('string');
+      if (!xml.includes('宋体')) continue;
+      const doc = parseXml(xml);
+      let partChanged = false;
+      const replaceFont = (node, namespace, attribute) => {
+        if (node.getAttributeNS(namespace, attribute) !== '宋体') return false;
+        node.setAttributeNS(namespace, namespace ? `w:${attribute}` : attribute, 'SimSun');
+        partChanged = true;
+        return true;
+      };
+      // ONLYOFFICE's Chinese alias can lose bold glyph widths; SimSun resolves to the same font.
+      for (const fonts of all(doc, 'rFonts')) {
+        for (const attribute of ['ascii', 'hAnsi', 'eastAsia', 'cs']) replaceFont(fonts, W, attribute);
+      }
+      for (const font of all(doc, 'font')) {
+        if (replaceFont(font, W, 'name')) direct(font, 'altName').forEach(alias => alias.remove());
+      }
+      const drawing = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+      for (const tag of ['latin', 'ea', 'cs', 'font']) {
+        for (const font of all(doc, tag, drawing)) replaceFont(font, null, 'typeface');
+      }
+      if (partChanged) { zip.file(file.name, new XMLSerializer().serializeToString(doc)); changed = true; }
+    }
+    return changed ? zip.generateAsync({ type: 'blob', mimeType: MIME.docx, compression: 'DEFLATE' }) : blob;
+  }
+
   async function convertContractToPdf(blob, fileName) {
+    // Keep the downloadable Word document unchanged; normalize only the PDF conversion copy.
+    if (/\.docx$/i.test(fileName)) blob = await prepareWordPdfFonts(blob);
     if (typeof window.__CONTRACT_PDF_CONVERTER__ === 'function') {
       let lastError;
       for (let attempt = 0; attempt < 2; attempt += 1) {

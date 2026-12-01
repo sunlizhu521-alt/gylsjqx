@@ -85,7 +85,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       zip.folder('_rels').file('.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
       const headers = ['序号', '物料编码', '物料名称', '规格型号', 'SKU', '单位', '数量', '含税运单价（元）', '含税运总金额（元）', '备注'];
       const widths = [400, 1100, 1800, 1550, 500, 400, 500, 950, 1000, 500];
-      const headerRow = headers.map(value => `<w:tc><w:p><w:pPr><w:spacing w:line="60" w:lineRule="exact"/></w:pPr><w:r><w:t>${value}</w:t></w:r></w:p></w:tc>`).join('');
+      const headerRow = headers.map(value => `<w:tc><w:p><w:pPr><w:spacing w:line="60" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/><w:b/><w:bCs/></w:rPr><w:t>${value}</w:t></w:r></w:p></w:tc>`).join('');
       const detailRow = headers.map((_, index) => `<w:tc><w:tcPr><w:tcW w:w="${widths[index]}" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:ind w:firstLine="200"/></w:pPr><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>${index === 5 ? '' : '待填写'}</w:t></w:r></w:p></w:tc>`).join('');
       const reservedDetailRows = [2, 3].map(sequence => `<w:tr>${headers.map((_, index) => `<w:tc><w:p><w:r><w:t>${index === 0 ? sequence : ''}</w:t></w:r></w:p></w:tc>`).join('')}</w:tr>`).join('');
       const deliveryRow = headers.map((_, index) => `<w:tc><w:p><w:r><w:t>${index === 7 ? '交货时间：' : (index === 8 ? '待填写' : '')}</w:t></w:r></w:p></w:tc>`).join('');
@@ -95,6 +95,10 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       const incompleteTerms = terms.slice(1).join('\n').replace('复印件与本合同原件具有同等法律效力。', '复印件与本合同原件');
       const termsRow = `<w:tr><w:trPr><w:trHeight w:val="2600" w:hRule="exact"/><w:cantSplit/></w:trPr><w:tc><w:p><w:r><w:t>合同条款</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:keepLines/></w:pPr><w:r><w:t xml:space="preserve">${incompleteTerms}</w:t></w:r></w:p></w:tc></w:tr>`;
       zip.folder('word').file('document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>采购合同</w:t></w:r></w:p><w:p><w:r><w:t>合同编号：OLD-WORD-123</w:t></w:r></w:p><w:p><w:r><w:t>供应商名称：</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="8700" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders></w:tblPr><w:tblGrid>${widths.map(width => `<w:gridCol w:w="${width}"/>`).join('')}</w:tblGrid><w:tr>${headerRow}</w:tr><w:tr>${detailRow}</w:tr>${reservedDetailRows}<w:tr>${deliveryRow}</w:tr>${labeledRow('合同编号：', 'OLD-CELL-456')}${labeledRow('交货地点：')}${signatureRows}${totalRow}${termsRow}</w:tbl><w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:t>通用条款</w:t></w:r></w:p>${extraParagraphs}<w:p><w:r><w:t>附件一：供应方廉洁诚信承诺书</w:t></w:r></w:p><w:p><w:r><w:t>供应方廉洁诚信承诺书</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:after="160" w:line="360" w:lineRule="auto"/><w:ind w:firstLineChars="200"/></w:pPr><w:r><w:t>虚构附件内容完整保留。</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`);
+      zip.file('word/fontTable.xml', '<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:font w:name="宋体"><w:altName w:val="汉仪书宋二KW"/><w:charset w:val="86"/></w:font><w:font w:name="Arial"/></w:fonts>');
+      zip.file('word/styles.xml', '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:eastAsia="宋体"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>');
+      zip.file('word/header1.xml', '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:rPr><w:rFonts w:eastAsia="宋体"/></w:rPr><w:t>正文中的宋体不得被替换</w:t></w:r></w:p></w:hdr>');
+      zip.file('word/theme/theme1.xml', '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:font script="Hans" typeface="宋体"/><a:latin typeface="Arial"/></a:theme>');
       return Array.from(await zip.generateAsync({ type: 'uint8array' }));
     }, CONTRACT_TERMS);
     await page.locator('#orderFile').setInputFiles({ name: '虚构订单.xls', mimeType: 'application/vnd.ms-excel', buffer: Buffer.from(orderBytes) });
@@ -163,7 +167,9 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
 
     await page.evaluate(bytes => {
       let calls = 0;
-      window.__CONTRACT_PDF_CONVERTER__ = async () => {
+      window.__CONTRACT_PDF_CONVERTER__ = async blob => {
+        const copy = await JSZip.loadAsync(await blob.arrayBuffer());
+        window.__CONTRACT_FONT_COPY__ = Object.fromEntries(await Promise.all(['word/document.xml', 'word/fontTable.xml', 'word/styles.xml', 'word/header1.xml', 'word/theme/theme1.xml'].map(async name => [name, await copy.file(name).async('string')])));
         calls += 1;
         if (calls === 1) return new File([new Uint8Array(120)], '错误.pdf', { type: 'application/pdf' });
         if (calls === 2) return new File(['%PDF-1.4\n', new Uint8Array(160)], '截断.pdf', { type: 'application/pdf' });
@@ -213,6 +219,17 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.equal(download.suggestedFilename(), '虚构采购合同.docx');
     const docxPath = path.join(out, '虚构采购合同.docx'); await download.saveAs(docxPath);
     const generatedXml = await page.evaluate(async bytes => (await (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string')), [...await fs.readFile(docxPath)]);
+    const fontCopy = await page.evaluate(() => window.__CONTRACT_FONT_COPY__);
+    assert.match(generatedXml, /w:ascii="宋体"/, '下载Word保留模板字体名称');
+    assert.match(fontCopy['word/document.xml'], /w:ascii="SimSun"/);
+    assert.match(fontCopy['word/document.xml'], /<w:b\b/);
+    assert.doesNotMatch(fontCopy['word/fontTable.xml'], /altName|汉仪书宋二KW/);
+    assert.match(fontCopy['word/fontTable.xml'], /w:name="SimSun"/);
+    assert.match(fontCopy['word/fontTable.xml'], /w:name="Arial"/);
+    for (const part of ['word/styles.xml', 'word/header1.xml']) assert.match(fontCopy[part], /w:eastAsia="SimSun"/);
+    assert.match(fontCopy['word/header1.xml'], /正文中的宋体不得被替换/);
+    assert.match(fontCopy['word/theme/theme1.xml'], /typeface="SimSun"/);
+    assert.match(fontCopy['word/theme/theme1.xml'], /typeface="Arial"/);
     for (const value of ['交货时间：', '>2026-10-01<', '合同编号：', '交货地点：', '签署时间：', '>2026年9月24日<', '人民币小写：81.00元', '人民币大写：捌拾壹圆整', 'MAT-001', 'MAT-002', '产品A', '产品B', 'SKU-A', 'SKU-B', '>1<', '>2<', '>3<']) assert.ok(generatedXml.includes(value), value);
     assert.doesNotMatch(generatedXml, /9999|甲公司|虚构交货地点/);
     assert.doesNotMatch(generatedXml, /HT-TEST-001|OLD-WORD-123|OLD-CELL-456/);
