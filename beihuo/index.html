@@ -97,6 +97,11 @@
           <p class="source-note category-summary">当前类别：<strong id="activeCategoryName">常规备货</strong>。切换类别保留本次筛选及手填内容；刷新或重新打开后可继续填写。</p>
           <div class="demand-slot" id="demandSlot"></div>
           <p class="source-note" id="draftStatus" role="status" aria-live="polite">上传文件及填写内容自动保存在当前浏览器。</p>
+          <div class="purchase-entity-field">
+            <label for="filenameShortNameInput">文件简称</label>
+            <input id="filenameShortNameInput" type="text" placeholder="例如：AX10" aria-describedby="filenameShortNameHint" />
+            <small id="filenameShortNameHint">默认取上传文件开头的型号；没有型号时取完整文件名，可手动修改。下载名称为“日期-文件简称-类别＋申请人”。</small>
+          </div>
           <div class="purchase-entity-field" id="regularPurchaseEntityField">
             <label for="purchaseEntityInput">采购主体（仅补充明细空白）</label>
             <input id="purchaseEntityInput" type="text" placeholder="例如：浙江迈德斯特医疗器械科技有限公司" aria-describedby="purchaseEntityHint" />
@@ -112,7 +117,7 @@
           </div>
           <p class="source-note" id="b2bEditHint" hidden>维度表优先，每条需求独立保留。业务字段可逐行修改；采购分工明细是否存在、起订量是否满足自动计算。批量填充仅补本类别全部明细的空白，跨分页生效。填写内容自动保存到当前浏览器，重新上传本类需求表会清空旧填写。</p>
           <div class="source-note b2b-edit-warnings" id="b2bEditWarnings" role="status" aria-live="polite" hidden></div>
-          <p class="source-note">供应商反馈交期可点击日历选择日期，也可清空；供应商备注填写在交期后一列。切换类别保留本次填写，下载前请确认内容。</p>
+          <p class="source-note">交付天数填写非负整数，按填写当天（北京时间）＋天数计算供应商反馈交期；计算结果自动保存，刷新不顺延。交期也可用日历修改；清空天数保留已有交期。供应商备注紧随交期。</p>
           <details id="materialCodeWarnings" class="source-note" hidden></details>
           <details id="electronicImportNotes" class="source-note" hidden></details>
           <p class="source-note">筛选器相互联动，可多选；其他筛选项随当前条件更新，下载仅包含筛选后的明细。</p>
@@ -144,6 +149,7 @@
                   <th>数量</th>
                   <th>OA备货流程号</th>
                   <th>采购分工明细是否存在</th>
+                  <th>交付天数</th>
                   <th>供应商反馈交期</th>
                   <th>供应商备注</th>
                   <th>采购单订单号</th>
@@ -201,7 +207,8 @@
                 <tr><td>数量</td><td>备货需求表</td><td>数量</td><td>读取“数量”列；存在同名列时，读取紧邻“要求货好时间”前的明细数量。缺失、无法定位或非数字时留空并提示待核对，不从其他字段取数。同一物料数量相加，任一来源数量缺失或无效时，合计留空并提示待核对。</td></tr>
                 <tr><td>OA备货流程号</td><td>备货需求表</td><td>流程号 / OA备货流程号等</td><td>同一事业部、同一正确物料编码的流程号去重后按来源顺序用“/”连接。</td></tr>
                 <tr><td>采购分工明细是否存在</td><td>系统计算</td><td>备货OA物料编码</td><td>按原编码查询采购分工；新格式映射缺失或冲突时显示“待核对”。</td></tr>
-                <tr><td>供应商反馈交期</td><td>来源明细 / 人工填写</td><td>供应商反馈交期</td><td>点击日历选择日期，留空不推算；下载采用当前选择结果。</td></tr>
+                <tr><td>交付天数</td><td>来源明细 / 人工填写</td><td>交付天数</td><td>填写非负整数，按填写当天＋天数计算交期，0表示当天；空白不当作0。</td></tr>
+                <tr><td>供应商反馈交期</td><td>来源明细 / 交付天数 / 人工填写</td><td>供应商反馈交期</td><td>填写交付天数时计算并保存，也可点击日历修改；刷新不自动顺延。</td></tr>
                 <tr><td>供应商备注</td><td>来源明细 / 人工填写</td><td>供应商备注</td><td>放在供应商反馈交期后一列，保留填写内容，留空保持空白。</td></tr>
                 <tr><td>采购单订单号</td><td>人工填写</td><td>—</td><td>默认留空，供导出后填写采购单订单号。</td></tr>
                 <tr><td>要求货好时间</td><td>备货需求表</td><td>要求货好时间 / 要求货好日期等</td><td>直接读取要求货好时间类字段。</td></tr>
@@ -220,12 +227,12 @@
             <li>正确物料编码取采购分工的编码映射；采购人、供应商、起订量、生产周期优先取采购分工，SKU和名称优先取商品维度。</li>
             <li>维度信息缺失时，采购人补用“对接采购”，SKU依次补用“下单sku／SKU”，名称补用“产品名称”。两列采购反馈的非空内容按原顺序用分号合入“备注信息”。</li>
             <li>修改正确物料编码后，重新匹配未手动修改的关联资料；手填字段保留。匹配缺失或冲突时提示核对，不任取候选。</li>
-            <li>数量、起订量变更后同步计算起订量是否满足。供应商反馈交期通过日历选择日期，供应商备注紧随其后；筛选、按采购人分表及下载名称均使用编辑后的结果。</li>
+            <li>数量、起订量变更后同步计算起订量是否满足。填写交付天数自动计算交期，也可通过日历修改，供应商备注紧随其后；筛选、按采购人分表及下载名称均使用编辑后的结果。</li>
           </ul>
           <ul id="electronicRules" class="b2b-source-rules" hidden>
             <li>电控BOM兼容“需求数量”，本模板第二行的无表头第二列按物料编码读取；其他结构不猜测编码位置。规格型号、单位保留源值并可编辑。</li>
             <li>数量为“/”或空白的物料不参与本次分配，在导入说明中列出。零值保留，负数或异常数量需修正后下载；只剩序号的空行忽略。</li>
-            <li>编码先匹配采购分工的备货OA物料编码，未找到再查正确物料编码。多个候选提示人工核对，不任取供应商。电控下载的普通数值显示两位小数，保留原始精度。</li>
+            <li>编码先匹配采购分工的备货OA物料编码，未找到再查正确物料编码。多个候选提示人工核对，不任取供应商。数量和交付天数显示整数，其余普通数值显示两位小数，保留原始精度。</li>
           </ul>
         </section>
       </main>
@@ -234,6 +241,6 @@
     <script src="./vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="./vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=allocation-drafts-20261201"></script>
+    <script src="./file-library.js?v=allocation-delivery-20261201"></script>
   </body>
 </html>

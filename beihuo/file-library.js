@@ -49,6 +49,7 @@ const DETAIL_COLUMNS = [
   { key: "quantity", label: "数量" },
   { key: "oaProcessNo", label: "OA备货流程号" },
   { key: "materialCodeValid", label: "采购分工明细是否存在" },
+  { key: "deliveryDays", label: "交付天数" },
   { key: "supplierDeliveryDate", label: "供应商反馈交期" },
   { key: "supplierRemarks", label: "供应商备注" },
   { key: "purchaseOrderNo", label: "采购单订单号" },
@@ -93,6 +94,7 @@ const els = {
   b2bEditHint: document.querySelector("#b2bEditHint"),
   b2bEditWarnings: document.querySelector("#b2bEditWarnings"),
   draftStatus: document.querySelector("#draftStatus"),
+  filenameShortNameInput: document.querySelector("#filenameShortNameInput"),
   regularFieldSources: document.querySelector("#regularFieldSources"),
   b2bFieldSources: document.querySelector("#b2bFieldSources"),
   purchaseEntityInput: document.querySelector("#purchaseEntityInput"),
@@ -128,6 +130,7 @@ const els = {
 
 function newCategoryView() { return {
   draftStatus: "上传文件及填写内容自动保存在当前浏览器。",
+  filenameShortName: "",
   b2bBulkValues: {},
   purchaseEntityOverride: "",
   demandRows: [],
@@ -182,7 +185,7 @@ function saveCurrentDraft() {
     // 同步写入轻量填写数据，刷新前无需等待文件重新写入 IndexedDB。
     window.localStorage.setItem(draftKey(record), JSON.stringify({
       version: 1, edits: collectDraftEdits(state.demandRows.length ? state.demandRows : state.editRows),
-      bulk: state.b2bBulkValues, entity: state.purchaseEntityOverride,
+      bulk: state.b2bBulkValues, entity: state.purchaseEntityOverride, filenameShortName: state.filenameShortName,
     }));
     state.draftStatus = "本次上传及填写内容已自动保存，重新打开可继续填写。";
   } catch (error) {
@@ -246,6 +249,10 @@ async function init() {
 }
 
 function bindEvents() {
+  els.filenameShortNameInput?.addEventListener("input", () => {
+    state.filenameShortName = els.filenameShortNameInput.value.trim();
+    saveCurrentDraft();
+  });
   els.b2bBulkFields?.addEventListener("input", event => {
     if (event.target.dataset.b2bBulk) state.b2bBulkValues[event.target.dataset.b2bBulk] = event.target.value;
     saveCurrentDraft();
@@ -261,6 +268,11 @@ function bindEvents() {
   });
   const editDetail = event => {
     const render = event.type === "change";
+    if (!render && (event.target.dataset?.b2bField || event.target.dataset?.supplierField) === "deliveryDays") {
+      const date = calculateSupplierDeliveryDate(event.target.value);
+      const dateInput = event.target.closest("tr")?.querySelector('[data-b2b-field="supplierDeliveryDate"], [data-supplier-field="supplierDeliveryDate"]');
+      if (date && dateInput) dateInput.value = date;
+    }
     const b2bInput = event.target.closest("[data-b2b-field]");
     if (b2bInput) { applyB2bEdit(b2bInput.dataset.b2bRow, b2bInput.dataset.b2bField, b2bInput.value, render); return; }
     const input = event.target.closest("[data-supplier-field]");
@@ -537,6 +549,8 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   );
 
   const draft = readCurrentDraft(records.demand);
+  if (!previousRows.length) state.filenameShortName = draft?.filenameShortName ?? defaultAllocationName(records.demand?.name);
+  if (els.filenameShortNameInput) els.filenameShortNameInput.value = state.filenameShortName;
   if (!previousRows.length && draft) {
     state.b2bBulkValues = { ...draft.bulk };
     state.purchaseEntityOverride = draft.entity || "";
@@ -570,7 +584,7 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
           }));
           const previous = Object.values(row.supplierSourceOverrides);
           row.supplierOverrides = {};
-          for (const key of ["supplierDeliveryDate", "supplierRemarks"]) {
+          for (const key of ["deliveryDays", "supplierDeliveryDate", "supplierRemarks"]) {
             const values = [...new Set(previous.filter(edit => Object.hasOwn(edit, key)).map(edit => edit[key]))];
             if (values.length) row.supplierOverrides[key] = values.join(key === "supplierRemarks" ? "\n" : "、");
           }
@@ -628,6 +642,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
       stockReason: TABLE_FIELD_ALIASES.demandStockReason,
       purchaseEntity: TABLE_FIELD_ALIASES.demandPurchaseEntity,
       requiredReadyDate: TABLE_FIELD_ALIASES.demandRequiredReadyDate,
+      deliveryDays: ["交付天数"],
       supplierDeliveryDate: ["供应商反馈交期"], supplierRemarks: ["供应商备注"],
     });
     columnMap.purchaseEntity = findExactHeaderColumnIndex(rows[headerIndex], "采购主体") ?? columnMap.purchaseEntity;
@@ -695,6 +710,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
         materialName: category.materialName || "",
         quantity,
         requiredReadyDate,
+        deliveryDays: getCellValue(row, columnMap.deliveryDays),
         supplierDeliveryDate: b2bDate(getCellValue(row, columnMap.supplierDeliveryDate)) || getCellValue(row, columnMap.supplierDeliveryDate),
         supplierRemarks: getCellValue(row, columnMap.supplierRemarks),
         minimumOrderQuantity,
@@ -776,6 +792,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       oaProcessNo: ["0A备货号", "OA备货号", ...TABLE_FIELD_ALIASES.demandProcessNo],
       requiredReadyDate: TABLE_FIELD_ALIASES.demandRequiredReadyDate,
       buyer: ["对接采购", ...TABLE_FIELD_ALIASES.divisionBuyer],
+      deliveryDays: ["交付天数"],
       supplierDeliveryDate: ["供应商反馈交期"], supplierRemarks: ["供应商备注"],
       materialName: ["产品名称", "物料名称", "名称"], sku: ["SKU"],
       ...(electronic ? { specification: ["规格型号"], unit: ["单位"] } : {}),
@@ -871,6 +888,7 @@ function refreshB2bRow(row) {
     applicant, businessUnit: source.businessUnit || lookup.roster.byName.get(normalizeLookupKey(applicant)) || "",
     purchaseEntity: source.purchaseEntity || "", oaProcessNo: source.oaProcessNo || "", stockReason: source.stockReason || "",
     requiredReadyDate: b2bDate(source.requiredReadyDate) || source.requiredReadyDate || "",
+    deliveryDays: source.deliveryDays ?? "",
     supplierDeliveryDate: b2bDate(source.supplierDeliveryDate) || source.supplierDeliveryDate || "",
     supplierRemarks: source.supplierRemarks || "",
     ...(row.categoryId === "electronic" ? { specification: source.specification || "", unit: source.unit || "" } : {}),
@@ -911,11 +929,38 @@ function b2bValidationIssues() {
   }).concat(supplierValidationIssues());
 }
 
+function calculateSupplierDeliveryDate(days, today = getBeijingToday()) {
+  const text = String(days ?? "").trim();
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)) || !b2bDate(today)) return "";
+  const date = new Date(today + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + Number(text));
+  return Number.isFinite(date.getTime()) && date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0, 10) : "";
+}
+
+function supplierEditValues(key, value) {
+  const text = String(value ?? "").trim();
+  const values = { [key]: key === "supplierDeliveryDate" ? b2bDate(text) || text : text };
+  // 只在填写天数时计算，保存后的交期不会随刷新日期顺延。
+  if (key === "deliveryDays") {
+    const date = calculateSupplierDeliveryDate(text);
+    if (date) values.supplierDeliveryDate = date;
+  }
+  return values;
+}
+
 function supplierValidationIssues() {
-  return state.demandRows.filter(row => row.supplierDeliveryDate && !b2bDate(row.supplierDeliveryDate)).map(row => ({
+  return state.demandRows.flatMap(row => {
+    const issues = [];
+    if (String(row.deliveryDays ?? "").trim() && !calculateSupplierDeliveryDate(row.deliveryDays)) issues.push({
+      rowId: row.rowId || getSupplierRowId(row), field: "deliveryDays",
+      message: `${row.sourceFile || "备货需求"} / ${row.sourceSheet || ""} 第 ${row.sourceRowNumber || ""} 行：交付天数需填写非负整数，并能计算出有效交期，或留空。`,
+    });
+    if (row.supplierDeliveryDate && !b2bDate(row.supplierDeliveryDate)) issues.push({
     rowId: row.rowId || getSupplierRowId(row), field: "supplierDeliveryDate",
     message: `${row.sourceFile || "备货需求"} / ${row.sourceSheet || ""} 第 ${row.sourceRowNumber || ""} 行：供应商反馈交期需填写完整有效日期，例如2026-12-01，或留空。`,
-  }));
+    });
+    return issues;
+  });
 }
 
 function allocationValidationIssues() { return usesRowEditor() ? b2bValidationIssues() : supplierValidationIssues(); }
@@ -927,15 +972,15 @@ function getSupplierRowId(row) {
 }
 
 function applySupplierEdit(rowId, key, value, render = true) {
-  if (!["supplierDeliveryDate", "supplierRemarks"].includes(key)) return;
+  if (!["deliveryDays", "supplierDeliveryDate", "supplierRemarks"].includes(key)) return;
   const row = state.demandRows.find(item => getSupplierRowId(item) === rowId);
   if (!row) return;
-  const text = String(value ?? "").trim();
-  row.supplierOverrides = { ...row.supplierOverrides, [key]: key === "supplierDeliveryDate" ? b2bDate(text) || text : text };
+  const values = supplierEditValues(key, value);
+  row.supplierOverrides = { ...row.supplierOverrides, ...values };
   row.supplierSourceOverrides ||= {};
   for (const source of row.sourceRows?.length ? row.sourceRows : [row]) {
     const id = getSupplierRowId(source);
-    row.supplierSourceOverrides[id] = { ...(row.supplierSourceOverrides[id] || row.supplierOverrides), [key]: row.supplierOverrides[key] };
+    row.supplierSourceOverrides[id] = { ...(row.supplierSourceOverrides[id] || row.supplierOverrides), ...values };
   }
   Object.assign(row, row.supplierOverrides);
   saveCurrentDraft();
@@ -947,7 +992,7 @@ function applyB2bEdit(rowId, key, value, render = true) {
   const row = state.demandRows.find(item => item.rowId === rowId);
   if (!row) return;
   const text = String(value ?? "").trim();
-  row.overrides[key] = ["requiredReadyDate", "supplierDeliveryDate"].includes(key) ? b2bDate(text) || text : text;
+  Object.assign(row.overrides, key === "requiredReadyDate" ? { [key]: b2bDate(text) || text } : supplierEditValues(key, text));
   refreshB2bRow(row);
   saveCurrentDraft();
   if (render) { rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard(); }
@@ -1431,6 +1476,7 @@ function renderShell() {
   if (els.demandSlot) els.demandSlot.innerHTML = renderSlot({ id: currentCategory().slotId, label: currentCategory().label + "备货需求表" });
   if (els.activeCategoryName) els.activeCategoryName.textContent = currentCategory().label;
   if (els.purchaseEntityInput) els.purchaseEntityInput.value = state.purchaseEntityOverride;
+  if (els.filenameShortNameInput) els.filenameShortNameInput.value = state.filenameShortName || defaultAllocationName(state.records.get(currentCategory().slotId)?.name);
   if (els.categoryPanel) {
     els.categoryPanel.setAttribute("aria-labelledby", "category-tab-" + state.activeCategory);
     els.categoryPanel.setAttribute("data-category", state.activeCategory);
@@ -1708,13 +1754,14 @@ function renderDemandTableRow(row) {
       if (B2B_READONLY.has(column.key)) return `<td>${value}</td>`;
       const attrs = `class="b2b-cell-input" data-b2b-row="${escapeHtml(row.rowId)}" data-b2b-field="${column.key}" aria-label="${escapeHtml(row.materialCode || row.sourceRowNumber)} ${column.label}" aria-invalid="${invalid.has(column.key)}"`;
       if (column.key === "supplierDeliveryDate") return `<td>${renderSupplierDateInput(row[column.key], attrs)}</td>`;
+      if (column.key === "deliveryDays") return `<td><input ${attrs} type="number" min="0" step="1" value="${value}"></td>`;
       return ["stockReason", "supplierRemarks"].includes(column.key) ? `<td><textarea ${attrs} rows="2">${value}</textarea></td>`
         : `<td><input ${attrs} type="text" ${["quantity", "minimumOrderQuantity"].includes(column.key) ? 'inputmode="decimal"' : ''} value="${value}"${column.key === "requiredReadyDate" ? ' placeholder="YYYY-MM-DD"' : ''}></td>`;
     }).join("")}</tr>`;
   }
   return `
     <tr>
-      ${DETAIL_COLUMNS.filter(column => column.key !== "stockReason").map((column) => ["supplierDeliveryDate", "supplierRemarks"].includes(column.key)
+      ${DETAIL_COLUMNS.filter(column => column.key !== "stockReason").map((column) => ["deliveryDays", "supplierDeliveryDate", "supplierRemarks"].includes(column.key)
         ? renderSupplierCell(row, column)
         : `<td>${escapeHtml(row[column.key] ?? "")}</td>`).join("")}
     </tr>
@@ -1723,8 +1770,9 @@ function renderDemandTableRow(row) {
 
 function renderSupplierCell(row, column) {
   const value = escapeHtml(row[column.key] ?? "");
-  const invalid = column.key === "supplierDeliveryDate" && value !== "" && !b2bDate(row[column.key]);
+  const invalid = value !== "" && (column.key === "supplierDeliveryDate" ? !b2bDate(row[column.key]) : column.key === "deliveryDays" && !calculateSupplierDeliveryDate(row[column.key]));
   const attrs = `class="supplier-field" data-supplier-row="${escapeHtml(getSupplierRowId(row))}" data-supplier-field="${column.key}" aria-label="${escapeHtml(row.materialCode || "")} ${column.label}" aria-invalid="${Boolean(invalid)}"`;
+  if (column.key === "deliveryDays") return `<td><input ${attrs} type="number" min="0" step="1" value="${value}"></td>`;
   return column.key === "supplierRemarks" ? `<td><textarea ${attrs} rows="2">${value}</textarea></td>`
     : `<td>${renderSupplierDateInput(row[column.key], attrs)}</td>`;
 }
@@ -1753,6 +1801,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
   // Capture the category and rows before ZIP generation can yield to a tab switch.
   const exportRows = state.filteredRows.map(row => ({ ...row, sourceRows: row.sourceRows?.map(source => ({ ...source })) }));
   const category = currentCategory().label, today = getBeijingToday();
+  const shortName = state.filenameShortName || defaultAllocationName(state.records.get(currentCategory().slotId)?.name);
   const columns = usesRowEditor() ? getEditorColumns() : splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS;
   const groups = new Map();
   for (const row of exportRows) {
@@ -1764,7 +1813,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
   try {
     if (splitIntoSheets) {
       const { workbook, sheetShapes } = buildDetailWorkbook(exportRows, true, columns);
-      const fileName = allocationFileName(exportRows, category, today) + '.xlsx';
+      const fileName = allocationFileName(exportRows, category, today, shortName) + '.xlsx';
       await writeStyledDetailWorkbook(workbook, sheetShapes, fileName);
       return;
     }
@@ -1773,7 +1822,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
     for (const [buyer, rows] of groups) {
       const { workbook, sheetShapes } = buildDetailWorkbook(rows, false, columns);
       const safeBuyer = (buyer || '未填写采购下单人').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80);
-      const fileName = `${allocationFileName(rows, category, today)}-${++index}-${safeBuyer}.xlsx`;
+      const fileName = `${allocationFileName(rows, category, today, shortName)}-${++index}-${safeBuyer}.xlsx`;
       if (archive) {
         const blob = await writeStyledDetailWorkbook(workbook, sheetShapes);
         archive.file(fileName, await blob.arrayBuffer());
@@ -1781,7 +1830,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
         await writeStyledDetailWorkbook(workbook, sheetShapes, fileName);
       }
     }
-    if (archive) downloadBlob(await archive.generateAsync({ type: 'blob' }), allocationFileName(exportRows, category, today) + '.zip');
+    if (archive) downloadBlob(await archive.generateAsync({ type: 'blob' }), allocationFileName(exportRows, category, today, shortName) + '.zip');
   } catch (error) {
     console.error('buyer workbook export failed', error);
     window.alert('导出失败：' + error.message + '，请重试。');
@@ -1790,11 +1839,17 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
   }
 }
 
-function allocationFileName(rows, category, today) {
+function defaultAllocationName(filename = "") {
+  const stem = String(filename).replace(/\.(xlsx|xlsm|xls|csv)$/i, "").trim();
+  const model = stem.match(/^(?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*\d)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/);
+  return model?.[0] || stem || "备货";
+}
+
+function allocationFileName(rows, category, today, shortName = "备货") {
   const applicants = [...new Set(rows.flatMap(row => row.sourceRows?.length
     ? row.sourceRows.map(source => String(source.applicant ?? '').trim() || '未填写申请人')
     : String(row.applicant ?? '').split('、').map(name => name.trim() || '未填写申请人')))];
-  return `${today}-备货分配分配-${category}+${applicants.join('&')}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  return `${today}-${shortName}-${category}+${applicants.join('&')}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
 }
 
 function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS) {
@@ -1810,6 +1865,7 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     const sheetRows = [
       columns.map((column) => column.label),
       ...buyerRows.map((row) => columns.map((column) => {
+        if (column.key === "deliveryDays") return String(row.deliveryDays ?? "").trim() && calculateSupplierDeliveryDate(row.deliveryDays) ? Number(row.deliveryDays) : "";
         if (b2b && column.key === "minimumOrderQuantity" || electronic && column.key === "productionCycle") {
           const value = getDemandRowQuantity([row[column.key]], { quantity: 0 });
           return Number.isFinite(value) ? value : column.key === "productionCycle" ? row[column.key] || "" : "";
@@ -1824,13 +1880,11 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
       })),
     ];
     const worksheet = window.XLSX.utils.aoa_to_sheet(sheetRows);
-    const quantityColumn = columns.findIndex((column) => column.key === "quantity");
-    for (let rowIndex = 1; rowIndex < sheetRows.length; rowIndex += 1) {
-      const cell = worksheet[window.XLSX.utils.encode_cell({ r: rowIndex, c: quantityColumn })];
-      if (cell?.t === "n") cell.z = electronic ? "0.00" : b2b ? "General" : "0";
-    }
-    if (electronic) for (const [address, cell] of Object.entries(worksheet)) {
-      if (!address.startsWith("!") && cell?.t === "n") cell.z = "0.00";
+    for (const [address, cell] of Object.entries(worksheet)) {
+      if (address.startsWith("!") || cell?.t !== "n") continue;
+      const key = columns[window.XLSX.utils.decode_cell(address).c]?.key;
+      if (["quantity", "deliveryDays"].includes(key)) cell.z = "0";
+      else if (electronic) cell.z = "0.00";
     }
     const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
     for (let r = 1; r < sheetRows.length; r++) {
@@ -1935,7 +1989,7 @@ function detailExportContentAxes(values, shape) {
 function detailExportStyle(rowIndex, key, hasBorder) {
   if (rowIndex === 1) return "1";
   if (key === "electronicNumber") return hasBorder ? "10" : "11";
-  const style = key === "quantity" ? 4 : key === "supplierDeliveryDate" ? 5 : key === "stockReason" ? 3 : 2;
+  const style = ["quantity", "deliveryDays"].includes(key) ? 4 : key === "supplierDeliveryDate" ? 5 : key === "stockReason" ? 3 : 2;
   return String(style + (hasBorder ? 0 : 4));
 }
 
@@ -1959,8 +2013,9 @@ function styleDetailWorksheetXml(xml, shape) {
     for (let columnIndex = 1; columnIndex <= shape.columnCount; columnIndex += 1) {
       const cell = ensureWorksheetCell(documentXml, row, rowIndex, columnIndex);
       const numeric = (!cell.getAttribute("t") || cell.getAttribute("t") === "n") && cell.querySelector("v")?.textContent;
-      const key = shape.electronic && numeric ? "electronicNumber" : columns[columnIndex-1]?.key;
-      cell.setAttribute("s", detailExportStyle(rowIndex, shape.b2b && key === "quantity" ? "b2bQuantity" : key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
+      const field = columns[columnIndex-1]?.key;
+      const key = shape.electronic && numeric && !["quantity", "deliveryDays"].includes(field) ? "electronicNumber" : field;
+      cell.setAttribute("s", detailExportStyle(rowIndex, key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
     }
   }
 
@@ -2061,6 +2116,7 @@ function getExportColumnWidth(key) {
     sku: 16,
     materialCodeValid: 18,
     supplierDeliveryDate: 18,
+    deliveryDays: 12,
     supplierRemarks: 36,
     materialName: 28,
     specification: 24,

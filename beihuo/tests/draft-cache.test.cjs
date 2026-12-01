@@ -118,3 +118,66 @@ test('旧上传文件无uploadId也能恢复；读取或保存失败明确提示
   const broken = loadApp(cache); await start(broken, records);
   assert.equal(broken.run('state.demandRows.length'), 2); assert.match(broken.run('state.draftStatus'), /读取失败/);
 });
+
+test('文件简称提取型号、允许修改并随类别保存，重新上传恢复新文件默认名称', async () => {
+  const cache = storage(), app = loadApp(cache), records = fixtures();
+  records[3].name = 'AX10手控器备货物料.xlsx';
+  await start(app, records);
+  assert.equal(app.run('state.filenameShortName'), 'AX10');
+  for (const [name, result] of [['AX10手控器备货物料.xlsx', 'AX10'], ['Z57-PJ配件.xls', 'Z57-PJ'], ['西班牙订单SKU详情-284件.xlsx', '西班牙订单SKU详情-284件'], ['2026年需求.xlsx', '2026年需求']]) {
+    app.context.name = name; assert.equal(app.run('defaultAllocationName(name)'), result);
+  }
+  app.run('bindEvents()');
+  const input = app.elements.get('#filenameShortNameInput'); input.value = 'AX10二批'; input.events.input();
+  const restored = loadApp(cache); await start(restored, records);
+  assert.equal(restored.run('state.filenameShortName'), 'AX10二批');
+  assert.equal(restored.run('allocationFileName([{applicant:"甲"},{applicant:"乙"},{applicant:"甲"}],"电控部门订单","2026-12-01",state.filenameShortName)'), '2026-12-01-AX10二批-电控部门订单+甲&乙');
+  const replaced = loadApp(cache), next = fixtures('electronic', 'upload-2'); next[3].name = 'AX11备货.xlsx';
+  await start(replaced, next); assert.equal(replaced.run('state.filenameShortName'), 'AX11');
+});
+
+test('交付天数按填写当天计算，覆盖跨月跨年闰年零值和非法天数', () => {
+  const app = loadApp(storage());
+  for (const [days, today, expected] of [[0,'2026-12-01','2026-12-01'],[30,'2026-12-01','2026-12-31'],[1,'2026-12-31','2027-01-01'],[1,'2028-02-28','2028-02-29'],[1,'2026-02-28','2026-03-01'],['','2026-12-01',''],[-1,'2026-12-01',''],['1.5','2026-12-01',''],['abc','2026-12-01',''],[1,'2026-02-30',''],[999999999,'2026-12-01','']]) {
+    Object.assign(app.context, {days,today}); assert.equal(app.run('calculateSupplierDeliveryDate(days,today)'), expected);
+  }
+});
+
+test('四类交付天数和生成交期保存后不随日期顺延，手选日期保留，导出整数格式', async () => {
+  for (const category of ['regular','parts','b2b','electronic']) {
+    const cache=storage(), app=loadApp(cache), records=fixtures(category);
+    await start(app, records, category);
+    app.run('getBeijingToday=()=>"2026-12-01"');
+    const apply = (key, value) => {
+      Object.assign(app.context,{editKey:key,editValue:value});
+      app.run('usesRowEditor()?applyB2bEdit(state.demandRows[0].rowId,editKey,editValue):applySupplierEdit(getSupplierRowId(state.demandRows[0]),editKey,editValue)');
+    };
+    app.run('bindEvents()');
+    const editor = ['b2b','electronic'].includes(category), dateInput = { value: '' };
+    const dayInput = { value:'7', dataset:editor ? { b2bField:'deliveryDays',b2bRow:app.run('state.demandRows[0].rowId') } : {supplierField:'deliveryDays',supplierRow:app.run('getSupplierRowId(state.demandRows[0])')} };
+    dayInput.closest = selector => selector==='tr' ? {querySelector:()=>dateInput} : selector===(editor?'[data-b2b-field]':'[data-supplier-field]') ? dayInput : null;
+    app.elements.get('#detailTableBody').events.input({type:'input',target:dayInput});
+    assert.equal(dateInput.value,'2026-12-08');
+    assert.equal(app.run('state.demandRows[0].supplierDeliveryDate'),'2026-12-08');
+    const next=loadApp(cache); next.run('getBeijingToday=()=>"2026-12-05"'); await start(next,records,category);
+    assert.equal(next.run('state.demandRows[0].deliveryDays'),'7');
+    assert.equal(next.run('state.demandRows[0].supplierDeliveryDate'),'2026-12-08');
+    apply('supplierDeliveryDate','2026-12-18');
+    apply('deliveryDays',''); assert.equal(app.run('state.demandRows[0].supplierDeliveryDate'),'2026-12-18');
+    apply('deliveryDays','0'); assert.equal(app.run('state.demandRows[0].supplierDeliveryDate'),'2026-12-01');
+    apply('deliveryDays','-2'); assert.equal(app.run('supplierValidationIssues()[0].field'),'deliveryDays');
+    assert.equal(app.run('state.demandRows[0].supplierDeliveryDate'),'2026-12-01');
+    apply('deliveryDays','0');
+    const result=app.run('buildDetailWorkbook(state.demandRows,true,usesRowEditor()?getEditorColumns():COMBINED_EXPORT_COLUMNS)');
+    const b=X.read(X.write(result.workbook,{type:'buffer',bookType:'xlsx'}),{cellNF:true});
+    for(const sheet of Object.values(b.Sheets)) {
+      const header=X.utils.sheet_to_json(sheet,{header:1})[0];
+      const cell=sheet[X.utils.encode_cell({r:1,c:header.indexOf('交付天数')})];
+      const material=sheet[X.utils.encode_cell({r:1,c:header.indexOf('正确物料编码')})];
+      if(material.v==='0001') { assert.equal(cell.v,0); assert.equal(cell.t,'n'); assert.equal(cell.z,'0'); }
+      else assert.equal(cell.v,'');
+      const quantity=sheet[X.utils.encode_cell({r:1,c:header.indexOf('数量')})];
+      assert.equal(quantity.z,'0');
+    }
+  }
+});

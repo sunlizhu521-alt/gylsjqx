@@ -104,17 +104,17 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
    const result=await event,bytes=await fs.readFile(await result.path());return {name:result.suggestedFilename(),bytes};
   }
   await choose('b2b');await expectRows(100,2);
-  const combined=await download();assert.equal(combined.name,'2026-11-30-备货分配分配-2B订单+张三&李四.xlsx');
+  const combined=await download();assert.equal(combined.name,'2026-11-30-b2b-2B订单+张三&李四.xlsx');
   const workbook=X.read(combined.bytes,{cellNF:true,cellStyles:true});assert.deepEqual(workbook.SheetNames,['汇总','新采购甲','新采购乙']);
   for(const sheet of Object.values(workbook.Sheets))assert.equal(sheet['!autofilter']?.ref,sheet['!ref']);
   assert.deepEqual(X.utils.sheet_to_json(workbook.Sheets.汇总,{header:1}).slice(1).map(r=>r[8]),[100,101]);
-  const zipped=await download('#downloadDetailButton');assert.equal(zipped.name,'2026-11-30-备货分配分配-2B订单+张三&李四.zip');
+  const zipped=await download('#downloadDetailButton');assert.equal(zipped.name,'2026-11-30-b2b-2B订单+张三&李四.zip');
   const zipNames=await page.evaluate(async bytes=>Object.keys((await JSZip.loadAsync(new Uint8Array(bytes))).files),[...zipped.bytes]);
-  assert.deepEqual(zipNames,['2026-11-30-备货分配分配-2B订单+张三-1-新采购甲.xlsx','2026-11-30-备货分配分配-2B订单+李四-2-新采购乙.xlsx']);
+  assert.deepEqual(zipNames,['2026-11-30-b2b-2B订单+张三-1-新采购甲.xlsx','2026-11-30-b2b-2B订单+李四-2-新采购乙.xlsx']);
   await page.locator('[data-filter-button="buyer"]').click();await page.locator('[data-filter-key="buyer"][value="新采购乙"]').check();
-  const filtered=await download();assert.equal(filtered.name,'2026-11-30-备货分配分配-2B订单+李四.xlsx');
+  const filtered=await download();assert.equal(filtered.name,'2026-11-30-b2b-2B订单+李四.xlsx');
   assert.equal(X.utils.sheet_to_json(X.read(filtered.bytes).Sheets.汇总).length,1);await page.locator('#clearFiltersButton').click();
-  await choose('parts');assert.equal((await download()).name,'2026-11-30-备货分配分配-配件需求+未填写申请人.xlsx');
+  await choose('parts');assert.equal((await download()).name,'2026-11-30-parts-配件需求+未填写申请人.xlsx');
   await page.reload();await ready();await expectRows(10,25);
   for(const [category,quantity,count]of [['b2b',100,2],['electronic',200,3],['parts',300,1]]){await choose(category);await expectRows(quantity,count);}
 
@@ -154,7 +154,7 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
   const downloading=page.waitForEvent('download');await page.locator('#downloadBuyerWorkbookButton').click();await page.waitForFunction(()=>window.qaExportHeld);
   await choose('regular');await expectRows(10,25);assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(),true);
   await page.evaluate(()=>window.qaReleaseExport());const frozen=await downloading;
-  assert.equal(frozen.suggestedFilename(),'2026-11-30-备货分配分配-2B订单+张三&李四.xlsx');
+  assert.equal(frozen.suggestedFilename(),'2026-11-30-latest-b2b-2B订单+张三&李四.xlsx');
   const frozenBook=X.read(await fs.readFile(await frozen.path()));assert.deepEqual(X.utils.sheet_to_json(frozenBook.Sheets.汇总,{header:1}).slice(1).map(r=>r[8]),[600,601]);
   await page.evaluate(()=>{JSZip.prototype.generateAsync=window.qaOriginalGenerate;});
   await choose('parts');await page.locator('[data-delete="demand-parts"]').click();

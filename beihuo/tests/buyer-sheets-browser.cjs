@@ -59,7 +59,7 @@ function uploadFile(rows, sheetName, name) {
       const event = page.waitForEvent('download');
       await page.locator('#downloadBuyerWorkbookButton').click();
       const download = await event;
-      assert.equal(download.suggestedFilename(), '2026-11-06-备货分配分配-常规备货+测试申请人.xlsx');
+      assert.equal(download.suggestedFilename(), '2026-11-06-合成备货需求-常规备货+测试申请人.xlsx');
       const bytes = await fs.readFile(await download.path());
       const workbook = XLSX.read(bytes, { type: 'buffer', cellNF: true, cellStyles: true });
       const { xmls, styles } = await page.evaluate(async bytes => {
@@ -68,14 +68,14 @@ function uploadFile(rows, sheetName, name) {
         return { xmls, styles: await zip.file('xl/styles.xml').async('string') };
       }, [...bytes]);
       const alignments = [...styles.matchAll(/<alignment\b[^>]*\/>/g)].map(match => match[0]);
-      assert.equal(alignments.length, 9);
+      assert.equal(alignments.length, 11);
       assert(alignments.every(style => style.includes('wrapText="0"') && style.includes('horizontal="center"') && style.includes('vertical="center"')));
       assert.equal((styles.match(/style="thin"><color rgb="FF404040"/g)||[]).length,4);
       assert.equal((styles.match(/style="hair"><color rgb="FF404040"/g)||[]).length,4);
       const xfs=[...styles.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)[1].matchAll(/<xf\b[^>]*>/g)].map(match=>match[0]);
       assert.match(xfs[1],/borderId="1"/);
       assert(xfs.slice(2,6).every(xf=>xf.includes('borderId="2"')));
-      assert(xfs.slice(6).every(xf=>xf.includes('borderId="0"')));
+      assert(xfs.slice(6,10).every(xf=>xf.includes('borderId="0"')));
       for(const [index,{text}] of xmls.entries()) {
         const sheet=workbook.Sheets[workbook.SheetNames[index]];
         assert.equal(sheet['!autofilter'].ref, sheet['!ref'], `${workbook.SheetNames[index]} filter covers all columns and rows`);
@@ -108,8 +108,8 @@ function uploadFile(rows, sheetName, name) {
     for (const name of workbook.SheetNames) {
       const sheet = workbook.Sheets[name];
       const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-      assert.equal(rows[0].length, 20);
-      assert(!rows[0].includes('今天日期'));assert(!rows[0].includes('天数'));
+      assert.equal(rows[0].length, 21);
+      assert(!rows[0].includes('今天日期'));assert(!rows[0].includes('天数'));assert(rows[0].includes('交付天数'));
       const col = label => rows[0].indexOf(label);
       assert.equal(rows[0][1], '是否新加坡公司下单');
       assert.equal(rows[0][0], '采购单订单下单人');
@@ -144,13 +144,13 @@ function uploadFile(rows, sheetName, name) {
     }
     assert.deepEqual([...seen].sort(), records.map(record => record.code).sort());
     assert.equal(XLSX.utils.decode_range(workbook.Sheets['李奇']['!ref']).e.r, 23, 'include rows beyond the first preview page');
-    assert.equal(workbook.Sheets['李奇'].L2.v, '2026-11-08');
-    assert.equal(workbook.Sheets['李奇'].M2.v, '供应商已确认');
+    assert.equal(workbook.Sheets['李奇'].M2.v, '2026-11-08');
+    assert.equal(workbook.Sheets['李奇'].N2.v, '供应商已确认');
     assert.equal(xmls.length, 8);
     for (const { text } of xmls) {
       assert.match(text, /<c[^>]*r="A1"[^>]*s="1"/);
-      assert.match(text, /<c[^>]*r="T2"[^>]*s="3"/);
-      assert.match(text, /<c[^>]*r="O2"[^>]*s="2"/);
+      assert.match(text, /<c[^>]*r="U2"[^>]*s="3"/);
+      assert.match(text, /<c[^>]*r="P2"[^>]*s="2"/);
       assert.match(text, /<c[^>]*r="J2"[^>]*s="4"/);
     }
 

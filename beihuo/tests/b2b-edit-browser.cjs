@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const X = require('../vendor/xlsx.full.min.js');
 const MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const HEADERS = ['采购单订单下单人','事业部','申请人','采购主体','供应商简称','正确物料编码','SKU','名称','数量','0A备货号','采购分工明细是否存在','供应商反馈交期','供应商备注','要求货好时间','起订量','生产周期','起订量是否满足','备注信息'];
+const HEADERS = ['采购单订单下单人','事业部','申请人','采购主体','供应商简称','正确物料编码','SKU','名称','数量','0A备货号','采购分工明细是否存在','交付天数','供应商反馈交期','供应商备注','要求货好时间','起订量','生产周期','起订量是否满足','备注信息'];
 function file(name, rows, sheet = '数据', extra = {}) {
   const book = X.utils.book_new();
   X.utils.book_append_sheet(book, X.utils.aoa_to_sheet(rows), sheet);
@@ -105,7 +105,7 @@ const demand = (name, count = 43) => file(name, [
     const laterId = await page.locator('[data-b2b-field="quantity"]').first().getAttribute('data-b2b-row');
     await edit('quantity', '9', laterId);
     await choose('regular');
-    assert.equal(await page.locator('#detailTableHead th').count(), 19);
+    assert.equal(await page.locator('#detailTableHead th').count(), 20);
     assert.equal(await page.locator('#b2bBulkFields').isHidden(), true);
     await choose('b2b');
     assert.equal(await page.evaluate(() => state.currentPage), 2);
@@ -141,7 +141,7 @@ const demand = (name, count = 43) => file(name, [
       return { name: result.suggestedFilename(), bytes: await fs.readFile(await result.path()) };
     }
     const combined = await download('#downloadBuyerWorkbookButton');
-    assert.equal(combined.name, '2026-11-30-备货分配分配-2B订单+手工申请人&批量申请人.xlsx');
+    assert.equal(combined.name, '2026-11-30-合成西班牙订单-2B订单+手工申请人&批量申请人.xlsx');
     const book = X.read(combined.bytes, { cellNF: true, cellStyles: true });
     assert.equal(book.SheetNames[0], '汇总');
     assert(book.SheetNames.includes('手工采购人'));
@@ -156,7 +156,7 @@ const demand = (name, count = 43) => file(name, [
       assert.equal(sheet.I2.t, 'n');
     }
     assert.equal(book.Sheets.手工采购人.I2.v, 8.5);
-    assert.equal(book.Sheets.手工采购人.I2.w, '8.5');
+    assert.equal(book.Sheets.手工采购人.I2.w, '9');
     assert.equal(book.Sheets.手工采购人.H2.v, '手工名称');
     const deliveryCol = HEADERS.indexOf('供应商反馈交期'), noteCol = HEADERS.indexOf('供应商备注');
     assert.equal(exported[1][deliveryCol], '2026-12-03');
@@ -194,6 +194,6 @@ const demand = (name, count = 43) => file(name, [
     assert.equal(await page.evaluate(() => state.demandRows.find(row => row.sourceRowNumber === 3).quantityNumber), 4);
     assert.equal(await page.locator('#materialCodeWarnings').isVisible(), true);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ status: 'PASS', target, sourceRows: 43, originalQuantity: 284, footerExcluded: true, columns: 18, editsAndReLookup: true, manualPreservation: true, bulkAcrossPages: true, filtersAndTabs: true, invalidValuesBlock: true, combinedAndZip: true, sourceReplacement: true, errors }));
+    console.log(JSON.stringify({ status: 'PASS', target, sourceRows: 43, originalQuantity: 284, footerExcluded: true, columns: 19, editsAndReLookup: true, manualPreservation: true, bulkAcrossPages: true, filtersAndTabs: true, invalidValuesBlock: true, combinedAndZip: true, sourceReplacement: true, errors }));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

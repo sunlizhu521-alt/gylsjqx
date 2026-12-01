@@ -217,9 +217,9 @@ test('edited buyer and applicant drive grouping and export naming instead of sta
   assert.deepEqual(Array.from(workbook.SheetNames), ['汇总', '新采购人']);
 });
 
-test('both 2B workbook modes have the same 18 columns and manual feedback dates without TODAY formulas', async () => {
+test('both 2B workbook modes have the same 19 columns and manual feedback dates without TODAY formulas', async () => {
   const app = await prepared();
-  const expected = ['采购单订单下单人', '事业部', '申请人', '采购主体', '供应商简称', '正确物料编码', 'SKU', '名称', '数量', '0A备货号', '采购分工明细是否存在', '供应商反馈交期', '供应商备注', '要求货好时间', '起订量', '生产周期', '起订量是否满足', '备注信息'];
+  const expected = ['采购单订单下单人', '事业部', '申请人', '采购主体', '供应商简称', '正确物料编码', 'SKU', '名称', '数量', '0A备货号', '采购分工明细是否存在', '交付天数', '供应商反馈交期', '供应商备注', '要求货好时间', '起订量', '生产周期', '起订量是否满足', '备注信息'];
   edit(app, 0, 'quantity', '2.5');
   edit(app, 0, 'supplierDeliveryDate', '2026-12-03');
   edit(app, 0, 'supplierRemarks', '供应商确认分两次交货');
@@ -234,7 +234,7 @@ test('both 2B workbook modes have the same 18 columns and manual feedback dates 
       const table = XLSX.utils.sheet_to_json(sheet, { header: 1 });
       assert.deepEqual(table[0], expected);
       assert.equal(sheet['!autofilter'].ref, sheet['!ref']);
-      assert.equal(XLSX.utils.decode_range(sheet['!ref']).e.c, 17);
+      assert.equal(XLSX.utils.decode_range(sheet['!ref']).e.c, 18);
       assert.equal(sheet.F2.t, 's');
       assert.match(sheet.F2.v, /^0/);
       assert.equal(sheet.I2.t, 'n');
@@ -245,8 +245,8 @@ test('both 2B workbook modes have the same 18 columns and manual feedback dates 
     }
     assert.equal(rows.length, 3);
     assert.equal(rows.reduce((total, row) => total + row[8], 0), 5.5);
-    assert.equal(rows.find(row => row[8] === 2.5)[11], '2026-12-03');
-    assert.equal(rows.find(row => row[8] === 2.5)[12], '供应商确认分两次交货');
+    assert.equal(rows.find(row => row[8] === 2.5)[12], '2026-12-03');
+    assert.equal(rows.find(row => row[8] === 2.5)[13], '供应商确认分两次交货');
   }
 });
 
@@ -266,9 +266,9 @@ test('2B reads native Excel dates independently of their two-digit-year display 
   app.run('exportRows = getFilteredDemandRows()');
   const { workbook } = app.run('buildDetailWorkbook(exportRows, false, B2B_COLUMNS)');
   const output = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
-  assert.equal(output.Sheets[output.SheetNames[0]].N2.v, '2026-12-01');
-  assert.equal(output.Sheets[output.SheetNames[0]].L2.v, '2026-12-02');
-  assert.equal(output.Sheets[output.SheetNames[0]].L2.f, undefined);
+  assert.equal(output.Sheets[output.SheetNames[0]].O2.v, '2026-12-01');
+  assert.equal(output.Sheets[output.SheetNames[0]].M2.v, '2026-12-02');
+  assert.equal(output.Sheets[output.SheetNames[0]].M2.f, undefined);
 });
 
 test('2B uses underlying quantity and MOQ values rather than rounded display strings', async () => {
@@ -291,7 +291,7 @@ test('2B uses underlying quantity and MOQ values rather than rounded display str
   const output = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
   const sheet = output.Sheets[output.SheetNames[0]];
   assert.equal(sheet.I2.v, 1.25);
-  assert.equal(sheet.O2.v, 1.2);
+  assert.equal(sheet.P2.v, 1.2);
 });
 
 test('manual supplier feedback and its separate remarks survive code changes, batch fill and category switching', async () => {
