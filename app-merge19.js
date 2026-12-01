@@ -7,6 +7,7 @@ const tools = [
   { id: 'receipt-sign', icon: '签', title: '采购入库单签字', status: '可用', desc: '上传采购入库单后自动签字，合并下载 A4 竖向 PDF。', href: 'receipt-sign.html' },
   { id: 'seal', icon: '章', title: '检验报告单-电子章', status: '可用-品质', desc: '旋正检验报告图片，加盖内置质检合格章，下载 JPG。', href: 'quality-seal.html' },
   { id: 'beihuo', icon: '备', title: '备货分配', status: '可用', desc: '上传备货需求和维度表，匹配采购分工、汇总数量并导出分配明细。', href: 'beihuo/index.html' },
+  { id: 'stock-ship', icon: '货', title: '备货&发货整理', status: '可用', desc: '读取备货和发货文件夹，整理两张明细表并按所选月份命名下载。', href: 'stock-ship.html' },
   { id: 'product-dimension', icon: '维', title: '维护商品维度表', status: '可用', desc: '上传商品维度表和物料表，按唯一物料编码补充新商品。', href: 'product-dimension.html' },
   { id: 'fulfillment-check', icon: '核', title: '订单履约表核对', status: '可用', desc: '核对采购订单与四位跟单员的未交付数量，导出差异并保留原表。', href: 'fulfillment-check.html' },
   { id: 'fulfillment', icon: '履', title: '订单履约表整理', status: '可用', desc: '合并徐英、操思敏、邢芳芳、李奇的履约明细，校验六项数量并统一日期格式。', href: 'fulfillment.html' },

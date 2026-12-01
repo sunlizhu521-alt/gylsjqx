@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>备货&amp;发货整理｜供应链数据清洗</title>
+  <link rel="stylesheet" href="styles-merge14.css?v=tools-cleanup-20261027-38">
+  <style>
+    main{max-width:1480px;margin:28px auto;padding:20px;min-width:0}
+    section{margin:18px 0;padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--surface);min-width:0}
+    h2{font-size:1.15rem;margin:0 0 14px}p,small,li{line-height:1.7}
+    label{display:block;font-weight:600;margin-bottom:8px}input,button,select{font:inherit;max-width:100%;box-sizing:border-box}
+    input[type=file]{width:100%}input::file-selector-button,button,select,input[type=month],input[type=text]{padding:9px 13px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text)}
+    button,input::file-selector-button{cursor:pointer}button{background:#315b9d;color:#fff;border:0}button:disabled{opacity:.45;cursor:not-allowed}
+    small,.muted{color:var(--muted)}small{display:block}.reference,#status{white-space:pre-wrap;overflow-wrap:anywhere}.reference{margin:12px 0;min-height:45px}
+    .uploads-scroll{overflow-x:auto}.uploads{display:grid;grid-template-columns:repeat(2,minmax(290px,1fr));gap:14px}.upload{padding:14px;border:1px solid var(--line);border-radius:10px;min-width:0}
+    .remove{padding:6px 0;background:transparent;color:var(--muted);font-size:.9rem;text-decoration:underline}
+    .files{list-style:none;margin:10px 0 0;padding:0;max-height:390px;overflow:auto}.files li{padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+    .files strong{font-weight:600}.files label{margin-top:8px;font-weight:400}.files select,.files input[type=text]{width:100%}.files .inline{display:flex;gap:8px;align-items:center}
+    .actions{display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin-top:20px}.actions label{margin:0}.actions small{margin-top:5px}#status{margin:14px 0 0}
+    details{margin-top:14px}summary{cursor:pointer;color:var(--accent);font-weight:600}details li{margin:5px 0}#issues{max-height:350px;overflow:auto;padding-left:24px}.error{color:#b42318}
+    .preview{max-height:520px;overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:13px}th,td{border:1px solid #667085;text-align:center;vertical-align:middle;padding:8px 12px;white-space:nowrap;min-width:100px}th{position:sticky;top:0;background:#315b9d;color:#fff}td{background:#fff;color:#172033}
+    .count{font-size:.95rem;font-weight:400;color:var(--muted)}.pager{display:flex;gap:12px;align-items:center;justify-content:flex-end;margin-top:12px}[hidden]{display:none!important}
+    @media(max-width:700px){main{padding:12px}section{padding:14px}.actions{gap:12px;align-items:flex-start;flex-direction:column}}
+  </style>
+</head>
+<body><main>
+  <a href="index.html">← 返回工具箱</a>
+  <h1>备货&amp;发货整理</h1>
+  <p>选择备货和发货文件夹，整理为两张明细表；原文件不修改。</p>
+  <section>
+    <div class="uploads-scroll"><div class="uploads">
+      <div class="upload">
+        <label for="stockFiles">备货文件夹</label><input id="stockFiles" type="file" webkitdirectory multiple disabled>
+        <small class="reference" id="stockReference">尚未选择文件夹</small>
+        <button class="remove" id="clear-stock" hidden>移除备货文件夹</button>
+        <ul class="files" id="stockFileList" aria-label="备货文件清单"></ul>
+      </div>
+      <div class="upload">
+        <label for="shipFiles">发货文件夹</label><input id="shipFiles" type="file" webkitdirectory multiple disabled>
+        <small class="reference" id="shipReference">尚未选择文件夹</small>
+        <button class="remove" id="clear-ship" hidden>移除发货文件夹</button>
+        <ul class="files" id="shipFileList" aria-label="发货文件清单"></ul>
+      </div>
+    </div></div>
+    <div class="actions">
+      <div><label for="reportMonth">文件命名月份</label><input id="reportMonth" type="month" required><small>只用于文件命名，保留文件夹全部月份的记录。</small></div>
+      <button id="download" disabled>下载备货&amp;发货数据</button>
+    </div>
+    <p id="status" role="status" aria-live="polite">正在加载工具…</p>
+    <details><summary>查看整理规则</summary><ul>
+      <li>备货文件有“汇总／汇总表”时只读取汇总，没有时读取符合表头的人员明细；不同时叠加两者。多个汇总候选需选择。</li>
+      <li>运营取申请人，金蝶采购单取采购单订单号，物料编码优先取正确物料编码；该列已有但内容为空时不改用备货OA原编码。</li>
+      <li>发货只读取名称包含“发货数量&amp;动销”的工作表，兼容“（PMC需要）”后缀；多个候选需选择。发货OA号优先取文件名，文件名没有时取最近一层包含编号的文件夹名。</li>
+      <li>按文件相对路径、工作表和源行顺序保留明细，不合并、不去重业务记录。忽略隐藏、临时文件、空行及明确的合计行。</li>
+      <li>原业务空值保留并提示，数量空白不当零。必要表头缺失、数量或公式结果异常时请核实来源，处理后再下载。</li>
+      <li>月份仅用于命名；导出“备货数据”“发货数据”两张表。一侧未上传或无明细时仍保留该表表头。</li>
+      <li>文件仅在本机浏览器处理，切换工具保留本次内容，刷新后重新选择。替换文件夹时重新读取，不沿用旧结果。</li>
+    </ul></details>
+    <details id="issuePanel" hidden><summary>读取与核对提示（<span id="issueCount">0</span> 项）</summary><ul id="issues"></ul></details>
+  </section>
+  <div id="result" hidden>
+    <section><h2>备货数据 <span class="count" id="stockCount"></span></h2><div class="preview" id="stockPreview"></div><div class="pager"><button id="stockPrev">上一页</button><span id="stockPage"></span><button id="stockNext">下一页</button></div></section>
+    <section><h2>发货数据 <span class="count" id="shipCount"></span></h2><div class="preview" id="shipPreview"></div><div class="pager"><button id="shipPrev">上一页</button><span id="shipPage"></span><button id="shipNext">下一页</button></div></section>
+  </div>
+</main>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="stock-ship-core.js?v=20261202-1"></script>
+<script src="stock-ship-export.js?v=20261202-1"></script>
+<script src="stock-ship-tool.js?v=20261202-1"></script>
+</body>
+</html>
