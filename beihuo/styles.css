@@ -180,7 +180,8 @@ h2 {
   font-size: 13px;
 }
 
-#materialCodeWarnings[hidden] {
+#materialCodeWarnings[hidden],
+#electronicImportNotes[hidden] {
   display: none;
 }
 

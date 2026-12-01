@@ -62,6 +62,9 @@ const COMBINED_EXPORT_COLUMNS = EXPORT_COLUMNS.flatMap(column => column.key === 
   ? [column, { key: "oaMaterialCode", label: "备货OA的物料编码" }] : [column]);
 const B2B_COLUMNS = DETAIL_COLUMNS.filter(column => !["singaporeOrder", "purchaseOrderNo"].includes(column.key))
   .map(column => ({ ...column, label: ({ materialName: "名称", oaProcessNo: "0A备货号", stockReason: "备注信息" })[column.key] || column.label }));
+const ELECTRONIC_COLUMNS = B2B_COLUMNS.flatMap(column => column.key === "materialName"
+  ? [column, { key: "specification", label: "规格型号" }]
+  : column.key === "quantity" ? [column, { key: "unit", label: "单位" }] : [column]);
 const B2B_READONLY = new Set(["materialCodeValid", "minimumOrderStatus"]);
 const B2B_BULK_KEYS = ["businessUnit", "applicant", "purchaseEntity", "oaProcessNo", "requiredReadyDate"];
 const TABLE_FIELD_ALIASES = {
@@ -112,6 +115,7 @@ const els = {
   downloadBuyerWorkbookButton: document.querySelector("#downloadBuyerWorkbookButton"),
   detailState: document.querySelector("#detailState"),
   materialCodeWarnings: document.querySelector("#materialCodeWarnings"),
+  electronicImportNotes: document.querySelector("#electronicImportNotes"),
   detailTableBody: document.querySelector("#detailTableBody"),
   detailEmpty: document.querySelector("#detailEmpty"),
   paginationControls: document.querySelector("#paginationControls"),
@@ -124,6 +128,8 @@ function newCategoryView() { return {
   b2bBulkValues: {},
   purchaseEntityOverride: "",
   demandRows: [],
+  skippedRows: [],
+  importNotes: [],
   editRows: [],
   filteredRows: [],
   currentPage: 1,
@@ -140,6 +146,8 @@ const state = {
   ...newCategoryView(),
 };
 function currentCategory() { return DEMAND_CATEGORIES.find(category => category.id === state.activeCategory); }
+function usesRowEditor(categoryId = state.activeCategory) { return categoryId === "b2b" || categoryId === "electronic"; }
+function getEditorColumns() { return state.activeCategory === "electronic" ? ELECTRONIC_COLUMNS : B2B_COLUMNS; }
 function currentSlots() { return slots.filter(slot => !DEMAND_CATEGORIES.some(category => category.slotId === slot.id) || slot.id === currentCategory().slotId); }
 function saveCategoryView() { state.categoryViews.set(state.activeCategory, Object.fromEntries(VIEW_KEYS.map(key => [key, state[key]]))); }
 function invalidateSlot(slotId, preserveDemand = false) {
@@ -435,6 +443,7 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   const previousPage = state.currentPage;
   state.demandRows = [];
   state.filteredRows = [];
+  state.skippedRows = []; state.importNotes = [];
   state.loading = true;
   renderDemandDashboard("正在读取本次文件…");
   state.currentPage = 1;
@@ -466,11 +475,11 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
     const rows = await buildDemandAllocationRows(records, categoryId);
     if (revision !== dashboardRevision || categoryId !== state.activeCategory) return;
     if (preserveEdits) {
-      if (categoryId === "b2b") {
+      if (usesRowEditor(categoryId)) {
         const edits = new Map(previousRows.map(row => [row.rowId, row.overrides]));
         rows.forEach(row => { row.overrides = { ...edits.get(row.rowId) }; refreshB2bRow(row); });
       }
-      if (categoryId !== "b2b") {
+      if (!usesRowEditor(categoryId)) {
         // 按原始来源行保留手填，维度映射造成合并或拆分时也不丢失。
         const edits = new Map();
         previousRows.forEach(row => (row.sourceRows?.length ? row.sourceRows : [row]).forEach(source => {
@@ -494,6 +503,8 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
       state.currentPage = previousPage;
     }
     state.demandRows = rows;
+    state.skippedRows = rows.skippedRows || [];
+    state.importNotes = rows.importNotes || [];
   } catch (error) {
     if (revision !== dashboardRevision || categoryId !== state.activeCategory) return;
     state.loading = false; state.dirty = false;
@@ -513,12 +524,12 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
 async function buildDemandAllocationRows(records, categoryId = "regular") {
   const [categoryRows, divisionRows, rosterRows, demandRows, singaporeRows] = await Promise.all([
     readTableRows(records.category, "Dim-YL医疗器械商品分类"),
-    readTableRows(records.purchaseDivision, "产品线明细", true, true, categoryId === "b2b"),
+    readTableRows(records.purchaseDivision, "产品线明细", true, true, usesRowEditor(categoryId)),
     readTableRows(records.roster),
-    readTableRows(records.demand, "", false, true, categoryId === "b2b" ? true : "supplierDates"),
+    readTableRows(records.demand, "", false, true, categoryId === "electronic" ? "electronic" : categoryId === "b2b" ? true : "supplierDates"),
     readTableRows(records.singapore, "Dim-新加坡公司下单"),
   ]);
-  if (categoryId === "b2b") return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows);
+  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId);
   const categoryIndex = buildCategoryIndex(categoryRows);
   const divisionIndex = buildPurchaseDivisionIndex(divisionRows);
   const minimumOrderIndex = buildMinimumOrderIndex(divisionRows);
@@ -644,7 +655,18 @@ function buildB2bProductIndex(tables) {
   return { byMaterial };
 }
 
-function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables) {
+function isElectronicBomHeader(row) {
+  return ["序号", "", "物料名称", "规格型号", "需求数量", "单位"].every((name, index) => normalizeDemandHeader(row[index]) === name);
+}
+
+function findEditorHeaderIndex(rows, electronic = false) {
+  return rows.slice(0, 30).findIndex(row =>
+    (findExactHeaderColumnIndex(row, "数量") !== undefined || electronic && findExactHeaderColumnIndex(row, "需求数量") !== undefined) &&
+    row.some(value => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码", "SKU", "下单sku", "产品名称", "物料名称", "名称"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value))));
+}
+
+function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b") {
+  const electronic = categoryId === "electronic";
   const division = buildPurchaseDivisionIndex(divisionTables);
   const byCorrectMaterial = new Map();
   // Correct-code edits use a separate index; a corrected code must not be remapped as an OA original code.
@@ -664,10 +686,10 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
   }
   const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables) };
   const result = [];
+  result.skippedRows = []; result.importNotes = [];
   let foundTable = false;
   for (const { rows, source, totalRows = new Set() } of demandTables) {
-    const hi = rows.slice(0, 30).findIndex(row => findExactHeaderColumnIndex(row, "数量") !== undefined &&
-      row.some(value => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码", "SKU", "下单sku", "产品名称", "物料名称", "名称"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value))));
+    const hi = findEditorHeaderIndex(rows, electronic);
     if (hi < 0) continue;
     foundTable = true;
     const header = rows[hi];
@@ -679,12 +701,21 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       buyer: ["对接采购", ...TABLE_FIELD_ALIASES.divisionBuyer],
       supplierDeliveryDate: ["供应商反馈交期"], supplierRemarks: ["供应商备注"],
       materialName: ["产品名称", "物料名称", "名称"], sku: ["SKU"],
+      ...(electronic ? { specification: ["规格型号"], unit: ["单位"] } : {}),
     });
     cols.oaMaterialCode = findOaMaterialCodeColumn(header, TABLE_FIELD_ALIASES.demandMaterialCode);
     cols.correctMaterialCode = findExactHeaderColumnIndex(header, "正确物料编码");
     cols.supplierDeliveryDate = findExactHeaderColumnIndex(header, "供应商反馈交期");
     cols.supplierRemarks = findExactHeaderColumnIndex(header, "供应商备注");
     cols.quantity = findDemandQuantityColumnIndex(header, cols);
+    if (electronic) {
+      cols.quantity = findExactHeaderColumnIndex(header, "需求数量") ?? cols.quantity;
+      if (isElectronicBomHeader(header)) {
+        cols.oaMaterialCode = 1;
+        result.importNotes.push(`${source.fileName} / ${source.sheetName}!B${hi + 1}：按BOM模板将无表头的第二列识别为物料编码。`);
+      }
+      if (cols.quantity === undefined) throw new Error(`${source.fileName} / ${source.sheetName}：无法唯一定位需求数量列，请检查表头。`);
+    }
     const orderSkuCol = findExactHeaderColumnIndex(header, "下单sku");
     const noteCols = header.flatMap((value, index) => ["采购反馈", "备注信息", "备注", "备货原因"].includes(normalizeDemandHeader(value)) ? [index] : []);
     for (let index = hi + 1; index < rows.length; index++) {
@@ -698,15 +729,21 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       // A lone quantity may be incomplete demand. Only a total label or aggregate formula proves a total row.
       if (!identity && (totalRows.has(index + 1) || raw.some(value => totalLabel.test(String(value).trim()))) && raw.every((value, col) => col === cols.quantity || !String(value ?? "").trim() || totalLabel.test(String(value).trim()))) continue;
       if ([values.oaMaterialCode, values.correctMaterialCode, values.sku, values.materialName].some(value => totalLabel.test(value))) continue;
+      if (electronic && !identity && !values.quantity && !values.specification && !values.unit) continue;
+      if (electronic && ["", "/"].includes(String(values.quantity).trim())) {
+        result.skippedRows.push({ sourceFile: source.fileName, sourceSheet: source.sheetName, sourceRowNumber: index + 1,
+          materialCode: values.oaMaterialCode || values.correctMaterialCode, materialName: values.materialName, quantity: values.quantity });
+        continue;
+      }
       const row = {
-        rowId: JSON.stringify([source.slotId || "demand-b2b", source.sheetName, index + 1]),
+        rowId: JSON.stringify([source.slotId || (electronic ? "demand-electronic" : "demand-b2b"), source.sheetName, index + 1]),
         sourceFile: source.fileName, sourceSheet: source.sheetName, sourceSlotId: source.slotId,
-        sourceRowNumber: index + 1, sourceValues: values, overrides: {}, lookup,
+        sourceRowNumber: index + 1, sourceValues: values, overrides: {}, lookup, categoryId,
       };
       refreshB2bRow(row); result.push(row);
     }
   }
-  if (!foundTable) throw new Error("2B订单：未找到包含“数量”和物料编码／SKU／名称的明细表头，请检查上传文件。");
+  if (!foundTable) throw new Error(`${electronic ? "电控部门订单" : "2B订单"}：未找到包含“${electronic ? "需求数量／数量" : "数量"}”和物料编码／SKU／名称的明细表头，请检查上传文件。`);
   return result;
 }
 
@@ -727,9 +764,10 @@ function refreshB2bRow(row) {
   let materialCode = unique(candidates, "correctMaterialCode", "正确物料编码");
   const originalCorrectCode = materialCode || (!lookup.division.usesCorrectedCodes ? source.oaMaterialCode : "");
   const codeChanged = Object.hasOwn(overrides, "materialCode") && normalizeLookupKey(overrides.materialCode) !== normalizeLookupKey(originalCorrectCode);
-  const directCorrect = codeChanged || (!source.oaMaterialCode && source.correctMaterialCode);
+  const correctFallback = row.categoryId === "electronic" && !allOriginal.length && lookup.byCorrectMaterial.has(originalKey);
+  const directCorrect = codeChanged || (!source.oaMaterialCode && source.correctMaterialCode) || correctFallback;
   if (directCorrect) {
-    materialCode = Object.hasOwn(overrides, "materialCode") ? overrides.materialCode : source.correctMaterialCode;
+    materialCode = Object.hasOwn(overrides, "materialCode") ? overrides.materialCode : correctFallback ? source.oaMaterialCode : source.correctMaterialCode;
     candidates = lookup.byCorrectMaterial.get(normalizeLookupKey(materialCode)) || [];
     issues.length = 0;
   } else if (!lookup.division.usesCorrectedCodes) materialCode = source.oaMaterialCode;
@@ -758,6 +796,7 @@ function refreshB2bRow(row) {
     requiredReadyDate: b2bDate(source.requiredReadyDate) || source.requiredReadyDate || "",
     supplierDeliveryDate: b2bDate(source.supplierDeliveryDate) || source.supplierDeliveryDate || "",
     supplierRemarks: source.supplierRemarks || "",
+    ...(row.categoryId === "electronic" ? { specification: source.specification || "", unit: source.unit || "" } : {}),
     quantity: source.quantity || "",
     minimumOrderQuantity: unique(moqValues, "value", "起订量") || "", productionCycle: unique(candidates, "productionCycle", "生产周期") || "",
   };
@@ -784,7 +823,7 @@ function b2bDate(value) {
 }
 
 function b2bValidationIssues() {
-  if (state.activeCategory !== "b2b") return [];
+  if (!usesRowEditor()) return [];
   return state.demandRows.flatMap(row => {
     const issues = [];
     const add = (field, message) => issues.push({ rowId: row.rowId, field, message: `${row.sourceFile} / ${row.sourceSheet} 第 ${row.sourceRowNumber} 行：${message}` });
@@ -802,7 +841,7 @@ function supplierValidationIssues() {
   }));
 }
 
-function allocationValidationIssues() { return state.activeCategory === "b2b" ? b2bValidationIssues() : supplierValidationIssues(); }
+function allocationValidationIssues() { return usesRowEditor() ? b2bValidationIssues() : supplierValidationIssues(); }
 
 function getSupplierRowId(row) {
   return JSON.stringify((row.sourceRows?.length ? row.sourceRows : [row]).map(source =>
@@ -826,7 +865,7 @@ function applySupplierEdit(rowId, key, value) {
 }
 
 function applyB2bEdit(rowId, key, value) {
-  if (state.activeCategory !== "b2b" || B2B_READONLY.has(key) || !B2B_COLUMNS.some(column => column.key === key)) return;
+  if (!usesRowEditor() || B2B_READONLY.has(key) || !getEditorColumns().some(column => column.key === key)) return;
   const row = state.demandRows.find(item => item.rowId === rowId);
   if (!row) return;
   const text = String(value ?? "").trim();
@@ -836,7 +875,7 @@ function applyB2bEdit(rowId, key, value) {
 }
 
 function applyB2bBulk(values) {
-  if (state.activeCategory !== "b2b") return;
+  if (!usesRowEditor()) return;
   for (const row of state.demandRows) {
     for (const key of B2B_BULK_KEYS) {
       const text = String(values[key] ?? "").trim();
@@ -934,24 +973,27 @@ async function readWorkbook(file, cellNF = false) {
     cellText: true,
     cellStyles: true,
     cellNF,
+    sheetStubs: cellNF === "electronic",
   });
 }
 
 function readAllocationSheet(sheet, preserveSourceRows, b2bValues, date1904) {
   if (!b2bValues) return { rows: sheetToRows(sheet, preserveSourceRows) };
   const rows = sheetToRows(sheet, true), totalRows = new Set();
-  const hi = findHeaderRowIndex(rows, ["数量", "起订量", "备货OA物料编码", "正确物料编码", "物料编码", "SKU", "产品名称"]);
+  const electronic = b2bValues === "electronic", numericValues = b2bValues === true || electronic;
+  const hi = electronic ? findEditorHeaderIndex(rows, true) : findHeaderRowIndex(rows, ["数量", "起订量", "备货OA物料编码", "正确物料编码", "物料编码", "SKU", "产品名称"]);
   const numberColumns = new Set((rows[hi] || []).flatMap((value, c) =>
-    ["数量", "起订量", "起订数量", "最小起订量", "MOQ"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value)) ? [c] : []));
+    ["数量", "起订量", "起订数量", "最小起订量", "MOQ", ...(electronic ? ["需求数量"] : [])].map(normalizeDemandHeader).includes(normalizeDemandHeader(value)) ? [c] : []));
   for (const [address, cell] of Object.entries(sheet || {})) {
     if (address.startsWith("!")) continue;
     const { r, c } = window.XLSX.utils.decode_cell(address);
     if (!rows[r] || r <= hi) continue;
-    if (b2bValues === true && numberColumns.has(c)) {
+    if (numericValues && numberColumns.has(c)) {
       // Values, not display strings: 1.25 formatted as "0" must remain 1.25.
       if (cell.t === "n" && Number.isFinite(cell.v)) rows[r][c] = cell.v;
+      if (electronic && (cell.t === "e" || cell.f && (cell.t === "z" || cell.v == null || cell.v === ""))) rows[r][c] = "#公式结果异常";
       if (/^\s*(?:_xlfn\.)?(?:SUM|SUBTOTAL|AGGREGATE)\s*\(/i.test(String(cell.f || "").replace(/^=/, ""))) totalRows.add(r + 1);
-    } else if (cell.t === "n" && window.XLSX.SSF.is_date(cell.z || "") && (b2bValues === true || normalizeDemandHeader(rows[hi]?.[c]) === "供应商反馈交期")) {
+    } else if (cell.t === "n" && window.XLSX.SSF.is_date(cell.z || "") && (numericValues || normalizeDemandHeader(rows[hi]?.[c]) === "供应商反馈交期")) {
       const date = window.XLSX.SSF.parse_date_code(cell.v, { date1904: Boolean(date1904) });
       if (date) rows[r][c] = `${String(date.y).padStart(4, "0")}-${String(date.m).padStart(2, "0")}-${String(date.d).padStart(2, "0")}`;
     }
@@ -1292,9 +1334,14 @@ function resetAllFilterState() {
 }
 
 function renderShell() {
-  const b2b = state.activeCategory === "b2b";
+  const b2b = usesRowEditor();
   for (const element of [els.b2bBulkFields, els.b2bEditHint, els.b2bFieldSources]) if (element) element.hidden = !b2b;
   for (const element of [els.regularPurchaseEntityField, els.regularFieldSources]) if (element) element.hidden = b2b;
+  els.b2bBulkFields?.setAttribute("aria-label", currentCategory().label + "批量补充空白");
+  const ruleTitle = document.querySelector("#b2bFieldSourceTitle");
+  if (ruleTitle) ruleTitle.textContent = currentCategory().label + "字段来源与编辑规则";
+  const electronicRules = document.querySelector("#electronicRules");
+  if (electronicRules) electronicRules.hidden = state.activeCategory !== "electronic";
   els.b2bBulkFields?.querySelectorAll("[data-b2b-bulk]").forEach(input => { input.value = state.b2bBulkValues[input.dataset.b2bBulk] || ""; });
   if (els.slotCount) els.slotCount.textContent = String(currentSlots().length);
   if (els.uploadedCount) els.uploadedCount.textContent = String(countUploadedRecords());
@@ -1361,6 +1408,13 @@ function renderDemandDashboard(emptyMessage = state.emptyMessage) {
   renderFilterControls();
   renderDemandTable(emptyMessage);
   renderMaterialCodeWarnings();
+  if (els.electronicImportNotes) {
+    els.electronicImportNotes.hidden = state.activeCategory !== "electronic" || !(state.skippedRows.length || state.importNotes.length);
+    els.electronicImportNotes.innerHTML = `<summary>电控导入说明：${state.skippedRows.length} 条无需求数量的物料未分配（展开查看）</summary><ul>${[
+      ...state.importNotes,
+      ...state.skippedRows.map(row => `${row.sourceFile} / ${row.sourceSheet} 第 ${row.sourceRowNumber} 行：${row.materialCode || "无物料编码"} ${row.materialName || ""}，需求数量${row.quantity ? `为“${row.quantity}”` : "为空"}，本次未分配。`),
+    ].map(note => `<li>${escapeHtml(note)}</li>`).join("")}</ul>`;
+  }
   const issues = allocationValidationIssues();
   if (els.b2bEditWarnings) {
     els.b2bEditWarnings.hidden = !issues.length;
@@ -1394,7 +1448,7 @@ function getFilteredDemandRows() {
       return getRowFilterValues(row, filter.key).some((value) => selected.has(value));
     })
   ).map(row => ({ ...row,
-    purchaseEntity: state.activeCategory === "b2b" ? row.purchaseEntity : row.purchaseEntity || state.purchaseEntityOverride,
+    purchaseEntity: usesRowEditor() ? row.purchaseEntity : row.purchaseEntity || state.purchaseEntityOverride,
     allocationRowIndex: state.demandRows.indexOf(row)
   })).sort((left, right) => {
     const a = String(left.supplierShortName ?? "").trim();
@@ -1563,12 +1617,12 @@ function renderPagination() {
   if (els.nextPageButton) els.nextPageButton.disabled = state.currentPage >= pageCount;
 }
 
-function getPreviewColumns() { return state.activeCategory === "b2b" ? B2B_COLUMNS : DETAIL_COLUMNS.filter(column => column.key !== "stockReason"); }
+function getPreviewColumns() { return usesRowEditor() ? getEditorColumns() : DETAIL_COLUMNS.filter(column => column.key !== "stockReason"); }
 
 function renderDemandTableRow(row) {
-  if (state.activeCategory === "b2b") {
+  if (usesRowEditor()) {
     const invalid = new Set(b2bValidationIssues().filter(issue => issue.rowId === row.rowId).map(issue => issue.field));
-    return `<tr>${B2B_COLUMNS.map(column => {
+    return `<tr>${getEditorColumns().map(column => {
       const value = escapeHtml(row[column.key] ?? "");
       if (B2B_READONLY.has(column.key)) return `<td>${value}</td>`;
       const attrs = `class="b2b-cell-input" data-b2b-row="${escapeHtml(row.rowId)}" data-b2b-field="${column.key}" aria-label="${escapeHtml(row.materialCode || row.sourceRowNumber)} ${column.label}" aria-invalid="${invalid.has(column.key)}"`;
@@ -1618,7 +1672,7 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
   // Capture the category and rows before ZIP generation can yield to a tab switch.
   const exportRows = state.filteredRows.map(row => ({ ...row, sourceRows: row.sourceRows?.map(source => ({ ...source })) }));
   const category = currentCategory().label, today = getBeijingToday();
-  const columns = state.activeCategory === "b2b" ? B2B_COLUMNS : splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS;
+  const columns = usesRowEditor() ? getEditorColumns() : splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS;
   const groups = new Map();
   for (const row of exportRows) {
     const buyer = String(row.buyer ?? '').trim();
@@ -1664,7 +1718,7 @@ function allocationFileName(rows, category, today) {
 
 function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS) {
   const workbook = window.XLSX.utils.book_new();
-  const b2b = columns === B2B_COLUMNS;
+  const electronic = columns === ELECTRONIC_COLUMNS, b2b = columns === B2B_COLUMNS || electronic;
   // WPS saves its native row/column reading highlight in this boolean custom property.
   workbook.Custprops = { KSOReadingLayout: true };
   workbook.Workbook = { CalcPr: { calcMode: "auto", fullCalcOnLoad: true, forceFullCalc: true } };
@@ -1675,9 +1729,9 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     const sheetRows = [
       columns.map((column) => column.label),
       ...buyerRows.map((row) => columns.map((column) => {
-        if (b2b && column.key === "minimumOrderQuantity") {
+        if (b2b && column.key === "minimumOrderQuantity" || electronic && column.key === "productionCycle") {
           const value = getDemandRowQuantity([row[column.key]], { quantity: 0 });
-          return Number.isFinite(value) ? value : "";
+          return Number.isFinite(value) ? value : column.key === "productionCycle" ? row[column.key] || "" : "";
         }
         if (column.key !== "quantity") {
           const value = row[column.key] ?? "";
@@ -1692,7 +1746,10 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     const quantityColumn = columns.findIndex((column) => column.key === "quantity");
     for (let rowIndex = 1; rowIndex < sheetRows.length; rowIndex += 1) {
       const cell = worksheet[window.XLSX.utils.encode_cell({ r: rowIndex, c: quantityColumn })];
-      if (cell?.t === "n") cell.z = b2b ? "General" : "0";
+      if (cell?.t === "n") cell.z = electronic ? "0.00" : b2b ? "General" : "0";
+    }
+    if (electronic) for (const [address, cell] of Object.entries(worksheet)) {
+      if (!address.startsWith("!") && cell?.t === "n") cell.z = "0.00";
     }
     const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
     for (let r = 1; r < sheetRows.length; r++) {
@@ -1702,7 +1759,7 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
     worksheet["!autofilter"] = { ref: worksheet["!ref"] };
     window.XLSX.utils.book_append_sheet(workbook, worksheet, makeUniqueSheetName(name, usedSheetNames));
-    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b });
+    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b, electronic });
   }
 
   return { workbook, sheetShapes };
@@ -1762,7 +1819,7 @@ function buildDetailWorkbookStylesXml() {
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="10">
+  <cellXfs count="12">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
@@ -1773,6 +1830,8 @@ function buildDetailWorkbookStylesXml() {
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
     <xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
     <xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="2" fontId="0" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
   <dxfs count="0"/>
@@ -1794,6 +1853,7 @@ function detailExportContentAxes(values, shape) {
 
 function detailExportStyle(rowIndex, key, hasBorder) {
   if (rowIndex === 1) return "1";
+  if (key === "electronicNumber") return hasBorder ? "10" : "11";
   const style = key === "quantity" ? 4 : key === "supplierDeliveryDate" ? 5 : key === "stockReason" ? 3 : 2;
   return String(style + (hasBorder ? 0 : 4));
 }
@@ -1817,7 +1877,8 @@ function styleDetailWorksheetXml(xml, shape) {
     const row = ensureWorksheetRow(documentXml, sheetData, rowIndex);
     for (let columnIndex = 1; columnIndex <= shape.columnCount; columnIndex += 1) {
       const cell = ensureWorksheetCell(documentXml, row, rowIndex, columnIndex);
-      const key = columns[columnIndex-1]?.key;
+      const numeric = (!cell.getAttribute("t") || cell.getAttribute("t") === "n") && cell.querySelector("v")?.textContent;
+      const key = shape.electronic && numeric ? "electronicNumber" : columns[columnIndex-1]?.key;
       cell.setAttribute("s", detailExportStyle(rowIndex, shape.b2b && key === "quantity" ? "b2bQuantity" : key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
     }
   }
@@ -1921,6 +1982,8 @@ function getExportColumnWidth(key) {
     supplierDeliveryDate: 18,
     supplierRemarks: 36,
     materialName: 28,
+    specification: 24,
+    unit: 10,
     quantity: 12,
     requiredReadyDate: 18,
     minimumOrderQuantity: 12,

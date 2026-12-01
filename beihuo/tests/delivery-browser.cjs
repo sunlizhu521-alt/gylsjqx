@@ -60,19 +60,19 @@ const X = require('../vendor/xlsx.full.min.js');
     assert.equal(await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().inputValue(), '');
     await page.evaluate(() => {
       saveCategoryView();
-      for (const category of ['electronic', 'parts']) {
+      for (const category of ['parts']) {
         const view = state.categoryViews.get(category);
         view.dirty = false;
         view.demandRows = state.demandRows.map(row => ({ ...row, sourceRows: row.sourceRows.map(source => ({ ...source })) }));
       }
     });
-    for (const category of ['electronic', 'parts']) {
+    for (const category of ['parts']) {
       await page.locator(`[data-category="${category}"]`).click();
       await page.waitForFunction(id => state.activeCategory === id && !state.loading && !state.dirty, category);
       assert.equal(await page.locator('[data-supplier-field="supplierDeliveryDate"]').first().getAttribute('type'), 'date');
       await edit('supplierDeliveryDate', 0, '2026-12-11');
       await edit('supplierDeliveryDate', 0, '');
     }
-    console.log('PASS native calendar dates in regular/electronic/parts, remarks, blank/invalid source dates preserved, both downloads use values without date formulas');
+    console.log('PASS native calendar dates in regular/parts, remarks, blank/invalid source dates preserved, both downloads use values without date formulas');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

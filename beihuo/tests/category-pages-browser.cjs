@@ -79,7 +79,7 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
    await choose(category);assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(),true);
    assert.equal(await page.evaluate(()=>state.demandRows.length),0);
    await upload(categories[category][1],demand(category+'.xlsx',quantity,count,applicants));await expectRows(quantity,count);
-   if(category==='b2b'){
+   if(category==='b2b'||category==='electronic'){
     await page.locator('[data-b2b-bulk="purchaseEntity"]').fill(category+'手填主体');await page.locator('#applyB2bBulkButton').click();
     await page.locator('[data-b2b-field="supplierDeliveryDate"]').first().fill('2026-12-03');await page.locator('[data-b2b-field="supplierDeliveryDate"]').first().press('Tab');
     await page.locator('[data-b2b-field="supplierRemarks"]').first().fill(category+'备注');await page.locator('[data-b2b-field="supplierRemarks"]').first().press('Tab');
@@ -95,7 +95,7 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
   assert.equal(await page.locator('[data-b2b-field="supplierRemarks"]').first().inputValue(),'b2b备注');
   const beforeSingapore=await snapshot();await upload('file-5',shared['file-5']);
   await page.waitForFunction(()=>!state.loading&&!state.dirty&&!libraryPending);assert.deepEqual(await snapshot(),beforeSingapore);
-  for(const category of ['electronic','parts','regular']){await choose(category);await page.waitForFunction(()=>state.demandRows.length&&state.demandRows.every(r=>r.singaporeOrder==='是'));}
+  for(const category of ['parts','regular']){await choose(category);await page.waitForFunction(()=>state.demandRows.length&&state.demandRows.every(r=>r.singaporeOrder==='是'));}
   await upload('file-2',division('新采购'));await page.waitForFunction(()=>state.demandRows.every(r=>r.buyer.startsWith('新采购')));
   for(const category of ['b2b','electronic','parts']){await choose(category);await page.waitForFunction(()=>state.demandRows.length&&state.demandRows.every(r=>r.buyer.startsWith('新采购')));}
 

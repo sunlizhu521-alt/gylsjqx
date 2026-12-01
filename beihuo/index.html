@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>备货分配｜供应链数据清洗</title>
-    <link rel="stylesheet" href="./styles.css?v=supplier-date-picker-20261130" />
+    <link rel="stylesheet" href="./styles.css?v=electronic-bom-20261201-2" />
   </head>
   <body>
     <div class="app-shell">
@@ -113,6 +113,7 @@
           <div class="source-note b2b-edit-warnings" id="b2bEditWarnings" role="status" aria-live="polite" hidden></div>
           <p class="source-note">供应商反馈交期可点击日历选择日期，也可清空；供应商备注填写在交期后一列。切换类别保留本次填写，下载前请确认内容。</p>
           <details id="materialCodeWarnings" class="source-note" hidden></details>
+          <details id="electronicImportNotes" class="source-note" hidden></details>
           <p class="source-note">筛选器相互联动，可多选；其他筛选项随当前条件更新，下载仅包含筛选后的明细。</p>
           <div class="detail-filter-row" aria-label="明细筛选器">
             <div class="filter-toolbar" id="filterToolbar">
@@ -220,6 +221,11 @@
             <li>修改正确物料编码后，重新匹配未手动修改的关联资料；手填字段保留。匹配缺失或冲突时提示核对，不任取候选。</li>
             <li>数量、起订量变更后同步计算起订量是否满足。供应商反馈交期通过日历选择日期，供应商备注紧随其后；筛选、按采购人分表及下载名称均使用编辑后的结果。</li>
           </ul>
+          <ul id="electronicRules" class="b2b-source-rules" hidden>
+            <li>电控BOM兼容“需求数量”，本模板第二行的无表头第二列按物料编码读取；其他结构不猜测编码位置。规格型号、单位保留源值并可编辑。</li>
+            <li>数量为“/”或空白的物料不参与本次分配，在导入说明中列出。零值保留，负数或异常数量需修正后下载；只剩序号的空行忽略。</li>
+            <li>编码先匹配采购分工的备货OA物料编码，未找到再查正确物料编码。多个候选提示人工核对，不任取供应商。电控下载的普通数值显示两位小数，保留原始精度。</li>
+          </ul>
         </section>
       </main>
     </div>
@@ -227,6 +233,6 @@
     <script src="./vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="./vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=supplier-date-picker-20261130"></script>
+    <script src="./file-library.js?v=electronic-bom-20261201"></script>
   </body>
 </html>

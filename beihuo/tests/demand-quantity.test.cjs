@@ -354,7 +354,7 @@ test('all exported sheets use single-line text, full-text widths and no-wrap cen
   }
   assert.equal(context.rows[0].stockReason, reason, 'source values remain unchanged');
   const alignments = [...run('buildDetailWorkbookStylesXml()').matchAll(/<alignment\b[^>]*\/>/g)].map(match => match[0]);
-  assert.equal(alignments.length, 9);
+  assert.equal(alignments.length, 11);
   for (const alignment of alignments) {
     assert.match(alignment, /wrapText="0"/);
     assert.match(alignment, /horizontal="center"/);
@@ -821,7 +821,7 @@ test('起订量按表头识别，列移动、零值、空白及异常不会误�
 });
 
 test('共享维度刷新合并或拆分明细时按来源保留手填交期和备注，冲突日期待核对', async () => {
-  for (const [categoryId, demandSlotId] of [['regular', 'file-4'], ['electronic', 'demand-electronic'], ['parts', 'demand-parts']]) {
+  for (const [categoryId, demandSlotId] of [['regular', 'file-4'], ['parts', 'demand-parts']]) {
     const { context, elements, run } = loadApp();
     const applied = (record, id) => ({ ...record, id, applied: true });
     const division = merged => applied(allocationRecord([
