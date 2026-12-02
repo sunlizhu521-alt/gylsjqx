@@ -60,7 +60,8 @@ const fill=c=>(c?.s?.fgColor?.rgb||'').replace(/^FF(?=.{6}$)/,'');
     const cell=progress[X.utils.encode_cell({r:r+1,c})],paid=headers[c]==='是否已付款'&&states[r]==='已付款';
     assert.equal(snap.rows[r][c].text,X.utils.format_cell(cell));assert.equal(fill(cell)==='FF0000',paid);if(paid)assert.equal(snap.rows[r][c].color,'rgb(255, 0, 0)');
    }
-   assert.equal(progress.A2.t,'s');assert.equal(progress.F2.t,'s');assert.equal(progress.G2.t,'n');assert.equal(progress.H2.t,'s');
+   assert.equal(progress.A2.t,'n');assert.equal(progress.A2.z,'yyyy-mm-dd');assert.equal(X.utils.format_cell(progress.A2),'2026-11-01');
+   assert.equal(progress.F2.t,'s');assert.equal(progress.G2.t,'n');assert.equal(progress.H2.t,'s');
    const n=out.Sheets.谈判付款;assert.equal(n.F2.f,'D2-E2');assert.equal(n.F2.v,100);assert.equal(n.K2.f,'SUM(M2:N2)');assert.equal(n.I2.c[0].t,'保留原批注');
    assert.equal(n.O2.v,'是');assert.equal(n.O2.f,'"是"');assert.equal(n.O2.c[0].t,'保留分批标记说明');
    const ns=await snapshot('negotiatedPreview');

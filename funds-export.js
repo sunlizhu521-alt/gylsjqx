@@ -171,7 +171,6 @@ window.FundsExport = async function(sourceBytes, result) {
   const date1904=['1','true'].includes(first(workbook,'workbookPr')?.getAttribute('date1904'));
   const textDateStyles=new Map();
   const writeCell=(doc,address,cell,styleId,convertDates=false,preserveDates=false)=>{
-    // Normal-payment and summary dates stay native; other sheets retain their existing date policy.
     if(typeof cell?.v==='number'&&cell.t!=='s'&&cell.z&&XLSX.SSF.is_date(cell.z)){
       if(!Number.isFinite(cell.v))throw Error('单元格 '+address+' 的日期不是有效数值');
       if(preserveDates){
@@ -600,6 +599,7 @@ window.FundsExport = async function(sourceBytes, result) {
   let nextSheetId=Math.max(...entries.map(e=>Number(e.getAttribute('sheetId'))),0)+1;
   const generatedSheets=[['谈判付款付款表付款节奏','NegotiatedSummary',result.negotiatedSummaryHeaders||FundsCore.NEGOTIATED_SUMMARY_HEADERS,result.negotiatedSummaryRows||[]],['正常付款','Normal',result.normalHeaders,result.normalRows],['付款申请核对','Review',result.reviewHeaders,result.reviewRows],['付款进度整理','Progress',result.progressHeaders||FundsCore.PROGRESS_HEADERS,result.progressRows||[]]];
   for(const [name,key,headers,data] of generatedSheets){
+    const preserveSheetDates=key==='NegotiatedSummary'||key==='Normal';
     const generated=parseText(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${S}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews><cols/><sheetData/></worksheet>`);
     const generatedData=first(generated,'sheetData');
     const allRows=[headers.map(v=>({t:'s',v})),...data];
@@ -609,7 +609,8 @@ window.FundsExport = async function(sourceBytes, result) {
         const original=values[c]||{t:'s',v:''};
         const weekDate=key==='Normal'&&headers[c]==='申请付款的日期'&&typeof original.v==='string'?FundsCore.parsePaymentDate(original.v.replace(/^(\d{4})\/(\d{2})\/(\d{2})周$/,'$1-$2-$3')):null;
         const cell=weekDate?{...weekDate,z:'yyyy/mm/dd"周"'}:key==='Review'&&r>0&&headers[c]==='核对说明'?{...original,v:FundsCore.formatReviewText(original.v)}:key==='NegotiatedSummary'?{...original,f:undefined}:original;
-        row.append(writeCell(generated,XLSX.utils.encode_cell({r,c}),cell,styleFor(cell.z||'',r===0,r>0&&(key==='Normal'&&appliedNormalRows.has(r+1)||key==='Progress'&&headers[c]==='是否已付款'&&cell.v==='已付款')),true,key==='NegotiatedSummary'||key==='Normal'));
+        const preserveDate=preserveSheetDates||(key==='Progress'&&headers[c]==='申请日期');
+        row.append(writeCell(generated,XLSX.utils.encode_cell({r,c}),cell,styleFor(cell.z||'',r===0,r>0&&(key==='Normal'&&appliedNormalRows.has(r+1)||key==='Progress'&&headers[c]==='是否已付款'&&cell.v==='已付款')),true,preserveDate));
       }
       generatedData.append(row);
     }

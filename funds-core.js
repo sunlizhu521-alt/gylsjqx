@@ -1085,7 +1085,8 @@ function build(inputs,decisions={}){
    if(parsed.invalid||parsed.v===''||raw?.t==='e'||(raw?.f&&(raw.t==='z'||raw.v==null||raw.v===''))){notes.push(output+'为空或无法识别，请核实 '+sourcePosition(record));return cell(sourceText(raw));}
    return parsed;
   }
-  values['申请日期']=readDate(application,'申请日期','申请日期');
+  const applicationDate=readDate(application,'申请日期','申请日期');
+  values['申请日期']=applicationDate.t==='n'?{...applicationDate,z:'yyyy-mm-dd'}:applicationDate;
   function locate(records,label,reportMissing=true,sharedOwner=false){
    let matches=info.name?records.filter(r=>classification(r).name===info.name&&compatible(application,r,'付款主体')&&r.values['对公付款0A流程号']?.t!=='e'):[];
    if(ids.length)matches=matches.filter(r=>ids.length===1&&oas(r).length===1&&oas(r)[0]===ids[0]);

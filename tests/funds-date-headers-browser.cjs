@@ -68,7 +68,7 @@ const C=require('../funds-core.js'),{fixtures}=require('./funds-fixtures.cjs');
     await assert.rejects(()=>exportBytes(complex,result),/日期表头 F1.*共享或数组公式/,type+' 日期公式不静默改写');
    }
   }
-  // Only the generated normal-payment sheet switches back to native Excel dates.
+  // Generated dates must use the destination workbook's date system.
   for(const date1904 of [false,true]){
    const serial=stamp=>(Date.parse(stamp+'T00:00:00Z')-Date.UTC(1899,11,30))/86400000,offset=date1904?1462:0;
    const native=(stamp,month=false)=>({t:'n',v:serial(stamp),z:month?'yyyy"年"m"月"':C.DATE_FORMAT}),text=v=>({t:'s',v}),amount=v=>({t:'n',v,z:'#,##0.00'});
@@ -83,7 +83,9 @@ const C=require('../funds-core.js'),{fixtures}=require('./funds-fixtures.cjs');
    const retained=X.utils.aoa_to_sheet([['原日期','说明'],[serial('2026-11-13')-offset,'原工作表内容']]);retained.A2.z='yyyy-mm-dd';retained.A2.f='DATE(2026,11,13)';
    const book=X.utils.book_new();book.Workbook={WBProps:{date1904}};X.utils.book_append_sheet(book,source,'谈判付款');X.utils.book_append_sheet(book,retained,'原工作表');
    const input=Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}));
-   const result={normalHeaders:headers,normalRows:rows,reviewHeaders:['核对说明'],reviewRows:[[text('保留核对说明')]],progressHeaders:['申请日期'],progressRows:[[native('2026-11-05')]],highlights:{normalRows:[2]},negotiated:{sheetName:'谈判付款',headerRow:0,headers:['供应商','原日期','金额'],rows:[],updates:[],managedColumns:[],columnOrder:[0,1,2],sourceRange:X.utils.decode_range(source['!ref'])}};
+   const result={normalHeaders:headers,normalRows:rows,reviewHeaders:['核对说明'],reviewRows:[[text('保留核对说明')]],progressHeaders:['申请日期','应付时间'],progressRows:[
+    [{...native('2026-11-05'),z:'yyyy-mm-dd'},native('2026-11-18')],[text(''),text('')],[text('日期未知'),text('未对账待定')]
+   ],highlights:{normalRows:[2]},negotiated:{sheetName:'谈判付款',headerRow:0,headers:['供应商','原日期','金额'],rows:[],updates:[],managedColumns:[],columnOrder:[0,1,2],sourceRange:X.utils.decode_range(source['!ref'])}};
    const originalResult=JSON.stringify(result),originalSourceDate=await xmlCell(input,'B2');
    const expectedDates=[['A2','2026-11-01','2026年11月'],['B2','2026-11-18','2026年11月18日'],['D2','2026-11-03','2026年11月3日'],['E2','2026-11-05','2026年11月5日'],['F2','2026-11-09','2026/11/09周'],['C3','2026-12-15','2026年12月'],['F3','2026-12-14','2026/12/14周'],['A5','2027-01-01','2027年1月'],['C5','2027-01-08','2027年1月8日']];
    const verify=async bytes=>{
@@ -99,7 +101,11 @@ const C=require('../funds-core.js'),{fixtures}=require('./funds-fixtures.cjs');
     assert.equal(normal.J2.f,'H2-I2');assert.equal(normal.L3.t,'s');assert.equal(normal.L3.v,'00000123');
     assert.equal(normal['!autofilter'].ref,'A1:L5');assert(normal['!cols'].every(c=>c.width>=12));
     for(let c=0;c<headers.length;c++)assert.equal(normal[X.utils.encode_cell({r:1,c})].s.fgColor.rgb,'FF0000','整行标红仍覆盖日期列');
-    assert.equal(saved.Sheets.付款进度整理.A2.t,'s');assert.equal(saved.Sheets.付款进度整理.A2.v,'2026年11月5日');assert.equal(saved.Sheets.付款进度整理.A2.z,'@','其他生成sheet沿用现有文本日期规则');
+    const progress=saved.Sheets.付款进度整理;
+    assert.equal(progress.A2.t,'n');assert.equal(progress.A2.v,serial('2026-11-05')-offset);assert.equal(progress.A2.z,'yyyy-mm-dd');
+    assert.equal(X.SSF.format(progress.A2.z,progress.A2.v,{date1904}),'2026-11-05');
+    assert.equal(progress.A3?.v??'','');assert.equal(progress.A4.t,'s');assert.equal(progress.A4.v,'日期未知');
+    assert.equal(progress.B2.t,'s');assert.equal(progress.B2.v,'2026年11月18日');assert.equal(progress.B2.z,'@');
     assert.equal(await xmlCell(bytes,'B2'),originalSourceDate,'谈判原日期单元格不改变');
     const originalXml=await page.evaluate(async({input,output})=>{
      const before=await JSZip.loadAsync(Uint8Array.from(input)),after=await JSZip.loadAsync(Uint8Array.from(output));

@@ -57,7 +57,7 @@ test('每笔申请一行、重复及未进入付款表申请保留，来源日�
  assert.deepEqual(p.map(row=>row['是否已付款'].v),['待核对','未付款','待核对','未付款']);
  assert.deepEqual(p.map(row=>row['跟单员'].v),['李奇','徐英','李奇','']);
  assert.equal(display(p[0]['应付时间']),'2026年11月6日');assert.equal(display(p[1]['应付时间']),'2026年11月9日');
- assert.equal(display(p[0]['申请日期']),'2026年11月1日');assert.equal(p[0]['申请日期'].t,'n');assert.equal(p[3]['申请付款金额'].t,'n');assert.equal(p[0]['对公付款OA号'].t,'s');
+ assert.equal(display(p[0]['申请日期']),'2026-11-01');assert.equal(p[0]['申请日期'].t,'n');assert.equal(p[3]['申请付款金额'].t,'n');assert.equal(p[0]['对公付款OA号'].t,'s');
  assert.equal(p[0]['付款主体'].v,'浙江迈德斯特医疗器械科技有限公司');assert.equal(p[0]['申请人'].v,'OA申请人');
  assert.equal(r.stats.pending,0);assert.equal(review(r).length,0);
  assert.deepEqual(r.highlights.negotiatedCells,['M2']);assert.equal(r.negotiated.rows[0][4].v,0);assert.equal(r.negotiated.rows[0][5].f,'D2-E2');assert.equal(JSON.stringify(i),before);
@@ -154,7 +154,7 @@ test('空白、零值、金额异常、日期异常及1904日期分别保留，�
   assert.equal(c.v,typeof value==='object'?'#REF!':value);assert.equal(c.t,typeof value==='number'?'n':'s');assert.equal(r.progressRows.length,4);
  }
  const i=fixture();set(i,'applications','申请日期',3,'日期未知');let r=C.build(i);assert.equal(records(r)[1]['申请日期'].v,'日期未知');assert.match(review(r).find(row=>row[8].v===3)[5].v,/申请日期为空或无法识别/);
- i.applications.book.Workbook={WBProps:{date1904:true}};set(i,'applications','申请日期',3,46328-1462);r=C.build(i);assert.equal(display(records(r)[1]['申请日期']),'2026年11月2日');
+ i.applications.book.Workbook={WBProps:{date1904:true}};set(i,'applications','申请日期',3,46328-1462);r=C.build(i);assert.equal(display(records(r)[1]['申请日期']),'2026-11-02');
 });
 test('旧合同号兼容；新流程编码列存在且为空时不回退；不依据OA申请人填跟单员',()=>{
  const i=fixture(),s=i.applications.book.Sheets.付款申请汇总;s.D1.v='合同号';assert.equal(records(C.build(i))[0]['是否已付款'].v,'待核对');
