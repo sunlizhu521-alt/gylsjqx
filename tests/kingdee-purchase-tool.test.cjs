@@ -48,6 +48,7 @@ function harness(options={}){
   const html=fs.readFileSync(require.resolve('../kingdee-purchase.html'),'utf8');
   for(const m of html.matchAll(/\bid="([^"]+)"/g))nodes.set(m[1],new Element());
   const doc={getElementById:id=>{assert(nodes.has(id),id);return nodes.get(id);},createElement:tag=>new Element(tag),body:new Element('body')};
+  const parentDoc={createElement:tag=>new Element(tag),body:new Element('body')};
   const core={
     HEADERS:{orders:['事业部','运营','物料编码','SKU','名称','采购数量','交付数量','未交付数量'],receipts:['事业部','运营','物料编码','SKU','名称','仓库类型','采购入库数量','内部交易入库数量','入库数量'],deliveries:Array.from({length:16},(_,i)=>'列'+i)},
     previousMonth:()=> '2026-11',filename:month=>month.replace('-','年')+'月金蝶采购订单和采购入库单.xlsx',
@@ -61,10 +62,12 @@ function harness(options={}){
   };
   const db=options.db||database(),storage=options.storage||localStore();
   const window={KingdeePurchaseCore:core,KingdeePurchaseExport:async result=>{exports.push(JSON.parse(JSON.stringify(result)));if(options.exportError)throw Error(options.exportError);return new Uint8Array([1]);},XLSX:{},JSZip:{},indexedDB:db,localStorage:storage};
+  if(options.parentMode==='same-origin')window.parent={document:parentDoc};
+  if(options.parentMode==='cross-origin')window.parent=Object.defineProperty({},'document',{get(){throw Error('SecurityError: cross-origin frame');}});
   function Option(text,value){const e=new Element('option');e.textContent=text;e.value=value;return e;}
   vm.runInNewContext(fs.readFileSync(require.resolve('../kingdee-purchase-tool.js'),'utf8'),{window,document:doc,Option,Date,Intl,Blob,console,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},setTimeout:fn=>{fn();return 1;}},{filename:'kingdee-purchase-tool.js'});
   const get=id=>nodes.get(id);
-  return {get,db,storage,downloads,exports,builds,reads,
+  return {get,db,storage,downloads,exports,builds,reads,doc,parentDoc,
     upload:async(kind,f)=>{get(kind+'File').files=[f];await get(kind+'File').dispatch('change');},
     change:async(id,v)=>{get(id).value=v;await get(id).dispatch('change');}
   };
@@ -189,4 +192,18 @@ test('本地标记和IndexedDB均不可用时明确说明旧缓存可能仍存�
  await h.upload('division',file('错误替换.xlsx',{bad:true}));
  assert.equal(h.get('download').disabled,true);assert.match(h.get('issues').textContent,/无法保存缓存失效标记，旧缓存可能仍存在/);assert.equal(h.db.records.get('division').filename,'division.xlsx');
  assert.doesNotMatch(h.get('issues').textContent,/已停用旧缓存/);
+});
+
+test('同源内嵌由父文档触发下载，跨域或独立页面回退当前文档',async()=>{
+ for(const parentMode of ['same-origin','cross-origin','standalone']){
+  const h=harness({parentMode});await fill(h);await h.get('download').click();
+  assert.deepEqual(h.downloads,['2026年11月金蝶采购订单和采购入库单.xlsx'],parentMode);
+  const childAnchors=h.doc.body.children.filter(node=>node.tagName==='A');
+  const parentAnchors=h.parentDoc.body.children.filter(node=>node.tagName==='A');
+  assert.equal(parentAnchors.length,parentMode==='same-origin'?1:0,parentMode+' parent');
+  assert.equal(childAnchors.length,parentMode==='same-origin'?0:1,parentMode+' child');
+  const anchor=(parentMode==='same-origin'?parentAnchors:childAnchors)[0];
+  assert.equal(anchor.href,'blob:test');assert.equal(anchor.download,h.downloads[0]);
+  assert.match(h.get('status').textContent,/已生成/);assert.equal(h.get('download').disabled,false);
+ }
 });

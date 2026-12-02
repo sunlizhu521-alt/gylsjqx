@@ -186,7 +186,10 @@
     try{
       const filename=C.filename($('reportMonth').value),bytes=await window.KingdeePurchaseExport(result);
       url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-      const link=document.createElement('a');link.href=url;link.download=filename;document.body.append(link);link.click();link.remove();$('status').textContent='已生成：'+filename;
+      // 同源首页内嵌时由主文档触发下载，兼容不接收子框架下载的浏览器。
+      let downloadDocument=document;
+      try{if(window.parent?.document?.body)downloadDocument=window.parent.document;}catch(_error){}
+      const link=downloadDocument.createElement('a');link.href=url;link.download=filename;downloadDocument.body.append(link);link.click();link.remove();$('status').textContent='已生成：'+filename;
     }catch(error){$('status').textContent='导出失败：'+error.message+'。可以重新下载。';}
     finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);exporting=false;controls();}
   });
