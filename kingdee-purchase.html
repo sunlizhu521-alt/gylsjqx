@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>金蝶采购订单和采购入库单｜供应链数据清洗</title>
+  <link rel="stylesheet" href="styles-merge14.css?v=tools-cleanup-20261027-38">
+  <style>
+    main{margin:24px auto;padding:20px;min-width:0}section{margin:18px 0;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);min-width:0}
+    h2{font-size:1.15rem;margin:0 0 14px}p,small,li{line-height:1.7}label{display:block;font-weight:600;margin-bottom:8px}input,button,select{font:inherit;max-width:100%;box-sizing:border-box}
+    input[type=file]{width:100%}input::file-selector-button,button,select,input[type=month]{padding:9px 12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text)}
+    button,input::file-selector-button{cursor:pointer}button{background:#315b9d;color:#fff;border:0}button:disabled{opacity:.45;cursor:not-allowed}small,.muted{color:var(--muted)}small{display:block}
+    .uploads-scroll{overflow-x:auto}.uploads{display:grid;grid-template-columns:repeat(4,minmax(245px,1fr));gap:14px}.upload{padding:14px;border:1px solid var(--line);border-radius:10px;min-width:0}
+    .reference,#status{white-space:pre-wrap;overflow-wrap:anywhere}.reference{margin:12px 0;min-height:64px}.remove{padding:5px 0;background:transparent;color:var(--muted);font-size:.9rem;text-decoration:underline}
+    .actions{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;margin-top:20px}.actions label{margin:0 0 6px}#status{margin:14px 0 0}
+    details{margin-top:14px}summary{cursor:pointer;color:var(--accent);font-weight:600}details li{margin:6px 0}#issues{max-height:350px;overflow:auto;padding-left:24px}.error{color:#b42318}
+    .preview{max-height:520px;overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:13px}th,td{border:1px solid #667085;text-align:center;vertical-align:middle;padding:8px 12px;white-space:nowrap;min-width:80px}th{position:sticky;top:0;background:#315b9d;color:#fff}td{background:#fff;color:#172033}
+    .count{font-size:.95rem;font-weight:400;color:var(--muted)}.pager{display:flex;gap:12px;align-items:center;justify-content:flex-end;margin-top:12px}[hidden]{display:none!important}
+    @media(max-width:700px){main{padding:10px}section{padding:14px}.actions{gap:12px}.actions>div{flex:1 1 150px}}
+  </style>
+</head>
+<body><main>
+  <a href="index.html">← 返回工具箱</a>
+  <h1>金蝶采购订单和采购入库单</h1>
+  <p>按月汇总采购与入库数量，关联采购订单核对交付时间。</p>
+  <section>
+    <div class="uploads-scroll"><div class="uploads">
+      <div class="upload"><label for="divisionFile">采购分工明细</label><input id="divisionFile" type="file" accept=".xlsx,.xls" disabled><small>自动保存在当前浏览器，下次恢复。</small><small class="reference" id="divisionReference">尚未上传</small><button class="remove" id="clear-division" hidden>移除并清除缓存</button></div>
+      <div class="upload"><label for="ordersFile">金蝶采购订单</label><input id="ordersFile" type="file" accept=".xlsx,.xls" disabled><small>每次打开均需重新上传，不保存。</small><small class="reference" id="ordersReference">尚未上传</small><button class="remove" id="clear-orders" hidden>移除文件</button></div>
+      <div class="upload"><label for="receiptsFile">金蝶采购入库单</label><input id="receiptsFile" type="file" accept=".xlsx,.xls" disabled><small>每次打开均需重新上传，不保存。</small><small class="reference" id="receiptsReference">尚未上传</small><button class="remove" id="clear-receipts" hidden>移除文件</button></div>
+      <div class="upload"><label for="warehousesFile">仓库列表</label><input id="warehousesFile" type="file" accept=".xlsx,.xls" disabled><small>自动保存在当前浏览器，下次恢复。</small><small class="reference" id="warehousesReference">尚未上传</small><button class="remove" id="clear-warehouses" hidden>移除并清除缓存</button></div>
+    </div></div>
+    <div class="actions">
+      <div><label for="reportMonth">汇总月份</label><input id="reportMonth" type="month" required></div>
+      <div><label for="orderStatus">采购单据状态</label><select id="orderStatus"><option value="">全部</option></select></div>
+      <div><label for="receiptStatus">入库单据状态</label><select id="receiptStatus"><option value="">全部</option></select></div>
+      <div><label for="warehouseType">仓库类型（仅入库）</label><select id="warehouseType"><option value="">全部</option></select></div>
+      <button id="download" disabled>下载汇总及交付情况</button>
+    </div>
+    <p id="status" role="status" aria-live="polite">正在加载工具…</p>
+    <details><summary>查看整理规则</summary><ul>
+      <li>默认上月；采购按采购日期、入库按入库日期筛选。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。状态和仓库默认全部，仓库筛选仅影响入库。</li>
+      <li>未关闭订单：采购数量取原采购数量，交付数量取累计入库，未交付取剩余入库。已关闭且正常：采购数量和交付数量均取累计入库，未交付为0。已关闭且业务关闭：保留原采购数量，交付取累计入库，未交付为0。</li>
+      <li>累计入库数量、剩余入库数量的空白按0处理；公式错误或必要数量异常仍需修正，不用0掩盖错误。源表合计行不重复统计。</li>
+      <li>标准采购入库、委外入库单、工厂端内部交易采购入库单归为采购入库；其他有效类型归为内部交易入库。仓库类型按仓库列表的金蝶名称匹配。</li>
+      <li>按采购订单号、物料编码、供应商关联；入库日期不晚于订单交货日期为按期，否则为逾期。交期不同或无法唯一关联时标为待核对，数量保留且不重复分配。</li>
+      <li>订单交付数量是该月下单订单的累计入库，不是该月实际入库。运营取采购订单原值；SKU按采购分工明细补充，未匹配或冲突会提示。</li>
+      <li>下载三张表：采购订单汇总、采购入库汇总、交付情况。全部文件在浏览器本地处理，原文件不修改。仅分工明细与仓库列表持久保存；切换工具保留本次上传，刷新后订单和入库单须重新上传。</li>
+    </ul></details>
+    <details id="issuePanel" hidden><summary>读取与核对提示（<span id="issueCount">0</span> 项）</summary><ul id="issues"></ul><div class="pager"><button id="issuesPrev">上一页</button><span id="issuesPage"></span><button id="issuesNext">下一页</button></div></details>
+  </section>
+  <div id="result" hidden>
+    <section><h2>采购订单汇总 <span class="count" id="ordersCount"></span></h2><p class="muted" id="ordersStats"></p><div class="preview" id="ordersPreview"></div><div class="pager"><button id="ordersPrev">上一页</button><span id="ordersPage"></span><button id="ordersNext">下一页</button></div></section>
+    <section><h2>采购入库汇总 <span class="count" id="receiptsCount"></span></h2><p class="muted" id="receiptsStats"></p><div class="preview" id="receiptsPreview"></div><div class="pager"><button id="receiptsPrev">上一页</button><span id="receiptsPage"></span><button id="receiptsNext">下一页</button></div></section>
+    <section><h2>交付情况 <span class="count" id="deliveriesCount"></span></h2><div class="preview" id="deliveriesPreview"></div><div class="pager"><button id="deliveriesPrev">上一页</button><span id="deliveriesPage"></span><button id="deliveriesNext">下一页</button></div></section>
+  </div>
+</main>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="kingdee-purchase-core.js?v=20261203-1"></script>
+<script src="kingdee-purchase-export.js?v=20261203-1"></script>
+<script src="kingdee-purchase-tool.js?v=20261203-1"></script>
+</body>
+</html>

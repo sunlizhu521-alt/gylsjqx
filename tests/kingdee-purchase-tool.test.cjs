@@ -1,0 +1,192 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+const flush=async()=>{for(let i=0;i<16;i++)await new Promise(resolve=>setImmediate(resolve));};
+const encode=value=>Buffer.from(JSON.stringify(value));
+const file=(name,payload={},extra={})=>({name,size:100,arrayBuffer:async()=>encode(payload),...extra});
+function database(seed={}){
+  const records=new Map(Object.entries(seed)),operations=[];
+  let fail=false,held=null;
+  return {records,operations,setFail:value=>{fail=value;},holdNext:(operation,key)=>{const task=deferred();held={operation,key,task};return task;},open(){
+    const request={};
+    setImmediate(()=>{
+      if(fail){request.error=Error('存储不可用');request.onerror?.();return;}
+      request.result={close(){},transaction(_store,mode){
+        const tx={};
+        tx.objectStore=()=>Object.fromEntries(['get','put','delete'].map(operation=>[operation,(a,b)=>{
+          const key=operation==='put'?b:a,req={};operations.push({operation,key,mode});
+          const pause=held && held.operation===operation && held.key===key ? held.task : null;if(pause)held=null;
+          setImmediate(async()=>{
+            if(pause)await pause.promise;
+            if(operation==='put')records.set(key,a);
+            if(operation==='delete')records.delete(key);
+            req.result=operation==='get'?records.get(key):undefined;
+            req.onsuccess?.();tx.oncomplete?.();
+          });return req;
+        }]));return tx;
+      }};request.onsuccess?.();
+    });return request;
+  }};
+}
+function localStore(){
+ const values=new Map();let failed=false;
+ return {values,setFail:v=>{failed=v;},getItem:key=>{if(failed)throw Error('localStorage不可用');return values.get(key)??null;},setItem:(key,value)=>{if(failed)throw Error('localStorage不可用');values.set(key,value);},removeItem:key=>{if(failed)throw Error('localStorage不可用');values.delete(key);}};
+}
+function harness(options={}){
+  const nodes=new Map(),downloads=[],exports=[],builds=[],reads=[];
+  class Element{
+    constructor(tag='div'){this.tagName=tag.toUpperCase();this.listeners={};this.children=[];this.value='';this.files=[];this.disabled=false;this.hidden=false;this._text='';this._html='';}
+    set textContent(v){this._text=String(v);this.children=[];} get textContent(){return this._text+this.children.map(c=>c.textContent).join('');}
+    set innerHTML(v){this._html=String(v);this.children=[];this._text='';}get innerHTML(){return this._html;}
+    append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;this._text='';this._html='';}
+    addEventListener(type,fn){(this.listeners[type]||=[]).push(fn);}async dispatch(type){for(const fn of this.listeners[type]||[])await fn({target:this});}
+    click(){if(this.disabled)return Promise.resolve();if(this.tagName==='A')downloads.push(this.download);return this.dispatch('click');}remove(){}
+  }
+  const html=fs.readFileSync(require.resolve('../kingdee-purchase.html'),'utf8');
+  for(const m of html.matchAll(/\bid="([^"]+)"/g))nodes.set(m[1],new Element());
+  const doc={getElementById:id=>{assert(nodes.has(id),id);return nodes.get(id);},createElement:tag=>new Element(tag),body:new Element('body')};
+  const core={
+    HEADERS:{orders:['事业部','运营','物料编码','SKU','名称','采购数量','交付数量','未交付数量'],receipts:['事业部','运营','物料编码','SKU','名称','仓库类型','采购入库数量','内部交易入库数量','入库数量'],deliveries:Array.from({length:16},(_,i)=>'列'+i)},
+    previousMonth:()=> '2026-11',filename:month=>month.replace('-','年')+'月金蝶采购订单和采购入库单.xlsx',
+    readBook:async bytes=>JSON.parse(Buffer.from(bytes).toString()),
+    readSource:(book,kind,filename)=>{reads.push({kind,filename});if(book.bad)throw Error('缺少表头');return {kind,filename,rows:book.rows||[{name:book.name||kind,quantity:book.quantity??12}],errors:book.errors||[],warnings:book.warnings||[]};},
+    build:(sources,settings)=>{
+      builds.push({sources,settings:{...settings}});
+      const rows=sources.orders.rows.map(row=>['事业部','运营','0001','SKU',row.name,row.quantity,0,row.quantity]);
+      return {month:settings.month,orders:{rows},receipts:{rows:[['事业部','运营','0001','SKU',sources.receipts.rows[0].name,'材料仓',3,1,4]]},deliveries:{rows:[]},errors:Object.values(sources).flatMap(s=>s.errors),warnings:Object.values(sources).flatMap(s=>s.warnings),stats:{orderCount:rows.length,receiptCount:1,purchaseQty:rows.reduce((n,r)=>n+r[5],0),deliveredQty:0,remainingQty:0,purchaseReceiptQty:3,internalReceiptQty:1,receiptQty:4},filters:{orderStatuses:['已审核','创建','（空白）'],receiptStatuses:['已审核','审核中'],warehouseTypes:['材料仓','未匹配仓库']}};
+    },...options.core
+  };
+  const db=options.db||database(),storage=options.storage||localStore();
+  const window={KingdeePurchaseCore:core,KingdeePurchaseExport:async result=>{exports.push(JSON.parse(JSON.stringify(result)));if(options.exportError)throw Error(options.exportError);return new Uint8Array([1]);},XLSX:{},JSZip:{},indexedDB:db,localStorage:storage};
+  function Option(text,value){const e=new Element('option');e.textContent=text;e.value=value;return e;}
+  vm.runInNewContext(fs.readFileSync(require.resolve('../kingdee-purchase-tool.js'),'utf8'),{window,document:doc,Option,Date,Intl,Blob,console,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},setTimeout:fn=>{fn();return 1;}},{filename:'kingdee-purchase-tool.js'});
+  const get=id=>nodes.get(id);
+  return {get,db,storage,downloads,exports,builds,reads,
+    upload:async(kind,f)=>{get(kind+'File').files=[f];await get(kind+'File').dispatch('change');},
+    change:async(id,v)=>{get(id).value=v;await get(id).dispatch('change');}
+  };
+}
+async function fill(h){await flush();for(const kind of ['division','orders','receipts','warehouses'])await h.upload(kind,file(kind+'.xlsx'));}
+
+test('四槽齐备才生成三表，月份与状态筛选只重算，不重新读取文件',async()=>{
+ const h=harness();await flush();assert.equal(h.get('reportMonth').value,'2026-11');
+ await h.upload('orders',file('订单.xlsx'));assert.equal(h.get('download').disabled,true);
+ await h.upload('division',file('分工.xlsx'));await h.upload('receipts',file('入库.xlsx'));await h.upload('warehouses',file('仓库.xlsx'));
+ assert.equal(h.get('download').disabled,false);assert.equal(h.get('result').hidden,false);
+ const count=h.reads.length;
+ await h.change('reportMonth','2026-10');await h.change('orderStatus','创建');await h.change('receiptStatus','审核中');await h.change('warehouseType','未匹配仓库');
+ assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',orderStatus:'创建',receiptStatus:'审核中',warehouseType:'未匹配仓库'});
+ await h.get('download').click();assert.equal(h.downloads[0],'2026年10月金蝶采购订单和采购入库单.xlsx');assert.equal(h.exports[0].month,'2026-10');
+ await h.change('reportMonth','2026-13');assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
+});
+
+test('仅分工与仓库持久保存，重新打开恢复原始文件及引用时间；订单入库必须新上传',async()=>{
+ const db=database(),h=harness({db});await fill(h);
+ assert.deepEqual([...db.records.keys()].sort(),['division','warehouses']);
+ assert.equal(db.operations.some(o=>['orders','receipts'].includes(o.key)),false);
+ const division=db.records.get('division');assert.equal(division.filename,'division.xlsx');assert(division.bytes);assert(division.referenceTime);
+ const reopened=harness({db});await flush();
+ assert.match(reopened.get('divisionReference').textContent,/division.xlsx/);assert.match(reopened.get('divisionReference').textContent,/已从浏览器恢复/);assert.match(reopened.get('divisionReference').textContent,new RegExp(division.referenceTime));
+ assert.equal(reopened.get('ordersReference').textContent,'尚未上传');assert.equal(reopened.get('receiptsReference').textContent,'尚未上传');assert.equal(reopened.get('download').disabled,true);
+ await reopened.upload('orders',file('新订单.xlsx'));await reopened.upload('receipts',file('新入库.xlsx'));assert.equal(reopened.get('download').disabled,false);
+});
+
+test('移除维度同时清除缓存并禁用下载，重开不恢复；替换失败不复用旧缓存或旧结果',async()=>{
+ const h=harness();await fill(h);await h.get('clear-division').click();assert.equal(h.db.records.has('division'),false);assert.equal(h.get('download').disabled,true);
+ await h.upload('division',file('新分工.xlsx'));assert.equal(h.db.records.get('division').filename,'新分工.xlsx');
+ await h.upload('division',file('错误.xlsx',{bad:true}));assert.equal(h.db.records.has('division'),false);assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);assert.match(h.get('issues').textContent,/错误.xlsx.*缺少表头/);
+ const reopened=harness({db:h.db});await flush();assert.equal(reopened.get('divisionReference').textContent,'尚未上传');
+});
+
+test('替换慢上传使旧成功结果失效，旧文件不覆盖新结果或缓存',async()=>{
+ const h=harness();await fill(h);const pending=deferred();
+ const old=h.upload('division',file('旧文件.xlsx',{}, {arrayBuffer:()=>pending.promise}));
+ assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
+ await h.upload('division',file('最新文件.xlsx',{name:'最新'}));pending.resolve(encode({name:'旧内容'}));await old;
+ assert.equal(h.db.records.get('division').filename,'最新文件.xlsx');assert.equal(h.get('download').disabled,false);assert.equal(h.builds.at(-1).sources.division.rows[0].name,'最新');
+});
+
+test('慢缓存恢复不覆盖在恢复期间新上传的分工数据',async()=>{
+ const pending=deferred(),started=deferred();
+ const db=database({division:{filename:'旧缓存.xlsx',referenceTime:'2026/12/2 10:00',bytes:encode({slow:true})}});
+ const h=harness({db,core:{readBook:async bytes=>{const value=JSON.parse(Buffer.from(bytes).toString());if(value.slow){started.resolve();await pending.promise;}return value;}}});
+ await started.promise;await h.upload('division',file('最新.xlsx',{name:'新的分工'}));pending.resolve();await flush();
+ await h.upload('orders',file('订单.xlsx'));await h.upload('receipts',file('入库.xlsx'));await h.upload('warehouses',file('仓库.xlsx'));
+ assert.equal(h.builds.at(-1).sources.division.rows[0].name,'新的分工');assert.equal(db.records.get('division').filename,'最新.xlsx');assert.match(h.get('divisionReference').textContent,/最新.xlsx/);
+});
+
+test('移除使读取中的订单失效，读取失败清除旧结果，重传可恢复',async()=>{
+ const h=harness();await fill(h);const pending=deferred();
+ const reading=h.upload('orders',file('慢订单.xlsx',{}, {arrayBuffer:()=>pending.promise}));await h.get('clear-orders').click();pending.resolve(encode({name:'旧订单'}));await reading;
+ assert.equal(h.get('ordersReference').textContent,'尚未上传');assert.equal(h.get('download').disabled,true);
+ await h.upload('orders',file('坏订单.xlsx',{bad:true}));assert.match(h.get('issues').textContent,/坏订单.xlsx/);assert.equal(h.get('result').hidden,true);
+ await h.upload('orders',file('有效订单.xlsx',{name:'有效记录'}));assert.equal(h.get('download').disabled,false);assert.match(h.get('ordersPreview').innerHTML,/有效记录/);
+});
+
+test('损坏缓存清除并提示；无法持久保存时本次有效文件仍可下载',async()=>{
+ const db=database({division:{filename:'坏缓存.xlsx',referenceTime:'2026/12/1',bytes:encode({bad:true})}}),h=harness({db});await flush();
+ assert.equal(db.records.has('division'),false);assert.match(h.get('issues').textContent,/缓存恢复失败/);assert.equal(h.get('download').disabled,true);
+ db.setFail(true);for(const kind of ['division','orders','receipts','warehouses'])await h.upload(kind,file(kind+'.xlsx'));
+ assert.equal(h.get('download').disabled,false);assert.match(h.get('issues').textContent,/未保存缓存/);
+});
+
+test('预览和提示均分页，完整结果传给导出；错误时禁止下载且导出失败可重试',async()=>{
+ const h=harness({exportError:'导出测试异常'});await fill(h);
+ await h.upload('orders',file('多行.xlsx',{rows:Array.from({length:101},(_,i)=>({name:'物料'+i,quantity:i})),warnings:Array.from({length:205},(_,i)=>'提示'+i)}));
+ assert.equal(h.get('ordersPage').textContent,'第 1 / 2 页');assert.doesNotMatch(h.get('ordersPreview').innerHTML,/<td>物料100<\/td>/);await h.get('ordersNext').click();assert.match(h.get('ordersPreview').innerHTML,/<td>物料100<\/td>/);
+ assert.equal(h.get('issues').children.length,100);assert.equal(h.get('issuesPage').textContent,'第 1 / 3 页');await h.get('issuesNext').click();assert.equal(h.get('issues').children[0].textContent,'提示100');
+ await h.get('download').click();assert.equal(h.exports[0].orders.rows.length,101);assert.equal(h.downloads.length,0);assert.match(h.get('status').textContent,/导出测试异常/);assert.equal(h.get('download').disabled,false);
+ await h.upload('orders',file('错误数量.xlsx',{errors:['来源!L2数量错误']}));assert.equal(h.get('download').disabled,true);assert.match(h.get('issues').textContent,/来源!L2数量错误/);
+});
+
+test('真实核心集成：四份Excel上传、日期和状态筛选、下载结果一致',async()=>{
+ const X=require('../vendor/xlsx.full.min.js'),real=require('../kingdee-purchase-core.js');
+ const workbook=rows=>{const b=X.utils.book_new();X.utils.book_append_sheet(b,X.utils.aoa_to_sheet(rows),'Sheet1');return X.write(b,{type:'array',bookType:'xlsx'});};
+ const input=(name,rows)=>file(name,{}, {arrayBuffer:async()=>workbook(rows)});
+ const h=harness({core:{...real,previousMonth:()=> '2026-11'}});await flush();
+ await h.upload('division',input('分工.xlsx',[['正确物料编码','SKU'],['000123','型号甲']]));
+ await h.upload('warehouses',input('仓库.xlsx',[['金蝶名称','仓库类型'],['仓库甲','采购&交易入库仓']]));
+ const headers=['单据编号','采购日期','供应商','单据状态','关闭状态','业务关闭','物料编码','物料名称','事业部','运营','采购数量','累计入库数量','剩余入库数量','交货日期'];
+ await h.upload('orders',input('订单.xlsx',[headers,['CGDD0001','2026/11/1','供应商甲','已审核','未关闭','正常','000123','商品甲','事业部甲','运营甲',10,8,2,'2026/11/20'],['CGDD0002','2026/11/1','供应商甲','创建','未关闭','正常','000123','商品甲','事业部甲','运营甲',3,0,3,'2026/11/21']]));
+ await h.upload('receipts',input('入库.xlsx',[['单据类型','单据编号','入库日期','供应商','单据状态','物料编码','物料名称','实收数量','仓库','订单单号','SKU'],['标准采购入库','CGRK0001','2026/11/19','供应商甲','已审核','000123','商品甲',8,'仓库甲','CGDD0001','型号甲']]));
+ assert.equal(h.get('download').disabled,false);assert.match(h.get('ordersStats').textContent,/采购数量 13.00/);assert.match(h.get('deliveriesPreview').innerHTML,/>按期</);
+ await h.change('orderStatus','已审核');assert.match(h.get('ordersStats').textContent,/采购数量 10.00/);await h.get('download').click();
+ assert.equal(h.exports[0].orders.rows[0][5],10);assert.equal(h.exports[0].deliveries.rows[0][10],'2026-11-19');assert.equal(h.exports[0].deliveries.rows[0][11],'2026-11-20');assert.equal(h.exports[0].receipts.rows[0][8],8);
+});
+
+test('缓存删除失败后坏分工替换留下失效标记，重开不会恢复旧字节',async()=>{
+ const h=harness();await fill(h);const old=h.db.records.get('division');h.db.setFail(true);
+ await h.upload('division',file('错误新分工.xlsx',{bad:true}));
+ assert.equal(h.db.records.get('division'),old);assert.equal(h.storage.values.has('gylsjqx-kingdee-purchase-cache-invalid-division'),true);assert.equal(h.get('download').disabled,true);
+ h.db.setFail(false);const reopened=harness({db:h.db,storage:h.storage});await flush();
+ assert.equal(reopened.reads.some(r=>r.kind==='division'),false);assert.equal(h.db.records.has('division'),false);assert.equal(h.storage.values.has('gylsjqx-kingdee-purchase-cache-invalid-division'),false);
+ assert.match(reopened.get('issues').textContent,/上次替换或清除未完成/);assert.equal(reopened.get('download').disabled,true);
+ await reopened.upload('division',file('确认新分工.xlsx'));assert.equal(h.db.records.get('division').filename,'确认新分工.xlsx');
+ assert.equal(h.storage.values.size,0);
+});
+
+test('缓存删除失败后清除仓库，重开仍要求新上传且不回退到旧仓库',async()=>{
+ const h=harness();await fill(h);h.db.setFail(true);await h.get('clear-warehouses').click();
+ assert.equal(h.db.records.has('warehouses'),true);assert.equal(h.storage.values.has('gylsjqx-kingdee-purchase-cache-invalid-warehouses'),true);assert.match(h.get('issues').textContent,/缓存未能清除/);
+ h.db.setFail(false);const reopened=harness({db:h.db,storage:h.storage});await flush();
+ assert.equal(reopened.reads.some(r=>r.kind==='warehouses'),false);assert.equal(h.db.records.has('warehouses'),false);assert.equal(reopened.get('download').disabled,true);
+});
+
+test('旧删除成功不能清除更新上传的失效标记',async()=>{
+ const h=harness();await fill(h);const paused=h.db.holdNext('delete','division');
+ const old=h.upload('division',file('旧请求.xlsx'));await flush();
+ const key='gylsjqx-kingdee-purchase-cache-invalid-division',oldMarker=h.storage.values.get(key);
+ h.db.setFail(true);const latest=h.upload('division',file('新错误.xlsx',{bad:true})),newMarker=h.storage.values.get(key);assert.notEqual(oldMarker,newMarker);
+ paused.resolve();await old;await latest;
+ assert.equal(h.storage.values.get(key),newMarker);assert.match(h.get('issues').textContent,/新错误.xlsx/);assert.equal(h.get('download').disabled,true);
+});
+
+test('本地标记和IndexedDB均不可用时明确说明旧缓存可能仍存在',async()=>{
+ const h=harness();await fill(h);h.storage.setFail(true);h.db.setFail(true);
+ await h.upload('division',file('错误替换.xlsx',{bad:true}));
+ assert.equal(h.get('download').disabled,true);assert.match(h.get('issues').textContent,/无法保存缓存失效标记，旧缓存可能仍存在/);assert.equal(h.db.records.get('division').filename,'division.xlsx');
+ assert.doesNotMatch(h.get('issues').textContent,/已停用旧缓存/);
+});

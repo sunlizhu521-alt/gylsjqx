@@ -1,0 +1,259 @@
+const test = require('node:test'), assert = require('node:assert/strict');
+const X = require('../vendor/xlsx.full.min.js'), Zip = require('../vendor/jszip.min.js');
+const C = require('../kingdee-purchase-core.js');
+
+const headers = {
+  orders: ['单据编号','采购日期','供应商','单据状态','采购组织','关闭状态','物料名称','业务关闭','采购单位','累计入库数量','剩余入库数量','采购数量','委外领料套数','物料编码','交货日期','是否赠品','创建人','事业部','运营'],
+  receipts: ['单据类型','单据编号','入库日期','供应商','单据状态','物料编码','物料名称','实收数量','批号','仓库','含税单价','税率(%)','单价','金额','价税合计','订单单号','SKU'],
+  division: ['正确物料编码','SKU'],
+  warehouses: ['金蝶名称','仓库类型']
+};
+const defaults = {
+  orders: {'单据编号':'CGDD0001','采购日期':'2026/11/1','供应商':'测试供应商','单据状态':'已审核','采购组织':'测试采购组织','关闭状态':'未关闭','物料名称':'测试商品','业务关闭':'正常','采购单位':'个','累计入库数量':40,'剩余入库数量':60,'采购数量':100,'物料编码':'00123','交货日期':'2026/11/15 00:00:00','是否赠品':'否','创建人':'采购员','事业部':'海外事业一部','运营':'运营甲'},
+  receipts: {'单据类型':'标准采购入库','单据编号':'CGRK0001','入库日期':'2026/11/10','供应商':'测试供应商','单据状态':'已审核','物料编码':'00123','物料名称':'测试商品','实收数量':40,'仓库':'测试入库仓','订单单号':'CGDD0001','SKU':'SKU-01'},
+  division: {'正确物料编码':'00123','SKU':'SKU-01'},
+  warehouses: {'金蝶名称':'测试入库仓','仓库类型':'采购&交易入库仓'}
+};
+const sheetName = kind => kind === 'division' ? '产品线明细' : kind === 'warehouses' ? '仓库汇总' : 'Sheet1';
+function book(kind, records = [{}], customHeaders = headers[kind], name = sheetName(kind)) {
+  const b = X.utils.book_new();
+  X.utils.book_append_sheet(b, X.utils.aoa_to_sheet([customHeaders, ...records.map(record => customHeaders.map(key => ({...defaults[kind], ...record})[key] ?? ''))]), name);
+  return b;
+}
+function source(kind, records = [{}]) { return C.readSource(book(kind, records), kind, kind + '.xlsx'); }
+function run(records = {}, options = {}) {
+  const inputs = Object.fromEntries(Object.keys(headers).map(kind => [kind, source(kind, records[kind] ?? [{}])]));
+  return C.build(inputs, {month:'2026-11', orderStatus:'', receiptStatus:'', warehouseType:'', ...options});
+}
+function issues(result) { return [...(result.errors || []), ...(result.warnings || [])].join('\n'); }
+function valueCell(b, kind, key, row, cell) { b.Sheets[sheetName(kind)][X.utils.encode_cell({r:row - 1,c:headers[kind].indexOf(key)})] = cell; }
+
+test('数量显示格式不改变精度，不可精确表示的原值和汇总须阻止导出', () => {
+  const b = book('orders');
+  valueCell(b,'orders','采购数量',2,{t:'n',v:1.2345,z:'0'});
+  const inputs = Object.fromEntries(Object.keys(headers).map(kind=>[kind,kind==='orders'?C.readSource(b,kind,'整数显示.xlsx'):source(kind)]));
+  assert.equal(C.build(inputs,{month:'2026-11'}).stats.purchaseQty,1.2345);
+  for (const amount of ['9007199254740993','0.1234567890123456789','1e-999']) {
+    const parsed = source('orders',[{'采购数量':amount}]);
+    assert.match(parsed.errors.join(' '),/可精确表示/);
+  }
+  const overflow = run({orders:[{'采购数量':Number.MAX_SAFE_INTEGER},{'采购数量':2}]});
+  assert.match(overflow.errors.join(' '),/汇总数量超出可精确表示/);
+  assert.equal(overflow.stats.purchaseQty,null);
+});
+
+test('固定三个工作表表头、文件名及北京时间上月边界', () => {
+  assert.deepEqual(C.HEADERS.orders, ['事业部','运营','物料编码','SKU','名称','采购数量','交付数量','未交付数量']);
+  assert.deepEqual(C.HEADERS.receipts, ['事业部','运营','物料编码','SKU','名称','仓库类型','采购入库数量','内部交易入库数量','入库数量']);
+  assert.deepEqual(C.HEADERS.deliveries, ['事业部','运营','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']);
+  assert.equal(C.filename('2026-11'), '2026年11月金蝶采购订单和采购入库单.xlsx');
+  assert.equal(C.previousMonth(new Date('2026-12-31T15:59:59Z')), '2026-11');
+  assert.equal(C.previousMonth(new Date('2026-12-31T16:00:00Z')), '2026-12');
+  assert.equal(C.previousMonth(new Date('2026-02-28T16:00:00Z')), '2026-02');
+  for (const month of ['', '2026-13', '2026-1']) assert.throws(() => C.filename(month));
+});
+
+test('四种关闭组合分别归一，累计及剩余真正空白按0，重复明细不去重', () => {
+  const records = [
+    {'物料编码':'a','关闭状态':'未关闭','业务关闭':'业务关闭'},
+    {'物料编码':'b','关闭状态':'未关闭','业务关闭':'正常'},
+    {'物料编码':'c','关闭状态':'已关闭','业务关闭':'正常'},
+    {'物料编码':'d','关闭状态':'已关闭','业务关闭':'业务关闭'},
+    {'物料编码':'e','关闭状态':'已关闭','业务关闭':'正常','累计入库数量':'','剩余入库数量':''},
+    {'物料编码':'f','累计入库数量':'','剩余入库数量':''},
+    {'物料编码':'b','关闭状态':'未关闭','业务关闭':'正常'}
+  ];
+  const result = run({orders:records,receipts:[]});
+  assert.equal(result.stats.orderCount, 7);
+  const quantities = Object.fromEntries(result.orders.rows.map(row => [row[2],row.slice(5)]));
+  assert.deepEqual(quantities, {a:[100,40,60],b:[200,80,120],c:[40,40,0],d:[100,40,0],e:[0,0,0],f:[100,0,0]});
+  assert.equal(result.stats.purchaseQty, 540);
+  assert.equal(result.stats.deliveredQty, 200);
+  assert.equal(result.stats.remainingQty, 180);
+  assert.deepEqual(result.errors, []);
+});
+
+test('按采购与入库各自业务月份筛选，订单查找仍包含往月且不因状态过滤丢失关联', () => {
+  const result = run({
+    orders:[{'采购日期':'2026/10/31','单据状态':'创建'},{'单据编号':'CGDD0002','采购日期':'2026/11/30 23:59:59'},{'单据编号':'CGDD0003','采购日期':'2026/12/1'}],
+    receipts:[{}, {'单据编号':'CGRK0002','入库日期':'2026/10/31'}, {'单据编号':'CGRK0003','入库日期':'2026/12/1'}]
+  },{orderStatus:'已审核'});
+  assert.equal(result.stats.orderCount, 1);
+  assert.equal(result.stats.receiptCount, 1);
+  assert.equal(result.deliveries.rows[0][0], '海外事业一部');
+  assert.equal(result.deliveries.rows[0][1], '运营甲');
+  assert.equal(result.deliveries.rows[0][14], '按期');
+});
+
+test('采购入库三类与其他单据分类，全部状态默认纳入，仓库筛选只影响入库', () => {
+  const kinds = ['标准采购入库','委外入库单','工厂端内部交易采购入库单','跨境交易采购入库单','销售公司内部交易采购入库单'];
+  const inputs = {receipts:kinds.map((type,i) => ({'单据类型':type,'单据编号':'CGRK'+i,'实收数量':i+1,'仓库':i===4?'材料仓':'测试入库仓','单据状态':i===3?'审核中':'已审核'})), warehouses:[{}, {'金蝶名称':'材料仓','仓库类型':'生产材料仓'}]};
+  const all = run(inputs);
+  assert.equal(all.stats.receiptCount, 5);
+  assert.equal(all.stats.purchaseReceiptQty, 6);
+  assert.equal(all.stats.internalReceiptQty, 9);
+  assert.equal(all.stats.receiptQty, 15);
+  assert(all.filters.receiptStatuses.includes('审核中'));
+  const selected = run(inputs,{receiptStatus:'已审核',warehouseType:'采购&交易入库仓'});
+  assert.equal(selected.stats.receiptCount,3);
+  assert.equal(selected.stats.receiptQty,6);
+  assert.equal(selected.stats.purchaseQty,100);
+  assert.equal(selected.stats.orderCount,1);
+});
+
+test('按订单号加物料加供应商关联，逐次入库分别判断交期，不重复计入', () => {
+  const result = run({
+    orders:[{}, {'物料编码':'00234','交货日期':'2026/11/10','运营':'运营乙'}],
+    receipts:[{}, {'单据编号':'CGRK0002','入库日期':'2026/11/15'}, {'单据编号':'CGRK0003','入库日期':'2026/11/17'}, {'单据编号':'CGRK0004','物料编码':'00234','入库日期':'2026/11/12','SKU':'SKU-02'}]
+  });
+  assert.deepEqual(result.deliveries.rows.map(row => [row[1],row[13],row[14]]), [['运营甲',0,'按期'],['运营甲',0,'按期'],['运营甲',2,'逾期'],['运营乙',2,'逾期']]);
+  assert.equal(result.stats.receiptCount,4);
+  assert.equal(result.stats.receiptQty,160);
+});
+
+test('相同订单重复行信息一致只读取一次，日期冲突待核对而归属一致仍保留', () => {
+  const same = run({orders:[{},{}]});
+  assert.equal(same.stats.purchaseQty,200);
+  assert.equal(same.stats.receiptQty,40);
+  assert.equal(same.deliveries.rows.length,1);
+  assert.equal(same.deliveries.rows[0][14],'按期');
+  const conflict = run({orders:[{}, {'交货日期':'2026/11/20'}]});
+  assert.equal(conflict.stats.receiptQty,40);
+  assert.equal(conflict.deliveries.rows[0][0],'海外事业一部');
+  assert.equal(conflict.deliveries.rows[0][1],'运营甲');
+  assert.equal(conflict.deliveries.rows[0][11],'');
+  assert.equal(conflict.deliveries.rows[0][14],'待核对');
+  assert.match(conflict.deliveries.rows[0][15],/交货|交期/);
+});
+
+test('归属冲突只留空冲突字段，同一明确交期仍可判断；编号物料供应商未匹配不猜测', () => {
+  const conflict = run({orders:[{}, {'运营':'运营乙','事业部':'国内事业部'}]});
+  assert.equal(conflict.deliveries.rows[0][0],'');
+  assert.equal(conflict.deliveries.rows[0][1],'');
+  assert.equal(conflict.deliveries.rows[0][14],'按期');
+  assert.match(conflict.deliveries.rows[0][15],/事业部|运营/);
+  assert.equal(conflict.stats.receiptQty,40);
+  for (const extra of [{'订单单号':'CGDD其他'},{'物料编码':'其他编码'},{'供应商':'另一家供应商'}]) {
+    const result = run({receipts:[extra]});
+    assert.equal(result.deliveries.rows[0][0],'');
+    assert.equal(result.deliveries.rows[0][14],'待核对');
+    assert.equal(result.stats.receiptQty,40);
+    assert.match(result.deliveries.rows[0][15],/订单|关联/);
+  }
+});
+
+test('采购分工优先产品线明细，只按正确编码补SKU，入库原SKU保留且缺失维度可唯一回填', () => {
+  const b = book('division',[{'SKU':'维度SKU'}]);
+  X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([headers.division,['00123','旧表SKU']]),'整理');
+  const inputs = {orders:source('orders'),receipts:source('receipts'),warehouses:source('warehouses'),division:C.readSource(b,'division','分工.xlsx')};
+  const result=C.build(inputs,{month:'2026-11'});
+  assert.equal(result.orders.rows[0][3],'维度SKU');
+  assert.equal(result.receipts.rows[0][3],'SKU-01');
+  const fallback=run({division:[]});
+  assert.equal(fallback.orders.rows[0][3],'SKU-01');
+  const collision=run({division:[{'SKU':'甲'},{'SKU':'乙'}]});
+  assert.equal(collision.orders.rows[0][3],'');
+  assert.match(issues(collision),/SKU/);
+});
+
+test('前导零与业务文本保留，按不同事业部运营分别汇总，空运营不用创建人替代', () => {
+  const result=run({orders:[{}, {'事业部':'国内事业部'}, {'运营':'运营乙'}, {'运营':''}]});
+  assert.equal(result.orders.rows.length,4);
+  assert(result.orders.rows.every(row=>row[2]==='00123'));
+  assert(result.orders.rows.some(row=>row[1]===''));
+  assert(!result.orders.rows.some(row=>row[1]==='采购员'));
+  const b=book('orders');valueCell(b,'orders','物料编码',2,{t:'n',v:123,z:'00000'});
+  const inputs={orders:C.readSource(b,'orders','带格式编码.xlsx'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')};
+  assert.equal(C.build(inputs,{month:'2026-11'}).orders.rows[0][2],'00123');
+});
+
+test('小数量精度及明确0保留，单号相同的重复记录各自计数', () => {
+  const result=run({orders:[{'采购数量':.1,'累计入库数量':0,'剩余入库数量':.1},{'采购数量':.2,'累计入库数量':0,'剩余入库数量':.2},{'采购数量':0,'累计入库数量':0,'剩余入库数量':0}], receipts:[{'实收数量':.1},{'实收数量':.2},{'实收数量':0}]});
+  assert.equal(result.stats.orderCount,3);
+  assert.equal(result.orders.rows[0][5],.3);
+  assert.equal(result.orders.rows[0][6],0);
+  assert.equal(result.orders.rows[0][7],.3);
+  assert.equal(result.stats.receiptCount,3);
+  assert.equal(result.receipts.rows[0][8],.3);
+});
+
+test('原生Excel日期、1904日期系统、日期对象均按实际日判断，非法日期不归入月份', () => {
+  for (const date1904 of [false,true]) {
+    const b=book('orders'), start=date1904?Date.UTC(1904,0,1):Date.UTC(1899,11,30);
+    b.Workbook={WBProps:{date1904}};
+    valueCell(b,'orders','采购日期',2,{t:'n',v:(Date.UTC(2026,10,1)-start)/86400000,z:'yyyy-mm-dd'});
+    valueCell(b,'orders','交货日期',2,{t:'n',v:(Date.UTC(2026,10,15)-start)/86400000,z:'yyyy-mm-dd'});
+    const result=C.build({orders:C.readSource(b,'orders','日期.xlsx'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
+    assert.equal(result.stats.orderCount,1);
+    assert.equal(result.deliveries.rows[0][11],'2026-11-15');
+  }
+  const b=book('receipts');valueCell(b,'receipts','入库日期',2,{t:'d',v:new Date('2026-11-17T00:00:00Z')});
+  const typed=C.build({orders:source('orders'),receipts:C.readSource(b,'receipts','日期.xlsx'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
+  assert.equal(typed.deliveries.rows[0][10],'2026-11-17');
+  assert.equal(typed.deliveries.rows[0][13],2);
+  const invalid=run({orders:[{'采购日期':'2026-11-31'}]});
+  assert.equal(invalid.stats.orderCount,0);
+  assert.match(issues(invalid),/日期|时间/);
+});
+
+test('数量或必要公式异常不能当0，只有明确数值缓存可计算', () => {
+  for (const [kind,field] of [['orders','采购数量'],['orders','累计入库数量'],['orders','剩余入库数量'],['receipts','实收数量']]) {
+    for (const cell of [{t:'s',v:'不确定'},{t:'b',v:true},{t:'e',v:23},{t:'n',f:'SUM(A99:A100)'},{t:'n',v:46000,z:'yyyy-mm-dd'}]) {
+      const b=book(kind);valueCell(b,kind,field,2,cell);
+      const result=C.readSource(b,kind,kind+'.xlsx');
+      assert(result.errors.length,kind+' '+field+' '+JSON.stringify(cell));
+      assert.match(result.errors.join('\n'),/xlsx.*(Sheet1|第2行)/);
+    }
+  }
+  for (const kind of ['orders','receipts']) {
+    const field=kind==='orders'?'采购数量':'实收数量';
+    const b=book(kind);valueCell(b,kind,field,2,{t:'n',f:'20*2',v:40});
+    assert.deepEqual(C.readSource(b,kind,kind+'.xlsx').errors,[]);
+    valueCell(b,kind,field,2,{t:'s',v:''});
+    assert(C.readSource(b,kind,kind+'.xlsx').errors.length,'采购及实收数量空白不是0');
+  }
+});
+
+test('仓库缺失和映射冲突不丢入库，保留核对来源', () => {
+  for (const warehouses of [[],[{}, {'仓库类型':'生产材料仓'}]]) {
+    const result=run({warehouses});
+    assert.equal(result.stats.receiptQty,40);
+    assert.equal(result.deliveries.rows.length,1);
+    assert.match(issues(result),/仓库/);
+    assert.match(result.deliveries.rows[0][15],/仓库/);
+  }
+});
+
+test('列位置按表头读取，忽略合计及格式尾部，不依赖金蝶错误dimension且不改原内容', () => {
+  const reversed=[...headers.orders].reverse(), b=book('orders',[{}, {'单据编号':'合计','物料编码':'','采购数量':1000}],reversed);
+  b.Sheets.Sheet1['!ref']='A1';b.Sheets.Sheet1.XFD1048576={t:'z',s:{}};
+  const before=JSON.stringify(b), parsed=C.readSource(b,'orders','原表.xlsx');
+  assert.equal(parsed.rows.length,1);
+  assert.deepEqual(parsed.errors,[]);
+  assert.equal(JSON.stringify(b),before);
+  const result=C.build({orders:parsed,receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
+  assert.equal(result.stats.purchaseQty,100);
+});
+
+test('缺少必要表头、重复表头和多个业务候选表不会静默取第一张', () => {
+  const missing=book('orders',[],headers.orders.filter(h=>h!=='采购数量'));
+  const duplicate=book('orders',[],[...headers.orders,'采购数量']);
+  const multi=book('orders');X.utils.book_append_sheet(multi,X.utils.aoa_to_sheet([headers.orders,headers.orders.map(h=>defaults.orders[h]??'')]),'另一张');
+  for (const b of [missing,duplicate,multi]) {
+    assert.throws(() => C.readSource(b,'orders','有问题.xlsx'),/表头|缺少|多|唯一|重复/);
+  }
+});
+
+test('readBook保留公式缺失缓存错误，已保存的有效公式结果正常读取', async () => {
+  const b=book('orders');valueCell(b,'orders','累计入库数量',2,{t:'n',f:'20*2',v:40});
+  const bytes=X.write(b,{type:'array',bookType:'xlsx'}), valid=C.readSource(await C.readBook(bytes),'orders','有效.xlsx');
+  assert.deepEqual(valid.errors,[]);
+  for (const suffix of ['', '<v/>']) {
+    const zip=await Zip.loadAsync(bytes), path='xl/worksheets/sheet1.xml';
+    let xml=await zip.file(path).async('string');
+    xml=xml.replace(/<c\b[^>]*r="J2"[^>]*>[\s\S]*?<\/c>/,'<c r="J2" t="str"><f>20*2</f>'+suffix+'</c>');
+    zip.file(path,xml);
+    const result=C.readSource(await C.readBook(await zip.generateAsync({type:'uint8array'})),'orders','缺失缓存.xlsx');
+    assert.match(result.errors.join('\n'),/J2.*公式|公式.*J2/);
+  }
+});
