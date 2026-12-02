@@ -21,6 +21,10 @@
 .payment-error { color:#b42318; white-space:pre-wrap; overflow-wrap:anywhere; }
 .payment-warning { padding:12px; margin:12px 0; color:var(--text); border:1px solid #d99d32; border-radius:6px; }
 .payment-warning label { display:block; margin-top:8px; }
+.payment-budget-heading { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.payment-budget-heading h3 { margin:0; }
+.payment-budget-heading label { display:flex; align-items:center; gap:8px; }
+.payment-budget-heading select { padding:7px 10px; }
 .payment-budget-table-scroll { max-height:560px; overflow:auto; margin-top:12px; }
 .payment-budget-table { width:100%; min-width:980px; table-layout:fixed; border-collapse:separate; border-spacing:0; font-size:13px; line-height:1.6; }
 .payment-budget-table th,.payment-budget-table td { padding:10px; border-right:1px solid var(--line-strong); border-bottom:1px solid var(--line-strong); vertical-align:top; text-align:left; }

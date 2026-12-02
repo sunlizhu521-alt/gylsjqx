@@ -3,7 +3,7 @@
   const C = PaymentCore, D = PaymentDocument;
   const state = { revision: 0, workbook: null, sheet: '', fileName: '', template: null, templateName: '内置付款申请模板', analysis: null, outputs: null, error: '', busy: false,
     times: { detail: '', template: '', directory: '', budget: '', oa: '' }, loads: { detail: 0, template: 0, directory: 0, budget: 0, oa: 0 }, pending: {}, templateInitialized: false, restoring: false, cacheMessage: '',
-    budgetWorkbook: null, budgetFile: null, budgetName: '', budgetSheet: '', budget: null, budgetFailure: '', budgetConfirmed: new Set(),
+    budgetWorkbook: null, budgetFile: null, budgetName: '', budgetSheet: '', budget: null, budgetFailure: '', budgetConfirmed: new Set(), budgetFilter: 'all',
     oaWorkbook: null, oaName: '', oaSheet: '', oa: null, oaFailure: '',
     directoryWorkbook: null, directoryName: '', directorySheet: '', directoryHeaders: [], directoryRows: [], directoryErrors: [], directoryMap: { supplier: '', bank: '', unit: '' }, directoryFailure: '', bankPolicy: 'directory' };
   const now = () => new Date().toLocaleString('zh-CN', { hour12: false });
@@ -50,6 +50,7 @@
   }
   async function clearCachedFiles() {
     invalidate(); state.budgetConfirmed.clear();
+    state.budgetFilter = 'all';
     for (const kind of ['detail', 'template', 'directory', 'budget', 'oa']) { state.loads[kind]++; state.pending[kind] = false; }
     state.restoring = true; render();
     try { await PaymentCache.clear(); }
@@ -281,14 +282,17 @@
     if (errors.length) { host.innerHTML = `${notices}<div class="payment-error">${errors.map(esc).join('<br>')}<br>请修正或移除对应核对文件后重新生成。</div>`; return; }
     const rows = (state.analysis?.groups || []).flatMap(group => group.rows).filter(row => row._budgetCheck || row._oaCheck);
     if (!rows.length) { host.innerHTML = notices + '<p class="payment-hint">上传有效付款明细后逐笔核对预算及OA。</p>'; return; }
-    const matched = rows.filter(row => row._budgetCheck?.status !== 'review' && row._oaCheck?.status !== 'review').length;
+    const needsReview = row => row._budgetCheck?.status === 'review' || row._oaCheck?.status === 'review';
+    const matched = rows.filter(row => !needsReview(row)).length;
+    const visibleRows = rows.filter(row => state.budgetFilter === 'all' || (state.budgetFilter === 'review' ? needsReview(row) : !needsReview(row)));
     const source = value => `${value.filename} / ${value.sheet} 第 ${value.row} 行`;
     const title = state.budgetName ? '月份预算核对' : '付款OA核对';
-    host.innerHTML = `${notices}<section class="payment-group"><h3>${title} <small>${state.oaName ? '核对通过' : '预算内'} ${matched} 笔，待核对 ${rows.length - matched} 笔</small></h3>
+    host.innerHTML = `${notices}<section class="payment-group"><div class="payment-budget-heading"><h3>${title} <small>${state.oaName ? '核对通过' : '预算内'} ${matched} 笔，待核对 ${rows.length - matched} 笔</small></h3>
+      <label for="paymentBudgetFilter">核对结果 <select id="paymentBudgetFilter">${[['all', '全部'], ['review', '待核对'], ['matched', '一致']].map(([value, label]) => `<option value="${value}" ${state.budgetFilter === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div>
       <div class="payment-budget-table-scroll" tabindex="0" role="region" aria-label="${title}表，可横向滚动"><table class="payment-budget-table ${state.oaName ? 'has-oa' : ''}" aria-label="${title}">
       <thead><tr>${['核对结果', '付款申请', '申请金额', '预算信息', ...(state.oaName ? ['OA付款金额', '未操作者'] : []), '核对说明', '确认'].map(title => `<th scope="col">${title}</th>`).join('')}</tr></thead><tbody>
-      ${rows.map(row => {
-        const check = row._budgetCheck, oa = row._oaCheck, passed = check?.status !== 'review' && oa?.status !== 'review';
+      ${visibleRows.map(row => {
+        const check = row._budgetCheck, oa = row._oaCheck, passed = !needsReview(row);
         const oaGroups = new Map();
         for (const candidate of oa?.candidates || []) {
           const key = JSON.stringify([C.text(candidate.oa).normalize('NFKC').replace(/\s/g, '').toUpperCase(), candidate.supplier, candidate.amountText, candidate.unoperated]);
@@ -304,7 +308,11 @@
           <td>${[check ? `${state.oaName ? '预算：' : ''}${check.reason}` : '', oa ? `OA：${oa.reason}` : ''].filter(Boolean).map(esc).join('<br>')}</td>
           <td>${passed ? '无需确认' : `<label><input type="checkbox" data-budget-confirm ${state.budgetConfirmed.has(String(row._row)) ? 'checked' : ''} />已核实，确认继续生成</label>`}</td>
           </tr>`;
-      }).join('')}</tbody></table></div></section>`;
+      }).join('') || `<tr><td colspan="${state.oaName ? 8 : 6}" class="payment-hint">没有符合筛选条件的记录。</td></tr>`}</tbody></table></div></section>`;
+    host.querySelector('#paymentBudgetFilter').addEventListener('change', e => {
+      state.budgetFilter = e.target.value;
+      renderBudgetChecks();
+    });
     host.querySelectorAll('[data-budget-confirm]').forEach(input => input.addEventListener('change', () => {
       const row = input.closest('[data-budget-row]').dataset.budgetRow;
       if (input.checked) state.budgetConfirmed.add(row); else state.budgetConfirmed.delete(row);
