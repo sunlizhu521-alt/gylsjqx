@@ -85,7 +85,7 @@ test('常规备货全部文件参与分配，同OA按原规则合计，不同OA/
     assert.equal(rows.reduce((sum, row) => sum + row[qty], 0), 14.125);
     assert(rows.every(row => ['0001', '0002'].includes(row[code])));
     const quantityCell = out.Sheets[names[0]][X.utils.encode_cell({ r: 1, c: qty })];
-    assert.equal(quantityCell.t, 'n'); assert.equal(quantityCell.z, '0.00');
+    assert.equal(quantityCell.t, 'n'); assert.equal(quantityCell.z, '0');
   }
 });
 

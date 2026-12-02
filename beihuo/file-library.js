@@ -1912,8 +1912,9 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     for (const [address, cell] of Object.entries(worksheet)) {
       if (address.startsWith("!") || cell?.t !== "n") continue;
       const key = columns[window.XLSX.utils.decode_cell(address).c]?.key;
-      if (regular) cell.z = "0.00";
-      else if (["quantity", "deliveryDays"].includes(key)) cell.z = "0";
+      if (key === "quantity") cell.z = "0";
+      else if (regular) cell.z = "0.00";
+      else if (key === "deliveryDays") cell.z = "0";
       else if (electronic) cell.z = "0.00";
     }
     const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
@@ -2066,7 +2067,7 @@ function styleDetailWorksheetXml(xml, shape) {
       const numeric = (!cell.getAttribute("t") || cell.getAttribute("t") === "n") && cell.querySelector("v")?.textContent;
       const field = columns[columnIndex-1]?.key;
       const key = shape.electronic && field === "purchaseOrderNo" ? "electronicOrderNo"
-        : numeric && (shape.regular || shape.electronic && !["quantity", "deliveryDays"].includes(field)) ? "electronicNumber" : field;
+        : numeric && (shape.regular && field !== "quantity" || shape.electronic && !["quantity", "deliveryDays"].includes(field)) ? "electronicNumber" : field;
       cell.setAttribute("s", detailExportStyle(rowIndex, key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
     }
   }

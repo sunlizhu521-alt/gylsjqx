@@ -419,7 +419,7 @@ test('combined workbook starts with all summary rows then buyer sheets with unch
   assert.equal(reopened.Custprops.KSOReadingLayout, true);
   assert.deepEqual([li.G2.v, li.G3.v, xu.G2.v, reopened.Sheets.未填写下单人.G2.v], ['0001', '0003', '0002', '0004']);
   assert.equal(li.H2.v, '001');
-  assert.deepEqual([li.J2.t, li.J2.v, li.J2.z, xu.J2.v, li.J3.v], ['n', 0, '0.00', 1.5, '']);
+  assert.deepEqual([li.J2.t, li.J2.v, li.J2.z, xu.J2.v, li.J3.v], ['n', 0, '0', 1.5, '']);
   assert.equal(li.U3.v, '原因三');
   assert.deepEqual([li.M2.v,li.M2.f,li.M3.v,xu.M2.v,xu.M2.f],['2026-11-07',undefined,'','2026-11-05',undefined]);
   assert.equal(xu.M2.t, 's');assert.equal(li.M2.t, 's');
@@ -480,7 +480,7 @@ test('missing ZIP exporter blocks every download mode instead of emitting an uns
   }
 });
 
-test('常规备货数量导出使用0.00格式，保留原始数值精度、零和空值', async () => {
+test('常规备货数量导出使用整数格式，保留原始数值精度、零和空值', async () => {
   const { context, run } = loadApp();
   context.rows = [7, 0, -2, 1.5, Number.MAX_SAFE_INTEGER].map(quantityNumber => ({ quantityNumber, quantity: String(quantityNumber) }));
   context.rows.push({ quantity: '' }, { quantity: 'bad' }, { quantity: '1,234' });
@@ -493,7 +493,7 @@ test('常规备货数量导出使用0.00格式，保留原始数值精度、零�
   for (const [i, value] of [7, 0, -2, 1.5, Number.MAX_SAFE_INTEGER].entries()) {
     assert.equal(sheet[`J${i + 2}`].t, 'n');
     assert.equal(sheet[`J${i + 2}`].v, value);
-    assert.equal(sheet[`J${i + 2}`].z, '0.00');
+    assert.equal(sheet[`J${i + 2}`].z, '0');
   }
   assert.equal(sheet.J7.v, '');
   assert.equal(sheet.J8.v, '');
@@ -623,7 +623,7 @@ test('常规备货空白及占位OA逐行保留，编号内部符号不合并，
       const quantity = headers.indexOf('数量'), oa = headers.indexOf('OA备货流程号');
       for (let row = 1; row <= data.length; row++) {
         const cell = sheet[XLSX.utils.encode_cell({ r: row, c: quantity })];
-        assert.equal(cell.t, 'n'); assert.equal(cell.z, '0.00');
+        assert.equal(cell.t, 'n'); assert.equal(cell.z, '0');
       }
       return data.map(row => [row[oa], row[quantity]]);
     });

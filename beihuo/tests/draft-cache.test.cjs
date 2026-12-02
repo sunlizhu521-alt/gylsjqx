@@ -178,7 +178,7 @@ test('四类交付天数和生成交期保存后不随日期顺延，手选日�
       if(material.v==='0001') { assert.equal(cell.v,0); assert.equal(cell.t,'n'); assert.equal(cell.z,category==='regular'?'0.00':'0'); }
       else assert.equal(cell.v,'');
       const quantity=sheet[X.utils.encode_cell({r:1,c:header.indexOf('数量')})];
-      assert.equal(quantity.z,category==='regular'?'0.00':'0');
+      assert.equal(quantity.z,'0');
     }
   }
 });
