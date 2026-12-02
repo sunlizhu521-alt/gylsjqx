@@ -107,3 +107,39 @@ test('未读到预算、无候选或预算错误不能返回已匹配',()=>{
  assert.equal(C.matchBudget(payment(),null).status,'review');assert.equal(C.matchBudget(payment(),{errors:['错误'],rows:[]}).status,'review');
  const result=match([entry('无关供应商','其他公司','OA002')]);assert.equal(result.status,'review');assert.equal(result.candidates.length,0);assert.match(result.reason,/未找到对应付款/);
 });
+
+function monthlyBook() {
+ const b=book([entry('供应商乙','甲公司','OA001',200)],HEADERS,'2027年1月');
+ X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['月份','12月','1月'],['预算',100,200]]),'汇总');
+ X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([HEADERS,entry()]),'2026年12月');
+ X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([HEADERS,entry('供应商丙','瑞朗德','',0)]),'2026年12月-瑞朗德');
+ return b;
+}
+test('新版月份预算按年份排序，上传后必须选择月份，即使仅一个月也不自动使用',()=>{
+ const b=monthlyBook(),result=parse(b);
+ assert.deepEqual(result.months,[{value:'2026-12',label:'2026年12月',sheetNames:['2026年12月','2026年12月-瑞朗德']},{value:'2027-01',label:'2027年1月',sheetNames:['2027年1月']}]);
+ assert.deepEqual(result.errors,['请选择预算月份']);assert.equal(result.rows.length,0);
+ assert.deepEqual(parse(book([entry()],HEADERS,'2026年12月')).errors,['请选择预算月份']);
+ assert.match(C.parseBudget(b,'预算.xlsx',X,'','2028-01').errors[0],/月份不存在/);
+ assert.deepEqual(parse(b,'2026年12月').errors,['请选择预算月份'],'旧工作表缓存不能绕过月份选择');
+});
+test('选择月份同时读取普通与瑞朗德明细，跨月同OA不混入，保留来源、零金额及原文件',()=>{
+ const b=monthlyBook(),before=JSON.stringify(b),dec=C.parseBudget(b,'预算.xlsx',X,'','2026-12');
+ assert.deepEqual(dec.errors,[]);assert.equal(dec.month,'2026-12');assert.equal(dec.rows.length,2);
+ assert.deepEqual(dec.rows.map(row=>[row.source.sheet,row.source.row,row.amount]),[['2026年12月',2,10000n],['2026年12月-瑞朗德',2,0n]]);
+ assert.equal(C.matchBudget(payment(),dec).status,'matched');
+ const jan=C.parseBudget(b,'预算.xlsx',X,'','2027-01');
+ assert.equal(jan.rows.length,1);assert.equal(jan.rows[0].amount,20000n);
+ assert.equal(C.matchBudget(payment(),jan).status,'review');assert.equal(JSON.stringify(b),before);
+});
+test('所选月份任一附表有金额或表头异常时整月阻断，其他月份异常不影响当前月',()=>{
+ for(const amount of ['',-1,'1.001']){
+  const b=monthlyBook();b.Sheets['2026年12月-瑞朗德'].D2={t:'s',v:amount};
+  const dec=C.parseBudget(b,'预算.xlsx',X,'','2026-12');
+  assert.equal(dec.rows.length,0);assert.match(dec.errors.join(' '),/2026年12月-瑞朗德!D2/);
+  assert.deepEqual(C.parseBudget(b,'预算.xlsx',X,'','2027-01').errors,[]);
+ }
+ const b=monthlyBook();delete b.Sheets['2026年12月-瑞朗德'].D1;
+ const result=C.parseBudget(b,'预算.xlsx',X,'','2026-12');
+ assert.equal(result.rows.length,0);assert.match(result.errors.join(' '),/瑞朗德.*缺少预算表头/);
+});

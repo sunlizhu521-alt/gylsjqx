@@ -149,8 +149,8 @@
     const name = text(value).trim();
     return !!name && !['/', '-', '—', '--', '待定', '待核对', '未知', '未填写', '无', '暂无', '不详', '合计', '总计'].includes(name) && !/^[-+.\d]+$/.test(name) && !/多家供应商|多个供应商|各供应商|全部供应商|供应商合计|供应商汇总|[\r\n、;；/]/.test(name);
   }
-  function parseBudget(book, filename, X, selectedSheet = '') {
-    const result = { sheetNames: [], sheetName: '', rows: [], errors: [] }, keys = Object.keys(budgetFields);
+  function parseBudget(book, filename, X, selectedSheet = '', selectedMonth = '') {
+    const result = { sheetNames: [], sheetName: '', months: [], month: '', selectedSheets: [], rows: [], errors: [] }, keys = Object.keys(budgetFields);
     const aliases = new Map(Object.entries(budgetFields).flatMap(([key, names]) => names.map(name => [budgetHeader(name), key])));
     const tables = new Map();
     for (const name of book?.SheetNames || []) {
@@ -171,39 +171,57 @@
       tables.set(name, { sheet, header: best?.[0], map: best?.[1] || {}, lastRow });
       if (complete) result.sheetNames.push(name);
     }
-    result.sheetName = selectedSheet || (result.sheetNames.length === 1 ? result.sheetNames[0] : '');
-    if (!result.sheetName) {
-      result.errors.push(result.sheetNames.length > 1 ? '请选择预算工作表' : `${filename}：未找到预算表头，必须包含供应商、付款主体、对公付款OA流程号、OA-申请付款金额`);
-      return result;
+    for (const name of book?.SheetNames || []) {
+      const match = name.normalize('NFKC').trim().match(/^(\d{4})年(0?[1-9]|1[0-2])月(?:$|[-_\s(])/);
+      if (!match) continue;
+      const value = `${match[1]}-${match[2].padStart(2, '0')}`;
+      let month = result.months.find(item => item.value === value);
+      if (!month) { month = { value, label: `${match[1]}年${Number(match[2])}月`, sheetNames: [] }; result.months.push(month); }
+      month.sheetNames.push(name);
     }
-    const table = tables.get(result.sheetName), location = `${filename} / ${result.sheetName}`;
-    if (!table) { result.errors.push(`${location}：工作表不存在，请重新选择`); return result; }
-    const missing = keys.filter(key => !table.map[key]);
-    if (missing.length) { result.errors.push(`${location}：缺少预算表头 ${missing.map(key => budgetFields[key][0]).join('、')}`); return result; }
-    for (const key of keys) if (table.map[key].length !== 1) result.errors.push(`${location} 第 ${table.header + 1} 行：预算字段“${budgetFields[key][0]}”对应多个列，请保留唯一列`);
-    if (table.lastRow > 100000) result.errors.push(`${location}：预算数据超过100000行，请检查源表范围`);
-    if (result.errors.length) return result;
-    for (let r = table.header + 1; r <= table.lastRow; r++) {
-      const cells = Object.fromEntries(keys.map(key => [key, table.sheet[X.utils.encode_cell({ r, c: table.map[key][0] })]]));
-      if (keys.every(key => !cells[key]?.f && !text(cells[key]?.v).trim())) continue;
-      const values = {};
-      for (const key of keys) {
-        const cell = cells[key], address = X.utils.encode_cell({ r, c: table.map[key][0] }), label = `${location}!${address}（${budgetFields[key][0]}）`;
-        if (cell?.t === 'e' || cell?.f && (cell.v == null || cell.t === 'z' || cell.t === 'n' && typeof cell.v !== 'number')) result.errors.push(`${label}：公式错误或缺少有效计算结果，请在Excel/WPS重新计算并保存`);
-        if (typeof cell?.v === 'number' && !Number.isFinite(cell.v)) result.errors.push(`${label}：数值异常`);
-        values[key] = text(cell?.v).trim();
-        if (key === 'oa' && typeof cell?.v === 'number') {
-          if (!Number.isSafeInteger(cell.v) || Math.abs(cell.v) >= 1e15) result.errors.push(`${label}：OA编号保存为数字可能丢失精度，请改为文本并核实`);
-          else { const displayed = X.utils.format_cell({ ...cell }); values.oa = /^\d+$/.test(displayed) ? displayed : String(cell.v); }
-        }
+    result.months.sort((a, b) => a.value.localeCompare(b.value));
+    if (result.months.length) {
+      const month = result.months.find(item => item.value === selectedMonth);
+      if (!month) { result.errors.push(selectedMonth ? '所选预算月份不存在，请重新选择月份' : '请选择预算月份'); return result; }
+      result.month = month.value; result.selectedSheets = month.sheetNames;
+    } else {
+      result.sheetName = selectedSheet || (result.sheetNames.length === 1 ? result.sheetNames[0] : '');
+      if (!result.sheetName) {
+        result.errors.push(result.sheetNames.length > 1 ? '请选择预算工作表' : `${filename}：未找到预算表头，必须包含供应商、付款主体、对公付款OA流程号、OA-申请付款金额`);
+        return result;
       }
-      let amount;
-      try { amount = cents(cells.amount?.v); }
-      catch (error) { result.errors.push(`${location}!${X.utils.encode_cell({ r, c: table.map.amount[0] })}（${budgetFields.amount[0]}）：${error.message}`); continue; }
-      result.rows.push({ supplier: values.supplier, subject: subjectName(values.subject), oa: values.oa, amount, amountText: money(amount), source: { filename, sheet: result.sheetName, row: r + 1 } });
+      result.selectedSheets = [result.sheetName];
+    }
+    for (const sheetName of result.selectedSheets) {
+      const table = tables.get(sheetName), location = `${filename} / ${sheetName}`;
+      if (!table) { result.errors.push(`${location}：工作表不存在，请重新选择`); continue; }
+      const missing = keys.filter(key => !table.map[key]);
+      if (missing.length) { result.errors.push(`${location}：缺少预算表头 ${missing.map(key => budgetFields[key][0]).join('、')}`); continue; }
+      for (const key of keys) if (table.map[key].length !== 1) result.errors.push(`${location} 第 ${table.header + 1} 行：预算字段“${budgetFields[key][0]}”对应多个列，请保留唯一列`);
+      if (table.lastRow > 100000) result.errors.push(`${location}：预算数据超过100000行，请检查源表范围`);
+      if (result.errors.length) continue;
+      for (let r = table.header + 1; r <= table.lastRow; r++) {
+        const cells = Object.fromEntries(keys.map(key => [key, table.sheet[X.utils.encode_cell({ r, c: table.map[key][0] })]]));
+        if (keys.every(key => !cells[key]?.f && !text(cells[key]?.v).trim())) continue;
+        const values = {};
+        for (const key of keys) {
+          const cell = cells[key], address = X.utils.encode_cell({ r, c: table.map[key][0] }), label = `${location}!${address}（${budgetFields[key][0]}）`;
+          if (cell?.t === 'e' || cell?.f && (cell.v == null || cell.t === 'z' || cell.t === 'n' && typeof cell.v !== 'number')) result.errors.push(`${label}：公式错误或缺少有效计算结果，请在Excel/WPS重新计算并保存`);
+          if (typeof cell?.v === 'number' && !Number.isFinite(cell.v)) result.errors.push(`${label}：数值异常`);
+          values[key] = text(cell?.v).trim();
+          if (key === 'oa' && typeof cell?.v === 'number') {
+            if (!Number.isSafeInteger(cell.v) || Math.abs(cell.v) >= 1e15) result.errors.push(`${label}：OA编号保存为数字可能丢失精度，请改为文本并核实`);
+            else { const displayed = X.utils.format_cell({ ...cell }); values.oa = /^\d+$/.test(displayed) ? displayed : String(cell.v); }
+          }
+        }
+        let amount;
+        try { amount = cents(cells.amount?.v); }
+        catch (error) { result.errors.push(`${location}!${X.utils.encode_cell({ r, c: table.map.amount[0] })}（${budgetFields.amount[0]}）：${error.message}`); continue; }
+        result.rows.push({ supplier: values.supplier, subject: subjectName(values.subject), oa: values.oa, amount, amountText: money(amount), source: { filename, sheet: sheetName, row: r + 1 } });
+      }
     }
     if (result.errors.length) result.rows = [];
-    else if (!result.rows.length) result.errors.push(`${location}：没有预算明细`);
+    else if (!result.rows.length) result.errors.push(`${filename} / ${result.selectedSheets.join('、')}：没有预算明细`);
     return result;
   }
   function matchBudget(record, budget) {

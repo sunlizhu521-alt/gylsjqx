@@ -3,7 +3,7 @@
   const C = PaymentCore, D = PaymentDocument;
   const state = { revision: 0, workbook: null, sheet: '', fileName: '', template: null, templateName: '内置付款申请模板', analysis: null, outputs: null, error: '', busy: false,
     times: { detail: '', template: '', directory: '', budget: '', oa: '' }, loads: { detail: 0, template: 0, directory: 0, budget: 0, oa: 0 }, pending: {}, templateInitialized: false, restoring: false, cacheMessage: '',
-    budgetWorkbook: null, budgetFile: null, budgetName: '', budgetSheet: '', budget: null, budgetFailure: '', budgetConfirmed: new Set(), budgetFilter: 'all',
+    budgetWorkbook: null, budgetFile: null, budgetName: '', budgetSheet: '', budgetMonth: '', budget: null, budgetFailure: '', budgetConfirmed: new Set(), budgetFilter: 'all',
     oaWorkbook: null, oaName: '', oaSheet: '', oa: null, oaFailure: '',
     directoryWorkbook: null, directoryName: '', directorySheet: '', directoryHeaders: [], directoryRows: [], directoryErrors: [], directoryMap: { supplier: '', bank: '', unit: '' }, directoryFailure: '', bankPolicy: 'directory' };
   const now = () => new Date().toLocaleString('zh-CN', { hour12: false });
@@ -40,7 +40,7 @@
     try {
       for (const [kind, upload] of [['template', uploadTemplate], ['directory', uploadDirectory], ['budget', uploadBudget], ['detail', uploadExcel]]) {
         const saved = await PaymentCache.get(kind);
-        if (saved) await upload(saved.blob ? new File([saved.blob], saved.name) : null, saved.time, saved.sheet);
+        if (saved) await upload(saved.blob ? new File([saved.blob], saved.name) : null, saved.time, saved.sheet, saved.month);
         else if (kind === 'template') await uploadTemplate(null);
       }
     } catch (_) {
@@ -58,7 +58,7 @@
     for (const kind of ['detail', 'template', 'directory', 'budget', 'oa']) { state.loads[kind]++; state.pending[kind] = false; state.times[kind] = ''; }
     invalidate(); state.workbook = null; state.analysis = null; state.fileName = ''; state.sheet = '';
     state.directoryWorkbook = null; state.directoryName = ''; state.directoryFailure = ''; state.directoryRows = []; state.directoryHeaders = []; state.directoryErrors = [];
-    state.budgetWorkbook = null; state.budgetFile = null; state.budgetName = ''; state.budgetSheet = ''; state.budget = null; state.budgetFailure = ''; state.budgetConfirmed.clear();
+    state.budgetWorkbook = null; state.budgetFile = null; state.budgetName = ''; state.budgetSheet = ''; state.budgetMonth = ''; state.budget = null; state.budgetFailure = ''; state.budgetConfirmed.clear();
     state.oaWorkbook = null; state.oaName = ''; state.oaSheet = ''; state.oa = null; state.oaFailure = '';
     state.cacheMessage = '已清除上传文件缓存。';
     await uploadTemplate(null);
@@ -172,23 +172,23 @@
       }
     }
   }
-  async function uploadBudget(file, savedTime, savedSheet = '') {
+  async function uploadBudget(file, savedTime, savedSheet = '', savedMonth = '') {
     if (!file) return;
     const load = beginLoad('budget');
     if (!savedTime) void cacheChange('budget', null, '', true);
     state.budgetName = file.name; state.budgetFile = null; state.budgetWorkbook = null;
-    state.budgetSheet = ''; state.budget = null; state.budgetFailure = '';
+    state.budgetSheet = ''; state.budgetMonth = ''; state.budget = null; state.budgetFailure = '';
     refreshPayments(); render();
     try {
       if (!/\.(xlsx|xls)$/i.test(file.name) || file.size > 30 * 1024 * 1024) throw new Error('请选择 30 MB 以内的月份预算 Excel 文件');
       const bytes = await file.arrayBuffer();
       if (load !== state.loads.budget) return;
       const book = XLSX.read(bytes, { type: 'array', cellFormula: true, cellNF: true });
-      const budget = C.parseBudget(book, file.name, XLSX, savedSheet);
+      const budget = C.parseBudget(book, file.name, XLSX, savedSheet, savedMonth);
       if (!budget.sheetNames.length) throw new Error(budget.errors.join('；'));
-      state.budgetWorkbook = book; state.budgetFile = file; state.budget = budget; state.budgetSheet = budget.sheetName;
+      state.budgetWorkbook = book; state.budgetFile = file; state.budget = budget; state.budgetSheet = budget.sheetName; state.budgetMonth = budget.month;
       state.pending.budget = false; state.times.budget = savedTime || now();
-      if (!savedTime) void cacheChange('budget', file, state.times.budget, false, { sheet: state.budgetSheet });
+      if (!savedTime) void cacheChange('budget', file, state.times.budget, false, { sheet: state.budgetSheet, month: state.budgetMonth });
       refreshPayments(); render();
     } catch (e) {
       if (load !== state.loads.budget) return;
@@ -201,21 +201,22 @@
     if (!state.budgetName) { host.replaceChildren(); return; }
     const budget = state.budget;
     host.innerHTML = `<section class="payment-group"><h3>月份预算表</h3><p>${esc(state.budgetName)}</p>
-      ${budget ? `<label>预算工作表 <select id="paymentBudgetSheet"><option value="">请选择预算工作表</option>${budget.sheetNames.map(name => `<option value="${esc(name)}" ${name === state.budgetSheet ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : ''}
+      ${budget?.months.length ? `<label>预算月份 <select id="paymentBudgetMonth"><option value="">请选择月份</option>${budget.months.map(month => `<option value="${month.value}" ${month.value === state.budgetMonth ? 'selected' : ''}>${esc(month.label)}</option>`).join('')}</select></label>`
+        : budget ? `<label>预算工作表 <select id="paymentBudgetSheet"><option value="">请选择预算工作表</option>${budget.sheetNames.map(name => `<option value="${esc(name)}" ${name === state.budgetSheet ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : ''}
       <button id="paymentClearBudget" class="secondary-button">移除月份预算表</button>
-      ${budget?.sheetName && !budget.errors.length ? `<p>已读取 ${budget.rows.length} 条预算，使用当前工作表全部记录核对。</p>` : ''}
-      <details><summary>查看预算核对规则</summary><p class="payment-hint">预算月份和文件名不固定，以本次所选工作表为准。有OA号时优先按编号核对供应商和付款主体；任一侧缺号时，名称和主体唯一对应才匹配。金额逐笔完全一致才通过，不累计、不扣减预算。编号冲突、多候选或金额差异须逐条确认后继续；确认不修改原数据。核对信息不写入打印单。</p></details>
+      ${budget?.selectedSheets.length && !budget.errors.length ? `<p>已读取 ${budget.rows.length} 条预算；核对工作表：${esc(budget.selectedSheets.join('、'))}。</p>` : ''}
+      <details><summary>查看预算核对规则</summary><p class="payment-hint">按月份分表的预算上传后须先选择月份，同月的瑞朗德等明细一并核对，汇总页不参与；旧版预算仍可选择工作表。有OA号时优先按编号核对供应商和付款主体；任一侧缺号时，名称和主体唯一对应才匹配。金额逐笔完全一致才通过，不累计、不扣减预算。编号冲突、多候选或金额差异须逐条确认后继续；确认不修改原数据。核对信息不写入打印单。</p></details>
       </section>`;
-    host.querySelector('#paymentBudgetSheet')?.addEventListener('change', e => {
+    host.querySelector(budget?.months.length ? '#paymentBudgetMonth' : '#paymentBudgetSheet')?.addEventListener('change', e => {
       invalidate(); state.budgetConfirmed.clear();
-      state.budget = C.parseBudget(state.budgetWorkbook, state.budgetName, XLSX, e.target.value);
-      state.budgetSheet = state.budget.sheetName;
-      void cacheChange('budget', state.budgetFile, state.times.budget, false, { sheet: state.budgetSheet });
+      state.budget = C.parseBudget(state.budgetWorkbook, state.budgetName, XLSX, budget.months.length ? '' : e.target.value, budget.months.length ? e.target.value : '');
+      state.budgetSheet = state.budget.sheetName; state.budgetMonth = state.budget.month;
+      void cacheChange('budget', state.budgetFile, state.times.budget, false, { sheet: state.budgetSheet, month: state.budgetMonth });
       refreshPayments(); render();
     });
     host.querySelector('#paymentClearBudget').addEventListener('click', () => {
       invalidate(); state.loads.budget++; state.pending.budget = false; state.times.budget = ''; state.budgetConfirmed.clear();
-      state.budgetWorkbook = null; state.budgetFile = null; state.budget = null; state.budgetName = ''; state.budgetSheet = ''; state.budgetFailure = '';
+      state.budgetWorkbook = null; state.budgetFile = null; state.budget = null; state.budgetName = ''; state.budgetSheet = ''; state.budgetMonth = ''; state.budgetFailure = '';
       void cacheChange('budget', null, '', true); refreshPayments(); render();
     });
   }
