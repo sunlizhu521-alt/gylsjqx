@@ -108,3 +108,40 @@ test('预算四项全部一致才进一致筛选，任一项差异或缺OA须确
   app.select('matched'); assert.deepEqual(app.visible(), [2], '人工确认不将差异改为一致');
   await app.generate(); assert.match(app.elements.get('#paymentStatus').textContent, /请先选择有效模板/);
 });
+
+test('申请总金额按付款主体汇总，使用申请金额且小数精确；筛选和确认不改变总额', () => {
+  const rows = [
+    { ...row(2), 付款主体: '浙江迈德斯特医疗器械科技有限公司', _cents: 10n },
+    { ...row(3, 'review'), 付款主体: '迈德斯特', _cents: 20n },
+    { ...row(4), 付款主体: '国源', _cents: 123456789n },
+    { ...row(5, 'review'), 付款主体: '瑞朗德', _cents: 0n },
+  ];
+  rows[1]._budgetCheck.candidates = [{ supplier: '供应商甲', subject: '迈德斯特', oa: '', amount: 99900n, source: { filename: '预算.xlsx', sheet: '预算', row: 2 } }];
+  const original = structuredClone(rows), app = load(rows);
+  const summary = () => app.host.html.match(/<div class="payment-budget-subject-totals"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+  const firstSummary = summary();
+  assert.match(app.host.html, /申请总金额：￥1,234,568.19/);
+  assert.match(firstSummary, /迈德斯特：<strong>￥0.30<\/strong>/);
+  assert.match(firstSummary, /国源：<strong>￥1,234,567.89<\/strong>/);
+  assert.match(firstSummary, /瑞朗德：<strong>￥0.00<\/strong>/);
+  assert.doesNotMatch(firstSummary, /浙江迈德斯特|999.00/);
+  app.host.inputs[0].checked = true; app.host.inputs[0].change();
+  for (const filter of ['matched', 'review', 'all']) {
+    app.select(filter);
+    assert.equal(summary(), firstSummary);
+    assert.match(app.host.html, /申请总金额：￥1,234,568.19/);
+  }
+  assert.deepEqual(rows, original);
+});
+
+test('空明细或文件异常不显示旧申请总金额，付款OA单独核对不新增预算汇总', () => {
+  const app = load([row(2)]);
+  assert.match(app.host.html, /申请总金额：￥2.00/);
+  app.state.budget.errors = ['预算金额异常']; app.renderBudgetChecks();
+  assert.doesNotMatch(app.host.html, /申请总金额|payment-budget-subject-totals/);
+  app.state.budget.errors = []; app.state.analysis.groups = []; app.renderBudgetChecks();
+  assert.doesNotMatch(app.host.html, /申请总金额|payment-budget-subject-totals/);
+  app.state.analysis.groups = [{ rows: [row(2, 'matched', 'matched')] }];
+  app.state.budgetName = ''; app.state.oaName = 'OA.xlsx'; app.state.oa = { errors: [] }; app.renderBudgetChecks();
+  assert.doesNotMatch(app.host.html, /申请总金额|payment-budget-subject-totals/);
+});

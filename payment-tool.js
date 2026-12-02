@@ -286,11 +286,18 @@
     const needsReview = row => row._budgetCheck?.status === 'review' || row._oaCheck?.status === 'review';
     const matched = rows.filter(row => !needsReview(row)).length;
     const visibleRows = rows.filter(row => state.budgetFilter === 'all' || (state.budgetFilter === 'review' ? needsReview(row) : !needsReview(row)));
+    const subjectTotals = new Map();
+    for (const row of rows) {
+      const subject = C.subjectName(row['付款主体']);
+      subjectTotals.set(subject, (subjectTotals.get(subject) || 0n) + row._cents);
+    }
+    const applicationTotal = [...subjectTotals.values()].reduce((sum, amount) => sum + amount, 0n);
     const source = value => `${value.filename} / ${value.sheet} 第 ${value.row} 行`;
     const title = state.budgetName ? '月份预算核对' : '付款OA核对';
     const matchedLabel = state.budgetName ? '一致' : '核对通过';
-    host.innerHTML = `${notices}<section class="payment-group"><div class="payment-budget-heading"><h3>${title} <small>${matchedLabel} ${matched} 笔，待核对 ${rows.length - matched} 笔</small></h3>
+    host.innerHTML = `${notices}<section class="payment-group"><div class="payment-budget-heading"><h3>${title} <small>${matchedLabel} ${matched} 笔，待核对 ${rows.length - matched} 笔</small>${state.budgetName ? `<span class="payment-budget-total">申请总金额：￥${esc(C.money(applicationTotal))}</span>` : ''}</h3>
       <label for="paymentBudgetFilter">核对结果 <select id="paymentBudgetFilter">${[['all', '全部'], ['review', '待核对'], ['matched', '一致']].map(([value, label]) => `<option value="${value}" ${state.budgetFilter === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div>
+      ${state.budgetName ? `<div class="payment-budget-subject-totals" aria-label="各付款主体申请金额">${[...subjectTotals].map(([subject, amount]) => `<span>${esc(subject)}：<strong>￥${esc(C.money(amount))}</strong></span>`).join('')}<small>按本次全部申请明细统计</small></div>` : ''}
       <div class="payment-budget-table-scroll" tabindex="0" role="region" aria-label="${title}表，可横向滚动"><table class="payment-budget-table ${state.oaName ? 'has-oa' : ''}" aria-label="${title}">
       <thead><tr>${['核对结果', '付款申请', '申请金额', '预算信息', ...(state.oaName ? ['OA付款金额', '未操作者'] : []), '核对说明', '确认'].map(title => `<th scope="col">${title}</th>`).join('')}</tr></thead><tbody>
       ${visibleRows.map(row => {
