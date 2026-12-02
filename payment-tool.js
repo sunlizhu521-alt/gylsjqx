@@ -205,7 +205,7 @@
         : budget ? `<label>预算工作表 <select id="paymentBudgetSheet"><option value="">请选择预算工作表</option>${budget.sheetNames.map(name => `<option value="${esc(name)}" ${name === state.budgetSheet ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : ''}
       <button id="paymentClearBudget" class="secondary-button">移除月份预算表</button>
       ${budget?.selectedSheets.length && !budget.errors.length ? `<p>已读取 ${budget.rows.length} 条预算；核对工作表：${esc(budget.selectedSheets.join('、'))}。</p>` : ''}
-      <details><summary>查看预算核对规则</summary><p class="payment-hint">按月份分表的预算上传后须先选择月份，同月的瑞朗德等明细一并核对，汇总页不参与；旧版预算仍可选择工作表。有OA号时优先按编号核对供应商和付款主体；任一侧缺号时，名称和主体唯一对应才匹配。金额逐笔完全一致才通过，不累计、不扣减预算。编号冲突、多候选或金额差异须逐条确认后继续；确认不修改原数据。核对信息不写入打印单。</p></details>
+      <details><summary>查看预算核对规则</summary><p class="payment-hint">按月份分表的预算上传后须先选择月份，同月的瑞朗德等明细一并核对，汇总页不参与；旧版预算仍可选择工作表。OA号、供应商、付款主体及金额全部一致才显示“一致”；任一项不一致、缺失、异常或存在多条候选时显示“待核对”，须逐条确认后继续。金额逐笔核对，不累计、不扣减预算；确认不修改原数据。核对信息不写入打印单。</p></details>
       </section>`;
     host.querySelector(budget?.months.length ? '#paymentBudgetMonth' : '#paymentBudgetSheet')?.addEventListener('change', e => {
       invalidate(); state.budgetConfirmed.clear();
@@ -288,7 +288,8 @@
     const visibleRows = rows.filter(row => state.budgetFilter === 'all' || (state.budgetFilter === 'review' ? needsReview(row) : !needsReview(row)));
     const source = value => `${value.filename} / ${value.sheet} 第 ${value.row} 行`;
     const title = state.budgetName ? '月份预算核对' : '付款OA核对';
-    host.innerHTML = `${notices}<section class="payment-group"><div class="payment-budget-heading"><h3>${title} <small>${state.oaName ? '核对通过' : '预算内'} ${matched} 笔，待核对 ${rows.length - matched} 笔</small></h3>
+    const matchedLabel = state.budgetName ? '一致' : '核对通过';
+    host.innerHTML = `${notices}<section class="payment-group"><div class="payment-budget-heading"><h3>${title} <small>${matchedLabel} ${matched} 笔，待核对 ${rows.length - matched} 笔</small></h3>
       <label for="paymentBudgetFilter">核对结果 <select id="paymentBudgetFilter">${[['all', '全部'], ['review', '待核对'], ['matched', '一致']].map(([value, label]) => `<option value="${value}" ${state.budgetFilter === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div>
       <div class="payment-budget-table-scroll" tabindex="0" role="region" aria-label="${title}表，可横向滚动"><table class="payment-budget-table ${state.oaName ? 'has-oa' : ''}" aria-label="${title}">
       <thead><tr>${['核对结果', '付款申请', '申请金额', '预算信息', ...(state.oaName ? ['OA付款金额', '未操作者'] : []), '核对说明', '确认'].map(title => `<th scope="col">${title}</th>`).join('')}</tr></thead><tbody>
@@ -301,7 +302,7 @@
         }
         const oaValues = [...oaGroups.values()];
         return `<tr class="payment-budget-check" data-budget-row="${row._row}">
-          <td><span class="payment-budget-result ${passed ? 'is-matched' : 'is-review'}">${passed ? (state.oaName ? '核对通过' : '预算内') : '待核对'}</span></td>
+          <td><span class="payment-budget-result ${passed ? 'is-matched' : 'is-review'}">${passed ? matchedLabel : '待核对'}</span></td>
           <td><strong>${esc(row['供应商全称'] || '（供应商空白）')}</strong><br>付款主体：${esc(row['付款主体'] || '（空白）')}<br>OA号：${esc(row['合同编号'] || '（空白）')}<small class="payment-budget-source">申请来源：${esc(source({filename:state.fileName, sheet:state.sheet, row:row._row}))}</small></td>
           <td class="payment-budget-amount">￥${esc(C.money(row._cents))}</td>
           <td>${check?.candidates.length ? check.candidates.map((candidate, index) => `<div class="payment-budget-candidate">${check.candidates.length > 1 ? `<strong>候选 ${index + 1}</strong><br>` : ''}供应商：${esc(candidate.supplier || '（空白）')}<br>付款主体：${esc(candidate.subject || '（空白）')}<br>OA号：${esc(candidate.oa || '（空白）')}<br>预算金额：<span class="payment-budget-amount">￥${esc(C.money(candidate.amount))}</span><small class="payment-budget-source">预算来源：${esc(source(candidate.source))}</small></div>`).join('') : check ? '未找到对应预算' : '未进行预算核对'}</td>

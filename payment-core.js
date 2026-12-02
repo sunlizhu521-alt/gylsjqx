@@ -243,9 +243,10 @@
     if (!budgetName(candidate.supplier) || !budgetName(candidate.subject)) { result.reason = '预算记录供应商或付款主体为空、待核对或包含多家，不能分摊预算'; return result; }
     if (candidateOA.invalid) { result.reason = '预算记录OA号包含多个编号或格式异常，请核对单笔预算OA号'; return result; }
     if (supplier !== candidate.supplier || subject !== candidate.subject) { result.reason = `OA号相同，但供应商或付款主体不一致；预算为“${candidate.supplier}／${candidate.subject}”，请核实`; return result; }
-    if (result.method !== 'oa' && oa.key && candidateOA.key) { result.reason = `付款明细OA号“${oa.key}”与预算OA号“${candidateOA.key}”不一致，不能按名称回退匹配`; return result; }
+    if (!oa.key || !candidateOA.key) { result.reason = `${[!oa.key ? '付款明细' : '', !candidateOA.key ? '预算记录' : ''].filter(Boolean).join('及')}缺少有效OA号，不能确认OA号、供应商、付款主体及金额全部一致`; return result; }
+    if (oa.key !== candidateOA.key) { result.reason = `付款明细OA号“${oa.key}”与预算OA号“${candidateOA.key}”不一致，不能按名称回退匹配`; return result; }
     if (amount !== candidate.amount) { result.reason = `申请金额 ${money(amount)} 与预算金额 ${candidate.amountText} 不一致，请核实分批申请或金额差异`; return result; }
-    result.status = 'matched'; result.reason = result.method === 'oa' ? 'OA号、供应商、付款主体及金额一致' : '一方缺OA号，供应商、付款主体唯一且金额一致';
+    result.status = 'matched'; result.reason = 'OA号、供应商、付款主体及金额一致';
     return result;
   }
   function parsePaymentOA(book, filename, X, selectedSheet = '') {

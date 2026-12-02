@@ -64,10 +64,11 @@ test('OA相同但供应商或付款主体不符时核对，禁止按其他名称
 test('双方有效OA冲突不回退，即使供应商主体金额完全相同',()=>{
  const result=match([entry('供应商甲','甲公司','OA002')]);assert.equal(result.status,'review');assert.equal(result.candidates.length,1);assert.match(result.reason,/OA001.*OA002.*不能按名称回退/);
 });
-test('任一侧缺号时仅供应商与主体唯一且金额相同才通过',()=>{
- for(const missing of ['', ' ', '/', '未提交OA','未申请OA','未交OA']){
+test('任一侧或双方缺少有效OA号时，即使其余三项一致也须核对',()=>{
+ for(const missing of ['', ' ', '/', '-', null, '未提交OA','未申请OA','未交OA','未申请','未提交']){
   for(const [budgetOA,detailOA]of [[missing,'OA001'],['OA001',missing],[missing,missing]]){
-   const result=match([entry('供应商甲','甲公司',budgetOA)],{合同编号:detailOA});assert.equal(result.status,'matched',JSON.stringify([budgetOA,detailOA]));assert.equal(result.method,'supplier-subject');
+   const result=match([entry('供应商甲','甲公司',budgetOA)],{合同编号:detailOA});assert.equal(result.status,'review',JSON.stringify([budgetOA,detailOA]));assert.equal(result.method,'supplier-subject');
+   assert.match(result.reason,/缺少有效OA号/);assert.equal(result.candidates.length,1);assert.equal(result.candidates[0].source.row,2);
   }
  }
 });

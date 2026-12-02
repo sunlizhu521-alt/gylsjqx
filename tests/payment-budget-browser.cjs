@@ -110,7 +110,7 @@ const budgetBytes = rows => bytes([['预算明细', [budgetHeaders, ...rows]]]);
     await upload('budget', budgetBytes([budgetRow(first)]), '2027年1月预算.xlsx');
     await blocked();
     await assertBudgetTable([2]);
-    assert.deepEqual(await results(), ['预算内']);
+    assert.deepEqual(await results(), ['一致']);
     assert.equal(await page.locator('[data-budget-confirm]').count(), 0);
     assert.match(await page.locator('#paymentBudgetSettings').innerText(), /2027年1月预算.xlsx|预算明细/);
     await generate();
@@ -118,7 +118,7 @@ const budgetBytes = rows => bytes([['预算明细', [budgetHeaders, ...rows]]]);
     const matchedDoc = await save('docx', 'matched-budget'), matchedPdf = await save('pdf', 'matched-budget');
     const docXml = async data => (await Zip.loadAsync(data)).file('word/document.xml').async('string');
     assert.equal(await docXml(matchedDoc), await docXml(noBudgetDoc));
-    assert.doesNotMatch(await docXml(matchedDoc), /预算内|BUDGET-ONLY-NOTE|确认继续/);
+    assert.doesNotMatch(await docXml(matchedDoc), /OA号、供应商、付款主体及金额一致|BUDGET-ONLY-NOTE|确认继续/);
     assert.equal(await page.evaluate(async array => (await PDFLib.PDFDocument.load(Uint8Array.from(array))).getPageCount(), [...matchedPdf]), 1);
 
     // Both missing budget and unequal amount need their own explicit confirmation.
@@ -157,7 +157,7 @@ const budgetBytes = rows => bytes([['预算明细', [budgetHeaders, ...rows]]]);
     // Multiple candidate budgets stay inside the same application row and need one confirmation.
     await upload('budget', budgetBytes([budgetRow(first),budgetRow(first,'101.00'),budgetRow(second)]), '合成多候选预算.xlsx');
     await assertBudgetTable([2,3]);
-    assert.deepEqual(await results(), ['待核对','预算内']);
+    assert.deepEqual(await results(), ['待核对','一致']);
     const candidateCell = checks().first().locator('td').nth(3);
     assert.equal(await candidateCell.locator('.payment-budget-candidate').count(), 2);
     assert.equal(await checks().nth(1).locator('td').nth(3).locator('.payment-budget-candidate').count(), 1);
@@ -183,10 +183,10 @@ const budgetBytes = rows => bytes([['预算明细', [budgetHeaders, ...rows]]]);
     assert.equal(await page.locator('#paymentBudgetSheet').inputValue(), '');
     await blockedGeneration();
     await page.locator('#paymentBudgetSheet').selectOption('一月预算');
-    assert.deepEqual(await results(), ['待核对', '预算内']);
+    assert.deepEqual(await results(), ['待核对', '一致']);
     await confirmAll(); await generate();
     await page.locator('#paymentBudgetSheet').selectOption('二月预算');
-    await blocked(); assert.deepEqual(await results(), ['预算内', '预算内']);
+    await blocked(); assert.deepEqual(await results(), ['一致', '一致']);
     await page.locator('#paymentBudgetSheet').selectOption('一月预算');
     assert.equal(await page.locator('[data-budget-confirm]:checked').count(), 0);
 
@@ -212,7 +212,7 @@ const budgetBytes = rows => bytes([['预算明细', [budgetHeaders, ...rows]]]);
     });
     assert.equal(await page.locator('#paymentBudgetChecks').innerText(), newestText);
     assert.equal(await page.locator('[data-reference="budget"]').innerText(), newestReference);
-    assert.deepEqual(await results(), ['预算内', '预算内']);
+    assert.deepEqual(await results(), ['一致', '一致']);
 
     // Invalid replacement clears old output and cannot be treated as optional absence.
     await generate();
@@ -242,7 +242,7 @@ const budgetBytes = rows => bytes([['预算明细', [budgetHeaders, ...rows]]]);
     await page.reload(); await page.locator('button[data-tool="payment"]').click();
     await page.locator('#paymentExcel:not([disabled])').waitFor();
     assert.equal(await page.locator('[data-reference="budget"]').innerText(), reference);
-    assert.deepEqual(await results(), ['待核对','预算内']);
+    assert.deepEqual(await results(), ['待核对','一致']);
     assert.equal(await page.locator('[data-budget-confirm]:checked').count(), 0);
     await blockedGeneration();
     await page.setViewportSize({width:390,height:844});
