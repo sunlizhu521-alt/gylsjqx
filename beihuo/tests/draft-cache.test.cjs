@@ -75,6 +75,7 @@ test('2B及电控填写逐格即时保存，刷新恢复空白、零值、精度
 test('常规及配件交期备注、采购主体恢复，维度合并及拆分按原始来源恢复填写', async () => {
   for (const category of ['regular', 'parts']) {
     const cache = storage(), app = loadApp(cache), records = fixtures(category);
+    records[3] = record(records[3].id, [['物料编码', '物料名称', '数量', '申请人', '供应商备注', '流程号'], ['0001', '甲', 1.2345, '申请人甲', '原备注', 'OA-1'], ['0002', '乙', 0, '申请人甲', '', 'OA-1']], '需求');
     await start(app, records, category);
     app.run('applySupplierEdit(getSupplierRowId(state.demandRows[0]),"supplierRemarks","");applySupplierEdit(getSupplierRowId(state.demandRows[0]),"supplierDeliveryDate","2026-12-20");applySupplierEdit(getSupplierRowId(state.demandRows[1]),"supplierRemarks","第二条备注");state.purchaseEntityOverride="手填主体";saveCurrentDraft()');
     const restored = loadApp(cache); await start(restored, records, category);
@@ -143,7 +144,7 @@ test('交付天数按填写当天计算，覆盖跨月跨年闰年零值和非�
   }
 });
 
-test('四类交付天数和生成交期保存后不随日期顺延，手选日期保留，导出整数格式', async () => {
+test('四类交付天数和生成交期保存后不随日期顺延，手选日期保留，导出按类别保留数值格式', async () => {
   for (const category of ['regular','parts','b2b','electronic']) {
     const cache=storage(), app=loadApp(cache), records=fixtures(category);
     await start(app, records, category);
@@ -174,10 +175,10 @@ test('四类交付天数和生成交期保存后不随日期顺延，手选日�
       const header=X.utils.sheet_to_json(sheet,{header:1})[0];
       const cell=sheet[X.utils.encode_cell({r:1,c:header.indexOf('交付天数')})];
       const material=sheet[X.utils.encode_cell({r:1,c:header.indexOf('正确物料编码')})];
-      if(material.v==='0001') { assert.equal(cell.v,0); assert.equal(cell.t,'n'); assert.equal(cell.z,'0'); }
+      if(material.v==='0001') { assert.equal(cell.v,0); assert.equal(cell.t,'n'); assert.equal(cell.z,category==='regular'?'0.00':'0'); }
       else assert.equal(cell.v,'');
       const quantity=sheet[X.utils.encode_cell({r:1,c:header.indexOf('数量')})];
-      assert.equal(quantity.z,'0');
+      assert.equal(quantity.z,category==='regular'?'0.00':'0');
     }
   }
 });

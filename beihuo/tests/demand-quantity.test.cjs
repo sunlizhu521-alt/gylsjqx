@@ -104,8 +104,8 @@ test('division OA-to-correct mapping drives allocation and exports without mixin
   const demand = [
     ['备货OA物料编码', '正确物料编码', '物料编码', '数量', '流程号'],
     ['1935010017', '需求表错误编码', '错误旧编码', 2, 'OA-1'],
-    ['1935010007', '需求表错误编码', '错误旧编码', 3.5, 'OA-2'],
-    ['1935010017', '需求表错误编码', '错误旧编码', 0, 'OA-3'],
+    ['1935010007', '需求表错误编码', '错误旧编码', 3.5, 'OA-1'],
+    ['1935010017', '需求表错误编码', '错误旧编码', 0, 'OA-1'],
     ['0088', '需求表错误编码', '错误旧编码', 1, 'OA-4'],
   ];
   for (const reverse of [false, true]) {
@@ -199,7 +199,7 @@ test('original purchase group resolves division candidates and merged codes reta
   const rows = await run('buildDemandAllocationRows(records)');
   assert.deepEqual(Array.from(rows, row => [row.materialCode, row.buyer, row.supplierShortName, row.quantityNumber]), [['0002', '采购二', '供应商乙', 2]]);
   assert.equal(rows[0].productionCycle, '30天', 'cycle follows the original OA code and matching purchase group');
-  context.rows = [{ materialCode: '0002', quantityNumber: 2, supplierNames: ['供应商甲'], salesSeries: '系列甲' }, { materialCode: '0002', quantityNumber: 3, supplierNames: ['供应商乙'], salesSeries: '系列甲' }];
+  context.rows = [{ materialCode: '0002', oaProcessNo: 'OA-1', quantityNumber: 2, supplierNames: ['供应商甲'], salesSeries: '系列甲' }, { materialCode: '0002', oaProcessNo: 'OA-1', quantityNumber: 3, supplierNames: ['供应商乙'], salesSeries: '系列甲' }];
   const merged = run('mergeDemandRowsByMaterial(rows)');
   assert.deepEqual(Array.from(merged[0].supplierNames), ['供应商甲', '供应商乙']);
   context.row = merged[0];
@@ -277,7 +277,7 @@ test('新加坡判定读取分工全称和商品系列，合并及两种导出�
   context.records = {
     category: record([['物料编码', '销售系列'], ['001', 'Z12'], ['002', 'AY03']], '商品'),
     purchaseDivision: record([['物料编码', '供应商简称', '采购下单人', '供应商名称'], ['001', '甲简称', '李奇', '供应商甲'], ['002', '甲简称', '徐英', '供应商甲']], '产品线明细'),
-    demand: record([['物料编码', '数量', '采购主体'], ['001', 2, '原采购主体'], ['001', 0, '原采购主体'], ['002', 3.5, '原采购主体']], '需求'),
+    demand: record([['物料编码', '数量', '采购主体', '流程号'], ['001', 2, '原采购主体', 'OA-1'], ['001', 0, '原采购主体', 'OA-1'], ['002', 3.5, '原采购主体', 'OA-2']], '需求'),
     singapore: record([['供应商名称', '系列'], ['供应商甲', 'Z12']], 'Dim-新加坡公司下单'),
   };
   const rows = await run('buildDemandAllocationRows(records)');
@@ -419,7 +419,7 @@ test('combined workbook starts with all summary rows then buyer sheets with unch
   assert.equal(reopened.Custprops.KSOReadingLayout, true);
   assert.deepEqual([li.G2.v, li.G3.v, xu.G2.v, reopened.Sheets.未填写下单人.G2.v], ['0001', '0003', '0002', '0004']);
   assert.equal(li.H2.v, '001');
-  assert.deepEqual([li.J2.t, li.J2.v, li.J2.z, xu.J2.v, li.J3.v], ['n', 0, '0', 1.5, '']);
+  assert.deepEqual([li.J2.t, li.J2.v, li.J2.z, xu.J2.v, li.J3.v], ['n', 0, '0.00', 1.5, '']);
   assert.equal(li.U3.v, '原因三');
   assert.deepEqual([li.M2.v,li.M2.f,li.M3.v,xu.M2.v,xu.M2.f],['2026-11-07',undefined,'','2026-11-05',undefined]);
   assert.equal(xu.M2.t, 's');assert.equal(li.M2.t, 's');
@@ -480,7 +480,7 @@ test('missing ZIP exporter blocks every download mode instead of emitting an uns
   }
 });
 
-test('quantity exports as numeric cells with zero-decimal formatting and preserves missing values', async () => {
+test('常规备货数量导出使用0.00格式，保留原始数值精度、零和空值', async () => {
   const { context, run } = loadApp();
   context.rows = [7, 0, -2, 1.5, Number.MAX_SAFE_INTEGER].map(quantityNumber => ({ quantityNumber, quantity: String(quantityNumber) }));
   context.rows.push({ quantity: '' }, { quantity: 'bad' }, { quantity: '1,234' });
@@ -493,16 +493,16 @@ test('quantity exports as numeric cells with zero-decimal formatting and preserv
   for (const [i, value] of [7, 0, -2, 1.5, Number.MAX_SAFE_INTEGER].entries()) {
     assert.equal(sheet[`J${i + 2}`].t, 'n');
     assert.equal(sheet[`J${i + 2}`].v, value);
-    assert.equal(sheet[`J${i + 2}`].z, '0');
-    assert(!sheet[`J${i + 2}`].w.includes('.'));
+    assert.equal(sheet[`J${i + 2}`].z, '0.00');
   }
   assert.equal(sheet.J7.v, '');
   assert.equal(sheet.J8.v, '');
   assert.equal(sheet.J9.v, 1234);
   assert.match(run('buildDetailWorkbookStylesXml()'), /numFmtId="1"[^>]+applyNumberFormat="1"/);
+  assert.match(run('buildDetailWorkbookStylesXml()'), /numFmtId="2"[^>]+applyNumberFormat="1"/);
 });
 
-test('same material merges across sheets with unique OA numbers, summed quantity and matching export', async () => {
+test('常规备货同物料不同OA跨表分开，同OA合计，页面筛选和导出保持数量与来源', async () => {
   const { context, elements, run } = loadApp();
   const workbook = XLSX.utils.book_new();
   const header = ['创建人', '数量', '要求货好时间', '识别码', '流程号', '备货原因', '采购主体'];
@@ -526,22 +526,26 @@ test('same material merges across sheets with unique OA numbers, summed quantity
   };
   context.records = { demand: record(workbook), purchaseDivision: record(division) };
   const rows = await run('buildDemandAllocationRows(records)');
-  assert.equal(rows.length, 2);
-  assert.equal(rows[0].oaProcessNo, 'OA001/OA002');
-  assert.equal(rows[0].quantityNumber, 10);
-  assert.equal(rows[0].minimumOrderStatus, '满足');
-  assert.equal(rows[0].applicant, '甲、乙');
-  assert.equal(rows[0].requiredReadyDate, '2026-10-01、2026-10-02');
-  assert.equal(rows[0].stockReason, '原因甲、原因乙');
-  assert.equal(rows[0].purchaseEntity, '主体甲、主体乙');
-  assert.equal(rows[0].sourceRows.length, 3);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].oaProcessNo, 'OA001');
+  assert.equal(rows[0].quantityNumber, 5);
+  assert.equal(rows[0].minimumOrderStatus, '不满足');
+  assert.equal(rows[0].applicant, '甲');
+  assert.equal(rows[0].requiredReadyDate, '2026-10-01');
+  assert.equal(rows[0].stockReason, '原因甲');
+  assert.equal(rows[0].purchaseEntity, '主体甲');
+  assert.deepEqual(Array.from(rows[0].sourceRows, row => [row.sourceSheet, row.sourceRowNumber, row.oaProcessNo, row.quantityNumber]), [['需求一', 2, 'OA001', 3], ['需求一', 3, 'OA001', 2]]);
   assert.equal(rows[0].supplierDeliveryDate, '');
   assert.equal(rows[0].purchaseOrderNo, '');
   assert.equal(rows[1].quantityNumber, 4);
+  assert.deepEqual([rows[2].oaProcessNo, rows[2].quantityNumber, rows[2].applicant, rows[2].requiredReadyDate, rows[2].stockReason, rows[2].purchaseEntity], ['OA002', 5, '乙', '2026-10-02', '原因乙', '主体乙']);
+  assert.equal(rows[2].sourceRows.length, 1);
+  assert.equal(rows[2].sourceRows[0].sourceSheet, '需求二');
   context.rows = rows;
   run('state.demandRows = rows; state.filteredRows = getFilteredDemandRows(); updateDemandMetrics()');
   assert.equal(elements.get('#beihuoTotal').textContent, '14');
-  assert.match(run('renderDemandTableRow(rows[0])'), /OA001\/OA002/);
+  assert.match(run('renderDemandTableRow(rows[0])'), /OA001/);
+  assert.doesNotMatch(run('renderDemandTableRow(rows[0])'), /OA002/);
   run('state.filters.set("buyer", new Set(["采购甲"])); state.filteredRows = getFilteredDemandRows(); updateDemandMetrics()');
   assert.equal(elements.get('#beihuoTotal').textContent, '10');
   let exported;
@@ -549,11 +553,11 @@ test('same material merges across sheets with unique OA numbers, summed quantity
   await run('downloadDetailWorkbook()');
   assert.deepEqual(exported.SheetNames, ['备货需求分配明细']);
   const output = XLSX.utils.sheet_to_json(exported.Sheets['备货需求分配明细'], { header: 1 });
-  assert.equal(output.length, 2);
-  assert.equal(output[1][output[0].indexOf('数量')], 10);
+  assert.equal(output.length, 3);
+  assert.deepEqual(output.slice(1).map(row => row[output[0].indexOf('数量')]), [5, 5]);
   assert.equal(output[1][output[0].indexOf('起订量')], '8');
-  assert.equal(output[1][output[0].indexOf('起订量是否满足')], '满足');
-  assert.equal(output[1][output[0].indexOf('OA备货流程号')], 'OA001/OA002');
+  assert.equal(output[1][output[0].indexOf('起订量是否满足')], '不满足');
+  assert.deepEqual(output.slice(1).map(row => row[output[0].indexOf('OA备货流程号')]), ['OA001', 'OA002']);
   assert.equal(output[1][output[0].indexOf('采购单订单号')], '');
 });
 
@@ -575,12 +579,12 @@ test('business unit and corrected code jointly determine rows, quantities, MOQ a
     ]),
   };
   const rows = await run('buildDemandAllocationRows(records)');
-  const expected = [['海外事业一部', '0001', 7], ['国内事业部', '0001', 8], ['', '0001', 1.5], ['海外事业一部', '0002', 10]];
+  const expected = [['海外事业一部', '0001', 3], ['海外事业一部', '0001', 4], ['国内事业部', '0001', 8], ['国内事业部', '0001', 0], ['', '0001', 1.5], ['海外事业一部', '0002', 10]];
   assert.deepEqual(Array.from(rows, r => [r.businessUnit, r.materialCode, r.quantityNumber]), expected);
-  assert.deepEqual(Array.from(rows, r => r.oaProcessNo), ['流程一/流程二', '流程三/流程四', '流程五', '流程六']);
-  assert.deepEqual(Array.from(rows, r => r.minimumOrderStatus), ['不满足', '不满足', '不满足', '满足']);
-  assert.deepEqual(Array.from(rows, r => r.sourceRows.length), [2, 2, 1, 1]);
-  assert.deepEqual(Array.from(rows, r => r.oaMaterialCode), ['OA-A、OA-B', 'OA-A', 'OA-A', 'OA-C']);
+  assert.deepEqual(Array.from(rows, r => r.oaProcessNo), ['流程一', '流程二', '流程三', '流程四', '流程五', '流程六']);
+  assert.deepEqual(Array.from(rows, r => r.minimumOrderStatus), ['不满足', '不满足', '不满足', '不满足', '不满足', '满足']);
+  assert.deepEqual(Array.from(rows, r => r.sourceRows.length), [1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(Array.from(rows, r => r.oaMaterialCode), ['OA-A', 'OA-B', 'OA-A', 'OA-A', 'OA-A', 'OA-C']);
   context.rows = rows;
   for (const combined of [false, true]) {
     const { workbook } = run(`buildDetailWorkbook(rows, ${combined})`);
@@ -589,14 +593,81 @@ test('business unit and corrected code jointly determine rows, quantities, MOQ a
     assert.deepEqual(data.map(r => [r[2], r[6], r[9]]), expected);
   }
   run('state.demandRows = rows; state.filters.set("businessUnit", new Set(["国内事业部"]))');
-  assert.deepEqual(Array.from(run('getFilteredDemandRows()'), r => [r.businessUnit, r.quantityNumber]), [['国内事业部', 8]]);
+  assert.deepEqual(Array.from(run('getFilteredDemandRows()'), r => [r.businessUnit, r.quantityNumber]), [['国内事业部', 8], ['国内事业部', 0]]);
+});
+
+test('常规备货空白及占位OA逐行保留，编号内部符号不合并，两种导出总量守恒', async () => {
+  const { context, run } = loadApp();
+  context.records = {
+    demand: allocationRecord([
+      ['物料编码', '数量', '流程号'],
+      ['A', 1, ''], ['A', 2, null], ['A', 3, '  '], ['A', 4, '/'], ['A', 5, '-'],
+      ['A', 6, 'OA-A'], ['A', 7, 'OA A'], ['A', 8, 'OA/A'], ['A', 9, ' OA-A '],
+      ['A', 10, '/'], ['A', 11, '-'],
+    ]),
+    purchaseDivision: allocationRecord([['物料编码', '采购下单人'], ['A', '李奇']], '产品线明细'),
+  };
+  const rows = await run('buildDemandAllocationRows(records)');
+  assert.equal(rows.length, 10);
+  const expected = [['', 1], ['', 2], ['', 3], ['/', 4], ['-', 5], ['OA-A', 15], ['OA A', 7], ['OA/A', 8], ['/', 10], ['-', 11]];
+  assert.deepEqual(Array.from(rows, row => [row.oaProcessNo, row.quantityNumber]), expected);
+  assert.deepEqual(Array.from(rows.slice(0, 5), row => row.sourceRows.length), [1, 1, 1, 1, 1]);
+  assert.deepEqual(Array.from(rows[5].sourceRows, row => row.sourceRowNumber), [7, 10]);
+  assert.equal(rows.reduce((sum, row) => sum + row.quantityNumber, 0), 66);
+  context.rows = rows;
+  for (const combined of [false, true]) {
+    const { workbook } = run(`buildDetailWorkbook(rows, ${combined})`);
+    const saved = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer', cellNF: true });
+    const details = saved.SheetNames.filter(name => name !== '汇总').flatMap(name => {
+      const sheet = saved.Sheets[name], [headers, ...data] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      const quantity = headers.indexOf('数量'), oa = headers.indexOf('OA备货流程号');
+      for (let row = 1; row <= data.length; row++) {
+        const cell = sheet[XLSX.utils.encode_cell({ r: row, c: quantity })];
+        assert.equal(cell.t, 'n'); assert.equal(cell.z, '0.00');
+      }
+      return data.map(row => [row[oa], row[quantity]]);
+    });
+    assert.deepEqual(details, expected);
+    assert.equal(details.reduce((sum, row) => sum + row[1], 0), 66);
+  }
+  context.records = { demand: allocationRecord([['物料编码', '数量'], ['A', 2], ['A', 3]]) };
+  const missingOaColumn = await run('buildDemandAllocationRows(records)');
+  assert.deepEqual(Array.from(missingOaColumn, row => [row.oaProcessNo, row.quantityNumber]), [['', 2], ['', 3]]);
+});
+
+test('常规备货同OA仍按事业部和物料区分，不同事业部或物料不合计', () => {
+  const { context, run } = loadApp();
+  context.rows = [
+    { businessUnit: '国内事业部', materialCode: 'A', oaProcessNo: 'OA-1', quantityNumber: 1 },
+    { businessUnit: '国内事业部', materialCode: 'A', oaProcessNo: 'OA-1', quantityNumber: 2 },
+    { businessUnit: '海外事业一部', materialCode: 'A', oaProcessNo: 'OA-1', quantityNumber: 3 },
+    { businessUnit: '国内事业部', materialCode: 'B', oaProcessNo: 'OA-1', quantityNumber: 4 },
+  ];
+  assert.deepEqual(Array.from(run('mergeDemandRowsByMaterial(rows)'), row => [row.businessUnit, row.materialCode, row.oaProcessNo, row.quantityNumber]), [
+    ['国内事业部', 'A', 'OA-1', 3], ['海外事业一部', 'A', 'OA-1', 3], ['国内事业部', 'B', 'OA-1', 4],
+  ]);
+});
+
+test('常规备货隔离不同OA不改变配件需求既有合并规则与导出格式', async () => {
+  const { context, run } = loadApp();
+  context.records = { demand: allocationRecord([['物料编码', '数量', '流程号'], ['A', 2.5, 'OA-1'], ['A', 3.75, 'OA-2']]) };
+  const regular = await run('buildDemandAllocationRows(records, "regular")');
+  const parts = await run('buildDemandAllocationRows(records, "parts")');
+  assert.deepEqual(Array.from(regular, row => [row.oaProcessNo, row.quantityNumber]), [['OA-1', 2.5], ['OA-2', 3.75]]);
+  assert.deepEqual(Array.from(parts, row => [row.oaProcessNo, row.quantityNumber]), [['OA-1/OA-2', 6.25]]);
+  context.rows = parts;
+  run('state.activeCategory = "parts"');
+  const { workbook } = run('buildDetailWorkbook(rows)');
+  const saved = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer', cellNF: true });
+  const sheet = saved.Sheets[saved.SheetNames[0]];
+  assert.equal(sheet.J2.v, 6.25); assert.equal(sheet.J2.z, '0');
 });
 
 test('merge preserves blank codes and handles unknown, zero, signed decimal and overflowing quantities', () => {
   const { context, elements, run } = loadApp();
-  const row = (materialCode, quantityNumber, oaProcessNo = '') => ({ materialCode, quantityNumber, oaProcessNo, minimumOrderQuantity: '1' });
+  const row = (materialCode, quantityNumber, oaProcessNo = 'OA-' + materialCode) => ({ materialCode, quantityNumber, oaProcessNo, minimumOrderQuantity: '1' });
   context.rows = [
-    row('A', 2, 'OA1'), row('A', NaN, 'OA2'),
+    row('A', 2, 'OA1'), row('A', NaN, 'OA1'),
     row('B', 0, 'OA3'), row('B', 0, 'OA3'),
     row('C', -2), row('C', 2.5),
     row('', 1, 'OA4'), row(' ', 2, 'OA5'),
@@ -716,7 +787,7 @@ test('需求表采购主体优先，手填只补空白，清空后恢复空白�
 test('采购主体按明确表头读取，兼容旧别名并保留合并后的来源主体', async () => {
  const {context,run}=loadApp();
  for (const header of ['采购主体','采购公司','采购组织']) {
-  context.records={demand:allocationRecord([[header,'物料编码','数量'],[' 主体甲 ','A',1],['主体乙','A',2],['  ','B',0]])};
+  context.records={demand:allocationRecord([[header,'物料编码','数量','流程号'],[' 主体甲 ','A',1,'OA-1'],['主体乙','A',2,'OA-1'],['  ','B',0,'OA-2']])};
   const rows=await run('buildDemandAllocationRows(records)');
   context.rows=rows;run('state.demandRows=rows;state.purchaseEntityOverride="补充主体"');
   assert.deepEqual(Array.from(run('getFilteredDemandRows()'),r=>[r.purchaseEntity,r.quantityNumber]),[['主体甲、主体乙',3],['补充主体',0]]);
@@ -748,7 +819,7 @@ test('手填交期备注导出为原值，交付天数为数值且不生成今�
  const headers=XLSX.utils.sheet_to_json(sheet,{header:1})[0];
  assert.equal(headers.includes('今天日期'),false);assert.equal(headers.includes('天数'),false);
  assert.equal(headers.indexOf('交付天数'),headers.indexOf('供应商反馈交期')-1);
- assert.equal(sheet.L2.v,20);assert.equal(sheet.L2.t,'n');assert.equal(sheet.L2.z,'0');
+ assert.equal(sheet.L2.v,20);assert.equal(sheet.L2.t,'n');assert.equal(sheet.L2.z,'0.00');
  assert.equal(headers.indexOf('供应商备注'),headers.indexOf('供应商反馈交期')+1);
  assert.equal(sheet.M2.v,'2026-11-04');assert.equal(sheet.M2.t,'s');assert.equal(sheet.M3.v,'');assert.equal(sheet.N2.v,'已确认');
  for(const [address,cell]of Object.entries(sheet))if(!address.startsWith('!'))assert.equal(cell.f,undefined);
@@ -839,7 +910,7 @@ test('共享维度刷新合并或拆分明细时按来源保留手填交期和�
       ], '商品'), 'file-1')],
       ['file-2', division(false)],
       ['file-3', applied(allocationRecord([['姓名', '一级部门'], ['申请甲', '事业部甲']], '人员'), 'file-3')],
-      [demandSlotId, applied(allocationRecord([['物料编码', '数量', '申请人'], ['001', 2, '申请甲'], ['002', 3, '申请甲']], '需求'), demandSlotId)],
+      [demandSlotId, applied(allocationRecord([['物料编码', '数量', '申请人', '流程号'], ['001', 2, '申请甲', 'OA-1'], ['002', 3, '申请甲', 'OA-1']], '需求'), demandSlotId)],
     ];
     run('state.activeCategory = categoryId; state.records = new Map(sourceEntries); renderDemandDashboard = () => {}');
     await run('refreshDemandDashboard()');

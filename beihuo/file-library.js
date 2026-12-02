@@ -724,7 +724,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
       };
     }).filter(Boolean);
   });
-  return mergeDemandRowsByMaterial(detailRows).map(row => ({
+  return mergeDemandRowsByMaterial(detailRows, categoryId).map(row => ({
     ...row, singaporeOrder: getSingaporeOrderStatus(row, singaporeIndex),
   }));
 }
@@ -1016,12 +1016,15 @@ function applyB2bBulk(values) {
 
 function getEffectiveDemandRows() { return state.demandRows; }
 
-function mergeDemandRowsByMaterial(rows) {
+function mergeDemandRowsByMaterial(rows, categoryId = "regular") {
   const groups = new Map();
   rows.forEach((row) => {
-    // 不跨事业部合并；无物料编码的记录仍逐行保留。
+    // 常规备货不跨 OA 合并；编号缺失时无法确认同一需求，逐行保留。
     const materialKey = normalizeLookupKey(row.materialCode);
-    const key = materialKey ? JSON.stringify([normalizeLookupKey(row.businessUnit), materialKey]) : Symbol();
+    const processNo = String(row.oaProcessNo ?? "").trim();
+    const missingProcessNo = !processNo || /^[/／\-—]+$/.test(processNo);
+    const key = materialKey && !(categoryId === "regular" && missingProcessNo)
+      ? JSON.stringify([normalizeLookupKey(row.businessUnit), materialKey, ...(categoryId === "regular" ? [processNo] : [])]) : Symbol();
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   });
@@ -1858,6 +1861,7 @@ function allocationFileName(rows, category, today, shortName = "备货") {
 function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS) {
   const workbook = window.XLSX.utils.book_new();
   const electronic = columns === ELECTRONIC_COLUMNS, b2b = columns === B2B_COLUMNS || electronic;
+  const regular = !b2b && state.activeCategory === "regular";
   if (electronic) columns = columns.flatMap(column => column.key === "supplierDeliveryDate"
     ? [column, { key: "purchaseOrderNo", label: "采购订单号" }] : [column]);
   // WPS saves its native row/column reading highlight in this boolean custom property.
@@ -1888,7 +1892,8 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     for (const [address, cell] of Object.entries(worksheet)) {
       if (address.startsWith("!") || cell?.t !== "n") continue;
       const key = columns[window.XLSX.utils.decode_cell(address).c]?.key;
-      if (["quantity", "deliveryDays"].includes(key)) cell.z = "0";
+      if (regular) cell.z = "0.00";
+      else if (["quantity", "deliveryDays"].includes(key)) cell.z = "0";
       else if (electronic) cell.z = "0.00";
     }
     const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
@@ -1913,7 +1918,7 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
     worksheet["!autofilter"] = { ref: worksheet["!ref"] };
     window.XLSX.utils.book_append_sheet(workbook, worksheet, makeUniqueSheetName(name, usedSheetNames));
-    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b, electronic });
+    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b, electronic, regular });
   }
 
   return { workbook, sheetShapes };
@@ -2041,7 +2046,7 @@ function styleDetailWorksheetXml(xml, shape) {
       const numeric = (!cell.getAttribute("t") || cell.getAttribute("t") === "n") && cell.querySelector("v")?.textContent;
       const field = columns[columnIndex-1]?.key;
       const key = shape.electronic && field === "purchaseOrderNo" ? "electronicOrderNo"
-        : shape.electronic && numeric && !["quantity", "deliveryDays"].includes(field) ? "electronicNumber" : field;
+        : numeric && (shape.regular || shape.electronic && !["quantity", "deliveryDays"].includes(field)) ? "electronicNumber" : field;
       cell.setAttribute("s", detailExportStyle(rowIndex, key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
     }
   }
