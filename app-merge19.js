@@ -19,6 +19,24 @@ const tools = [
 const LAST_TOOL_KEY = 'gylsjqx-last-tool';
 
 let activeTool = '';
+let paymentLoad;
+function loadPaymentTool() {
+  if (!paymentLoad) {
+    paymentLoad = (async () => {
+      for (const src of ['vendor/xlsx.full.min.js', 'vendor/jszip.min.js', 'vendor/pdf-lib.min.js',
+        'payment-cache.js', 'payment-core.js', 'payment-document.js', 'payment-tool.js']) {
+        if ([...document.scripts].some(script => script.dataset.loaded === src)) continue;
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script'); script.src = src;
+          script.onload = () => { script.dataset.loaded = src; resolve(); };
+          script.onerror = () => { script.remove(); reject(new Error('付款工具加载失败，请重试。')); };
+          document.head.append(script);
+        });
+      }
+    })().catch(error => { paymentLoad = null; throw error; });
+  }
+  return paymentLoad;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -57,7 +75,7 @@ function renderToolList() {
   });
 }
 
-function switchTool(id) {
+async function switchTool(id) {
   const tool = tools.find(item => item.id === id);
   if (!tool) return;
   if (id === activeTool) return;
@@ -76,10 +94,24 @@ function switchTool(id) {
     return;
   }
   if (id === 'payment') {
-    PaymentTool.mount($('toolPanel'));
     $('activeFileCount').textContent = '本地处理';
     $('activeRowCount').textContent = '优先一页 · 清晰排版';
+    await mountPaymentTool();
     return;
+  }
+}
+
+async function mountPaymentTool() {
+  const panel = $('toolPanel');
+  if (!window.PaymentTool) panel.textContent = '正在加载付款工具…';
+  try {
+    await loadPaymentTool();
+    if (activeTool === 'payment') PaymentTool.mount(panel);
+  } catch (error) {
+    if (activeTool !== 'payment') return;
+    panel.textContent = error.message;
+    const retry = document.createElement('button'); retry.textContent = '重新加载';
+    retry.onclick = mountPaymentTool; panel.append(retry);
   }
 }
 

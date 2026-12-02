@@ -1422,10 +1422,6 @@ function joinUnique(values) {
   return uniqueSortedValues(values).join("、");
 }
 
-function parseDemandQuantity(value) {
-  return forceDemandNumber(value);
-}
-
 function forceDemandNumber(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
   const match = String(value ?? "").replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
@@ -2301,16 +2297,6 @@ function formatFileSize(size = 0) {
     unitIndex += 1;
   }
   return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
-}
-
-function formatFileTimestamp(date) {
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-    String(date.getHours()).padStart(2, "0"),
-    String(date.getMinutes()).padStart(2, "0"),
-  ].join("");
 }
 
 function formatMetricNumber(value) {

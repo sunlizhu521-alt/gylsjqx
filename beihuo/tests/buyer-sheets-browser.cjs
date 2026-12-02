@@ -1,7 +1,7 @@
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const XLSX = require('../vendor/xlsx.full.min.js');
+const XLSX = require('../../vendor/xlsx.full.min.js');
 
 function uploadFile(rows, sheetName, name) {
   const workbook = XLSX.utils.book_new();

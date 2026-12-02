@@ -1,5 +1,5 @@
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-const assert=require('node:assert/strict'),fs=require('node:fs/promises'),XLSX=require('../vendor/xlsx.full.min.js');
+const assert=require('node:assert/strict'),fs=require('node:fs/promises'),XLSX=require('../../vendor/xlsx.full.min.js');
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
  try{

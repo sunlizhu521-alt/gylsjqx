@@ -32,7 +32,7 @@ jobs:
           node-version: '22'
 
       - name: Run deterministic checks
-        run: npm test && npm run check
+        run: npm test && npm run check && npm run build
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -41,7 +41,7 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           name: ${{ env.PAGES_ARTIFACT }}
-          path: .
+          path: dist
 
       - name: Wait for artifact metadata
         env:

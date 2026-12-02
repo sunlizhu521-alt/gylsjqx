@@ -1,5 +1,5 @@
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const X = require('../vendor/xlsx.full.min.js');
+const X = require('../../vendor/xlsx.full.min.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 

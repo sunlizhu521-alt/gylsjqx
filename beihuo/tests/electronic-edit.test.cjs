@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const X = require('../vendor/xlsx.full.min.js');
+const X = require('../../vendor/xlsx.full.min.js');
 function loadApp() {
   const elements = new Map();
   const context = vm.createContext({ console, document: { querySelector(selector) {

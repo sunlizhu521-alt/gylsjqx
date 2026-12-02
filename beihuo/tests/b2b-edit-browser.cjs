@@ -1,7 +1,7 @@
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const X = require('../vendor/xlsx.full.min.js');
+const X = require('../../vendor/xlsx.full.min.js');
 const MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const HEADERS = ['采购单订单下单人','事业部','申请人','采购主体','供应商简称','正确物料编码','SKU','名称','数量','0A备货号','采购分工明细是否存在','交付天数','供应商反馈交期','供应商备注','要求货好时间','起订量','生产周期','起订量是否满足','备注信息'];
 function file(name, rows, sheet = '数据', extra = {}) {

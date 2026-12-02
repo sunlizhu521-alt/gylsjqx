@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const XLSX = require('../vendor/xlsx.full.min.js');
+const XLSX = require('../../vendor/xlsx.full.min.js');
 
 function loadApp() {
   const elements = new Map();

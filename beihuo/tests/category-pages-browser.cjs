@@ -1,6 +1,6 @@
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises');
-const X=require('../vendor/xlsx.full.min.js');
+const X=require('../../vendor/xlsx.full.min.js');
 const MIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const categories={regular:['常规备货','file-4'],b2b:['2B订单','demand-b2b'],electronic:['电控部门订单','demand-electronic'],parts:['配件需求','demand-parts']};
 const code=i=>String(i+1).padStart(4,'0');

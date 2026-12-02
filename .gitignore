@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+.DS_Store
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+!assets/internal-statement-template.xlsx
