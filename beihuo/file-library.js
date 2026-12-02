@@ -1,4 +1,4 @@
-// Isolated toolbox cache: one latest file per upload slot.
+// Isolated toolbox cache: latest selection per upload slot.
 const DB_NAME = "gylsjqx-beihuo-latest-files";
 const STORE_NAME = "files";
 const DRAFT_PREFIX = "gylsjqx-beihuo-draft-v1:";
@@ -290,8 +290,8 @@ function bindEvents() {
   container?.addEventListener("change", async (event) => {
     const input = event.target.closest("[data-upload]");
     if (!input) return;
-    const slotId = input.dataset.upload, file = input.files?.[0];
-    await changeLibrary(() => savePendingFile(slotId, file));
+    const slotId = input.dataset.upload, files = Array.from(input.files || []);
+    await changeLibrary(() => savePendingFile(slotId, files));
     input.value = "";
   });
 
@@ -328,8 +328,8 @@ function bindEvents() {
     if (!card) return;
     event.preventDefault();
     card.classList.remove("drag-over");
-    const slotId = card.dataset.drop, file = event.dataTransfer?.files?.[0];
-    await changeLibrary(() => savePendingFile(slotId, file));
+    const slotId = card.dataset.drop, files = Array.from(event.dataTransfer?.files || []);
+    await changeLibrary(() => savePendingFile(slotId, files));
   });
   }
 
@@ -364,9 +364,13 @@ async function refresh() {
   if (state.dirty) await refreshDemandDashboard({ preserveEdits: true });
 }
 
-async function savePendingFile(slotId, file) {
-  if (!file) return;
-  const invalidMessage = getInvalidFileMessage(file);
+async function savePendingFile(slotId, selected) {
+  const selectedFiles = Array.isArray(selected) ? selected : selected ? [selected] : [];
+  const files = slotId === SLOT_IDS.demand ? selectedFiles : selectedFiles.slice(0, 1);
+  if (!files.length) return;
+  const file = files[0];
+  const invalidFile = files.find(item => getInvalidFileMessage(item));
+  const invalidMessage = invalidFile ? `${invalidFile.name}：${getInvalidFileMessage(invalidFile)}` : "";
   if (invalidMessage) {
     setLibraryState(invalidMessage);
     window.alert(invalidMessage);
@@ -382,8 +386,9 @@ async function savePendingFile(slotId, file) {
     applied: true,
     appliedAt: now,
     file,
+    ...(slotId === SLOT_IDS.demand ? { files } : {}),
     name: file.name,
-    size: file.size,
+    size: files.reduce((sum, item) => sum + item.size, 0),
     typeLabel: getFileTypeLabel(file),
     refreshMonth: getRefreshMonth(file.name, now),
     savedAt: now,
@@ -1065,7 +1070,21 @@ function mergeDemandRowsByMaterial(rows, categoryId = "regular") {
 
 async function readTableRows(record, preferredSheetName = "", onlyExactSheet = false, preserveSourceRows = false, b2bValues = false) {
   if (!record) return [];
-  const workbook = await readWorkbook(record.file, b2bValues);
+  if (record.id === SLOT_IDS.demand && record.files?.length) {
+    const tables = [];
+    for (const [index, file] of record.files.entries()) {
+      // 文件索引隔离同名工作表、同行号的手填交期和备注；整组随上传一起保存。
+      const items = await readTableRows({ ...record, files: undefined, file, name: file.name, id: `${record.id}:${index}` }, preferredSheetName, onlyExactSheet, preserveSourceRows, b2bValues);
+      if (!items.some(({ rows }) => rows.some(row => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码"].some(header => findExactHeaderColumnIndex(row, header) !== undefined)))) {
+        throw new Error(`${file.name}：未找到备货需求物料编码表头，请检查文件后重新上传；本次所选文件尚未完成整理。`);
+      }
+      tables.push(...items);
+    }
+    return tables;
+  }
+  let workbook;
+  try { workbook = await readWorkbook(record.file, b2bValues); }
+  catch (error) { throw new Error(`${record.name}：文件读取失败，请用 WPS/Excel 检查后重新上传。`); }
   if (onlyExactSheet && !workbook.SheetNames.includes(preferredSheetName)) {
     throw new Error(`${record.name}：缺少“${preferredSheetName}”工作表，请上传正确文件；不会读取其他 sheet`);
   }
@@ -1513,16 +1532,17 @@ function renderSlot(slot) {
         </span>
       </div>
       <div class="file-meta">
-        <span>${escapeHtml(display?.name || "未上传文件")}</span>
+        ${display?.files?.length ? `<span>已选择 ${display.files.length} 个文件</span>${display.files.map(file => `<span>${escapeHtml(file.name)}</span>`).join("")}` : `<span>${escapeHtml(display?.name || "未上传文件")}</span>`}
         <strong>${display ? `${escapeHtml(display.typeLabel)} / ${formatFileSize(display.size)}` : "--"}</strong>
         <small>刷新月份：${escapeHtml(display?.refreshMonth || "--")}</small>
         <small>更新时间：${formatDateTime(display?.savedAt)}</small>
         <small>引用时间：${formatDateTime(record?.appliedAt)}</small>
         ${slot.id === SLOT_IDS.singapore ? '<small>选填：按供应商＋系列匹配</small>' : ""}
+        ${slot.id === SLOT_IDS.demand ? '<small>可多选或拖入多个文件；重新选择会替换整组文件。</small>' : ""}
       </div>
       <div class="slot-actions">
         <label class="upload-button">
-          <input type="file" accept="${TABLE_FILE_ACCEPT}" data-upload="${slot.id}" />
+          <input type="file" accept="${TABLE_FILE_ACCEPT}" data-upload="${slot.id}" ${slot.id === SLOT_IDS.demand ? "multiple" : ""} />
           上传/替换
         </label>
         <button type="button" data-apply="${slot.id}" ${record?.pendingFile || record?.file ? "" : "disabled"}>应用刷新</button>
