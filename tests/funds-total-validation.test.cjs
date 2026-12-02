@@ -22,7 +22,7 @@ test('逐原行保留重复记录，五组金额按分相等；计数不同不�
  const source=table([row(),['供应商甲','OA-001',0.3,'11月2日－0.1\n11月16日－0.2',0.3,0.3,0,0.3,0]]),before=JSON.stringify(source),result=build(source),data=values(result,1);
  assert.deepEqual(result.stats,{total:2,excludedNotPay:0,consistent:2,inconsistent:0,unverified:0});
  assert.equal(data['谈判明细金额合计'],0.3);assert.equal(data['谈判明细有效条数'],2);assert.equal(data['日期计划非零金额格数'],1);assert.equal(data['月度有数值月份数'],2);
- assert.equal(data['校验结果'],'一致');assert.equal(result.rows[1][5].z,'#,##0.00');assert.equal(JSON.stringify(source),before);
+ assert.equal(data['校验结果'],'一致');assert.equal(result.rows[1][5].z,'0.00');assert.equal(JSON.stringify(source),before);
  assert.equal(result.headers.length,19);assert.ok(result.rows.every(r=>r.length===result.headers.length));assert.equal(result.canExport,undefined);
 });
 

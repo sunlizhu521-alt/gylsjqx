@@ -27,11 +27,24 @@
     }
     for (const name of book.SheetNames) {
       const sheet = book.Sheets[name];
-      if (!sheet?.['!ref']) continue;
-      const range = XLSX.utils.decode_range(sheet['!ref']);
-      for (let r = range.s.r; r <= Math.min(range.e.r, 19); r++) {
-        const headers = Array.from({length:range.e.c + 1}, (_, c) => text(value(sheet[XLSX.utils.encode_cell({r, c})])));
-        if (required.every(header => headers.includes(header))) matches.push({name, sheet, range, headers, headerRow:r + 1});
+      if (!sheet) continue;
+      const rows = new Map(); let lastColumn = 0, count = 0;
+      for (const address of Object.keys(sheet)) {
+        if (!/^[A-Z]+[1-9]\d*$/.test(address) || !nonempty(sheet[address])) continue;
+        const {r,c} = XLSX.utils.decode_cell(address);
+        if (r > 1048575 || c > 16383 || ++count > 2000000) {
+          issue(issues, 'sheet-too-large', `${label}工作表${name}的数据超出安全处理范围`, {role}); return null;
+        }
+        if (!rows.has(r)) rows.set(r,new Map());
+        rows.get(r).set(c,sheet[address]); lastColumn = Math.max(lastColumn,c);
+      }
+      const rowNumbers = [...rows.keys()].sort((a,b)=>a-b);
+      if (rowNumbers.length * (lastColumn+1) > 2000000) {
+        issue(issues, 'sheet-too-large', `${label}工作表${name}的数据列跨度过大，请核对远端单元格`, {role}); return null;
+      }
+      for (const r of rowNumbers.filter(r=>r<=19)) {
+        const headers = Array.from({length:lastColumn+1}, (_, c) => text(value(rows.get(r).get(c))));
+        if (required.every(header => headers.includes(header))) matches.push({name, sheet, rowNumbers, headers, headerRow:r + 1});
       }
     }
     if (matches.length !== 1) {
@@ -53,7 +66,7 @@
     const mappedColumns = new Set(MAPPING.map(pair => table.headers.indexOf(pair[1])));
     const groups = new Map();
     let total = 0, formulaCount = 0;
-    for (let r = table.headerRow; r <= table.range.e.r; r++) {
+    for (const r of table.rowNumbers.filter(r=>r>=table.headerRow)) {
       const cells = table.headers.map((_, c) => table.sheet[XLSX.utils.encode_cell({r, c})] || null);
       if (!cells.some(nonempty)) continue;
       total++;

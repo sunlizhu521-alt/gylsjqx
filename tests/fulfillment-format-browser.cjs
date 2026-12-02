@@ -96,9 +96,8 @@ function checkSummary(sheet, expected) {
       assert.equal(actual.v, row[field], field + '数值不能因格式改变');
       assert.match(actual.z, /^0(?:\.0+)?$/, field + '必须有明确数值格式');
       // The bundled SSF misformats 1e-7 in its read-back .w; verify stored v/z and the browser preview instead.
-      if (Math.abs(row[field]) >= 0.000001 || row[field] === 0) assert.equal(actual.w, Number(row[field]).toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 12 }));
-      else assert.equal(actual.z, '0.0000000');
-      if (Number.isInteger(row[field])) assert.equal(actual.z, '0');
+      assert.equal(actual.z, '0.00');
+      assert.equal(actual.w, X.SSF.format('0.00', row[field]));
     }
   }
   assert(sheet['!cols'][4].wch >= 12, '年月与表头完整显示');
@@ -209,7 +208,7 @@ async function checkGeneratedBorders(bytes, sheetPaths) {
     const seriesRow = seriesRows.findIndex(row => row[0] === '徐英' && row[3] === '合成供应商0') + 1;
     assert(seriesRow > 1);assert.equal(series.D1.v, '供应商简称');
     assert.equal(series['H' + seriesRow].v, 1);
-    assert.equal(series['H' + seriesRow].t, 'n');assert.equal(series['H' + seriesRow].z, '0', '系列差异使用明确的数量格式');
+    assert.equal(series['H' + seriesRow].t, 'n');assert.equal(series['H' + seriesRow].z, '0.00', '系列差异使用明确的数量格式');
     assert.equal(series['I' + seriesRow]?.v ?? '', '');assert.equal(series.J1.v, '判断');assert.equal(series['J' + seriesRow].t, 's');assert.equal(series['J' + seriesRow].z, '@');
     assert.match(series['J' + seriesRow].v, /(?=.*数量调增1行)(?=.*数量影响\+1)/);
     assert.equal(series.A1.s.fgColor.rgb, '315B9D');

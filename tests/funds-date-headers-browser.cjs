@@ -97,7 +97,7 @@ const C=require('../funds-core.js'),{fixtures}=require('./funds-fixtures.cjs');
     for(const address of ['C2','A3','B3','C4','D4','E4'])assert.equal(normal[address]?.v??'','','空白日期不能补成零或默认日期');
     for(const [address,value]of [['D3','11月6日'],['E3','2026年11月5日；2026年11月9日'],['A4','历史订单'],['B4','未对账待定'],['F4','日期待确认'],['F5','2026/02/30周']]){assert.equal(normal[address].t,'s');assert.equal(normal[address].v,value,'复合或异常日期必须保留原文');}
     assert.equal(normal.G2.v,rows[0][6].v);assert.equal(normal.G3.v,rows[1][6].v,'日期加金额的汇总不是单一日期');
-    for(const [address,value]of [['H2',100.25],['I2',25],['J2',75.25],['H3',0]]){assert.equal(normal[address].t,'n');assert.equal(normal[address].v,value);assert.equal(normal[address].z,'#,##0.00');}
+    for(const [address,value]of [['H2',100.25],['I2',25],['J2',75.25],['H3',0]]){assert.equal(normal[address].t,'n');assert.equal(normal[address].v,value);assert.equal(normal[address].z,'0.00');}
     assert.equal(normal.J2.f,'H2-I2');assert.equal(normal.L3.t,'s');assert.equal(normal.L3.v,'00000123');
     assert.equal(normal['!autofilter'].ref,'A1:L5');assert(normal['!cols'].every(c=>c.width>=12));
     for(let c=0;c<headers.length;c++)assert.equal(normal[X.utils.encode_cell({r:1,c})].s.fgColor.rgb,'FF0000','整行标红仍覆盖日期列');

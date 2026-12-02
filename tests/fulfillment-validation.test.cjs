@@ -9,6 +9,18 @@ const validate=book=>V.validate(book,C.merge(book),C);
 function formula(book,f,value=0,address='K2'){book.Sheets.李奇[address]={t:'n',f,v:value};return book;}
 function issueOf(result,kind){return result.issues.find(item=>item.kind===kind);}
 
+test('声明范围可膨胀到整张表或遗漏末行，实际内容仍完整校验且保留行号',()=>{
+ for(const ref of ['A1:XFD1048576','A1']){
+  const b=fixture(),s=b.Sheets.李奇;s['!ref']=ref;s.XFD1048576={t:'z',s:{}};
+  s.H1000000={t:'s',v:'002'};s.K1000000={t:'n',v:0};
+  const before=JSON.stringify(b),merged=C.merge(b),checked=V.validate(b,merged,C);
+  assert.equal(checked.passed,true,JSON.stringify(checked.issues));
+  assert.equal(merged.sources.at(-1).row,1000000);
+  assert.equal(merged.rows.at(-1)[10].v,0);
+  assert.equal(JSON.stringify(b),before);
+ }
+});
+
 test('六字段逐表及合计，按来源工作表归属而非下单人，保留源文件',()=>{
  const book=fixture();book.Sheets.孙立柱=X.utils.aoa_to_sheet([C.COLUMNS,C.COLUMNS.map(key=>V.FIELDS.includes(key)?999:'')]);
  const before=JSON.stringify(book),result=validate(book);

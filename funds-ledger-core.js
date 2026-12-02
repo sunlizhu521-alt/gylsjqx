@@ -37,7 +37,7 @@ function money(cell,label){
   value=Number(s);
  }
  if(!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER/100)throw Error(label+'：金额超出安全范围');
- return {t:'n',v:value,z:'#,##0.00########'};
+ return {t:'n',v:value,z:'0.00'};
 }
 function date(cell,date1904,label,warnings,monthPrecision=false){
  valid(cell,label);if(!cell||cell.v==null||text(cell)==='')return blank();

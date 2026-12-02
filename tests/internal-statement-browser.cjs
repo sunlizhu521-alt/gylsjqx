@@ -73,7 +73,7 @@ function synthetic(){const b=X.utils.book_new(),rows=[];for(let i=0;i<70;i++)row
       for(const isReturn of [false,true]){
        const start=r,key=isReturn?'return':'delivery';
        for(const item of g.items.filter(i=>i.isReturn===isReturn)){
-        assert.equal(s['A'+r].v,item.sourceNo);assert.equal(s['A'+r].t,'s');assert.equal(s['B'+r].v,item.code);assert.equal(s['B'+r].z,'@');assert.equal(s['C'+r].v,item.name);assert.equal(s['D'+r].v,Number(item.price));assert.equal(s['D'+r].z,'0.00');assert.equal(s['D'+r].w,X.SSF.format('0.00',Number(item.price)));assert.equal(s['E'+r].v,Number(item.quantity));assert.equal(s['E'+r].w,item.quantity);assert.equal(s['F'+r].v,Number(C.amountText(item.amount)));assert.equal(s['G'+r].v,item.note);r++;
+        assert.equal(s['A'+r].v,item.sourceNo);assert.equal(s['A'+r].t,'s');assert.equal(s['B'+r].v,item.code);assert.equal(s['B'+r].z,'@');assert.equal(s['C'+r].v,item.name);assert.equal(s['D'+r].v,Number(item.price));assert.equal(s['D'+r].z,'0.00');assert.equal(s['D'+r].w,X.SSF.format('0.00',Number(item.price)));assert.equal(s['E'+r].v,Number(item.quantity));assert.equal(s['E'+r].z,'0.00');assert.equal(s['E'+r].w,X.SSF.format('0.00',Number(item.quantity)));assert.equal(s['F'+r].v,Number(C.amountText(item.amount)));assert.equal(s['G'+r].v,item.note);r++;
        }
        subtotals[key]=r;assert.equal(s['A'+r].v,isReturn?'退货合计':'送货合计');assert.equal(s['D'+r].v,'/');assert.equal(s['E'+r].v,Number(g[key+'Quantity']));assert.equal(s['F'+r].v,Number(C.amountText(g[key+'Amount'])));assert.equal(s['F'+r].f,start<r?`SUM(F${start}:F${r-1})`:'0');assert(s['!merges'].some(m=>m.s.r===r-1&&m.s.c===0&&m.e.c===2));r++;
       }

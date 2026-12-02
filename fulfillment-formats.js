@@ -6,7 +6,6 @@ const decimal=value=>value.toLocaleString('en-US',{useGrouping:false,maximumSign
 const deliveryFields=new Set(['合同约定交期','生产中交付时间','为生产预计交付时间','未生产预计交付时间']);
 const identifiers=new Set(['物料编码','SKU','OA备货单号','OA备货流程号','OA流程号','采购订单号','合同编号','合同号']);
 const errors={0:'#NULL!',7:'#DIV/0!',15:'#VALUE!',23:'#REF!',29:'#NAME?',36:'#NUM!',42:'#N/A',43:'#GETTING_DATA'};
-function numericFormat(value){const precision=(decimal(value).split('.')[1]||'').length;return precision>250?'0.0000000000000000E+00':precision?'0.'+'0'.repeat(precision):'0';}
 function dateInput(cell){
  if(cell?.v instanceof Date){const d=cell.v;return Number.isFinite(d.getTime())?{...cell,v:`${d.getUTCFullYear()}-${d.getUTCMonth()+1}-${d.getUTCDate()}`}:{...cell,v:String(d)};}
  return cell;
@@ -32,9 +31,9 @@ function normalize(input,core=defaultCore){
  const quantityFields=new Set(core.QUANTITY_FIELDS),date1904=!!input.Workbook?.WBProps?.date1904;
  const selected=Object.keys(input.Sheets||{}).filter(name=>core.SHEETS.some(person=>new RegExp('^'+person+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(name))));
  for(const name of selected){
-  const original=input.Sheets[name],range=X.utils.decode_range(original['!ref']||'A1');let header=-1,fields=new Map();
-  for(let r=range.s.r;r<=Math.min(range.e.r,range.s.r+29);r++){
-   const candidate=new Map();for(let c=range.s.c;c<=range.e.c;c++){const key=norm(original[X.utils.encode_cell({r,c})]?.v);if(key)candidate.set(c,key);}
+  const original=input.Sheets[name],{rows:contentRows,range}=core.sheetContent(original);let header=-1,fields=new Map();
+  for(const [r,cells] of contentRows){if(r>range.s.r+29)break;
+   const candidate=new Map([...cells].map(([c,cell])=>[c,norm(cell.v)]).filter(([,key])=>key));
    const names=[...candidate.values()];if(names.includes('事业部')&&names.includes('物料编码')){header=r;fields=candidate;break;}
   }
   if(header<0){issues.push({sheet:name,cell:'',field:'单元格格式',message:'找不到事业部和物料编码所在的明细表头，未转换工作表格式'});continue;}
@@ -50,7 +49,7 @@ function normalize(input,core=defaultCore){
     if(quantity.invalid||(quantity.v!==''&&(quantity.t!=='n'||!Number.isFinite(quantity.v)||Math.abs(quantity.v)>Number.MAX_SAFE_INTEGER))){
      issues.push({sheet:name,cell:address,field:'单元格格式',message:`${field}：${quantity.invalid||'不是可精确核验的有效数值'}`});continue;
     }
-    value=quantity.v;type=value===''?'s':'n';format=type==='n'?numericFormat(value):'0';
+    value=quantity.v;type=value===''?'s':'n';format='0.00';
    }else if(field==='下单月份'||field==='下单日期'){
     const candidate=field==='下单月份'&&norm(source.v)==='/'?{v:'2026-04-01'}:dateInput(source);
     const date=core.dateCell(candidate,date1904);format=field==='下单月份'?MONTH_FORMAT:DAY_FORMAT;

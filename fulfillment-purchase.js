@@ -151,7 +151,7 @@ function add(totals,key,value){
 function numeric(value){
  let {units=0n,scale=0}=value||{};while(scale&&units%10n===0n){units/=10n;scale--;}
  if(units>BigInt(Number.MAX_SAFE_INTEGER))throw Error('数量合计超出精确计算范围');
- return {t:'n',v:Number(units.toString()+'e-'+scale),z:scale>250?'0.0000000000000000E+00':scale?'0.'+'0'.repeat(scale):'0'};
+ return {t:'n',v:Number(units.toString()+'e-'+scale),z:'0.00'};
 }
 return {dateRange,parse,enrich};
 });

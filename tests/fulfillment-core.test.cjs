@@ -183,7 +183,7 @@ test('汇总数量用真实数值格式显示整数、负数和实际小数位�
  const result=snapshot([['MAT',0],['EMPTY','']]),values=[0,-7,1.25,1e-7,-0.0000012,10];
  values.forEach((v,i)=>result.rows[0][10+i]={t:typeof v==='number'?'n':'s',v,z:'General'});
  const original=structuredClone(result),preview=C.summaryRows(result.rows,result.sources)[0],sheet=X.read(X.write(C.workbook(result),{type:'buffer',bookType:'xlsx'}),{cellNF:true,sheetStubs:true}).Sheets.汇总表;
- const formats=['0','0','0.00','0.0000000','0.0000000','0'],display=['0','-7','1.25','0.0000001','-0.0000012','10'];
+ const formats=Array(6).fill('0.00'),display=['0','-7','1.25','0.0000001','-0.0000012','10'];
  for(let i=0;i<6;i++){const cell=sheet[X.utils.encode_cell({r:1,c:13+i})];assert.equal(cell.t,'n');assert.equal(cell.v,values[i]);assert.equal(cell.z,formats[i]);assert.equal(C.formatCell(cell),display[i]);assert.equal(preview[13+i].z,cell.z);assert.equal(C.formatCell(preview[13+i]),display[i]);}
  const empty=C.summaryRows(result.rows,result.sources)[1][13];assert.equal(empty.v,'');assert.notEqual(empty.t,'n');assert.ok(sheet.N3==null||sheet.N3.v==='');assert.deepEqual(result,original);
 });

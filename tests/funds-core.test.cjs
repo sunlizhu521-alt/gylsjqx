@@ -90,7 +90,7 @@ test('正常付款七个常用字段相邻，改名后金额日期与公式仍�
  const i=fixture(),r=C.build(i),expected=['跟单员','供应商名称','付款主体','对公付款0A流程号','本次申请付款金额','摘要','应付时间'];
  assert.deepEqual(r.normalHeaders.slice(1,8),expected);assert.equal(r.normalHeaders.length,27);assert(!r.normalHeaders.includes('单据号【财务应付单】'));assert(r.negotiated.headers.includes('单据号【财务应付单】'),'原谈判表已有的财务单列保留');assert.equal(r.normalHeaders[0],'登记月份');assert.deepEqual(r.normalHeaders.slice(8,11),['预估时间','开票时间','开票金额']);
  const row=Object.fromEntries(r.normalHeaders.map((h,c)=>[h,r.normalRows[0][c]]));
- assert.equal(row['摘要'].v,'九月货款');assert.equal(row['本次申请付款金额'].v,100);assert.equal(row['本次申请付款金额'].t,'n');assert.equal(row['本次申请付款金额'].z,'#,##0.00');
+ assert.equal(row['摘要'].v,'九月货款');assert.equal(row['本次申请付款金额'].v,100);assert.equal(row['本次申请付款金额'].t,'n');assert.equal(row['本次申请付款金额'].z,'0.00');
  assert.equal(row['应付时间'].t,'n');assert.equal(X.SSF.format(row['应付时间'].z,row['应付时间'].v),'2026年10月25日');assert.equal(row['剩余金额'].f,undefined);assert.equal(row['剩余金额'].v,row['本次申请付款金额'].v-row['已付金额'].v);
  const progress=r.progressRows.find(row=>row[C.PROGRESS_HEADERS.indexOf('供应商名称')].v==='测试供应商乙');assert.equal(X.SSF.format(C.DATE_FORMAT,progress[C.PROGRESS_HEADERS.indexOf('应付时间')].v),'2026年10月31日','付款进度整理使用申请汇总应付日期，不做25日调整');
  const s=i.ledger.book.Sheets['对账明细-李奇'];s[X.utils.encode_cell({r:0,c:LH.indexOf('申请付款金额')})].v='本次申请付款金额';s[X.utils.encode_cell({r:0,c:LH.indexOf('应付款时间')})].v='应付时间';
@@ -1198,7 +1198,7 @@ test('OA未找到核对不依赖供应商金额，空值异常值保留，零金
  for(const amount of ['',0,'异常',{t:'n',f:'A99'},{t:'e',v:23,w:'#REF!'}]){
   const i=classifiedFixture();set(i,'negotiated','供应商',2,'');set(i,'negotiated','申请付款金额',2,amount);set(i,'negotiated','对公付款0A流程号',2,'MDST-DGFK20990101999');
   const r=C.build(i),reviews=missingFlowReviews(r);assert.equal(reviews.length,1);assert.match(reviews[0][5].v,/MDST-DGFK20990101999/);assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20990101999');
-  assert.deepEqual(reviews[0][3],typeof amount==='object'?{t:'s',v:amount.t==='e'?amount.w:''}:typeof amount==='number'?{t:'n',v:0,z:'#,##0.00'}:{t:'s',v:amount});
+  assert.deepEqual(reviews[0][3],typeof amount==='object'?{t:'s',v:amount.t==='e'?amount.w:''}:typeof amount==='number'?{t:'n',v:0,z:'0.00'}:{t:'s',v:amount});
  }
 });
 test('原编号未找到但已唯一修正时合并到同一核对说明，不重复列付款',()=>{

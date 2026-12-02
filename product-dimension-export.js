@@ -41,7 +41,7 @@
     const fill=count('fills','fill'),border=count('borders','border'),start=count('cellXfs','xf');
     xml=appendStyle(xml,'fills','<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>','fill');
     xml=appendStyle(xml,'borders','<border>'+['left','right','top','bottom'].map(side=>`<${side} style="hair"><color rgb="FF404040"/></${side}>`).join('')+'<diagonal/></border>','border');
-    const formatIds=new Map([['General',0],['@',49]]),existing=tags(first(xml,'numFmts')||'','numFmt');
+    const formatIds=new Map([['General',0],['@',49],['0.00',2]]),existing=tags(first(xml,'numFmts')||'','numFmt');
     for(const node of existing)formatIds.set(attr(node,'formatCode'),Number(attr(node,'numFmtId')));
     let next=Math.max(163,...existing.map(node=>Number(attr(node,'numFmtId'))))+1;
     for(const format of formats)if(!formatIds.has(format)){
@@ -49,7 +49,7 @@
       xml=appendStyle(xml,'numFmts',`<numFmt numFmtId="${next}" formatCode="${escape(format)}"/>`,'numFmt');formatIds.set(format,next++);
     }
     const styles=new Map();
-    for(const format of new Set(['General','@',...formats])){
+    for(const format of new Set(['General','@','0.00',...formats])){
       styles.set(format,start+styles.size);
       xml=appendStyle(xml,'cellXfs',`<xf numFmtId="${formatIds.get(format)}" fontId="0" fillId="${fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyAlignment="1" applyBorder="1" applyFill="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`,'xf');
     }
@@ -161,7 +161,7 @@
       if(!Array.isArray(row.values)||row.values.length!==headers.length)throw Error('新增商品列结构与原表不一致。');
       output.push(`<${p}row r="${number}" ht="30" customHeight="1">`+headers.map((header,col)=>{
         const value=col===codeColumn?row.code:row.values[col],text=[codeColumn,headers.indexOf('SKU'),headers.indexOf('领星SKU')].includes(col),kind=text?'s':typeof value==='number'?'n':typeof value==='boolean'?'b':'s';
-        const format=dateColumns.has(col)&&kind==='n'?'yyyy-mm-dd':kind==='s'?'@':'General';
+        const format=dateColumns.has(col)&&kind==='n'?'yyyy-mm-dd':kind==='s'?'@':kind==='n'?'0.00':'General';
         return valueCell(X.utils.encode_col(col)+number,value,styles.styles.get(format),kind);
       }).join('')+`</${p}row>`);
     });

@@ -230,7 +230,7 @@ function mergedTextFixture() {
       const sheet = prepared.Sheets[name];
       for (const field of quantities) {
         const cell = sheet[X.utils.encode_cell({ r: 1, c: C.COLUMNS.indexOf(field) })];
-        assert.equal(cell.t, 'n', name + field + '使用真实数值');assert.equal(cell.z, '0');
+        assert.equal(cell.t, 'n', name + field + '使用真实数值');assert.equal(cell.z, '0.00');
       }
       assert.equal(sheet.X2.t, 'n');assert.equal(sheet.X2.z, C.DATE_FORMAT, '下单日期使用日期格式');
       assert.equal(sheet.H2.t, 's');assert.equal(sheet.H2.z, '@', '物料编码使用文本格式');

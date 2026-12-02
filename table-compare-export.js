@@ -9,7 +9,7 @@
   function valueCell(cell) {
     if (!cell || cell.v == null) return {t:'s', v:'', z:'@'};
     if (cell.t === 'd' || cell.t === 'n' && cell.z && X.SSF.is_date(cell.z)) return {t:'s', v:Core.formatCell(cell), z:'@'};
-    return {t:cell.t, v:cell.v, z:cell.t === 'n' ? '#,##0.00' : '@'};
+    return {t:cell.t, v:cell.v, z:cell.t === 'n' ? '0.00' : '@'};
   }
   return async function(result) {
     const source = result.sheets[0], book = X.utils.book_new();

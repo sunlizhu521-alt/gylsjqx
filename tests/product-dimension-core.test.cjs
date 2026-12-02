@@ -15,6 +15,18 @@ const material = rows => book(M, rows);
 const drow = (code, extra={}) => [code,'已有SKU',0,'原商品','2026/11/01','原分组',extra.manual ?? '人工保留'];
 const mrow = (code, extra={}) => [extra.org ?? '组织一',code,extra.sku ?? '新领星',0,extra.name ?? '新商品','2026/11/14','新分组','不可自动映射'];
 
+test('只扫描实际内容，超大或过小声明范围不漏行、不阻塞，空白格式不算数据', () => {
+  for (const ref of ['A1:XFD1048576','A1']) {
+    const d=dimension([drow('001')]), m=material([mrow('002')]);
+    for (const b of [d,m]) {b.Sheets.明细['!ref']=ref;b.Sheets.明细.XFD1048576={t:'z',s:{numFmt:'0.00'}};}
+    d.Sheets.明细.A1000000={t:'s',v:'003'};
+    const result=C.analyze(d,m);
+    assert.deepEqual(result.groups.map(row=>row.code),['001','003']);
+    assert.equal(result.groups[1].rows[0].rowNumber,1000000);
+    assert.equal(result.added[0].code,'002');
+  }
+});
+
 test('appends only absent codes, retains source values and never fills existing blanks', () => {
   const d = dimension([drow('001'), ['002','','','','','','手填']]);
   const m = material([mrow('001'),mrow('002'),mrow('003')]);

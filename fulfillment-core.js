@@ -18,12 +18,20 @@ function summaryRows(rows,sources=[]){return rows.map((row,index)=>SUMMARY_COLUM
  const cell=defaultCell(sourceKey,row[COLUMNS.indexOf(sourceKey)]);
  if(sourceKey==='下单月份'){const date=dateCell(cell);return {t:'s',v:date.invalid?formatCell(cell):date.t==='n'?X.SSF.format(MONTH_FORMAT,date.v):String(date.v??''),z:'@'};}
  if(QUANTITY_FIELDS.includes(sourceKey)&&cell.t==='n'&&Number.isFinite(cell.v)){
-  const precision=(quantityText(cell.v).split('.')[1]||'').length;
-  return {t:'n',v:cell.v,z:precision>250?'0.0000000000000000E+00':precision?'0.'+'0'.repeat(precision):'0'};
+  return {t:'n',v:cell.v,z:'0.00'};
  }
  return {t:'s',v:formatCell(cell),z:'@'};
 }));}
 const norm=v=>String(v??'').replace(/\s/g,'');
+function sheetContent(sheet){
+ const rows=new Map();let minRow=1048575,maxRow=0,minCol=16383,maxCol=0,count=0;
+ for(const address of Object.keys(sheet||{})){
+  const cell=sheet[address];if(!/^[A-Z]+[1-9]\d*$/.test(address)||!cell||!(cell.f!=null||cell.t==='e'||cell.v!=null&&String(cell.v).trim()!==''))continue;
+  const {r,c}=X.utils.decode_cell(address);if(r>1048575||c>16383||++count>2000000)throw Error('工作表数据超出安全处理范围');
+  if(!rows.has(r))rows.set(r,new Map());rows.get(r).set(c,cell);minRow=Math.min(minRow,r);maxRow=Math.max(maxRow,r);minCol=Math.min(minCol,c);maxCol=Math.max(maxCol,c);
+ }
+ return {rows:new Map([...rows].sort((a,b)=>a[0]-b[0])),range:rows.size?{s:{r:minRow,c:minCol},e:{r:maxRow,c:maxCol}}:{s:{r:0,c:0},e:{r:0,c:0}}};
+}
 function currentYear(){return Number(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Shanghai',year:'numeric'}).format(new Date()));}
 function quantityCell(sheet,r,c){
  const source=sheet[X.utils.encode_cell({r,c})],cell={t:source?.t||'s',v:source?.v??''},merged=(sheet['!merges']||[]).find(m=>r>=m.s.r&&r<=m.e.r&&c>=m.s.c&&c<=m.e.c);
@@ -38,8 +46,8 @@ function quantityCell(sheet,r,c){
 }
 function refreshQuantities(result,book){
  const maps=new Map();
- for(const source of result.sources||[]){if(maps.has(source.sheet))continue;const sheet=book.Sheets[source.sheet];if(!sheet)continue;const range=X.utils.decode_range(sheet['!ref']||'A1');
-  for(let r=range.s.r;r<=Math.min(range.e.r,range.s.r+29);r++){const map={};for(let c=range.s.c;c<=range.e.c;c++){const key=norm(sheet[X.utils.encode_cell({r,c})]?.v);if(key)(map[key]??=[]).push(c);}if(map['事业部']&&map['物料编码']){maps.set(source.sheet,map);break;}}
+ for(const source of result.sources||[]){if(maps.has(source.sheet))continue;const sheet=book.Sheets[source.sheet];if(!sheet)continue;const {rows,range}=sheetContent(sheet);
+  for(const [r,cells] of rows){if(r>range.s.r+29)break;const map={};for(const [c,cell] of cells){const key=norm(cell.v);if(key)(map[key]??=[]).push(c);}if(map['事业部']&&map['物料编码']){maps.set(source.sheet,map);break;}}
  }
  return {...result,rows:result.rows.map((row,i)=>{const source=result.sources?.[i],sheet=book.Sheets[source?.sheet],map=maps.get(source?.sheet);if(!sheet||!map)return row;
   return row.map((cell,col)=>{const field=COLUMNS[col];if(!QUANTITY_FIELDS.includes(field)||map[field]?.length!==1)return cell;const r=source.row-1,c=map[field][0],original=sheet[X.utils.encode_cell({r,c})];
@@ -72,12 +80,12 @@ function merge(book,filename=''){
  const yearMatch=String(filename).match(/(?:^|[^0-9])((?:19|20)\d{2})(?=[年./-])/),defaultYear=yearMatch?Number(yearMatch[1]):currentYear();
  const selected=SHEETS.map(person=>{const matches=Object.keys(book.Sheets).filter(name=>new RegExp('^'+person+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(name)));if(!matches.length)throw Error('缺少工作表：'+person);if(matches.length>1)throw Error(person+'：匹配到多个工作表（'+matches.join('、')+'），请仅保留本次需要合并的版本');return matches[0];});
  const rows=[],sources=[],counts=[],warnings=[];
- for(const name of selected){const sheet=book.Sheets[name],range=X.utils.decode_range(sheet['!ref']||'A1');let hr=-1,map;
- for(let r=range.s.r;r<=Math.min(range.e.r,range.s.r+29);r++){const h={};for(let c=range.s.c;c<=range.e.c;c++){let key=norm(sheet[X.utils.encode_cell({r,c})]?.v);if(['OA备货流程号','OA流程号'].includes(key))key='OA备货单号';if(key==='为生产预计交付时间')key='未生产预计交付时间';if(key==='销售分渠道部')key='销售分渠道';if(key)(h[key]??=[]).push(c);}if(h['物料编码']&&h['事业部']){hr=r;map=h;break;}}
+ for(const name of selected){const sheet=book.Sheets[name],{rows:contentRows,range}=sheetContent(sheet);let hr=-1,map;
+ for(const [r,cells] of contentRows){if(r>range.s.r+29)break;const h={};for(const [c,cell] of cells){let key=norm(cell.v);if(['OA备货流程号','OA流程号'].includes(key))key='OA备货单号';if(key==='为生产预计交付时间')key='未生产预计交付时间';if(key==='销售分渠道部')key='销售分渠道';if(key)(h[key]??=[]).push(c);}if(h['物料编码']&&h['事业部']){hr=r;map=h;break;}}
  if(hr<0)throw Error(name+'：找不到明细表头');
  for(const key of COLUMNS){if(!map[key]){if(COLUMNS.indexOf(key)>=20){if(key!=='下单日期')warnings.push(name+'：缺少列“'+key+'”，'+(key==='OA备货单号'?'已填“无”':'已留空'));continue;}throw Error(name+'：缺少列“'+key+'”');}if(map[key].length!==1)throw Error(name+'：重复列“'+key+'”');}
  let count=0;
- for(let r=hr+1;r<=range.e.r;r++){let nonempty=false;for(let c=range.s.c;c<=range.e.c;c++){const cell=sheet[X.utils.encode_cell({r,c})];if(cell?.v!=null&&String(cell.v).trim()!==''){nonempty=true;break;}}if(!nonempty)continue;
+ for(const r of contentRows.keys()){if(r<=hr)continue;
  const record=COLUMNS.map((key,i)=>{if(!map[key])return defaultCell(key);const address=X.utils.encode_cell({r,c:map[key][0]}),cell=sheet[address];let output;
  if(QUANTITY_FIELDS.includes(key))output=quantityCell(sheet,r,map[key][0]);
  else if(['下单日期','合同约定交期','生产中交付时间','未生产预计交付时间'].includes(key)){output=dateCell(cell,!!book.Workbook?.WBProps?.date1904,defaultYear);if(output.invalid)warnings.push(`${name}!${address}：日期“${cell.v}”无法识别，保留原文`);}
@@ -192,7 +200,7 @@ function seriesComparison(previous,current){
   let units=group?.units||0n,scale=group?.scale||0;
   while(scale&&units%10n===0n){units/=10n;scale--;}
   if(units>BigInt(Number.MAX_SAFE_INTEGER)||units< -BigInt(Number.MAX_SAFE_INTEGER))throw Error('系列对比数量超出精确计算范围，未更新历史数据');
-  return {t:'n',v:Number(units.toString()+'e-'+scale),z:scale>250?'0.0000000000000000E+00':scale?'0.'+'0'.repeat(scale):'0'};
+  return {t:'n',v:Number(units.toString()+'e-'+scale),z:'0.00'};
  };
  const before=collect(previous),after=collect(current);
  const comparisons=[...new Set([...after.keys(),...before.keys()])].flatMap(key=>{
@@ -310,7 +318,7 @@ function reviewRows(result,validation){
  }
  if(!validation)records.push({'核对类型':'数量／转换异常','来源工作表':'汇总表','核对字段':'来源文件','结果':'待核验','需要处理':'缺少原文件，无法核验数量；请重新上传原始履约文件。'});
  return records.map(record=>REVIEW_COLUMNS.map(key=>{
-  const value=record[key]??'';if(typeof value==='number'&&Number.isFinite(value)){const precision=(quantityText(value).split('.')[1]||'').length;return {t:'n',v:value,z:precision>250?'0.0000000000000000E+00':precision?'0.'+'0'.repeat(precision):'0'};}
+  const value=record[key]??'';if(typeof value==='number'&&Number.isFinite(value)){return {t:'n',v:value,z:'0.00'};}
   return {t:'s',v:String(value),z:'@'};
  }));
 }
@@ -332,5 +340,5 @@ function workbook(result){const rows=summaryRows(result.rows,result.sources);con
  }
  return w;
 }
-return {REVIEW_COLUMNS,reviewRows,reviewSheet,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
+return {sheetContent,REVIEW_COLUMNS,reviewRows,reviewSheet,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
 });

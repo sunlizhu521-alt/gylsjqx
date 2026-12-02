@@ -8,7 +8,7 @@ function wrap(value,width,font){
  for(const paragraph of String(value??'').split(/\r?\n/)){let line='';for(const ch of paragraph){if(line&&measure.measureText(line+ch).width>width){lines.push(line);line=ch;}else line+=ch;}lines.push(line);}
  return lines;
 }
-const number=value=>({v:Number(value),t:'n',format:'0'+(String(value).includes('.')?'.'+'0'.repeat(String(value).split('.')[1].length):'')}),money=value=>({v:Number(value),t:'n',format:'#,##0.00'});
+const number=value=>({v:Number(value),t:'n',format:'0.00'}),money=number;
 function layout(group,settings){
  const f=C.footer(group,settings),rows=[];
  function row(sourceRow,values,merges=[],config={}){

@@ -62,6 +62,8 @@
   let converterReadyPromise = null;
   let previewResizeTimer = null;
   const converterRequests = new Map();
+  const uploadVersions = { order: 0, template: 0 };
+  const uploadsPending = { order: false, template: false };
   const state = {
     orderFile: null, orderBytes: null, orderBook: null, orderSheet: '', order: null,
     templateFile: null, templateBytes: null, templateType: '', templateBook: null, templateSheet: '', templateModel: null, templateFeatures: [], fingerprint: '',
@@ -127,7 +129,7 @@
     for (const eventName of ['dragleave', 'drop']) drop.addEventListener(eventName, event => { event.preventDefault(); drop.classList.remove('dragging'); });
     drop.addEventListener('drop', event => {
       const file = event.dataTransfer.files[0];
-      if (!file) return;
+      if (!file || input.disabled) return;
       const transfer = new DataTransfer(); transfer.items.add(file); input.files = transfer.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
@@ -152,12 +154,16 @@
   }
 
   async function loadOrder(file) {
-    if (!file) return;
+    if (!file || state.busy) return;
+    const version = ++uploadVersions.order;
+    uploadsPending.order = true;
+    updateConfirmation();
     invalidateOutput(); status('正在读取订单明细…');
     try {
       if (!/\.(xlsx|xls)$/i.test(file.name)) throw new Error('订单明细必须是 .xlsx 或 .xls 文件');
       if (file.size > 20 * 1024 * 1024) throw new Error('订单明细不能超过 20 MB');
       const bytes = await file.arrayBuffer();
+      if (version !== uploadVersions.order) return;
       const book = XLSX.read(bytes, { type: 'array', cellDates: false, cellFormula: true });
       if (!book.SheetNames.length) throw new Error('订单文件中没有工作表');
       state.orderFile = file; state.orderBytes = bytes; state.orderBook = book; state.orderSheet = book.SheetNames[0];
@@ -168,8 +174,11 @@
       status(`订单读取完成：${state.order.rows.length} 行，${state.order.headers.length} 个字段`, 'success');
       updateAll();
     } catch (error) {
+      if (version !== uploadVersions.order) return;
       state.orderFile = null; state.orderBook = null; state.order = null; $('orderDrop').classList.remove('loaded');
       status(error.message, 'error'); updateAll();
+    } finally {
+      if (version === uploadVersions.order) { uploadsPending.order = false; updateConfirmation(); }
     }
   }
 
@@ -232,17 +241,24 @@
   }
 
   async function loadTemplate(file) {
-    if (!file) return;
+    if (!file || state.busy) return;
+    const version = ++uploadVersions.template;
+    uploadsPending.template = true;
+    updateConfirmation();
     invalidateOutput(); status('正在检查合同模板…');
     try {
       if (!/\.(docx|xlsx)$/i.test(file.name)) throw new Error('合同模板必须是 .docx 或 .xlsx；旧式 .xls 请先另存为 .xlsx');
       if (file.size > 30 * 1024 * 1024) throw new Error('合同模板不能超过 30 MB');
       const bytes = await file.arrayBuffer();
       const type = file.name.toLowerCase().endsWith('.docx') ? 'docx' : 'xlsx';
-      const zip = await validateOoxml(bytes, type);
-      state.templateFile = file; state.templateBytes = bytes; state.templateType = type; state.fingerprint = await sha256(bytes);
+      if (version !== uploadVersions.template) return;
+      const {zip, features} = await validateOoxml(bytes, type);
+      const fingerprint = await sha256(bytes);
+      const model = type === 'docx' ? await parseDocx(zip) : null;
+      if (version !== uploadVersions.template) return;
+      state.templateFile = file; state.templateBytes = bytes; state.templateType = type; state.fingerprint = fingerprint; state.templateFeatures = features;
       state.templateBook = null; state.templateSheet = ''; state.mappings = {}; state.detailRow = ''; state.fieldSelections = {}; state.fieldStrategies = {}; state.templateBindings = {}; state.mappingSignature = '';
-      if (type === 'docx') await parseDocx(zip);
+      if (type === 'docx') { state.templateModel = model; $('templateSheetLabel').hidden = true; }
       else parseXlsx();
       $('templateFileName').textContent = file.name; $('templateDrop').classList.add('loaded');
       $('outputParties').value = file.name.replace(/\.[^.]+$/, '').replace(/[（(][^）)]*[）)]/g, '').replace(/-生成合同$/, '').trim();
@@ -252,8 +268,11 @@
       status(`模板检查通过：${type === 'docx' ? 'Word' : 'Excel'}，指纹 ${state.fingerprint.slice(0, 12)}${featureNote}`, 'success');
       updateAll();
     } catch (error) {
+      if (version !== uploadVersions.template) return;
       state.templateFile = null; state.templateBytes = null; state.templateModel = null; state.templateType = ''; state.templateFeatures = []; $('templateDrop').classList.remove('loaded');
       status(error.message, 'error'); updateAll();
+    } finally {
+      if (version === uploadVersions.template) { uploadsPending.template = false; updateConfirmation(); }
     }
   }
 
@@ -322,13 +341,13 @@
     const expanded = names.reduce((total, name) => total + Number(zip.files[name]._data?.uncompressedSize || 0), 0);
     if (expanded > 120 * 1024 * 1024) throw new Error('模板解压后过大，已停止处理');
     if (names.some(name => /vbaProject\.bin|macrosheets|xl\/externalLinks\//i.test(name))) throw new Error('模板包含宏或外部链接，不能生成');
-    state.templateFeatures = [];
+    const features = [];
     if (type === 'docx' && !zip.file('word/document.xml')) throw new Error('请选择有效的 Word .docx 模板');
     if (type === 'xlsx') {
       if (!zip.file('xl/workbook.xml')) throw new Error('请选择有效的 Excel .xlsx 模板');
-      if (names.some(name => /^xl\/drawings\//i.test(name))) state.templateFeatures.push('图形');
-      if (names.some(name => /^xl\/pivot/i.test(name))) state.templateFeatures.push('数据透视表');
-      if (names.some(name => /^xl\/tables\//i.test(name))) state.templateFeatures.push('结构化表');
+      if (names.some(name => /^xl\/drawings\//i.test(name))) features.push('图形');
+      if (names.some(name => /^xl\/pivot/i.test(name))) features.push('数据透视表');
+      if (names.some(name => /^xl\/tables\//i.test(name))) features.push('结构化表');
       const workbookXml = await zip.file('xl/workbook.xml').async('string');
       if (/<workbookProtection\b/i.test(workbookXml)) throw new Error('Excel模板受到工作簿保护，不能生成');
       for (const name of names.filter(item => /^xl\/worksheets\/.*\.xml$/i.test(item))) {
@@ -338,7 +357,7 @@
     for (const name of names.filter(item => item.endsWith('.rels'))) {
       if (/TargetMode\s*=\s*["']External["']/i.test(await zip.file(name).async('string'))) throw new Error('模板包含外部链接，不能生成');
     }
-    return zip;
+    return {zip, features};
   }
 
   async function parseDocx(zip) {
@@ -350,7 +369,7 @@
       throw new Error('Word模板含文本框、图片、域或修订内容，浏览器版暂不支持');
     }
     if (all(body, 'tbl').some(table => table.parentElement?.localName !== 'body')) throw new Error('Word模板包含嵌套表格，浏览器版暂不支持');
-    state.templateModel = buildWordModel(doc); $('templateSheetLabel').hidden = true;
+    return buildWordModel(doc);
   }
 
   function buildWordModel(doc) {
@@ -739,6 +758,7 @@
   }
 
   function updateConfirmation() {
+    if (uploadsPending.order || uploadsPending.template) { $('generateContract').disabled = true; return; }
     if (!state.order || !state.templateModel) { $('generateContract').disabled = true; return; }
     updateAutomaticOutputName();
     const issues = C.mappingIssues(state.order.rows, state.mappings, state.detailRow);
@@ -779,6 +799,8 @@
     updateConfirmation(); if ($('generateContract').disabled) return;
     invalidateOutput();
     state.busy = true; $('generateContract').textContent = '正在生成合同…'; updateConfirmation(); status('正在生成合同副本…');
+    const controls = [...document.querySelectorAll('input,select,button')].map(element => [element, element.disabled]);
+    for (const [element] of controls) element.disabled = true;
     try {
       const blob = state.templateType === 'docx' ? await generateDocx() : await generateXlsx();
       state.output = blob; state.outputFileName = `${C.sanitizeFileName($('outputName').value)}.${state.templateType}`;
@@ -801,7 +823,7 @@
       saveMapping(); status(`PDF预览已生成：${state.outputPdfFileName}（${previewText}）`, 'success'); toast('PDF预览生成完成，请核对后确认导出', 'success'); updateSteps();
       $('resultStage').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (error) { status(error.message, 'error'); toast(error.message, 'error'); }
-    finally { state.busy = false; $('generateContract').textContent = '生成PDF预览'; updateConfirmation(); }
+    finally { for (const [element, disabled] of controls) element.disabled = disabled; state.busy = false; $('generateContract').textContent = '生成PDF预览'; updateConfirmation(); updateExportButtons(); }
   }
 
   async function preparePdfPreview(file, allowCompatPreview) {
@@ -925,6 +947,7 @@
       let loadingTask;
       try {
         loadingTask = pdfjs.getDocument({
+          isEvalSupported: false,
           data: new Uint8Array(bytes.slice(0)),
           cMapUrl: new URL('vendor/pdfjs-cmaps/', location.href).href,
           cMapPacked: true,

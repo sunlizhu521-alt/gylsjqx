@@ -8,7 +8,7 @@
   const MONTHLY_HEADERS = ['付款月份','申请总金额','已付款金额','剩余付款金额','备注'];
   const COMPARISON_HEADERS = ['付款月份','供应商名称','付款主体','分类','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源'];
   const PREVIEW_HEADERS = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理','备注'];
-  const AMOUNT_FORMAT = '#,##0.00';
+  const AMOUNT_FORMAT = '0.00';
   const RUILANGDE_SUBJECTS = new Set(['瑞朗德','河北瑞朗德医疗器械科技有限公司','河北瑞朗德医疗器械科技集团有限公司']);
   const isRuilangde = subject => RUILANGDE_SUBJECTS.has(String(subject ?? '').normalize('NFKC').replace(/\s+/g,''));
   const width = text => [...String(text)].reduce((n, c) => n + (c.codePointAt(0) > 255 ? 2 : 1), 0);

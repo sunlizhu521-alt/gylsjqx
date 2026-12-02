@@ -1,7 +1,7 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const X = require('../vendor/xlsx.full.min.js'), Zip = require('../vendor/jszip.min.js');
 const Core = require('../table-compare-core.js'), Export = require('../table-compare-export.js');
-const text = v => ({t:'s',v,z:'@'}), money = v => ({t:'n',v,z:'#,##0.00'});
+const text = v => ({t:'s',v,z:'@'}), money = v => ({t:'n',v,z:'0.00'});
 const fixture = () => ({sheets:[{name:'比对汇总',headers:[...Core.HEADERS],rows:[
   [text('正常付款'),text('李奇'),text('供应商甲'),text('付款主体'),text('000123'),text('=1+1'),money(100),money(120.25),money(20.25),text('增加'),text('原备注'),text('旧摘要\n新摘要'),text('旧版.xlsx / Sheet1 第 2 行'),text('新版.xlsx / Sheet1 第 3 行'),text('')],
   [text('谈判付款'),text('徐英'),text('供应商乙'),text('付款主体'),text('未提交OA'),text('摘要'),money(-60),money(0),money(60),text('增加'),text(''),text(''),text('旧版.xlsx / Sheet1 第 3 行'),text('新版.xlsx / Sheet1 第 2 行'),text('')]
@@ -12,7 +12,7 @@ test('单张15列结果完整重读，金额为数值，备注可填且源结果
   const book = X.read(bytes,{type:'array',cellNF:true,cellStyles:true}), s = book.Sheets.比对汇总;
   assert.deepEqual(book.SheetNames,['比对汇总']);assert.equal(s['!ref'],'A1:O3');assert.equal(s['!autofilter'].ref,'A1:O3');
   assert.deepEqual(X.utils.sheet_to_json(s,{header:1,defval:'',raw:true}),[Core.HEADERS,...result.sheets[0].rows.map(row=>row.map(c=>c.v))]);
-  for(const address of ['G2','H2','I2','G3','H3','I3']){assert.equal(s[address].t,'n');assert.equal(s[address].z,'#,##0.00');assert(!/\.\s*$/.test(s[address].w));}
+  for(const address of ['G2','H2','I2','G3','H3','I3']){assert.equal(s[address].t,'n');assert.equal(s[address].z,'0.00');assert(!/\.\s*$/.test(s[address].w));}
   assert.equal(s.E2.t,'s');assert.equal(s.E2.v,'000123');assert.equal(s.F2.v,'=1+1');assert.equal(s.F2.f,undefined);
   assert.equal(s.O2.v,'');assert.equal(s.O3.v,'');assert.equal(s.P1,undefined);assert.equal(s.A4,undefined);
   assert.equal(JSON.stringify(result),before);

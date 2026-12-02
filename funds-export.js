@@ -348,7 +348,7 @@ window.FundsExport = async function(sourceBytes, result) {
     const submission=!isHeader&&submissionColumns.has(point.c),column=sourceColumns.find(c=>Number(c.getAttribute('min'))<=point.c+1&&Number(c.getAttribute('max'))>=point.c+1);
     let styleId=old?.getAttribute('s')??(old&&submission?(row.getAttribute('s')??column?.getAttribute('style')??0):styleFor(cell?.z||'',isHeader));
     if(typeof cell?.v==='number'&&cell.z&&XLSX.SSF.is_date(cell.z))styleId=dateDisplayStyle(Number(styleId));
-    if(typeof cell?.v==='number'&&cell.z==='#,##0.00'){
+    if(typeof cell?.v==='number'&&cell.z==='0.00'){
       const key=String(styleId);if(!amountStyles.has(key)){const xf=xfs.children[Number(styleId)].cloneNode(true);xf.setAttribute('numFmtId',formatId(cell.z));xf.setAttribute('applyNumberFormat','1');amountStyles.set(key,append('cellXfs',xf));}styleId=amountStyles.get(key);
     }
     if(submission)styleId=wrapStyle(styleId);

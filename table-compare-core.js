@@ -10,7 +10,7 @@
   const normalized=value=>String(value??'').normalize('NFKC').replace(/\s+/g,'').toUpperCase();
   const aliases=new Map(Object.entries(FIELDS).flatMap(([field,names])=>names.map(name=>[normalized(name),field])));
   const str=value=>({t:'s',v:String(value??''),z:'@'});
-  const number=cents=>({t:'n',v:cents/100,z:'#,##0.00'});
+  const number=cents=>({t:'n',v:cents/100,z:'0.00'});
   const key=values=>JSON.stringify(values);
   const hasValue=cell=>!!cell&&(cell.f!=null||cell.v!=null&&String(cell.v).trim()!=='');
   function entries(sheet){

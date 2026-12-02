@@ -143,10 +143,10 @@ function materialize(book){
  const updates=[],issues=[],readers=new Map(),sheets=book.Sheets||{},names=Object.keys(sheets),copy={...book,Sheets:{...sheets}};let formulaCount=0,correctedCount=0,preservedAuxiliaryCount=0;
  const resolve=name=>{const matches=names.filter(item=>item.toLowerCase()===String(name).toLowerCase());if(matches.length!==1)throw Error(matches.length?'引用的工作表名称不唯一：'+name:'引用的工作表不存在：'+name);const actual=matches[0];if(!readers.has(actual))readers.set(actual,evaluator(sheets[actual],()=>{},()=>{},{valuesOnly:true,name:actual,resolve}));return readers.get(actual);};
  for(const name of names){
-  const sheet=sheets[name],range=X.utils.decode_range(sheet['!ref']||'A1');let header=-1,requiredColumns=new Set();
+  const sheet=sheets[name],{rows:contentRows,range}=core.sheetContent(sheet);let header=-1,requiredColumns=new Set();
   if(core.SHEETS.some(person=>new RegExp('^'+person+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(name)))){
-   for(let r=range.s.r;r<=Math.min(range.e.r,range.s.r+29);r++){
-    const fields=new Map();for(let c=range.s.c;c<=range.e.c;c++)fields.set(c,norm(sheet[X.utils.encode_cell({r,c})]?.v));
+   for(const [r,cells] of contentRows){if(r>range.s.r+29)break;
+    const fields=new Map([...cells].map(([c,cell])=>[c,norm(cell.v)]));
     if([...fields.values()].includes('事业部')&&[...fields.values()].includes('物料编码')){
      header=r;requiredColumns=new Set([...fields].filter(([,field])=>core.COLUMNS.includes(field)||['OA备货流程号','OA流程号','为生产预计交付时间','销售分渠道部'].includes(field)).map(([c])=>c));break;
     }
@@ -197,11 +197,11 @@ function validate(book,result,core){
  const grandSource=FIELDS.map(()=>[]),grandSummary=FIELDS.map(()=>[]),grandInvalid=FIELDS.map(()=>false);
  for(const entry of selected){
   const {name,sheet}=entry,sourceValues=FIELDS.map(()=>[]),summaryValues=FIELDS.map(()=>[]),invalid=FIELDS.map(()=>false),expected=new Set();
-  let header=-1,map={},range;
+  let header=-1,map={},range,contentRows;
   if(!entry.invalid){
-   try{range=X.utils.decode_range(sheet['!ref']||'A1');}catch{entry.invalid=true;}
-   if(range)for(let r=range.s.r;r<=Math.min(range.e.r,range.s.r+29);r++){
-    const found={};for(let c=range.s.c;c<=range.e.c;c++){const key=norm(sheet[X.utils.encode_cell({r,c})]?.v);if(key)(found[key]??=[]).push(c);}
+   try{({range,rows:contentRows}=core.sheetContent(sheet));}catch(error){issue(name,'','',error.message,'source');entry.invalid=true;}
+   if(range)for(const [r,cells] of contentRows){if(r>range.s.r+29)break;
+    const found={};for(const [c,cell] of cells){const key=norm(cell.v);if(key)(found[key]??=[]).push(c);}
     if(found['物料编码']&&found['事业部']){header=r;map=found;break;}
    }
    if(header<0){issue(name,'','','找不到明细表头，无法核验','header');entry.invalid=true;}
@@ -211,9 +211,7 @@ function validate(book,result,core){
    FIELDS.forEach((field,index)=>{if(map[field]?.length!==1){invalid[index]=true;issue(name,'',field,map[field]?'数量字段重复':'缺少数量字段','header');}});
    const actualField=(address,fallback)=>FIELDS.find(field=>map[field]?.[0]===X.utils.decode_cell(address).c)||fallback;
    const read=evaluator(sheet,(cell,field,message,kind)=>issue(name,cell,actualField(cell,field),message,kind),address=>formulas.add(name+'\0'+address));
-   for(let r=header+1;r<=range.e.r;r++){
-    let nonempty=false;for(let c=range.s.c;c<=range.e.c;c++){const original=sheet[X.utils.encode_cell({r,c})];if(original?.f||(original?.v!=null&&String(original.v).trim()!=='')){nonempty=true;break;}}
-    if(!nonempty)continue;
+   for(const r of contentRows.keys()){if(r<=header)continue;
     const key=name+'\0'+(r+1);expected.add(key);const indexes=output.get(key)||[];
     if(indexes.length!==1)issue(name,String(r+1),'',indexes.length?'源表该行被重复汇总 '+indexes.length+' 次':'源表该行未进入汇总','mapping');
     FIELDS.forEach((field,index)=>{

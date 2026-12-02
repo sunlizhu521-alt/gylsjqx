@@ -50,11 +50,11 @@ test('订单履约汇总和合并核对保留小数，整数不带末尾点', ()
 
 test('资金台账导出保留金额小数位和空白，不出现孤立末尾点', async () => {
   const headers = ['金额','是否已付款'];
-  const rows = values.map(v => [{t:'n',v,z:'#,##0.00########'}, {t:'s',v:''}]);
+  const rows = values.map(v => [{t:'n',v,z:'0.00'}, {t:'s',v:''}]);
   const result = {sheets:[{name:'正常付款',headers,rows}]};
   const output = X.read(await LedgerExport(result), {type:'array',cellNF:true}).Sheets.正常付款;
   values.forEach((v,i) => check(output['A'+(i+2)], v));
-  assert.equal(output.A2.w, '1,378.00');
+  assert.equal(output.A2.w, '1378.00');
   assert.equal(output.B2.v, '');
 });
 
@@ -66,5 +66,5 @@ test('季度预算导出的明细、汇总和合计保留两位金额，不出�
   const output = X.read(await BudgetExport(result), {type:'array',cellNF:true});
   amounts.forEach((v,i) => check(output.Sheets.付款汇总明细['F'+(i+2)], v));
   for (const name of output.SheetNames) for (const cell of Object.values(output.Sheets[name])) if (cell?.t === 'n') assert(!/\.\s*$/.test(cell.w));
-  assert.equal(output.Sheets.付款汇总明细.F2.w, '1,378.00');
+  assert.equal(output.Sheets.付款汇总明细.F2.w, '1378.00');
 });

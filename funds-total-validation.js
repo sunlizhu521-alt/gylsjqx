@@ -3,7 +3,6 @@
 const HEADERS=['来源文件','来源工作表','来源行号','供应商','对公付款OA流程号','谈判明细金额合计','OA-申请付款金额','分批总金额','日期计划金额合计','月度支付金额合计','谈判明细有效条数','日期计划非零金额格数','月度有数值月份数','谈判明细减OA差额','分批总金额减OA差额','日期计划减OA差额','月度支付减OA差额','校验结果','需要处理'];
 const LIMIT=BigInt(Number.MAX_SAFE_INTEGER),text=v=>String(v??'').trim(),norm=v=>text(v).normalize('NFKC').replace(/\s/g,''),cell=v=>({t:typeof v==='number'?'n':'s',v:v??''});
 const invalid=c=>c?.t==='e'||c?.f&&(c.t==='z'||c.v==null||text(c.v)==='');
-const hasValue=c=>c&&(c.f||c.t==='e'||c.v!=null&&text(c.v)!=='');
 function column(c){let out='';for(let n=c+1;n>0;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out;}
 function day(y,m,d){const date=new Date(Date.UTC(y,m-1,d));return y>=1900&&y<=9999&&date.getUTCFullYear()===y&&date.getUTCMonth()+1===m&&date.getUTCDate()===d?{year:y,month:m,day:d}:null;}
 function headerDate(c,date1904){
@@ -122,7 +121,7 @@ function build(table,money){
   const amount=(value,label)=>{
    if(value===null)return cell('');
    if(value>LIMIT||value< -LIMIT){issues.push(label+'超出安全整数分范围，未输出近似金额');return cell('');}
-   return {t:'n',v:Number(value)/100,z:'#,##0.00'};
+   return {t:'n',v:Number(value)/100,z:'0.00'};
   };
   const values=groups.map((g,i)=>{const value=amount(g.sum,labels[i]);if(value.v==='')g.complete=false;if(!g.complete&&g.sum!==null)issues.push(labels[i]+'仅保留可解析有效金额小计，仍需核实完整金额');return value;});
   const differences=[detail,batch,plan,monthly].map((g,i)=>g.complete&&oa.complete?amount(g.sum-oa.sum,HEADERS[13+i]):cell(''));

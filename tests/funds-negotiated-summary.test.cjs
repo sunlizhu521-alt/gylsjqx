@@ -55,7 +55,7 @@ test('新汇总固定十一列，按明细日期金额展开，保留已结清�
  assert.deepEqual(result.negotiatedSummaryRows[0].slice(0,7).map(c=>c.v),['谈判付款-谈判付款表','李奇','汇总合成供应商','迈德斯特','未提交OA','十二月货款',40]);
  assert.equal(result.negotiatedSummaryRows[2][0].v,'正常付款-谈判付款表');
  assert.equal(result.negotiatedSummaryRows[4][6].v,0);assert.equal(result.negotiatedSummaryRows[4][6].t,'n');
- assert.equal(result.negotiatedSummaryRows[5][6].v,'');assert.equal(result.negotiatedSummaryRows[0][6].z,'#,##0.00');
+ assert.equal(result.negotiatedSummaryRows[5][6].v,'');assert.equal(result.negotiatedSummaryRows[0][6].z,'0.00');
  assert.deepEqual(result.negotiatedSummaryRows.slice(0,2).map(r=>r.slice(6).map(text)),[[40,'2026-12-10','2026-11-30','待核对','待核对'],[60,'2027-01-20','2027-01-04','待核对','待核对']]);
  assert.equal(JSON.stringify(input),before);
  assert(!result.negotiated.managedColumns.includes(6),'只读分类列不能成为原表受管理列');

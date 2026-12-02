@@ -65,7 +65,7 @@ function money(c){
  const negative=text.startsWith('-'),parts=text.replace(/^[+-]/,'').split('.');const cents=(BigInt(parts[0])*100n+BigInt((parts[1]||'').padEnd(2,'0')))*(negative?-1n:1n);
  return cents>BigInt(Number.MAX_SAFE_INTEGER)||cents< -BigInt(Number.MAX_SAFE_INTEGER)?{invalid:true}:{cents};
 }
-const amountCell=n=>({t:'n',v:Number(n)/100,z:'#,##0.00'});
+const amountCell=n=>({t:'n',v:Number(n)/100,z:'0.00'});
 const centsText=n=>{const a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n)+'.'+String(a%100n).padStart(2,'0');};
 const amountText=c=>{const n=money(c).cents;return n===undefined?str(c?.w??c?.v)||'金额为空':centsText(n);};
 function formatReviewText(value){return str(value).split(/[\r\n]+/).flatMap(line=>line.startsWith('核对范围：')?[line]:line.split(/(?<=[；。])/u)).map(str).filter(Boolean).map((part,i)=>(i+1)+'、'+part).join('\n');}
