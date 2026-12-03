@@ -27,6 +27,29 @@ test('只扫描实际内容，超大或过小声明范围不漏行、不阻塞�
   }
 });
 
+test('wide material sheets read only six mapped fields and ignore unrelated remote cells',()=>{
+  const m=material(Array.from({length:150},(_,i)=>mrow('new-'+i)));
+  m.Sheets.明细.XFD1={t:'s',v:'无关备注'};
+  m.Sheets.明细.XFD200={t:'s',v:'远端说明，不是物料'};
+  m.Sheets.明细['!ref']='A1:XFD1048576';
+  const a=C.analyze(dimension([]),m);
+  assert.deepEqual(a.issues,[]);assert.equal(a.counts.materialRows,150);assert.equal(a.added.length,150);
+  assert.equal(a.added.at(-1).rows[0].rowNumber,151);
+  assert.deepEqual(a.added[0].values.slice(0,6),['new-0','新领星','0','新商品','2026/11/14','新分组']);
+});
+
+test('sparse relocated material headers retain original source addresses and duplicate-header protection',()=>{
+  const headers=['编码','领星SKU','SKU','名称','创建日期','物料分组'],columns=[3,1500,10,16383,12,200];
+  const m={SheetNames:['Sheet1'],Sheets:{Sheet1:{'!ref':'A1:XFD160'}}},s=m.Sheets.Sheet1;
+  headers.forEach((h,i)=>{s[X.utils.encode_cell({r:0,c:columns[i]})]={t:'s',v:h};});
+  for(let r=1;r<=150;r++)['00'+r,'L-'+r,'S-'+r,'名称'+r,'2026/11/01','原分组'].forEach((v,i)=>{s[X.utils.encode_cell({r,c:columns[i]})]={t:'s',v};});
+  let a=C.analyze(dimension([]),m);assert.deepEqual(a.issues,[]);assert.equal(a.added.length,150);
+  assert.equal(a.added[0].values[3],'名称1');
+  s.XFD2={t:'s',f:'IF(1=1,"名称","")'};
+  a=C.analyze(dimension([]),m);assert.equal(a.issues[0].address,'XFD2');assert.equal(a.issues[0].code,'missing-formula-cache');
+  s.B1={t:'s',v:'编码'};a=C.analyze(dimension([]),m);assert.equal(a.issues[0].code,'duplicate-header');
+});
+
 test('appends only absent codes, retains source values and never fills existing blanks', () => {
   const d = dimension([drow('001'), ['002','','','','','','手填']]);
   const m = material([mrow('001'),mrow('002'),mrow('003')]);

@@ -237,6 +237,13 @@ function assertOutput(bytes) {
     await upload(page,'material',materialFixture([materialRow('OPTIONAL','可移除新增','集团','M-BASE1','轮椅组')]),'可选物料.xlsx');await ready(page);
     await page.locator('#remove-material').click();await ready(page,'移除可选物料');
     assert.equal(await page.locator('#materialFile').inputValue(),'');await page.locator('#preview-search').fill('OPTIONAL');assert.equal(await page.locator('#preview tbody tr').count(),0);
+    const wideZip=await Zip.loadAsync(materialFixture(Array.from({length:150},(_,i)=>materialRow('WIDE-'+i,'宽表物料'+i,'集团','M-BASE1','轮椅组'))));
+    const widePath='xl/worksheets/sheet1.xml';
+    wideZip.file(widePath,(await wideZip.file(widePath).async('string')).replace(/<dimension[^>]*\/>/,'<dimension ref="A1:XFD200"/>').replace('</sheetData>','<row r="200"><c r="XFD200" t="inlineStr"><is><t>无关远端说明</t></is></c></row></sheetData>'));
+    await upload(page,'material',await wideZip.generateAsync({type:'nodebuffer'}),'宽物料表.xlsx');await ready(page,'仅读取六个必要物料字段');
+    assert.doesNotMatch(await page.locator('#issues').innerText(),/跨度过大|远端单元格/);
+    const wideBook=X.read(await download(page,page)),wideRows=X.utils.sheet_to_json(wideBook.Sheets[wideBook.SheetNames[0]],{header:1,defval:''});
+    assert.equal(wideRows.filter(row=>String(row[0]).startsWith('WIDE-')).length,150,'全部新增物料均保留');
     if(process.env.QA_DIMENSION_FILE){
       await page.goto(new URL('product-dimension.html',base).href,{waitUntil:'networkidle'});
       const realBytes=fs.readFileSync(process.env.QA_DIMENSION_FILE);

@@ -32,6 +32,7 @@
       for (const address of Object.keys(sheet)) {
         if (!/^[A-Z]+[1-9]\d*$/.test(address) || !nonempty(sheet[address])) continue;
         const {r,c} = XLSX.utils.decode_cell(address);
+        if (role === 'material' && r > 19) continue;
         if (r > 1048575 || c > 16383 || ++count > 2000000) {
           issue(issues, 'sheet-too-large', `${label}工作表${name}的数据超出安全处理范围`, {role}); return null;
         }
@@ -39,10 +40,19 @@
         rows.get(r).set(c,sheet[address]); lastColumn = Math.max(lastColumn,c);
       }
       const rowNumbers = [...rows.keys()].sort((a,b)=>a-b);
-      if (rowNumbers.length * (lastColumn+1) > 2000000) {
+      if (role === 'dimension' && rowNumbers.length * (lastColumn+1) > 2000000) {
         issue(issues, 'sheet-too-large', `${label}工作表${name}的数据列跨度过大，请核对远端单元格`, {role}); return null;
       }
       for (const r of rowNumbers.filter(r=>r<=19)) {
+        if (role === 'material') {
+          const entries=[...rows.get(r)].map(([c,cell])=>[c,text(value(cell))]);
+          if (!required.every(header=>entries.some(([,label])=>label===header))) continue;
+          // Material exports may be wide and sparse; only these six columns are used.
+          const columns=required.map(header=>entries.find(([,label])=>label===header)[0]);
+          const duplicateHeaders=required.filter(header=>entries.filter(([,label])=>label===header).length>1);
+          matches.push({name,sheet,rowNumbers,headers:required.slice(),columns,duplicateHeaders,headerRow:r+1});
+          continue;
+        }
         const headers = Array.from({length:lastColumn+1}, (_, c) => text(value(rows.get(r).get(c))));
         if (required.every(header => headers.includes(header))) matches.push({name, sheet, rowNumbers, headers, headerRow:r + 1});
       }
@@ -54,10 +64,23 @@
       return null;
     }
     const match = matches[0];
-    const duplicated = required.filter(header => match.headers.indexOf(header) !== match.headers.lastIndexOf(header));
+    const duplicated = match.duplicateHeaders || required.filter(header => match.headers.indexOf(header) !== match.headers.lastIndexOf(header));
     if (duplicated.length) {
       issue(issues, 'duplicate-header', `${label}表头重复：${duplicated.join('、')}`, {role, sheet:match.name, row:match.headerRow});
       return null;
+    }
+    if (role === 'material') {
+      const columns=new Set(match.columns),rows=new Set();let count=0;
+      for (const address of Object.keys(match.sheet)) {
+        if (!/^[A-Z]+[1-9]\d*$/.test(address) || !nonempty(match.sheet[address])) continue;
+        const {r,c}=XLSX.utils.decode_cell(address);
+        if (!columns.has(c) || r<match.headerRow) continue;
+        if (r>1048575 || ++count>2000000) {
+          issue(issues,'sheet-too-large',`${label}工作表${match.name}的必要字段数据超出安全处理范围`,{role});return null;
+        }
+        rows.add(r);
+      }
+      match.rowNumbers=[...rows].sort((a,b)=>a-b);
     }
     return match;
   }
@@ -67,7 +90,7 @@
     const groups = new Map();
     let total = 0, formulaCount = 0;
     for (const r of table.rowNumbers.filter(r=>r>=table.headerRow)) {
-      const cells = table.headers.map((_, c) => table.sheet[XLSX.utils.encode_cell({r, c})] || null);
+      const cells = table.headers.map((_, c) => table.sheet[XLSX.utils.encode_cell({r, c:table.columns?.[c] ?? c})] || null);
       if (!cells.some(nonempty)) continue;
       total++;
       const codeCell = cells[codeColumn], rawCode = value(codeCell), code = text(rawCode);
@@ -76,7 +99,7 @@
         if (role === 'material' && c !== codeColumn && (existingCodes.has(code) || !mappedColumns.has(c))) continue;
         const cell = cells[c];
         if (role === 'dimension' && ['当前日期','上架时间（月）','生命周期'].includes(table.headers[c])) { if (cell?.f) formulaCount++; continue; }
-        const address = XLSX.utils.encode_cell({r, c});
+        const address = XLSX.utils.encode_cell({r, c:table.columns?.[c] ?? c});
         const details = {role, sheet:table.name, row:r + 1, column:table.headers[c], address};
         if (cell?.f) formulaCount++;
         if (cell?.t === 'e') {
@@ -90,7 +113,7 @@
           valid = false;
         }
       }
-      const details = {role, sheet:table.name, row:r + 1, column:table.headers[codeColumn], address:XLSX.utils.encode_cell({r, c:codeColumn})};
+      const details = {role, sheet:table.name, row:r + 1, column:table.headers[codeColumn], address:XLSX.utils.encode_cell({r, c:table.columns?.[codeColumn] ?? codeColumn})};
       if (!code) {
         issue(issues, 'empty-code', `${table.name}第${r + 1}行有数据但物料编码为空`, details);
         valid = false;
@@ -140,7 +163,7 @@
             const after = XLSX.SSF.parse_date_code(serial, {date1904:target1904});
             if (!before || !after || ['y','m','d','H','M','S'].some(part => before[part] !== after[part])) {
               issue(issues, 'incompatible-date-system', `${material.name}第${row.rowNumber}行创建日期不能转换到商品维度表的日期系统，请先核对源文件`,
-                {role:'material', sheet:material.name, row:row.rowNumber, column:source, address:XLSX.utils.encode_cell({r:row.rowNumber - 1, c:sourceColumn})});
+                {role:'material', sheet:material.name, row:row.rowNumber, column:source, address:XLSX.utils.encode_cell({r:row.rowNumber - 1, c:material.columns?.[sourceColumn] ?? sourceColumn})});
             } else {
               sourceCell = {...sourceCell, v:serial};
               delete sourceCell.w;
