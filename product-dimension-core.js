@@ -229,5 +229,5 @@
     result.canExport=!blocked&&!result.unresolved.length&&!Enrichment.validateResult(analysis,result).length;
     return result;
   }
-  return {MAPPING, analyze, resolve,rowKey,reviewToken,unconfirmedRows,REQUIRED_HEADERS:Enrichment.REQUIRED_HEADERS,EDITABLE_HEADERS:Enrichment.EDITABLE_HEADERS,FIELD_HEADERS:Enrichment.FIELD_HEADERS,validateResult:Enrichment.validateResult};
+  return {MAPPING, analyze, resolve,rowKey,reviewToken,unconfirmedRows,modelMayBeBlank:Enrichment.modelMayBeBlank,REQUIRED_HEADERS:Enrichment.REQUIRED_HEADERS,EDITABLE_HEADERS:Enrichment.EDITABLE_HEADERS,FIELD_HEADERS:Enrichment.FIELD_HEADERS,validateResult:Enrichment.validateResult};
 });

@@ -277,3 +277,53 @@ test('model candidates preserve PRO/color text and multiple or missing candidate
  for(const code of ['many','none']){assert.equal(get(r.rows.find(row=>row.code===code),'型号'),'');assert(r.pendingFields.some(field=>field.code===code&&field.field==='型号'));}
  assert.deepEqual(r.rows.find(row=>row.code==='many').fields.型号.candidates.map(candidate=>candidate.value),['Z1-BL','Z1-BL-PRO']);
 });
+
+test('explicit accessory classifications allow blank models without exempting ordinary goods or invalid edits',()=>{
+ const accessory=old('part','PART',{销售产品线:'其他/配件',销售系列:'售后配件',销售产品分类:'其他/配件',型号:''});
+ const a=C.analyze(book(H,[accessory]),null,{asOfDate:'2026-11-14'}),r=C.resolve(a),key=C.rowKey(r.rows[0]);
+ assert.equal(r.canExport,true);assert.equal(get(r.rows[0],'型号'),'');assert(!r.pendingFields.some(p=>p.field==='型号'));
+ assert.equal(get(C.resolve(a,{[key]:{型号:'配件型号'}}).rows[0],'型号'),'配件型号');
+ assert.equal(C.resolve(a,{[key]:{型号:''}}).canExport,true);
+ const bad=C.resolve(a,{[key]:{型号:'待确认'}});assert.equal(bad.canExport,false);assert(bad.pendingFields.some(p=>p.field==='型号'));
+ const ordinary=C.resolve(C.analyze(book(H,[old('ordinary','OTHER',{金蝶名称:'带配件的成品',型号:''})]),null,{asOfDate:'2026-11-14'}));
+ assert.equal(ordinary.canExport,false);assert(ordinary.pendingFields.some(p=>p.field==='型号'));
+ const original=old('kept','KEEP',{销售产品分类:'其他配件',型号:'手工型号'}),kept=C.analyze(book(H,[original]),null,{asOfDate:'2026-11-14'});
+ assert.equal(get(C.resolve(kept,{[C.rowKey(C.resolve(kept).rows[0])]:{型号:''}}).rows[0],'型号'),'手工型号');
+});
+
+test('first and second categories use stable group and product-line history across series and product states',()=>{
+ const history=[old('a','A',{销售系列:'系列A',一级品类:'轮椅',二级分类:'手动轮椅'}),old('b','K1-B',{销售系列:'系列B',销售产品分类:'二手商品',三级分类:'二手',一级品类:'轮椅',二级分类:'手动轮椅'}),old('target','RE-NEW',{销售系列:'新系列',销售产品分类:'全新换包装',三级分类:'自留细类',一级品类:'',二级分类:''})];
+ const r=C.resolve(C.analyze(book(H,history),null,{asOfDate:'2026-11-14'})),row=r.rows[2];
+ assert.equal(get(row,'一级品类'),'轮椅');assert.equal(get(row,'二级分类'),'手动轮椅');
+ assert.match(row.fields.一级品类.reason,/物料分组、销售产品线/);assert.deepEqual(row.fields.一级品类.sourceRows,[2,3]);
+ unchangedExceptDates(r.rows[0].values,history[0]);unchangedExceptDates(r.rows[1].values,history[1]);
+ for(const field of ['销售系列','销售产品分类','三级分类'])assert.equal(get(row,field),history[2][H.indexOf(field)]);
+});
+
+test('category candidates honor existing hierarchy, scene and product line and never vote on conflicts',()=>{
+ const history=[old('a','A',{一级品类:'轮椅',二级分类:'手动轮椅'}),old('b','B',{一级品类:'轮椅',二级分类:'电动轮椅'}),old('c','C',{一级品类:'轮椅',二级分类:'手动轮椅'}),old('target','NEW',{一级品类:'',二级分类:''})];
+ let r=C.resolve(C.analyze(book(H,history),null,{asOfDate:'2026-11-14'})),row=r.rows.at(-1);
+ assert.equal(get(row,'一级品类'),'轮椅');assert.equal(get(row,'二级分类'),'');assert.deepEqual(row.fields.二级分类.candidates.map(c=>c.value),['手动轮椅','电动轮椅']);
+ for(const changed of [{一级品类:'原人工品类',二级分类:''},{场景分组:'其他场景',一级品类:'',二级分类:''},{销售产品线:'其他线',一级品类:'',二级分类:''}]) {
+  r=C.resolve(C.analyze(book(H,[history[0],old('target','NEW',changed)]),null,{asOfDate:'2026-11-14'}));row=r.rows.at(-1);
+  assert.equal(get(row,'二级分类'),'');assert.equal(get(row,'一级品类'),changed.一级品类);
+ }
+});
+
+test('category fallback requires unique history and new fills cannot become evidence for other rows',()=>{
+ const history=[old('a','A',{物料分组:'原组',销售系列:'原系列',一级品类:'轮椅',二级分类:'手动轮椅'}),old('target','NEW',{物料分组:'新组',销售系列:'新系列',一级品类:'',二级分类:''}),old('unknown','UNKNOWN',{物料分组:'新组',销售产品线:'',销售系列:'',场景分组:'',销售产品分类:'独立商品',三级分类:'',一级品类:'',二级分类:''})];
+ const r=C.resolve(C.analyze(book(H,history),null,{asOfDate:'2026-11-14'}));
+ assert.equal(get(r.rows[1],'一级品类'),'轮椅');assert.equal(get(r.rows[1],'二级分类'),'手动轮椅');assert.match(r.rows[1].fields.一级品类.reason,/销售产品线的唯一品类/);
+ assert.equal(get(r.rows[2],'一级品类'),'');assert.equal(get(r.rows[2],'二级分类'),'');
+});
+
+test('an exact original SKU outranks broad base-model conflicts for returned product categories',()=>{
+ const source=old('base','U31-E-GY-X',{金蝶名称:'原商品',一级品类:'轮椅',二级分类:'手动轮椅',三级分类:'手动轮椅'});
+ const other=old('other','RE-U31-OG',{金蝶名称:'全新换包装另一商品',物料分组:'退回组',一级品类:'配件',二级分类:'售后配件',三级分类:''});
+ const targets=['RE','K1'].map(state=>old(state,state+'-U31-E-GY-X',{金蝶名称:state==='RE'?'全新换包装原商品':'二手原商品',物料分组:'退回组',销售产品分类:state,三级分类:'二手商品',一级品类:'',二级分类:''}));
+ const r=C.resolve(C.analyze(book(H,[source,other,...targets]),null,{asOfDate:'2026-11-14'}));
+ for(const row of r.rows.slice(2)){
+  assert.equal(get(row,'一级品类'),'轮椅');assert.equal(get(row,'二级分类'),'手动轮椅');
+  assert.equal(row.fields.一级品类.method,'history-base-sku-category');assert.deepEqual(row.fields.一级品类.sourceRows,[2]);
+ }
+});

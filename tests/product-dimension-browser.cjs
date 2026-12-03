@@ -167,6 +167,26 @@ function assertOutput(bytes) {
     });
     await page.goto(new URL('product-dimension.html',base).href,{waitUntil:'networkidle'});
     assert.equal(await page.locator('h1').innerText(),'维护商品维度表');assert(await page.locator('#download').isDisabled());
+    const hierarchyRow=(code,series,category,upper,lower,group='独立轮椅物料组')=>{
+      const row=historyRow(code,'CAT-'+code,'MODEL-'+code);row[3]='层级测试商品'+code;row[5]=group;row[7]=series;row[8]=category;row[13]=upper;row[14]=lower;row[15]='细类'+code;return row;
+    };
+    const hierarchyRows=[hierarchyRow('CAT-HISTORY-A','系列甲','全新品','轮椅','手动轮椅'),hierarchyRow('CAT-HISTORY-B','系列乙','二手商品-九大产品线','轮椅','手动轮椅'),hierarchyRow('CAT-TARGET','不同系列','全新换包装-九大产品线','',''),hierarchyRow('CAT-MANUAL','人工系列','人工产品分类','人工一级','人工二级','独立人工物料组')];
+    await upload(page,'dimension',dimensionFixture(hierarchyRows),'一级二级唯一规律.xlsx');await ready(page,'物料组及产品线唯一品类不受系列与商品状态差异阻挡');
+    const hierarchyTarget=await previewRow(page,'CAT-TARGET');assert.equal(hierarchyTarget[13],'轮椅');assert.equal(hierarchyTarget[14],'手动轮椅');assert.equal(hierarchyTarget[7],'不同系列');assert.equal(hierarchyTarget[8],'全新换包装-九大产品线');
+    let hierarchyBook=X.read(await download(page,page)),hierarchySheet=hierarchyBook.Sheets[hierarchyBook.SheetNames[0]];assert.equal(hierarchySheet.N4.v,'轮椅');assert.equal(hierarchySheet.O4.v,'手动轮椅');assert.equal(hierarchySheet.N5.v,'人工一级');assert.equal(hierarchySheet.O5.v,'人工二级');
+    const hierarchyConflict=[hierarchyRow('CAT-CONFLICT-A','系列甲','全新品','轮椅','手动轮椅'),hierarchyRow('CAT-CONFLICT-B','系列乙','全新品','轮椅','电动轮椅'),hierarchyRow('CAT-CONFLICT-TARGET','未维护系列','全新品','','')];
+    await upload(page,'dimension',dimensionFixture(hierarchyConflict),'一级二级冲突.xlsx');assert(await page.locator('#download').isDisabled(),'二级冲突不能猜测');
+    assert.equal((await previewRow(page,'CAT-CONFLICT-TARGET'))[13],'轮椅');assert.equal((await previewRow(page,'CAT-CONFLICT-TARGET'))[14],'');
+    await upload(page,'dimension',dimensionFixture([...hierarchyConflict.slice(0,2),hierarchyRow('CAT-PARENT-CONFLICT','未维护系列','全新品','人工不同一级','')]),'品类上下级冲突.xlsx');assert(await page.locator('#download').isDisabled());assert.equal((await previewRow(page,'CAT-PARENT-CONFLICT'))[13],'人工不同一级');assert.equal((await previewRow(page,'CAT-PARENT-CONFLICT'))[14],'','已有一级不符时不能套用二级');
+    const accessoryRows=Array.from({length:2},(_,i)=>{const row=historyRow('ACCESSORY-'+i,'ACCESSORY-SKU-'+i,'');row[3]='测试配件'+i;row[5]='配件独立组';row[6]=row[7]=row[8]='其他/配件';row[12]='其他';row[13]='配件';row[14]='售后配件';row[15]='';return row;});
+    await upload(page,'dimension',dimensionFixture(accessoryRows),'配件型号留空.xlsx');await ready(page,'明确其他配件空型号无需确认');assert.equal(await page.locator('#reviews .confirm-review').count(),0);
+    let accessoryBook=X.read(await download(page,page)),accessorySheet=accessoryBook.Sheets[accessoryBook.SheetNames[0]];assert.equal(accessorySheet.Q2?.v??'','');assert.equal(accessorySheet.Q3?.v??'','');
+    await allReviews(page);assert.equal(await field(page,'ACCESSORY-0','型号').getAttribute('readonly'),null,'原配件空型号可自愿填写');await setField(page,'ACCESSORY-0','型号','人工配件型号');await ready(page,'配件型号手填无需额外确认');
+    const accessoryEdited=await download(page,page);accessoryBook=X.read(accessoryEdited);accessorySheet=accessoryBook.Sheets[accessoryBook.SheetNames[0]];assert.equal(accessorySheet.Q2.v,'人工配件型号');assert.equal(accessorySheet.Q3?.v??'','','本轮配件手填不扩散');
+    await setField(page,'ACCESSORY-0','型号','');await ready(page,'配件型号清空仍可下载');assert.equal((await previewRow(page,'ACCESSORY-0'))[16],'');
+    await upload(page,'dimension',accessoryEdited,'人工配件型号保留.xlsx');await ready(page,'配件已有型号保留');await allReviews(page);assert.equal((await previewRow(page,'ACCESSORY-0'))[16],'人工配件型号');assert.equal(await field(page,'ACCESSORY-0','型号').locator('xpath=self::*[not(@readonly) and not(@disabled)]').count(),0);
+    const nonAccessory=historyRow('NOT-ACCESSORY','NO-MODEL-CANDIDATE','');nonAccessory[3]='名称含配件但分类为整机';nonAccessory[5]='整机独立组';nonAccessory[6]='整机产品线';nonAccessory[7]='整机系列';
+    await upload(page,'dimension',dimensionFixture([...accessoryRows,nonAccessory]),'非配件型号仍核对.xlsx');assert(await page.locator('#download').isDisabled(),'非配件不能仅凭名称跳过型号确认');assert.equal(await page.locator('details.review[data-code="NOT-ACCESSORY"] .confirm-review').count(),1);
     const originalModel=historyRow('MODEL-SOURCE','M-APPROVED','MD-APPROVED'),secondHistory=historyRow('SECOND-HISTORY','K1-M-OTHER','K1-MD-OTHER'),wrapHistory=historyRow('WRAP-HISTORY','RE-M-OTHER','RE-MD-OTHER',true);
     secondHistory[3]='二手历史轮椅国内';secondHistory[8]='二手商品-九大产品线';wrapHistory[3]='全新换包装历史轮椅国内';
     const namedTargets=[['NAME-SECOND','K1-M-APPROVED','二手测试甲轮椅国内','二手商品-九大产品线'],['NAME-WRAP','RE-M-APPROVED','全新换包装测试乙轮椅国内','全新换包装-九大产品线'],['NAME-NEW-WRAP','RE-M-APPROVED','新换包装测试丙轮椅国内','全新换包装-九大产品线']];
@@ -337,6 +357,6 @@ function assertOutput(bytes) {
       // Real business records are inspected only; test automation never confirms or exports them.
       console.log('REAL READ-ONLY:',await page.locator('#counts').innerText(),await page.locator('#enrichment-counts').innerText(),await page.locator('#pending-counts').innerText());
     }
-    assert.deepEqual(errors,[]);console.log('PASS: 名称分类与型号候选原文、三级分类/国家/销售区域可留空且可手填、其他未定仍门禁、商品维度单文件自动补全、原重复记录保留、退回学习、未确定字段逐行确认/历史空白补填/确认失效与重复编码隔离、替换清理、未来日期留空、24列分页搜索、前导零/零值、UVW公式缓存、导出回读、辅助表保留、原名下载/重复导入、可选物料移除、布局及首页切换'+(process.env.QA_DIMENSION_FILE?'、真实样表本地验收':''));
+    assert.deepEqual(errors,[]);console.log('PASS: 一级二级历史唯一规律与冲突保护、配件型号可空/非配件仍核对、名称分类与型号候选原文、三级分类/国家/销售区域可留空且可手填、其他未定仍门禁、商品维度单文件自动补全、原重复记录保留、退回学习、未确定字段逐行确认/历史空白补填/确认失效与重复编码隔离、替换清理、未来日期留空、24列分页搜索、前导零/零值、UVW公式缓存、导出回读、辅助表保留、原名下载/重复导入、可选物料移除、布局及首页切换'+(process.env.QA_DIMENSION_FILE?'、真实样表本地验收':''));
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

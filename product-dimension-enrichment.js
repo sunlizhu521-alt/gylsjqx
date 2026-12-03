@@ -21,6 +21,7 @@
   const sku = v => missing(v) || text(v) === '0' ? '' : text(v);
   const key = values => JSON.stringify(values);
   const unique = values => [...new Set(values)];
+  const modelMayBeBlank = (values,headers) => CLASS_FIELDS.some(field => ['其他/配件','其他配件','售后配件'].includes(text(values[headers.indexOf(field)])));
   const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10);
   const dateLabel = d => `${String(d.y).padStart(4,'0')}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}`;
   function dateValue(value, date1904) {
@@ -120,16 +121,16 @@
       ['history-group','按相同完整物料分组',group?ix.group.get(group)||[]:[]]
     ];
   }
-  function constrained(analysis,values,field,records) {
+  function constrained(analysis,values,field,records,constraints=CLASS_FIELDS) {
     const hs=analysis.headers;
-    return sameState(analysis,values,field,records).filter(r=>CLASS_FIELDS.every(h=>h===field || !text(values[hs.indexOf(h)]) || text(rawValue(r,h,hs))===text(values[hs.indexOf(h)])));
+    return sameState(analysis,values,field,records).filter(r=>constraints.every(h=>h===field || !text(values[hs.indexOf(h)]) || text(rawValue(r,h,hs))===text(values[hs.indexOf(h)])));
   }
-  function select(analysis,values,field,records,method,reason) {
+  function select(analysis,values,field,records,method,reason,constraints=CLASS_FIELDS) {
     if(!records.length)return null;
     const l=analysis.learning;
     if(!l.recordIds.has(records))l.recordIds.set(records,l.nextRecordId++);
-    const id=key([l.recordIds.get(records),field,method,states(values,analysis.headers),...CLASS_FIELDS.map(h=>h===field?'':text(values[analysis.headers.indexOf(h)]))]);
-    if(!l.selectionCache.has(id))l.selectionCache.set(id,choose(constrained(analysis,values,field,records),field,analysis.headers,method,reason));
+    const id=key([l.recordIds.get(records),field,method,states(values,analysis.headers),constraints,...constraints.map(h=>h===field?'':text(values[analysis.headers.indexOf(h)]))]);
+    if(!l.selectionCache.has(id))l.selectionCache.set(id,choose(constrained(analysis,values,field,records,constraints),field,analysis.headers,method,reason));
     return l.selectionCache.get(id);
   }
   function taxonomy(analysis,values,field) {
@@ -187,6 +188,28 @@
     }
     return field==='场景分组'&&!missing(g)?select(analysis,values,field,ix.g.get(g)||[],'derived','按销售产品线的已维护场景'):null;
   }
+  function categoryValue(analysis,values,field) {
+    const get=h=>text(values[analysis.headers.indexOf(h)]),ix=analysis.learning.index;
+    // Product state and tertiary labels do not define the first two physical category levels.
+    const constraints=['销售产品线','场景分组','一级品类','二级分类'],precise=[...constraints,'销售系列'];
+    const matches=tiers(analysis,values);
+    const preciseMatches=[...matches.slice(0,2),['history-base-sku','去掉RE-/K1-后，SKU精确对应原成品',baseRecords(analysis,values)],matches[2]];
+    for(const [method,reason,records]of preciseMatches) {
+      const selected=select(analysis,values,field,records,method+'-category',reason+'，核对已有品类',precise);
+      if(selected)return selected;
+    }
+    const group=ix.group.get(get('物料分组'))||[],line=ix.g.get(get('销售产品线'))||[];
+    for(const [records,fields,reason]of [
+      [group,precise,'按物料分组、销售产品线及系列的唯一品类'],
+      [group,constraints,'按物料分组、销售产品线的唯一品类'],
+      [line,precise,'按销售产品线及系列的唯一品类'],
+      [line,constraints,'按销售产品线的唯一品类']
+    ]) {
+      const selected=select(analysis,values,field,records,'history-category',reason,fields);
+      if(selected)return selected;
+    }
+    return null;
+  }
   function namedClassification(analysis,values) {
     const headers=analysis.headers,get=h=>text(values[headers.indexOf(h)]),state=nameState(get('金蝶名称'));
     if(!state)return null;
@@ -237,6 +260,9 @@
       const named=countryValue(analysis,values,field);if(named)return named;
       const exact=lookup(analysis,values,field,2);if(exact)return exact;
       if(field==='国家')return null;
+    }
+    if(['一级品类','二级分类'].includes(field)) {
+      const selected=categoryValue(analysis,values,field);if(selected)return selected;
     }
     if(['场景分组','一级品类','二级分类','三级分类'].includes(field)&&(own(manual,'销售产品线')||own(manual,'销售系列'))) {
       const exactRows=tiers(analysis,values)[0][2];
@@ -314,7 +340,7 @@
       const formulas=dateFormulas(headers,analysis.headerRow+rowIndex+1,analysis.date1904);
       for(const field of DATES){const c=headers.indexOf(field);row.cells[c].f=formulas[field];if(field!=='当前日期')row.cells[c].z='@';}
       row.updatedColumns=[...changed].filter(c=>row.isNew||DATES.includes(headers[c])||text(row.values[c])!=='');
-      for(const field of REQUIRED_CLASS)if(missing(row.values[headers.indexOf(field)]))addPending(row.code,field,fields[field]?.reason||'信息待补，请确认是否保留原值或空白',fields[field]?.candidates||[]);
+      for(const field of REQUIRED_CLASS)if(missing(row.values[headers.indexOf(field)])&&!(field==='型号'&&text(row.values[headers.indexOf(field)])===''&&modelMayBeBlank(row.values,headers)))addPending(row.code,field,fields[field]?.reason||'信息待补，请确认是否保留原值或空白',fields[field]?.candidates||[]);
       for(const field of [...CLASS_FIELDS,'销售区域','品牌','国家','是否正常备货'])if((row.isNew||row.updatedColumns.includes(headers.indexOf(field)))&&(numericCategory(row.values[headers.indexOf(field)])||text(row.values[headers.indexOf(field)])!==''&&missing(row.values[headers.indexOf(field)]))) {
         fields[field].reason='请填写明确的分类内容，不能填写纯数值或待确认等占位文字；也可留空';
         addPending(row.code,field,fields[field].reason);
@@ -366,5 +392,5 @@
     for(const problem of analysis.issues.filter(i=>i.severity==='error'))push('','',problem.message);
     return errors;
   }
-  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,rowKey};
+  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,rowKey,modelMayBeBlank};
 });

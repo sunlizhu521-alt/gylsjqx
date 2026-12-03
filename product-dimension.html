@@ -30,7 +30,7 @@
   <section id="result" hidden><h2>维护结果</h2><p id="counts"></p><p id="enrichment-counts"></p><h3>全部商品预览</h3><div class="review-toolbar"><label for="preview-search">搜索编码、SKU或名称</label><input id="preview-search" type="search" placeholder="输入关键词"><button id="preview-prev" class="secondary">上一页</button><span id="preview-page" role="status"></span><button id="preview-next" class="secondary">下一页</button></div><p id="preview-note" class="muted"></p><div id="preview" class="preview"></div></section>
   <section id="review-panel" hidden>
     <h2>未确定字段确认</h2><p id="pending-counts" role="status" aria-live="polite"></p>
-    <p class="muted">查看该行现有信息、未确定原因及候选值后，可以补填空白字段，或点击“确认本行”保留其余空白／原值。三级分类、国家、销售区域可留空，无需确认；其他待确认行处理完成后才可下载。来源表已有非空内容不覆盖。</p>
+    <p class="muted">查看该行现有信息、未确定原因及候选值后，可以补填空白字段，或点击“确认本行”保留其余空白／原值。三级分类、国家、销售区域可留空，明确为其他配件的型号也可留空，无需确认；其他待确认行处理完成后才可下载。来源表已有非空内容不覆盖。</p>
     <div class="review-toolbar"><label for="review-filter">查看商品</label><select id="review-filter"><option value="pending">待确认商品</option><option value="reviewed">已确认商品</option><option value="all">全部商品</option></select><label for="review-search">搜索编码、SKU或名称</label><input id="review-search" type="search" placeholder="查找待确认物料"><button id="review-prev" class="secondary">上一页</button><span id="review-page" role="status"></span><button id="review-next" class="secondary">下一页</button></div>
     <div id="reviews"></div>
   </section>
@@ -38,10 +38,11 @@
     <li>按完整物料编码匹配，保留前导零；读取全部数据行，包括被筛选隐藏的行。</li>
     <li>单独上传商品维度表即可整理。物料表为可选，只追加维度表没有的编码，提供编码、领星SKU、SKU、名称、创建日期和物料分组。</li>
     <li>G、H、I、M、N、O、P、Q的真空白自动填充。以原行已填分类为约束，结合SKU、物料分组、名称、型号和历史分类关系选择唯一可信结果；不按多数票选择，不以“其他”作默认值。</li>
+    <li>一级品类、二级分类结合物料分组、销售产品线、系列及已有品类，采用唯一的历史对应值；不会因为新旧商品状态或三级分类不同而漏填。有多个结果时保留空白供确认，不按多数选择。</li>
     <li>销售产品分类结合金蝶名称中的二手、全新换包装等标记和已有场景，使用本次表中的历史分类名称。型号候选唯一时直接填入候选原文，不额外加RE／K1前缀；多个候选仍需确认。</li>
     <li>保留已有非空内容、零值及人工填写。全新换包装、二手和普通商品分别学习，型号保留颜色、PRO/LITE等历史差异。本轮推算内容不作为其他商品的学习样本。</li>
     <li>U、V、W全部更新为公式：当前日期使用TODAY()；月龄计算自创建日期起的完整月数；≤6个月为新品期，7–24个月为稳定期，超过24个月为衰弱期。原创建时间不变，缺失、无效或未来日期对应的月龄和生命周期留空并提示。</li>
-    <li>三级分类、国家、销售区域允许空白，不因此要求确认或阻止下载；可在“全部商品”中按需补填。其他未确定字段展示来源信息和候选依据，可补填或逐行确认保留空白／原值；全部待确认项处理完成后才允许下载。编辑内容变化后需重新确认该行。三个价格字段不套用其他商品价格。</li>
+    <li>三级分类、国家、销售区域允许空白；分类明确为其他/配件、其他配件或售后配件的记录，型号也允许空白。不因此要求确认或阻止下载；可在“全部商品”中按需补填。其他未确定字段展示来源信息和候选依据，可补填或逐行确认保留空白／原值；全部待确认项处理完成后才允许下载。编辑内容变化后需重新确认该行。三个价格字段不套用其他商品价格。</li>
     <li>商品维度表所有原记录按原顺序保留，包括重复编码；重复内容不同会提示。物料表相同新增编码只追加一行，映射内容冲突时需先核对来源。</li>
     <li>U、V、W保留公式和当前计算结果，打开Excel/WPS后可重新计算；其他主表公式沿用已保存结果值。保留原样式、批注及其他工作表。清除主表筛选条件，默认显示全部记录。</li>
     <li>文件在当前浏览器本地处理，原文件不修改。切换工具保留文件、人工填写及确认；替换或移除来源文件会清除本次填写和确认，刷新后需重新上传并核对。下载文件名与本次上传的商品维度表文件名完全一致，不额外添加版本号。</li>
@@ -49,9 +50,9 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="product-dimension-enrichment.js?v=dimension-name-model-20261204"></script>
-<script src="product-dimension-core.js?v=dimension-name-model-20261204"></script>
-<script src="product-dimension-export.js?v=dimension-name-model-20261204"></script>
-<script src="product-dimension-tool.js?v=dimension-name-model-20261204"></script>
+<script src="product-dimension-enrichment.js?v=dimension-category-20261204"></script>
+<script src="product-dimension-core.js?v=dimension-category-20261204"></script>
+<script src="product-dimension-export.js?v=dimension-category-20261204"></script>
+<script src="product-dimension-tool.js?v=dimension-category-20261204"></script>
 </body>
 </html>

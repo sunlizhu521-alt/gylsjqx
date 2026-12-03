@@ -99,7 +99,8 @@
       card.append(context);
       const grid=document.createElement('div');grid.className='editor-grid';
       const changedFields=new Set((row.updatedColumns||[]).map(c=>analysis.headers[c]));
-      const editingFields=C.EDITABLE_HEADERS.map((header,fieldIndex)=>({header,fieldIndex})).filter(({header})=>row.isNew||missingFields.has(header)||changedFields.has(header)||filter==='all'&&optionalBlankFields.includes(header)&&!String(original?.values[analysis.headers.indexOf(header)]??'').trim());
+      const mayBeBlank=header=>optionalBlankFields.includes(header)||header==='型号'&&C.modelMayBeBlank(row.values,analysis.headers);
+      const editingFields=C.EDITABLE_HEADERS.map((header,fieldIndex)=>({header,fieldIndex})).filter(({header})=>row.isNew||missingFields.has(header)||changedFields.has(header)||filter==='all'&&mayBeBlank(header)&&!String(original?.values[analysis.headers.indexOf(header)]??'').trim());
       editingFields.sort((a,b)=>Number(missingFields.has(b.header))-Number(missingFields.has(a.header)));
       for(const {fieldIndex,header} of editingFields) {
         const meta=row.fields?.[header] || {},wrap=document.createElement('div');wrap.className='editor-field';
@@ -121,7 +122,7 @@
         const reason=missing.find(item=>item.field===header)?.reason || meta.reason || '';
         const candidates=(meta.candidates || []).slice(0,4).map(item=>`${item.value}（${sourceLabel(item.sourceRows)||'历史候选'}）`).join('；');
         const origin=header==='金蝶创建时间'?`${row.isNew?analysis.materialSheet:analysis.dimensionSheet}原第${row.sourceRow}行`:sourceLabel(meta.sourceRows);
-        note.textContent=[!editable?'保留来源原值；需修改时请在原文件处理后重新上传。':optionalBlankFields.includes(header)?'可留空，无需确认。':meta.method==='manual'?'人工填写':'可补填；无法确定时可确认保留空白。',reason,origin,candidates?'候选：'+candidates:''].filter(Boolean).join('\n');
+        note.textContent=[!editable?'保留来源原值；需修改时请在原文件处理后重新上传。':mayBeBlank(header)?'可留空，无需确认。':meta.method==='manual'?'人工填写':'可补填；无法确定时可确认保留空白。',reason,origin,candidates?'候选：'+candidates:''].filter(Boolean).join('\n');
         input.addEventListener('change',()=>{
           if(busy||!editable)return;
           if(!Object.hasOwn(overrides,key))overrides[key]=Object.create(null);
