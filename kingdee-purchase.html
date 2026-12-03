@@ -34,14 +34,22 @@
     <div class="actions">
       <div><label for="reportMonth">汇总月份</label><input id="reportMonth" type="month" required></div>
       <div><label id="orderLabel">采购单据状态</label><details id="orderFilter" class="multi-filter"><summary id="orderSummary" aria-labelledby="orderLabel orderSummary">全部</summary><fieldset id="orderStatus" aria-labelledby="orderLabel"><button id="orderAll" type="button">全选</button> <button id="orderNone" type="button">清空</button><div id="orderChoices" class="choices"></div></fieldset></details></div>
+      <div><label id="creatorGroupLabel">采购履约分类</label><details id="creatorGroupFilter" class="multi-filter"><summary id="creatorGroupSummary" aria-labelledby="creatorGroupLabel creatorGroupSummary">全部</summary><fieldset id="orderCreatorGroup" aria-labelledby="creatorGroupLabel"><button id="creatorGroupAll" type="button">全选</button> <button id="creatorGroupNone" type="button">清空</button><div id="creatorGroupChoices" class="choices"></div></fieldset></details></div>
       <div><label id="creatorLabel">创建人（仅采购）</label><details id="creatorFilter" class="multi-filter"><summary id="creatorSummary" aria-labelledby="creatorLabel creatorSummary">全部</summary><fieldset id="orderCreator" aria-labelledby="creatorLabel"><button id="creatorAll" type="button">全选</button> <button id="creatorNone" type="button">清空</button><div id="creatorChoices" class="choices"></div></fieldset></details></div>
       <div><label id="receiptLabel">入库单据状态</label><details id="receiptFilter" class="multi-filter"><summary id="receiptSummary" aria-labelledby="receiptLabel receiptSummary">全部</summary><fieldset id="receiptStatus" aria-labelledby="receiptLabel"><button id="receiptAll" type="button">全选</button> <button id="receiptNone" type="button">清空</button><div id="receiptChoices" class="choices"></div></fieldset></details></div>
       <div><label id="warehouseLabel">仓库类型（仅入库）</label><details id="warehouseFilter" class="multi-filter"><summary id="warehouseSummary" aria-labelledby="warehouseLabel warehouseSummary">全部</summary><fieldset id="warehouseType" aria-labelledby="warehouseLabel"><button id="warehouseAll" type="button">全选</button> <button id="warehouseNone" type="button">清空</button><div id="warehouseChoices" class="choices"></div></fieldset></details></div>
       <button id="download" disabled>下载汇总及交付情况</button>
     </div>
+    <details id="fulfillmentRoster"><summary id="fulfillmentRosterSummary">维护采购履约人员</summary>
+      <label for="fulfillmentNames">每行一人，可新增或调整；名单保存在当前浏览器。</label>
+      <textarea id="fulfillmentNames" rows="5" style="width:360px;max-width:100%;box-sizing:border-box;font:inherit"></textarea>
+      <button id="saveFulfillmentNames" type="button">保存人员名单</button>
+      <small id="fulfillmentRosterStatus" role="status" aria-live="polite"></small>
+    </details>
     <p id="status" role="status" aria-live="polite">正在加载工具…</p>
     <details><summary>查看整理规则</summary><ul>
-      <li>默认上月；采购按采购日期、入库按入库日期筛选。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。采购单据状态、创建人、入库单据状态和仓库类型默认全部，均可多选；点击选项外部自动收起。采购状态和创建人仅影响采购订单汇总；创建人取采购订单原表“创建人”列，可与月份及状态叠加筛选，入库状态和仓库类型影响入库汇总及交付情况。清空后不显示对应记录。</li>
+      <li>默认上月；采购按采购日期、入库按入库日期筛选。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。采购单据状态、采购履约分类、创建人、入库单据状态和仓库类型默认全部，均可多选；点击选项外部自动收起。采购状态和创建人仅影响采购订单汇总；采购履约分类同时影响三张结果表；创建人取采购订单原表“创建人”列，可与月份及状态叠加筛选，入库状态和仓库类型影响入库汇总及交付情况。清空后不显示对应记录。</li>
+      <li>采购履约分类按采购订单“创建人”与人员名单精确匹配；名单内为采购履约，其他有姓名的记录为非采购履约，缺少姓名的记录归为“（空白）”。入库与交付通过采购订单号、物料编码和供应商关联采购订单，沿用其创建人分类；未匹配或候选分类冲突时归为“待核对”。可展开“维护采购履约人员”新增或调整，保存后立即重新分类，并在当前浏览器保留。</li>
       <li>未关闭订单：采购数量取原采购数量，交付数量取累计入库，未交付取剩余入库。已关闭且正常：采购数量和交付数量均取累计入库，未交付为0。已关闭且业务关闭：保留原采购数量，交付取累计入库，未交付为0。</li>
       <li>采购订单汇总保留采购订单号；采购入库汇总保留采购订单号和采购入库号。不同单号分别汇总，同号且其他分组字段相同的明细累加；编号按文本保留，来源空白不自动补号。</li>
       <li>三张表均保留来源供应商。采购订单汇总的采购日期取订单原表“采购日期”；采购入库汇总保留原入库日期。不同供应商或日期分别汇总，日期显示为 yyyy-mm-dd。</li>
@@ -61,8 +69,8 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="kingdee-purchase-core.js?v=20261203-6"></script>
+<script src="kingdee-purchase-core.js?v=20261203-7"></script>
 <script src="kingdee-purchase-export.js?v=20261203-4"></script>
-<script src="kingdee-purchase-tool.js?v=20261203-6"></script>
+<script src="kingdee-purchase-tool.js?v=20261203-7"></script>
 </body>
 </html>

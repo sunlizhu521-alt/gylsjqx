@@ -221,6 +221,130 @@ test('创建人多选只筛采购汇总，与月份及状态相交且不改变�
   assert.equal(C.HEADERS.orders.length,11);
 });
 
+test('采购履约分类覆盖16名确认人员，精确姓名不模糊匹配，空白不按运营推断', () => {
+  const names=['操思敏','孙立柱','徐英','邢芳芳','李奇','陈燕','赵豪杰','胡婷婷','张忠博','陈晨','邱婷婷','耿梦杰','刘怡','罗亦周','邹迪','苏妮'];
+  assert.deepEqual(C.DEFAULT_FULFILLMENT_CREATORS,names);
+  const input={receipts:[],orders:[
+    ...names.map((name,i)=>({'创建人':name,'单据编号':'CGDD'+i,'采购数量':i+1})),
+    {'创建人':' 李奇 ','单据编号':'CGDD16','采购数量':17},
+    {'创建人':'李 奇','单据编号':'CGDD17','采购数量':18},
+    {'创建人':'李奇（代理）','单据编号':'CGDD18','采购数量':19},
+    {'创建人':'其他人员','单据编号':'CGDD19','采购数量':20},
+    {'创建人':'','单据编号':'CGDD20','采购数量':21,'运营':'李奇'}
+  ]};
+  const all=run(input);
+  assert.deepEqual(all.filters.orderCreatorGroups,['采购履约','非采购履约','（空白）']);
+  const fulfillment=run(input,{orderCreatorGroups:['采购履约']});
+  assert.equal(fulfillment.stats.orderCount,17);
+  assert.equal(fulfillment.stats.purchaseQty,153);
+  assert.deepEqual(fulfillment.orders.rows.map(row=>row[3]),Array.from({length:17},(_,i)=>'CGDD'+i));
+  const other=run(input,{orderCreatorGroups:['非采购履约']});
+  assert.equal(other.stats.orderCount,3);assert.equal(other.stats.purchaseQty,57);
+  const blank=run(input,{orderCreatorGroups:['（空白）']});
+  assert.equal(blank.stats.orderCount,1);assert.equal(blank.stats.purchaseQty,21);
+  assert.equal(fulfillment.stats.orderCount+other.stats.orderCount+blank.stats.orderCount,all.stats.orderCount);
+  assert.equal(fulfillment.stats.purchaseQty+other.stats.purchaseQty+blank.stats.purchaseQty,all.stats.purchaseQty);
+  const duplicate=run(input,{orderCreatorGroups:['采购履约','非采购履约','采购履约']});
+  assert.equal(duplicate.stats.orderCount,20);assert.equal(duplicate.stats.purchaseQty,210);
+  for(const value of [null,undefined])assert.deepEqual(run(input,{orderCreatorGroups:value}),all);
+  assert.deepEqual(run(input,{orderCreatorGroups:all.filters.orderCreatorGroups}),all);
+  assert.deepEqual(run({orders:[],receipts:[]}).filters.orderCreatorGroups,['采购履约','非采购履约']);
+  assert.deepEqual(run({orders:[]}).filters.orderCreatorGroups,['采购履约','非采购履约','待核对']);
+  assert.deepEqual(run({orders:[{'创建人':'李奇'}]}).filters.orderCreatorGroups,['采购履约','非采购履约']);
+});
+
+test('采购履约分类与创建人状态月份相交，分类空选同时清空三表', () => {
+  const input={orders:[
+    {'创建人':'李奇'},
+    {'创建人':'其他人员','单据编号':'CGDD2','采购数量':10},
+    {'创建人':'李奇','单据编号':'CGDD3','采购数量':20,'单据状态':'创建'},
+    {'创建人':'徐英','单据编号':'CGDD4','采购数量':30},
+    {'创建人':'李奇','单据编号':'CGDD5','采购数量':40,'采购日期':'2026/10/31'}
+  ]};
+  const all=run(input);
+  const options={orderCreatorGroups:['采购履约'],orderCreators:['李奇'],orderStatuses:['已审核']};
+  const selected=run(input,options);
+  assert.deepEqual(selected.orders.rows.map(row=>row[3]),['CGDD0001']);
+  assert.equal(selected.stats.purchaseQty,100);
+  assert.deepEqual(selected.receipts,all.receipts);assert.deepEqual(selected.deliveries,all.deliveries);
+  for(const groups of [[],['非采购履约']]){
+    const result=run(input,{...options,orderCreatorGroups:groups});
+    assert.equal(result.stats.orderCount,0);assert.equal(result.stats.purchaseQty,0);
+    assert.deepEqual(result.receipts.rows,[]);assert.deepEqual(result.deliveries.rows,[]);
+    assert.equal(result.stats.receiptQty,0);
+  }
+  assert.equal(run(input,{...options,month:'2026-10'}).stats.purchaseQty,40);
+  for(const value of ['采购履约',0,{},[null],[1]])assert.throws(()=>run(input,{orderCreatorGroups:value}),/采购履约分类筛选/);
+  assert.equal(C.HEADERS.orders.length,11);
+});
+
+test('采购履约名单新增或移除人员同步改变三表，名单去重及去首尾空格不改变数量，错误名单明确报错', () => {
+  const input={receipts:[{}, {'单据编号':'RK2','订单单号':'CGDD2','实收数量':10}],orders:[
+    {'创建人':'李奇'},
+    {'创建人':'新同事','单据编号':'CGDD2','采购数量':10},
+    {'创建人':'新 同事','单据编号':'CGDD3','采购数量':20},
+    {'创建人':'','单据编号':'CGDD4','采购数量':30}
+  ]};
+  const all=run(input),options={orderCreatorGroups:['采购履约']};
+  assert.equal(run(input,options).stats.purchaseQty,100);
+  const added=run(input,{...options,fulfillmentCreators:[...C.DEFAULT_FULFILLMENT_CREATORS,' 新同事 ','新同事']});
+  assert.equal(added.stats.orderCount,2);assert.equal(added.stats.purchaseQty,110);
+  assert.equal(added.stats.receiptCount,2);assert.equal(added.stats.receiptQty,50);
+  assert.deepEqual(added.receipts,all.receipts);assert.deepEqual(added.deliveries,all.deliveries);
+  const removed=run(input,{...options,fulfillmentCreators:['新同事']});
+  assert.deepEqual(removed.orders.rows.map(row=>row[3]),['CGDD2']);
+  assert.deepEqual(removed.receipts.rows.map(row=>row[3]),['CGDD2']);
+  assert.deepEqual(removed.deliveries.rows.map(row=>row[3]),['CGDD2']);
+  assert.equal(removed.stats.receiptQty,10);
+  const noMembers=run(input,{...options,fulfillmentCreators:[]});
+  assert.equal(noMembers.stats.orderCount,0);assert.equal(noMembers.stats.receiptCount,0);assert.equal(noMembers.deliveries.rows.length,0);
+  assert.equal(run(input,{orderCreatorGroups:['非采购履约'],fulfillmentCreators:[]}).stats.orderCount,3);
+  assert.equal(run(input,{orderCreatorGroups:['（空白）'],fulfillmentCreators:[]}).stats.orderCount,1);
+  assert.deepEqual(run(input,{fulfillmentCreators:undefined}),all);
+  for(const value of [null,'李奇',0,{},[null],[1],[''],['  ']])assert.throws(()=>run(input,{fulfillmentCreators:value}),/采购履约人员名单/);
+  assert.equal(C.DEFAULT_FULFILLMENT_CREATORS.length,16);
+});
+
+test('入库履约分类关联全部订单，同类多候选可归类，跨类空白冲突及无关联独立待核对', () => {
+  const candidate=(number,creator)=>({'单据编号':number,'创建人':creator,'采购日期':'2026/10/31','单据状态':'创建'});
+  const input={
+    orders:[candidate('CG1','李奇'),candidate('CG1','徐英'),candidate('CG2','其他甲'),candidate('CG2','其他乙'),candidate('CG3','李奇'),candidate('CG3','其他甲'),candidate('CG4',''),candidate('CG4',''),candidate('CG5',''),candidate('CG5','李奇')],
+    receipts:[
+      ...Array.from({length:6},(_,i)=>({'单据编号':'RK'+(i+1),'订单单号':'CG'+(i+1),'实收数量':i+1})),
+      {'单据编号':'RK7','订单单号':'CG1','供应商':'不同供应商','实收数量':7},
+      {'单据编号':'RK8','订单单号':'CG1','物料编码':'不同物料','实收数量':8}
+    ]
+  };
+  const all=run(input,{orderStatuses:[],orderCreators:[]});
+  assert.equal(all.stats.orderCount,0);
+  assert.equal(all.stats.receiptCount,8);assert.equal(all.stats.receiptQty,36);
+  assert.deepEqual(all.filters.orderCreatorGroups,['采购履约','非采购履约','（空白）','待核对']);
+  const expected=[['采购履约',['RK1'],1],['非采购履约',['RK2'],2],['（空白）',['RK4'],4],['待核对',['RK3','RK5','RK6','RK7','RK8'],29]];
+  let totalCount=0,totalQty=0;
+  for(const [group,numbers,qty] of expected){
+    const result=run(input,{orderCreatorGroups:[group],orderCreators:[],orderStatuses:[]});
+    assert.equal(result.stats.orderCount,0);
+    assert.deepEqual(result.receipts.rows.map(row=>row[4]),numbers);
+    assert.deepEqual(result.deliveries.rows.map(row=>row[4]),numbers);
+    assert.equal(result.stats.receiptQty,qty);
+    totalCount+=result.stats.receiptCount;totalQty+=result.stats.receiptQty;
+  }
+  assert.equal(totalCount,all.stats.receiptCount);assert.equal(totalQty,all.stats.receiptQty);
+  const issuesByNumber=Object.fromEntries(all.deliveries.rows.map(row=>[row[4],row[16]]));
+  assert.equal(issuesByNumber.RK1,'');assert.equal(issuesByNumber.RK2,'');assert.equal(issuesByNumber.RK4,'');
+  for(const number of ['RK3','RK5'])assert.match(issuesByNumber[number],/采购履约分类不一致[\s\S]*receipts.xlsx \/ Sheet1 第 \d+ 行[\s\S]*orders.xlsx \/ Sheet1 第 \d+ 行/);
+  for(const number of ['RK6','RK7','RK8']){
+    assert.equal((issuesByNumber[number].match(/未找到采购订单号/g)||[]).length,1);
+    assert.doesNotMatch(issuesByNumber[number],/采购履约分类不一致/);
+  }
+  const selectedAll=run(input,{orderCreatorGroups:all.filters.orderCreatorGroups,orderCreators:[],orderStatuses:[]});
+  assert.deepEqual(selectedAll,all);
+  const dynamic=run(input,{orderCreatorGroups:['采购履约'],fulfillmentCreators:['李奇','徐英','其他甲','其他乙']});
+  assert.deepEqual(dynamic.deliveries.rows.map(row=>row[4]),['RK1','RK2','RK3']);
+  assert.equal(dynamic.stats.receiptQty,6);
+  assert.deepEqual(run(input,{orderCreatorGroups:['采购履约','采购履约']}).receipts,run(input,{orderCreatorGroups:['采购履约']}).receipts);
+});
+
 test('仓库多选按OR筛选，可全选或空选，与月份和审核状态叠加且不影响采购', async () => {
   const input={
     receipts:[

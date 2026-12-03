@@ -11,6 +11,7 @@
   let result = null, exporting = false, issues = [], cacheQueue = Promise.resolve();
   const filters = {
     order:{field:'orderStatus',key:'orderStatuses',selection:null,values:[]},
+    creatorGroup:{field:'orderCreatorGroup',key:'orderCreatorGroups',selection:null,values:[]},
     creator:{field:'orderCreator',key:'orderCreators',selection:null,values:[]},
     receipt:{field:'receiptStatus',key:'receiptStatuses',selection:null,values:[]},
     warehouse:{field:'warehouseType',key:'warehouseTypes',selection:null,values:[]}
@@ -18,6 +19,21 @@
   if (!C || !window.KingdeePurchaseExport || !window.XLSX || !window.JSZip) {
     $('status').textContent='工具加载失败，请刷新页面后重试。'; return;
   }
+  const rosterKey='gylsjqx-kingdee-purchase-fulfillment-creators';
+  let fulfillmentCreators=[...C.DEFAULT_FULFILLMENT_CREATORS];
+  try{
+    const saved=window.localStorage.getItem(rosterKey);
+    if(saved!==null){
+      const names=JSON.parse(saved);
+      if(!Array.isArray(names) || !names.length || names.some(name=>typeof name!=='string' || !name.trim()))throw Error('名单格式无效');
+      fulfillmentCreators=[...new Set(names.map(name=>name.trim()))];
+    }
+  }catch(_error){$('fulfillmentRosterStatus').textContent='人员名单无法恢复，已使用默认名单；请核实后重新保存。';}
+  function showRoster(){
+    $('fulfillmentNames').value=fulfillmentCreators.join('\n');
+    $('fulfillmentRosterSummary').textContent='维护采购履约人员（'+fulfillmentCreators.length+' 人）';
+  }
+  showRoster();
   $('reportMonth').value=C.previousMonth();
   const validMonth = () => /^\d{4}-(0[1-9]|1[0-2])$/.test($('reportMonth').value) && Number($('reportMonth').value.slice(0,4))>0;
   const canDownload = () => !!result && !result.errors.length && validMonth() && kinds.every(kind=>slots[kind].state==='ready');
@@ -72,7 +88,7 @@
       $('clear-'+kind).hidden=slots[kind].state==='empty';
       $('clear-'+kind).disabled=exporting;
     }
-    for(const id of ['reportMonth',...Object.values(filters).map(filter=>filter.field)]) $(id).disabled=exporting;
+    for(const id of ['reportMonth','fulfillmentNames','saveFulfillmentNames',...Object.values(filters).map(filter=>filter.field)]) $(id).disabled=exporting;
     $('download').disabled=exporting || !canDownload();
   }
   function preview(kind) {
@@ -100,7 +116,7 @@
     filter.values=values;
     if(filter.selection!==null)filter.selection=filter.selection.filter(value=>values.includes(value));
     const selected=new Set(filter.selection ?? values);
-    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':'状态');
+    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':name==='creatorGroup'?'分类':'状态');
     $(name+'Choices').replaceChildren();
     for(const value of values){
       const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
@@ -109,7 +125,7 @@
     }
     return JSON.stringify(previous)!==JSON.stringify(filter.selection);
   }
-  function settings(){return {month:$('reportMonth').value,...Object.fromEntries(Object.values(filters).map(filter=>[filter.key,filter.selection]))};}
+  function settings(){return {month:$('reportMonth').value,fulfillmentCreators,...Object.fromEntries(Object.values(filters).map(filter=>[filter.key,filter.selection]))};}
   function refresh(resetPages=false) {
     if(resetPages)for(const key of Object.keys(pages))pages[key]=0;
     result=null;issues=[];
@@ -146,7 +162,7 @@
     controls();
   }
   function resetFilter(kind){
-    const names={orders:['order','creator'],receipts:['receipt','warehouse'],warehouses:['warehouse']}[kind] || [];
+    const names={orders:['order','creatorGroup','creator'],receipts:['receipt','warehouse'],warehouses:['warehouse']}[kind] || [];
     for(const name of names){filters[name].selection=null;filterOptions(name);$(name+'Filter').open=false;}
   }
   async function parseFile(kind,bytes,filename) {
@@ -188,6 +204,17 @@
       }
     });
   }
+  $('saveFulfillmentNames').addEventListener('click',()=>{
+    if(exporting)return;
+    const names=[...new Set($('fulfillmentNames').value.split(/[\r\n,，、;；]+/).map(name=>name.trim()).filter(Boolean))];
+    if(!names.length){$('fulfillmentRosterStatus').textContent='请至少保留一位人员；当前生效名单未更改。';return;}
+    fulfillmentCreators=names;showRoster();
+    try{
+      window.localStorage.setItem(rosterKey,JSON.stringify(names));
+      $('fulfillmentRosterStatus').textContent='已保存 '+names.length+' 位人员，本次结果已按新名单分类；下次打开自动恢复。';
+    }catch(_error){$('fulfillmentRosterStatus').textContent='本次名单已生效，但浏览器未能保存；下次打开需重新填写。';}
+    refresh(true);
+  });
   $('reportMonth').addEventListener('change',()=>refresh(true));
   for(const [name,filter] of Object.entries(filters)){
     $(filter.field).addEventListener('change',event=>{

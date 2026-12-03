@@ -15,6 +15,7 @@
     warehouses: {warehouse:['金蝶名称','仓库名称'],type:['仓库类型']}
   };
   const PURCHASE_TYPES = new Set(['标准采购入库','委外入库单','工厂端内部交易采购入库单']);
+  const DEFAULT_FULFILLMENT_CREATORS = Object.freeze(['操思敏','孙立柱','徐英','邢芳芳','李奇','陈燕','赵豪杰','胡婷婷','张忠博','陈晨','邱婷婷','耿梦杰','刘怡','罗亦周','邹迪','苏妮']);
   const norm = v => String(v ?? '').normalize('NFKC').replace(/\s+/g,'').toUpperCase();
   const filled = c => !!c && (c.f != null || c.v != null && String(c.v).trim() !== '');
   const key = values => JSON.stringify(values.map(norm));
@@ -211,6 +212,11 @@
     const selectedOrderStatuses = selectedNames(options,'orderStatuses','采购单据状态','orderStatus');
     const selectedReceiptStatuses = selectedNames(options,'receiptStatuses','入库单据状态','receiptStatus');
     const selectedOrderCreators = selectedNames(options,'orderCreators','创建人');
+    const selectedOrderCreatorGroups = selectedNames(options,'orderCreatorGroups','采购履约分类');
+    const fulfillmentCreators = options.fulfillmentCreators === undefined ? DEFAULT_FULFILLMENT_CREATORS : options.fulfillmentCreators;
+    if (!Array.isArray(fulfillmentCreators) || fulfillmentCreators.some(name=>typeof name !== 'string' || !name.trim())) throw Error('采购履约人员名单须为非空姓名数组');
+    const fulfillmentNames = new Set(fulfillmentCreators.map(name=>name.trim()));
+    const creatorGroup = row => !row.creator ? '（空白）' : fulfillmentNames.has(row.creator) ? '采购履约' : '非采购履约';
     if (options.warehouseTypes != null && (!Array.isArray(options.warehouseTypes) || options.warehouseTypes.some(type=>typeof type !== 'string'))) throw Error('仓库类型筛选须为名称数组或全部');
     const selectedWarehouseTypes = options.warehouseTypes == null ? null : new Set(options.warehouseTypes);
     const kinds = Object.keys(FIELDS);
@@ -219,6 +225,11 @@
     const errors = kinds.flatMap(k=>sources[k].errors || []), warnings = kinds.flatMap(k=>sources[k].warnings || []);
     const warn = message => warnings.push(message);
     const oi = index(orders,o=>o.number && o.material && o.supplier ? key([o.number,o.material,o.supplier]) : '');
+    const orderCandidates = r => r.order && r.material && r.supplier ? oi.get(key([r.order,r.material,r.supplier])) || [] : [];
+    const receiptCreatorGroups = new Map(receipts.map(r=>{
+      const groups = new Set(orderCandidates(r).map(creatorGroup));
+      return [r,groups.size===1 ? groups.values().next().value : '待核对'];
+    }));
     const di = index(sources.division.rows,r=>norm(r.material)), ri = index(receipts,r=>norm(r.material));
     const wi = index(sources.warehouses.rows,r=>norm(r.warehouse));
     const skuFor = (o) => {
@@ -237,11 +248,12 @@
     const filters = {
       orderStatuses:[...new Set(orders.map(r=>r.status || '（空白）'))],
       orderCreators:[...new Set(orders.map(r=>r.creator || '（空白）'))],
+      orderCreatorGroups:['采购履约','非采购履约',...(orders.some(r=>!r.creator)?['（空白）']:[]),...([...receiptCreatorGroups.values()].includes('待核对')?['待核对']:[])],
       receiptStatuses:[...new Set(receipts.map(r=>r.status || '（空白）'))],
       warehouseTypes:[...new Set(receipts.map(warehouseFor))]
     };
-    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')));
-    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))));
+    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))));
+    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(receiptCreatorGroups.get(r))));
     const og = new Map(), rg = new Map(), deliveries = [];
     const totals = Object.fromEntries(['purchaseQty','deliveredQty','remainingQty','purchaseReceiptQty','internalReceiptQty','receiptQty'].map(k=>[k,accumulator()]));
     for (const o of selectedOrders) {
@@ -251,11 +263,12 @@
       add(totals.purchaseQty,adjusted); add(totals.deliveredQty,o.delivered); add(totals.remainingQty,remaining);
     }
     for (const r of selectedReceipts) {
-      const candidates = r.order && r.material && r.supplier ? oi.get(key([r.order,r.material,r.supplier])) || [] : [];
+      const candidates = orderCandidates(r);
       const notes = [], department = uniqueField(candidates,'department'), operator = uniqueField(candidates,'operator');
       const deadline = uniqueField(candidates,'deadline'), warehouseType = warehouseFor(r);
       if (!candidates.length) notes.push('未找到采购订单号、物料编码、供应商一致的订单；请核实编号或补充采购订单文件');
       else {
+        if (receiptCreatorGroups.get(r)==='待核对') notes.push('关联采购订单创建人的采购履约分类不一致，分类待核对；请核实对应订单行或维护采购履约人员名单');
         if (new Set(candidates.map(o=>norm(o.department))).size>1) notes.push('采购订单事业部不一致，已留空；请核实对应订单行');
         if (new Set(candidates.map(o=>norm(o.operator))).size>1) notes.push('采购订单运营不一致，已留空；请核实对应订单行');
         if (!deadline) notes.push('采购订单交货日期缺失或存在多个交期，交付判断待核对；请核实本笔入库对应的订单行');
@@ -285,5 +298,5 @@
     const stats = {orderCount:selectedOrders.length,receiptCount:selectedReceipts.length,...Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,number(v,errors,k)]))};
     return {month,orders:{rows:orderRows},receipts:{rows:receiptRows},deliveries:{rows:deliveries},errors:[...new Set(errors)],warnings:[...new Set(warnings)],filters,stats};
   }
-  return {HEADERS,readBook,readSource,build,previousMonth,filename};
+  return {HEADERS,DEFAULT_FULFILLMENT_CREATORS,readBook,readSource,build,previousMonth,filename};
 });
