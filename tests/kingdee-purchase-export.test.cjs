@@ -51,8 +51,9 @@ test('交付日期保存为真实Excel日期，显示yyyy-mm-dd，空白日期�
   assert.equal((await unpack(leap)).book.Sheets.交付情况.L2.w,'2028-02-29');
 });
 
-test('汇总创建日期和入库日期为真实日期，空白保留且非法日期不能导出',async()=>{
+test('汇总采购日期和入库日期为真实日期，空白保留且非法日期不能导出',async()=>{
   const data=fixture(),{book,bytes}=await unpack(data);
+  assert.equal(book.Sheets.采购订单汇总.E1.v,'采购日期');
   for(const [name,address,expected] of [['采购订单汇总','E2','2026-10-31'],['采购入库汇总','F2','2026-11-30']]){
     const cell=book.Sheets[name][address];assert.equal(cell.t,'n');assert.equal(cell.z,'yyyy-mm-dd');assert.equal(cell.w,expected);
     const parsed=X.read(bytes,{type:'array',cellDates:true}).Sheets[name][address];assert.equal(parsed.t,'d');assert.equal(parsed.v.toISOString().slice(0,10),expected);

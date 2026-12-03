@@ -28,7 +28,7 @@ function run(records = {}, options = {}) {
 function exportedRows(sheet, kind) {
   return X.utils.sheet_to_json(sheet,{header:1,defval:'',raw:true}).slice(1).map((row,r)=>row.map((value,c)=>{
     const cell=sheet[X.utils.encode_cell({r:r+1,c})];
-    return cell?.t==='n' && ['创建日期','入库日期'].includes(C.HEADERS[kind][c])?X.SSF.format('yyyy-mm-dd',cell.v):value;
+    return cell?.t==='n' && ['采购日期','入库日期'].includes(C.HEADERS[kind][c])?X.SSF.format('yyyy-mm-dd',cell.v):value;
   }));
 }
 function issues(result) { return [...(result.errors || []), ...(result.warnings || [])].join('\n'); }
@@ -49,7 +49,7 @@ test('数量显示格式不改变精度，不可精确表示的原值和汇总�
 });
 
 test('固定三个工作表表头、文件名及北京时间上月边界', () => {
-  assert.deepEqual(C.HEADERS.orders, ['事业部','运营','供应商','采购订单号','创建日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量']);
+  assert.deepEqual(C.HEADERS.orders, ['事业部','运营','供应商','采购订单号','采购日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量']);
   assert.deepEqual(C.HEADERS.receipts, ['事业部','运营','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量','入库数量']);
   assert.deepEqual(C.HEADERS.deliveries, ['事业部','运营','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']);
   assert.equal(C.filename('2026-11'), '2026年11月金蝶采购订单和采购入库单.xlsx');
@@ -267,6 +267,7 @@ test('原生Excel日期、1904日期系统、日期对象均按实际日判断�
     valueCell(b,'orders','交货日期',2,{t:'n',v:(Date.UTC(2026,10,15)-start)/86400000,z:'yyyy-mm-dd'});
     const result=C.build({orders:C.readSource(b,'orders','日期.xlsx'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
     assert.equal(result.stats.orderCount,1);
+    assert.equal(result.orders.rows[0][4],'2026-11-01');
     assert.equal(result.deliveries.rows[0][12],'2026-11-15');
   }
   const b=book('receipts');valueCell(b,'receipts','入库日期',2,{t:'d',v:new Date('2026-11-17T00:00:00Z')});
@@ -380,36 +381,34 @@ test('来源单号按表头读取，兼容采购入库号并保留数值格式�
 
 test('三表保留来源供应商，汇总按供应商与日期分别分组且数量不变', () => {
   const result=run({
-    orders:[{'供应商':'供应商甲','创建日期':'2026-10-30'}, {'供应商':'供应商乙','创建日期':'2026-10-30'}, {'供应商':'供应商甲','创建日期':'2026-10-31'}],
+    orders:[{'供应商':'供应商甲','采购日期':'2026-11-01'}, {'供应商':'供应商乙','采购日期':'2026-11-01'}, {'供应商':'供应商甲','采购日期':'2026-11-02'}],
     receipts:[{'供应商':'供应商甲'}, {'供应商':'供应商乙'}, {'供应商':'供应商甲','入库日期':'2026-11-11'}, {'供应商':'','实收数量':0}]
   });
   const get=(kind,row,field)=>row[C.HEADERS[kind].indexOf(field)];
   assert.equal(result.orders.rows.length,3);assert.equal(result.receipts.rows.length,4);
-  assert.deepEqual(result.orders.rows.map(r=>[get('orders',r,'供应商'),get('orders',r,'创建日期')]),[['供应商甲','2026-10-30'],['供应商乙','2026-10-30'],['供应商甲','2026-10-31']]);
+  assert.deepEqual(result.orders.rows.map(r=>[get('orders',r,'供应商'),get('orders',r,'采购日期')]),[['供应商甲','2026-11-01'],['供应商乙','2026-11-01'],['供应商甲','2026-11-02']]);
   assert.deepEqual(result.receipts.rows.map(r=>[get('receipts',r,'供应商'),get('receipts',r,'入库日期')]),[['供应商甲','2026-11-10'],['供应商乙','2026-11-10'],['供应商甲','2026-11-11'],['','2026-11-10']]);
   assert.deepEqual(result.deliveries.rows.map(r=>get('deliveries',r,'供应商')),['供应商甲','供应商乙','供应商甲','']);
   assert.equal(result.stats.purchaseQty,300);assert.equal(result.stats.receiptQty,120);
 });
 
-test('创建日期只取创建日期或创建时间，缺失异常留空，不用采购日期替代且不改变筛选月份', () => {
-  const createdIndex=()=>C.HEADERS.orders.indexOf('创建日期');
-  const build=b=>C.build({orders:C.readSource(b,'orders','创建日期测试.xlsx'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
+test('汇总只取采购日期，创建字段不再参与读取和分组，采购日期异常不使用创建日期补齐', () => {
+  const build=b=>C.build({orders:C.readSource(b,'orders','采购日期测试.xlsx'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
   for(const label of ['创建日期','创建时间']){
     const h=headers.orders.filter(v=>v!=='创建日期').concat(label);
-    const result=build(book('orders',[{[label]:'2026/10/31 23:59:59'}],h));
-    assert.equal(result.orders.rows[0][createdIndex()],'2026-10-31');assert.equal(result.stats.orderCount,1);
+    const result=build(book('orders',[{[label]:'2026/10/31 23:59:59'},{[label]:'2026/11/02 09:00:00'}],h));
+    assert.equal(result.orders.rows.length,1);assert.equal(result.orders.rows[0][4],'2026-11-01');assert.equal(result.orders.rows[0][8],200);
+    assert.doesNotMatch(issues(result),/创建日期|创建时间/);
   }
   const missing=build(book('orders',[{}],headers.orders.filter(v=>v!=='创建日期')));
-  assert.equal(missing.orders.rows[0][createdIndex()],'');assert.match(issues(missing),/缺少.*创建日期/);
+  assert.equal(missing.orders.rows[0][4],'2026-11-01');assert.doesNotMatch(issues(missing),/创建日期|创建时间/);
+  const ignored=book('orders');valueCell(ignored,'orders','创建日期',2,{t:'e',v:23});
+  assert.deepEqual(build(ignored).errors,[]);
   for(const date of ['', '2026-02-30', '-', false]){
-    const result=build(book('orders',[{'创建日期':date}]));
-    assert.equal(result.orders.rows[0][createdIndex()],'');assert.match(issues(result),/创建日期.*为空或无法识别/);assert.equal(result.stats.orderCount,1);
+    const result=build(book('orders',[{'采购日期':date,'创建日期':'2026-11-01'}]));
+    assert.equal(result.orders.rows.length,0);assert.match(issues(result),/采购日期.*为空或无法识别/);
   }
-  for(const date1904 of [false,true]){
-    const b=book('orders'),start=date1904?Date.UTC(1904,0,1):Date.UTC(1899,11,30);b.Workbook={WBProps:{date1904}};
-    valueCell(b,'orders','创建日期',2,{t:'n',v:(Date.UTC(2026,9,31)-start)/86400000+.75,z:'yyyy-mm-dd hh:mm:ss'});
-    assert.equal(build(b).orders.rows[0][createdIndex()],'2026-10-31');
-  }
-  const b=book('orders');valueCell(b,'orders','创建日期',2,{t:'n',f:'TODAY()'});
-  assert.match(build(b).errors.join(' '),/创建日期.*公式/);
+  assert.throws(()=>build(book('orders',[{}],headers.orders.filter(v=>v!=='采购日期'))),/缺少列 采购日期/);
+  const b=book('orders');valueCell(b,'orders','采购日期',2,{t:'n',f:'TODAY()'});
+  assert.match(build(b).errors.join(' '),/采购日期.*公式/);
 });

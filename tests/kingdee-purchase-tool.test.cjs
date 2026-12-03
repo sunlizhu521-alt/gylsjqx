@@ -168,8 +168,8 @@ test('真实核心集成：四份Excel上传、日期和状态筛选、下载结
  assert.match(h.get('receiptsPreview').innerHTML,/>采购订单号</);assert.match(h.get('receiptsPreview').innerHTML,/>采购入库号</);assert.match(h.get('receiptsPreview').innerHTML,/>CGRK0001</);
  assert.match(h.get('receiptsPreview').innerHTML,/>仓库名称</);assert.match(h.get('deliveriesPreview').innerHTML,/>仓库甲</);
  for(const kind of ['orders','receipts','deliveries']){assert.match(h.get(kind+'Preview').innerHTML,/>供应商</);assert.match(h.get(kind+'Preview').innerHTML,/>供应商甲</);}
- assert.equal(h.exports[0].orders.rows[0][4],'2026-10-31');assert.equal(h.exports[0].receipts.rows[0][5],'2026-11-19');
- assert.match(h.get('ordersPreview').innerHTML,/>创建日期</);assert.match(h.get('ordersPreview').innerHTML,/>2026-10-31</);assert.match(h.get('receiptsPreview').innerHTML,/>入库日期</);
+ assert.equal(h.exports[0].orders.rows[0][4],'2026-11-01');assert.equal(h.exports[0].receipts.rows[0][5],'2026-11-19');
+ assert.match(h.get('ordersPreview').innerHTML,/>采购日期</);assert.match(h.get('ordersPreview').innerHTML,/>2026-11-01</);assert.doesNotMatch(h.get('ordersPreview').innerHTML,/创建日期|2026-10-31/);assert.match(h.get('receiptsPreview').innerHTML,/>入库日期</);
 });
 
 test('缓存删除失败后坏分工替换留下失效标记，重开不会恢复旧字节',async()=>{
