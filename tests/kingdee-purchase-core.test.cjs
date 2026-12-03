@@ -50,7 +50,7 @@ test('数量显示格式不改变精度，不可精确表示的原值和汇总�
 
 test('固定三个工作表表头、文件名及北京时间上月边界', () => {
   assert.deepEqual(C.HEADERS.orders, ['事业部','运营','供应商','采购订单号','采购日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量']);
-  assert.deepEqual(C.HEADERS.receipts, ['事业部','运营','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量','入库数量']);
+  assert.deepEqual(C.HEADERS.receipts, ['事业部','运营','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量']);
   assert.deepEqual(C.HEADERS.deliveries, ['事业部','运营','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']);
   assert.equal(C.filename('2026-11'), '2026年11月金蝶采购订单和采购入库单.xlsx');
   assert.equal(C.previousMonth(new Date('2026-12-31T15:59:59Z')), '2026-11');
@@ -149,7 +149,8 @@ test('仓库多选按OR筛选，可全选或空选，与月份和审核状态叠
     assert.deepEqual(orderRows,result.orders.rows);
     assert.deepEqual(receiptRows,result.receipts.rows);
     assert.deepEqual(deliveries.map(row=>row[4]),result.deliveries.rows.map(row=>row[4]));
-    assert.equal(receiptRows.reduce((sum,row)=>sum+row[13],0),result.stats.receiptQty);
+    assert.equal(receiptRows.reduce((sum,row)=>sum+row[11],0),result.stats.purchaseReceiptQty);
+    assert.equal(receiptRows.reduce((sum,row)=>sum+row[12],0),result.stats.internalReceiptQty);
     for(const row of deliveries){
       assert(['采购&交易入库仓','生产材料仓'].includes(row[8]));
       assert(['测试入库仓','材料仓'].includes(row[9]));
@@ -164,19 +165,19 @@ test('采购入库汇总按仓库名称分行，同类型不同仓库不合并�
     receipts:[{}, {'单据编号':'CGRK0001','实收数量':5}, {'单据编号':'RK3','仓库':'另一个入库仓','实收数量':30,'单据类型':'销售公司内部交易采购入库单'}, {'单据编号':'RK4','仓库':'','实收数量':7}]
   });
   assert.equal(result.receipts.rows.length,3);
-  assert(result.receipts.rows.every(row=>row.length===14));
+  assert(result.receipts.rows.every(row=>row.length===13));
   const byWarehouse=Object.fromEntries(result.receipts.rows.map(row=>[row[10],row]));
   assert.equal(byWarehouse['测试入库仓'][9],'采购&交易入库仓');
   assert.equal(byWarehouse['另一个入库仓'][9],'采购&交易入库仓');
-  assert.deepEqual(byWarehouse['测试入库仓'].slice(11),[45,0,45]);
-  assert.deepEqual(byWarehouse['另一个入库仓'].slice(11),[0,30,30]);
+  assert.deepEqual(byWarehouse['测试入库仓'].slice(11),[45,0]);
+  assert.deepEqual(byWarehouse['另一个入库仓'].slice(11),[0,30]);
   assert.equal(byWarehouse[''][10],'');
-  assert.deepEqual(byWarehouse[''].slice(11),[7,0,7]);
+  assert.deepEqual(byWarehouse[''].slice(11),[7,0]);
   assert.equal(result.stats.receiptCount,4);
   assert.equal(result.stats.purchaseReceiptQty,52);
   assert.equal(result.stats.internalReceiptQty,30);
   assert.equal(result.stats.receiptQty,82);
-  assert.equal(result.receipts.rows.reduce((sum,row)=>sum+row[13],0),82);
+  assert.equal(result.receipts.rows.reduce((sum,row)=>sum+row[11]+row[12],0),82);
   assert.equal(result.deliveries.rows.length,4);
   assert(result.deliveries.rows.every(row=>row.length===17));
   assert.deepEqual(result.deliveries.rows.map(row=>row[9]),['测试入库仓','测试入库仓','另一个入库仓','']);
@@ -256,7 +257,7 @@ test('小数量精度及明确0保留，单号相同的重复记录各自计数'
   assert.equal(result.orders.rows[0][9],0);
   assert.equal(result.orders.rows[0][10],.3);
   assert.equal(result.stats.receiptCount,3);
-  assert.equal(result.receipts.rows[0][13],.3);
+  assert.deepEqual(result.receipts.rows[0].slice(11),[.3,0]);
 });
 
 test('原生Excel日期、1904日期系统、日期对象均按实际日判断，非法日期不归入月份', () => {
@@ -357,7 +358,7 @@ test('汇总按采购订单号和采购入库号分行，同号同物料累加�
   assert.equal(result.orders.rows.length,2);
   assert.deepEqual(result.orders.rows.map(r=>[r[3],...r.slice(8)]),[['000012',100.25,40,60.25],['000013',100,40,60]]);
   assert.deepEqual(result.receipts.rows.map(r=>[r[3],r[4],...r.slice(11)]),[
-    ['000012','000021',.3,0,.3],['000012','000022',0,0,0],['000013','000021',5,0,5],['','000023',7,0,7]
+    ['000012','000021',.3,0],['000012','000022',0,0],['000013','000021',5,0],['','000023',7,0]
   ]);
   assert.equal(result.stats.purchaseQty,200.25);assert.equal(result.stats.receiptQty,12.3);
   const bytes=await require('../kingdee-purchase-export.js')(result), b=X.read(bytes,{type:'array',cellNF:true});

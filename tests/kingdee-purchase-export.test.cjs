@@ -1,10 +1,10 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const X = require('../vendor/xlsx.full.min.js'), Zip = require('../vendor/jszip.min.js');
 const Core = require('../kingdee-purchase-core.js'), Export = require('../kingdee-purchase-export.js');
-const definitions = [['orders','采购订单汇总',11],['receipts','采购入库汇总',14],['deliveries','交付情况',17]];
+const definitions = [['orders','采购订单汇总',11],['receipts','采购入库汇总',13],['deliveries','交付情况',17]];
 const fixture = () => ({month:'2026-11',errors:[],warnings:[],
   orders:{rows:[['海外事业一部','运营甲','供应商甲','000012','2026-10-31','001234','000-SKU','=名称文本',1234.56789,0,1234.56789],['国内事业部','','','','','000000','','名称',0,0,0]]},
-  receipts:{rows:[['海外事业一部','运营甲','供应商甲','000012','000013','2026-11-30','001234','000-SKU','名称','采购&交易入库仓','仓库甲',1234.56789,0,1234.56789]]},
+  receipts:{rows:[['海外事业一部','运营甲','供应商甲','000012','000013','2026-11-30','001234','000-SKU','名称','采购&交易入库仓','仓库甲',1234.56789,0]]},
   deliveries:{rows:[['海外事业一部','运营甲','供应商甲','000012','000013','001234','000-SKU','名称','采购&交易入库仓','仓库甲','采购入库','2026-11-30','2026-11-28',1234.56789,2,'逾期',''],['','','供应商乙','','000014','000000','','名称','','','内部交易入库','2026-11-29','',0,'','待核对','订单未匹配，保留入库数量。']]}
 });
 async function unpack(result) {
@@ -29,7 +29,9 @@ test('三表整数显示、仓库名称和列序正确，编号前导零及数�
   assert.equal(r.E2.v,'000013');assert.equal(r.E2.t,'s');assert.equal(r.E2.z,'@');
   assert.equal(o.F2.t,'s');assert.equal(o.F2.v,'001234');assert.equal(o.F2.z,'@');
   assert.equal(o.G2.v,'000-SKU');assert.equal(o.H2.v,'=名称文本');assert.equal(o.H2.f,undefined);
-  for(const cell of [o.I2,o.K2,r.L2,r.N2,d.N2]){
+  assert.equal(r.M1.v,'内部交易入库数量');assert.equal(r.N1,undefined);assert.equal(r.N2,undefined);
+  assert.equal(d.N1.v,'入库数量');
+  for(const cell of [o.I2,o.K2,r.L2,d.N2]){
     assert.equal(cell.t,'n');assert.equal(cell.v,1234.56789);assert.equal(cell.z,'0');assert.equal(cell.w,'1235');
   }
   for(const cell of [o.J2,o.I3,r.M2,d.N3]){assert.equal(cell.v,0);assert.equal(cell.w,'0');assert.equal(cell.z,'0');}
@@ -113,6 +115,6 @@ test('错误结果、非法数量、非法日期和错误列数拒绝导出',asy
   for(const value of ['2026-02-29','2026-13-01','2026-11-31','2026/11/01',12345]){
     const data=fixture();data.deliveries.rows[0][11]=value;await assert.rejects(Export(data),/交付情况!L2 日期异常/);
   }
-  const data=fixture();data.receipts.rows[0].push('额外列');await assert.rejects(Export(data),/必须为 14 列/);
+  const data=fixture();data.receipts.rows[0].push('额外列');await assert.rejects(Export(data),/必须为 13 列/);
   const invalid=fixture();invalid.deliveries.rows[0][16]={f:'1+1'};await assert.rejects(Export(invalid),/文本字段异常/);
 });

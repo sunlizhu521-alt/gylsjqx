@@ -5,7 +5,7 @@
   'use strict';
   const definitions = [
     {key:'orders', name:'采购订单汇总', numbers:[8,9,10], dates:[4]},
-    {key:'receipts', name:'采购入库汇总', numbers:[11,12,13], dates:[5]},
+    {key:'receipts', name:'采购入库汇总', numbers:[11,12], dates:[5]},
     {key:'deliveries', name:'交付情况', numbers:[13,14], dates:[11,12]}
   ];
   const width = value => [...String(value)].reduce((n, ch) => n + (ch.codePointAt(0) > 255 ? 2 : 1), 0);

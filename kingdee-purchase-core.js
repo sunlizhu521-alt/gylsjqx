@@ -5,7 +5,7 @@
   'use strict';
   const HEADERS = {
     orders: ['事业部','运营','供应商','采购订单号','采购日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量'],
-    receipts: ['事业部','运营','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量','入库数量'],
+    receipts: ['事业部','运营','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量'],
     deliveries: ['事业部','运营','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']
   };
   const FIELDS = {
@@ -261,7 +261,7 @@
       if (!sku) sku = skuFor(r);
       const type = PURCHASE_TYPES.has(r.type)?'采购入库':'内部交易入库';
       const purchase = type==='采购入库' ? r.quantity : 0, internal = type==='内部交易入库' ? r.quantity : 0;
-      group(rg,[department,operator,r.supplier,r.order,r.number,r.date,r.material,sku,r.name,warehouseType,r.warehouse],[purchase,internal,r.quantity]);
+      group(rg,[department,operator,r.supplier,r.order,r.number,r.date,r.material,sku,r.name,warehouseType,r.warehouse],[purchase,internal]);
       add(totals.purchaseReceiptQty,purchase); add(totals.internalReceiptQty,internal); add(totals.receiptQty,r.quantity);
       let note = '';
       if (notes.length) {

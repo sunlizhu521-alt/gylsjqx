@@ -58,7 +58,7 @@ function harness(options={}){
       builds.push({sources,settings:JSON.parse(JSON.stringify(settings))});
       const rows=sources.orders.rows.map(row=>['事业部','运营','供应商甲','CGDD0001','2026-10-31','0001','SKU',row.name,row.quantity,0,row.quantity]);
       const warehouseTypes=['材料仓','配件仓','未匹配仓库'];
-      const receiptRows=warehouseTypes.filter(type=>settings.warehouseTypes==null || settings.warehouseTypes.includes(type)).map(type=>['事业部','运营','供应商甲','CGDD0001','CGRK0001','2026-11-19','0001','SKU',sources.receipts.rows[0].name,type,'仓库甲',3,1,4]);
+      const receiptRows=warehouseTypes.filter(type=>settings.warehouseTypes==null || settings.warehouseTypes.includes(type)).map(type=>['事业部','运营','供应商甲','CGDD0001','CGRK0001','2026-11-19','0001','SKU',sources.receipts.rows[0].name,type,'仓库甲',3,1]);
       return {month:settings.month,orders:{rows},receipts:{rows:receiptRows},deliveries:{rows:[]},errors:Object.values(sources).flatMap(s=>s.errors),warnings:Object.values(sources).flatMap(s=>s.warnings),stats:{orderCount:rows.length,receiptCount:receiptRows.length,purchaseQty:rows.reduce((n,r)=>n+r[8],0),deliveredQty:0,remainingQty:0,purchaseReceiptQty:receiptRows.length*3,internalReceiptQty:receiptRows.length,receiptQty:receiptRows.length*4},filters:{orderStatuses:['已审核','创建','（空白）'],receiptStatuses:['已审核','审核中'],warehouseTypes}};
     },...options.core
   };
@@ -161,7 +161,8 @@ test('真实核心集成：四份Excel上传、日期和状态筛选、下载结
  await h.upload('receipts',input('入库.xlsx',[['单据类型','单据编号','入库日期','供应商','单据状态','物料编码','物料名称','实收数量','仓库','订单单号','SKU'],['标准采购入库','CGRK0001','2026/11/19','供应商甲','已审核','000123','商品甲',8,'仓库甲','CGDD0001','型号甲']]));
  assert.equal(h.get('download').disabled,false);assert.match(h.get('ordersStats').textContent,/采购数量 13.00/);assert.match(h.get('deliveriesPreview').innerHTML,/>按期</);
  await h.change('orderStatus','已审核');assert.match(h.get('ordersStats').textContent,/采购数量 10.00/);await h.get('download').click();
- assert.equal(h.exports[0].orders.rows[0][8],10);assert.equal(h.exports[0].deliveries.rows[0][11],'2026-11-19');assert.equal(h.exports[0].deliveries.rows[0][12],'2026-11-20');assert.equal(h.exports[0].receipts.rows[0][13],8);
+ assert.equal(h.exports[0].orders.rows[0][8],10);assert.equal(h.exports[0].deliveries.rows[0][11],'2026-11-19');assert.equal(h.exports[0].deliveries.rows[0][12],'2026-11-20');assert.deepEqual(h.exports[0].receipts.rows[0].slice(11),[8,0]);
+ assert.doesNotMatch(h.get('receiptsPreview').innerHTML,/>入库数量</);assert.match(h.get('deliveriesPreview').innerHTML,/>入库数量</);
  assert.equal(h.exports[0].receipts.rows[0][10],'仓库甲');assert.equal(h.exports[0].deliveries.rows[0][9],'仓库甲');
  assert.equal(h.exports[0].orders.rows[0][3],'CGDD0001');assert.deepEqual(h.exports[0].receipts.rows[0].slice(3,5),['CGDD0001','CGRK0001']);
  assert.match(h.get('ordersPreview').innerHTML,/>采购订单号</);assert.match(h.get('ordersPreview').innerHTML,/>CGDD0001</);
