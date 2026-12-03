@@ -2,11 +2,10 @@
   'use strict';
   const $ = id => document.getElementById(id), C = window.ProductDimensionCore;
   const sources = {dimension:null,material:null};
-  let analysis = null, result = null, busy = false, memoryVersion = 0, overrides = Object.create(null);
+  let analysis = null, result = null, busy = false, overrides = Object.create(null);
   let previewPage = 0, reviewPage = 0, pendingByRow = new Map(), invalidByRow = new Map();
   const pageSize = 50;
   const rowKey = row => `${row.isNew ? 'material' : 'dimension'}:${row.sourceRow}:${row.code}`;
-  const versionKey = 'gylsjqx-product-dimension-version';
   function controls() {
     for (const kind of ['dimension','material']) $(kind+'File').disabled = busy;
     $('clear').disabled = busy || !sources.dimension && !sources.material;
@@ -219,14 +218,6 @@
     for(const kind of ['dimension','material']) {sources[kind]=null;$(kind+'File').value='';$(kind+'Reference').textContent=`尚未上传${kind==='dimension'?'商品维度表':'物料表'}`;}
     invalidate();$('status').textContent='请上传商品维度表，物料表可选。';
   });
-  function nextDownload() {
-    let saved=0;try{saved=Number(localStorage.getItem(versionKey));}catch(_){}
-    const stem=sources.dimension.filename.replace(/\.xlsx$/i,''),suffix=stem.match(/[_-]V(\d+)$/i);
-    const inputVersion=Number(suffix?.[1] || 0);
-    const version=Math.max(Number.isSafeInteger(saved)&&saved>=0?saved:0,memoryVersion,Number.isSafeInteger(inputVersion)?inputVersion:0)+1;
-    if(!Number.isSafeInteger(version))throw Error('版本号超出有效范围，请核对文件名或浏览器版本记录');
-    return {version,name:`${stem.replace(/[_-]V\d+$/i,'')}_V${version}.xlsx`};
-  }
   function verify(bytes) {
     const book=XLSX.read(bytes,{type:'array',cellFormula:true,cellNF:true}),sheet=book.Sheets[analysis.dimensionSheet];
     if(book.SheetNames.join('\0')!==sources.dimension.book.SheetNames.join('\0') || !sheet)throw Error('导出工作表校验未通过');
@@ -251,12 +242,10 @@
       const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
       if(analysis.asOfDate!==today){analysis=C.analyze(sources.dimension.book,sources.material?.book,{asOfDate:today});calculate();if(!result.canExport)throw Error('重新整理后存在异常，请检查来源');}
       const bytes=await window.ProductDimensionExport(sources.dimension.bytes,analysis,result);verify(bytes);
-      const {version,name}=nextDownload();
+      const name=sources.dimension.filename;
       url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
       const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
-      memoryVersion=version;let saved=true;
-      try{localStorage.setItem(versionKey,String(version));}catch(_){saved=false;}
-      $('status').textContent=`已生成：${name}${saved?'':'。浏览器未能保存版本号，本页内仍会递增。'}`;
+      $('status').textContent=`已生成：${name}`;
     }catch(error){$('status').textContent='导出失败：'+error.message;}
     finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);busy=false;controls();if(result?.rows.length){showPreview();showReviews();}}
   });

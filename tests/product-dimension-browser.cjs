@@ -70,13 +70,12 @@ async function fillRequired(scope,code,values=manual) {
 async function previewRow(scope,code) {
   return scope.locator('#preview tbody tr').evaluateAll((rows,key)=>rows.map(row=>Array.from(row.cells,cell=>cell.textContent)).find(values=>values[0]===key),code);
 }
-let expectedVersion=0;
 async function download(page,scope) {
+  const expectedName=await scope.locator('#dimensionFile').evaluate(input=>input.files[0].name);
   const pending=page.waitForEvent('download',{timeout:120000}); await scope.locator('#download').click();
   const file=await pending, chunks=[];
   for await(const chunk of await file.createReadStream())chunks.push(chunk);
-  assert.match(file.suggestedFilename(),/_V[1-9]\d*\.xlsx$/);
-  assert.match(file.suggestedFilename(),new RegExp('_V'+(++expectedVersion)+'\\.xlsx$'));
+  assert.equal(file.suggestedFilename(),expectedName,'下载名称必须与本次商品维度表上传名称完全一致');
   return Buffer.concat(chunks);
 }
 async function preserved(before,after) {
@@ -140,6 +139,7 @@ function assertOutput(bytes) {
     const context=await browser.newContext({acceptDownloads:true,viewport:{width:1440,height:1000}}),page=await context.newPage(),errors=[];
     page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));
     await context.addInitScript(()=>{const RealDate=Date;window.Date=class extends RealDate{constructor(...args){super(...(args.length?args:['2026-11-14T04:00:00Z']));}static now(){return new RealDate('2026-11-14T04:00:00Z').getTime();}};});
+    await context.addInitScript(()=>localStorage.setItem('gylsjqx-product-dimension-version','9999'));
     await context.route('**/*',route=>{
       const req=route.request(),url=new URL(req.url());
       if(url.origin!==base.origin||!['GET','HEAD'].includes(req.method()))return route.abort();
@@ -248,6 +248,6 @@ function assertOutput(bytes) {
       if(process.env.QA_OUTPUT)fs.writeFileSync(process.env.QA_OUTPUT,realExport);
       console.log('REAL:',await page.locator('#counts').innerText(),await page.locator('#enrichment-counts').innerText());
     }
-    assert.deepEqual(errors,[]);console.log('PASS: 商品维度单文件自动补全、原重复记录保留、退回学习、空白可下载/可选补录、替换清理、未来日期留空、24列分页搜索、前导零/零值、UVW公式缓存、导出回读、辅助表保留、版本/重复导入、可选物料移除、布局及首页切换'+(process.env.QA_DIMENSION_FILE?'、真实样表本地验收':''));
+    assert.deepEqual(errors,[]);console.log('PASS: 商品维度单文件自动补全、原重复记录保留、退回学习、空白可下载/可选补录、替换清理、未来日期留空、24列分页搜索、前导零/零值、UVW公式缓存、导出回读、辅助表保留、原名下载/重复导入、可选物料移除、布局及首页切换'+(process.env.QA_DIMENSION_FILE?'、真实样表本地验收':''));
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -40,7 +40,7 @@
     <li>历史冲突或资料不足的字段保留空白，允许下载，无需逐项确认。品牌、国家、销售区域、是否正常备货沿用明确资料；三个价格字段不套用其他商品价格。</li>
     <li>商品维度表所有原记录按原顺序保留，包括重复编码；重复内容不同会提示。物料表相同新增编码只追加一行，映射内容冲突时需先核对来源。</li>
     <li>U、V、W保留公式和当前计算结果，打开Excel/WPS后可重新计算；其他主表公式沿用已保存结果值。保留原样式、批注及其他工作表。清除主表筛选条件，默认显示全部记录。</li>
-    <li>文件在当前浏览器本地处理，原文件不修改。切换工具保留文件及人工填写；替换来源文件会清除本次填写，刷新后需重新上传和填写。每次成功下载的文件名附带递增的 V 版本号。</li>
+    <li>文件在当前浏览器本地处理，原文件不修改。切换工具保留文件及人工填写；替换来源文件会清除本次填写，刷新后需重新上传和填写。下载文件名与本次上传的商品维度表文件名完全一致，不额外添加版本号。</li>
   </ul></details></section>
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
@@ -48,6 +48,6 @@
 <script src="product-dimension-enrichment.js?v=dimension-history-formulas-20261204"></script>
 <script src="product-dimension-core.js?v=dimension-history-formulas-20261204"></script>
 <script src="product-dimension-export.js?v=dimension-history-formulas-20261204"></script>
-<script src="product-dimension-tool.js?v=dimension-history-formulas-20261204"></script>
+<script src="product-dimension-tool.js?v=dimension-source-name-20261204"></script>
 </body>
 </html>
