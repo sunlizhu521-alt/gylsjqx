@@ -1154,14 +1154,13 @@
       const reservedRows = tableRows.slice(Number(match[2]), Number(match[2]) + detailTemplateRowCount());
       const rowMappings = mappedEntries().filter(([id, mapping]) => mapping.mode === 'detail' && findTarget(id)?.rowKey === state.detailRow);
       const emptyTargets = emptyUnmappedDetailTargets();
-      widenWordSkuColumn(table, row, rowMappings, detailRecords());
       for (const [recordIndex, record] of detailRecords().entries()) {
-        const clone = row.cloneNode(true), cells = direct(clone, 'tc');
+        const prototype = reservedRows[Math.min(recordIndex, reservedRows.length - 1)];
+        const clone = prototype.cloneNode(true), cells = direct(clone, 'tc');
         for (const [targetId, mapping] of rowMappings) {
           const cellIndex = Number(targetId.match(/:c:(\d+)$/)?.[1]);
           if (cells[cellIndex]) {
             putWordText(cells[cellIndex], detailValue(mapping, record, recordIndex));
-            if (SINGLE_LINE_DETAIL_FIELDS.has(mapping.businessKey)) fitWordDetailCell(cells[cellIndex], table, mapping.businessKey);
           }
         }
         for (const target of emptyTargets) {
@@ -1172,216 +1171,13 @@
       }
       reservedRows.forEach(item => item.remove());
     }
-    normalizeWordContractTerms(doc);
-    compactWordContractLayout(doc);
-    fitWordContractMainPage(doc);
-    preventWordTextClipping(doc);
+    // Keep the template layout and terms; only mapped values and detail rows change.
     zip.file('word/document.xml', new XMLSerializer().serializeToString(doc));
     return zip.generateAsync({ type: 'blob', mimeType: MIME.docx, compression: 'DEFLATE' });
   }
 
-  function compactWordContractLayout(doc) {
-    const body = all(doc, 'body')[0];
-    let inIntegrityAppendix = false;
-    for (const paragraph of all(body, 'p')) {
-      let properties = direct(paragraph, 'pPr')[0];
-      if (!properties) { properties = wordNode(doc, 'pPr'); paragraph.prepend(properties); }
-      const appendixText = normalizeBusinessLabel(wordText(paragraph));
-      if (paragraph.parentNode === body && appendixText === '通用条款') {
-        let pageBreak = direct(properties, 'pageBreakBefore')[0];
-        if (!pageBreak) { pageBreak = wordNode(doc, 'pageBreakBefore'); properties.append(pageBreak); }
-        pageBreak.setAttributeNS(W, 'w:val', '1');
-        let keep = direct(properties, 'keepNext')[0];
-        if (!keep) { keep = wordNode(doc, 'keepNext'); properties.append(keep); }
-        keep.setAttributeNS(W, 'w:val', '1');
-      }
-      const appendixHeading = /^(?:附件[一1])?供应方廉洁诚信承诺书$/.test(appendixText);
-      if (paragraph.parentNode === body && appendixHeading) {
-        let pageBreak = direct(properties, 'pageBreakBefore')[0];
-        if (!pageBreak) { pageBreak = wordNode(doc, 'pageBreakBefore'); properties.append(pageBreak); }
-        // The attachment label and its title belong on the same new page.
-        pageBreak.setAttributeNS(W, 'w:val', inIntegrityAppendix ? '0' : '1');
-        let keep = direct(properties, 'keepNext')[0];
-        if (!keep) { keep = wordNode(doc, 'keepNext'); properties.append(keep); }
-        keep.setAttributeNS(W, 'w:val', '1');
-        inIntegrityAppendix = true;
-      }
-      // Preserve the appendix's original paragraph spacing and indentation.
-      if (inIntegrityAppendix) continue;
-      let snap = direct(properties, 'snapToGrid')[0];
-      if (!snap) { snap = wordNode(doc, 'snapToGrid'); properties.append(snap); }
-      snap.setAttributeNS(W, 'w:val', '0');
-      let spacing = direct(properties, 'spacing')[0];
-      if (!spacing) { spacing = wordNode(doc, 'spacing'); properties.append(spacing); }
-      for (const key of ['beforeLines', 'afterLines', 'beforeAutospacing', 'afterAutospacing']) spacing.removeAttributeNS(W, key);
-      spacing.setAttributeNS(W, 'w:before', '0'); spacing.setAttributeNS(W, 'w:after', '0');
-      const sizes = all(paragraph, 'sz').map(node => Number(node.getAttributeNS(W, 'val')) / 2).filter(size => size > 0);
-      const fontSize = sizes.length ? Math.max(...sizes) : 11;
-      const text = wordText(paragraph).trim();
-      const alignment = direct(properties, 'jc')[0]?.getAttributeNS(W, 'val');
-      if (paragraph.parentNode === body && text && !['center', 'right', 'end'].includes(alignment)
-          && !direct(properties, 'numPr').length && !/盖章|签署日期|授权代表|^年\s*月\s*日$/.test(text)) {
-        // Reclaim horizontal space in prose without changing list numbering or signature layout.
-        let indent = direct(properties, 'ind')[0];
-        if (!indent) { indent = wordNode(doc, 'ind'); properties.append(indent); }
-        for (const attribute of [...indent.attributes]) indent.removeAttributeNode(attribute);
-        for (const key of ['left', 'right', 'start', 'end', 'leftChars', 'rightChars', 'hanging', 'hangingChars']) indent.setAttributeNS(W, `w:${key}`, '0');
-        const numbered = /^(?:[一二三四五六七八九十百]+[、．.]|[（(]?\d+[）)、．.])/.test(text);
-        indent.setAttributeNS(W, 'w:firstLine', numbered ? '0' : String(Math.round(fontSize * 20)));
-        indent.setAttributeNS(W, 'w:firstLineChars', numbered ? '0' : '100');
-      }
-      const line = Math.max(paragraph.parentNode.localName === 'tc' ? 220 : 240, Math.ceil(fontSize * 1.3 * 20));
-      spacing.setAttributeNS(W, 'w:line', String(line));
-      spacing.setAttributeNS(W, 'w:lineRule', 'atLeast');
-      // Move standalone page breaks onto the following heading; an overflowing empty
-      // break paragraph otherwise creates an entirely blank page after a full table.
-      if (!wordText(paragraph).trim() && !all(paragraph, 'sectPr').length && all(paragraph, 'br').some(node => node.getAttributeNS(W, 'type') === 'page')) {
-        const next = paragraph.nextElementSibling;
-        if (next?.localName === 'p' && wordText(next).trim()) {
-          let nextProperties = direct(next, 'pPr')[0];
-          if (!nextProperties) { nextProperties = wordNode(doc, 'pPr'); next.prepend(nextProperties); }
-          let pageBreak = direct(nextProperties, 'pageBreakBefore')[0];
-          if (!pageBreak) { pageBreak = wordNode(doc, 'pageBreakBefore'); nextProperties.append(pageBreak); }
-          pageBreak.setAttributeNS(W, 'w:val', '1'); paragraph.remove(); continue;
-        }
-      }
-      // Empty spacers may carry section breaks or signature space: retain those.
-      if (!wordText(paragraph).trim() && !all(paragraph, 'sectPr').length && !all(paragraph, 'br').length && paragraph.parentNode === body) {
-        const previous = paragraph.previousElementSibling;
-        if (previous?.localName === 'p' && !wordText(previous).trim() && !all(previous, 'sectPr').length && !all(previous, 'br').length) paragraph.remove();
-      }
-    }
-    const sections = all(body, 'sectPr');
-    const pageShapes = sections.map(section => {
-      const page = direct(section, 'pgSz')[0];
-      return ['w', 'h', 'orient'].map(key => page?.getAttributeNS(W, key) || '').join(':');
-    });
-    if (new Set(pageShapes).size === 1) {
-      for (const section of sections) {
-        let type = direct(section, 'type')[0];
-        if (!type) { type = wordNode(doc, 'type'); section.prepend(type); }
-        type.setAttributeNS(W, 'w:val', 'continuous');
-      }
-    }
-    for (const table of direct(body, 'tbl')) {
-      // Keep stamping/signature rows spacious; remove minimum heights only from detail forms.
-      const isDetail = direct(table, 'tr').some(row => direct(row, 'tc').some(cell => normalizeBusinessLabel(wordCellText(cell)) === 'SKU'));
-      if (!isDetail) continue;
-      for (const height of all(table, 'trHeight')) height.remove();
-    }
-  }
-
   function isSeparateContractHeading(text) {
     return /^(?:通用条款|(?:附件[一1])?供应方廉洁诚信承诺书)$/.test(normalizeBusinessLabel(text));
-  }
-
-  function fitWordContractMainPage(doc) {
-    const body = all(doc, 'body')[0], blocks = [];
-    for (const block of [...body.children]) {
-      if (all(block, 'p').some(p => isSeparateContractHeading(wordText(p)))
-          || (block.localName === 'p' && isSeparateContractHeading(wordText(block)))) break;
-      if (block.localName !== 'sectPr') blocks.push(block);
-    }
-    if (!blocks.length) return;
-    const ensure = (parent, name) => {
-      let node = direct(parent, name)[0];
-      if (!node) { node = wordNode(doc, name); parent.append(node); }
-      return node;
-    };
-    const section = all(body, 'sectPr')[0];
-    if (!section) return;
-    const page = ensure(section, 'pgSz'), landscape = page.getAttributeNS(W, 'orient') === 'landscape';
-    page.setAttributeNS(W, 'w:w', landscape ? '16838' : '11906');
-    page.setAttributeNS(W, 'w:h', landscape ? '11906' : '16838');
-    const margins = ensure(section, 'pgMar');
-    for (const side of ['top', 'bottom', 'left', 'right']) {
-      margins.setAttributeNS(W, `w:${side}`, String(Math.min(720, Number(margins.getAttributeNS(W, side) || 720))));
-    }
-    const availableWidth = (Number(page.getAttributeNS(W, 'w')) - Number(margins.getAttributeNS(W, 'left')) - Number(margins.getAttributeNS(W, 'right'))) / 20;
-    const availableHeight = (Number(page.getAttributeNS(W, 'h')) - Number(margins.getAttributeNS(W, 'top')) - Number(margins.getAttributeNS(W, 'bottom'))) / 20 - 24;
-    // Use the printable width before sizing text; a narrow template must not remain
-    // a small strip on the left of an A4 page.
-    for (const table of blocks.filter(block => block.localName === 'tbl')) {
-      const grid = direct(direct(table, 'tblGrid')[0], 'gridCol');
-      const total = grid.reduce((sum, n) => sum + Number(n.getAttributeNS(W, 'w')), 0);
-      if (!total) continue;
-      const ratio = availableWidth * 20 / total;
-      for (const column of grid) column.setAttributeNS(W, 'w:w', String(Math.round(Number(column.getAttributeNS(W, 'w')) * ratio)));
-      const properties = ensure(table, 'tblPr');
-      const tableWidth = ensure(properties, 'tblW');
-      tableWidth.setAttributeNS(W, 'w:type', 'dxa'); tableWidth.setAttributeNS(W, 'w:w', String(Math.round(availableWidth * 20)));
-      const indent = ensure(properties, 'tblInd'); indent.setAttributeNS(W, 'w:w', '0'); indent.setAttributeNS(W, 'w:type', 'dxa');
-      for (const row of direct(table, 'tr')) {
-        if (direct(row, 'tc').reduce((sum, cell) => sum + Number(all(cell, 'gridSpan')[0]?.getAttributeNS(W, 'val') || 1), 0) !== grid.length) continue;
-        let offset = 0;
-        for (const cell of direct(row, 'tc')) {
-          const cp = ensure(cell, 'tcPr'), span = Number(direct(cp, 'gridSpan')[0]?.getAttributeNS(W, 'val') || 1);
-          const width = grid.slice(offset, offset + span).reduce((sum, n) => sum + Number(n.getAttributeNS(W, 'w')), 0);
-          const cw = ensure(cp, 'tcW'); cw.setAttributeNS(W, 'w:type', 'dxa'); cw.setAttributeNS(W, 'w:w', String(width)); offset += span;
-        }
-      }
-    }
-    const canvas = document.createElement('canvas').getContext('2d');
-    const paragraphs = block => block.localName === 'p' ? [block] : all(block, 'p');
-    const originalSizes = new Map();
-    for (const block of blocks) for (const p of paragraphs(block)) {
-      for (const run of all(p, 'r')) originalSizes.set(run, Number(all(run, 'sz')[0]?.getAttributeNS(W, 'val') || 22) / 2);
-    }
-    const sizeFor = (p, cap) => Math.min(cap, Math.max(8, ...all(p, 'r').map(r => originalSizes.get(r) || 11)));
-    const paragraphHeight = (p, width, cap) => {
-      const size = sizeFor(p, cap);
-      canvas.font = `${size}px "宋体", serif`;
-      const lines = wordText(p).split(/\r?\n/).reduce((sum, text) => sum + Math.max(1, Math.ceil(canvas.measureText(text).width * 1.18 / Math.max(12, width - 12))), 0);
-      const imageHeight = Math.max(0, ...[...p.getElementsByTagNameNS('*', 'extent')].map(n => Number(n.getAttribute('cy') || 0) / 12700));
-      return Math.max(lines * size * 1.22, imageHeight);
-    };
-    const estimate = cap => blocks.reduce((sum, block) => {
-      if (block.localName !== 'tbl') return sum + paragraphs(block).reduce((h, p) => h + paragraphHeight(p, availableWidth, cap), 0);
-      const grid = all(direct(block, 'tblGrid')[0], 'gridCol').map(n => Number(n.getAttributeNS(W, 'w')) / 20);
-      return sum + direct(block, 'tr').reduce((height, row) => {
-        let column = 0;
-        const heights = direct(row, 'tc').map(cell => {
-          const span = Number(all(cell, 'gridSpan')[0]?.getAttributeNS(W, 'val') || 1);
-          const width = grid.slice(column, column + span).reduce((a, b) => a + b, 0) || availableWidth / Math.max(1, direct(row, 'tc').length);
-          column += span;
-          return all(cell, 'p').reduce((h, p) => h + paragraphHeight(p, width, cap), 0) + 4;
-        });
-        const minimum = Math.max(0, ...all(direct(row, 'trPr')[0], 'trHeight').map(n => Number(n.getAttributeNS(W, 'val')) / 20));
-        return height + Math.max(minimum, ...heights);
-      }, 0);
-    }, 0);
-    let cap = 12;
-    while (cap > 8 && estimate(cap) > availableHeight) cap -= 0.5;
-    for (const block of blocks) for (const p of paragraphs(block)) {
-      let pp = direct(p, 'pPr')[0];
-      if (!pp) { pp = wordNode(doc, 'pPr'); p.prepend(pp); }
-      const spacing = ensure(pp, 'spacing');
-      spacing.setAttributeNS(W, 'w:line', String(Math.ceil(sizeFor(p, cap) * 1.22 * 20)));
-      spacing.setAttributeNS(W, 'w:lineRule', 'atLeast');
-      spacing.setAttributeNS(W, 'w:before', '0'); spacing.setAttributeNS(W, 'w:after', '0');
-      // Keep all text in normal flow; never use fixed heights or clip overflowing content.
-      for (const run of all(p, 'r')) {
-        let rp = direct(run, 'rPr')[0];
-        if (!rp) { rp = wordNode(doc, 'rPr'); run.prepend(rp); }
-        const size = Math.min(originalSizes.get(run) || 11, cap);
-        for (const name of ['sz', 'szCs']) ensure(rp, name).setAttributeNS(W, 'w:val', String(size * 2));
-      }
-    }
-  }
-
-  function preventWordTextClipping(doc) {
-    const body = all(doc, 'body')[0];
-    // An exact template row height clips wrapped headings; retain it only as a minimum.
-    for (const height of all(body, 'trHeight')) height.setAttributeNS(W, 'w:hRule', 'atLeast');
-    for (const paragraph of all(body, 'p')) {
-      let properties = direct(paragraph, 'pPr')[0];
-      if (!properties) { properties = wordNode(doc, 'pPr'); paragraph.prepend(properties); }
-      let spacing = direct(properties, 'spacing')[0];
-      if (!spacing) { spacing = wordNode(doc, 'spacing'); properties.append(spacing); }
-      const rule = spacing.getAttributeNS(W, 'lineRule');
-      if (rule === 'exact') spacing.setAttributeNS(W, 'w:lineRule', 'atLeast');
-      else if (!rule) { spacing.setAttributeNS(W, 'w:lineRule', 'auto'); spacing.setAttributeNS(W, 'w:line', '240'); }
-    }
   }
 
   function excelColumnDigitWidth(styles) {
@@ -1573,115 +1369,6 @@
     }
   }
 
-  function widenWordSkuColumn(table, prototype, mappings, records) {
-    const skuMapping = mappings.find(([, mapping]) => mapping.businessKey === 'sku');
-    if (!skuMapping) return;
-    const cells = direct(prototype, 'tc'), indexOf = id => Number(id.match(/:c:(\d+)$/)?.[1]);
-    const skuIndex = indexOf(skuMapping[0]), skuCell = cells[skuIndex];
-    if (!skuCell) return;
-    const grid = direct(direct(table, 'tblGrid')[0], 'gridCol');
-    if (!grid.length) return;
-    const spans = cell => Number(all(cell, 'gridSpan')[0]?.getAttributeNS(W, 'val') || 1);
-    const offset = (rowCells, index) => rowCells.slice(0, index).reduce((sum, cell) => sum + spans(cell), 0);
-    const widths = grid.map(node => Number(node.getAttributeNS(W, 'w') || 0));
-    const start = offset(cells, skuIndex), count = spans(skuCell);
-    const current = widths.slice(start, start + count).reduce((sum, width) => sum + width, 0);
-    const context = document.createElement('canvas').getContext('2d');
-    const rp = all(skuCell, 'rPr')[0], fonts = direct(rp, 'rFonts')[0];
-    const font = fonts?.getAttributeNS(W, 'ascii') || 'Times New Roman';
-    context.font = `${direct(rp, 'b').length ? 'bold ' : ''}8px "${font}"`;
-    const tableMargins = all(direct(table, 'tblPr')[0], 'tblCellMar')[0];
-    const margins = all(skuCell, 'tcMar')[0];
-    const padding = ['left', 'right'].reduce((sum, side) => sum + Number((direct(margins, side)[0] || direct(tableMargins, side)[0])?.getAttributeNS(W, 'w') ?? 108), 0);
-    const textWidth = Math.max(0, ...records.map((record, index) => context.measureText(detailValue(skuMapping[1], record, index)).width));
-    const needed = Math.ceil(textWidth / 0.95 * 20 + padding + 60);
-    let remaining = Math.max(0, needed - current);
-    if (!remaining) return;
-    // Borrow only from descriptive columns; preserve the total table width and merged-cell boundaries.
-    for (const [key, minimum] of [['specification', 600], ['remark', 500], ['materialName', 1600]]) {
-      const mapping = mappings.find(([, item]) => item.businessKey === key);
-      if (!mapping) continue;
-      const index = indexOf(mapping[0]), cell = cells[index];
-      if (!cell) continue;
-      const donorStart = offset(cells, index), donorCount = spans(cell);
-      const total = widths.slice(donorStart, donorStart + donorCount).reduce((sum, width) => sum + width, 0);
-      const take = Math.min(remaining, Math.max(0, total - minimum));
-      if (!take) continue;
-      let deducted = 0;
-      for (let i = donorStart; i < donorStart + donorCount; i += 1) {
-        const amount = i === donorStart + donorCount - 1 ? take - deducted : Math.floor(take * widths[i] / total);
-        widths[i] -= amount; deducted += amount;
-      }
-      widths[start + count - 1] += take; remaining -= take;
-      if (!remaining) break;
-    }
-    if (remaining) throw new Error('SKU列过窄，无法在保持清晰字号的同时单行显示，请加宽模板中的SKU列');
-    grid.forEach((node, index) => node.setAttributeNS(W, 'w:w', String(widths[index])));
-    for (const row of direct(table, 'tr')) {
-      let column = Number(all(direct(row, 'trPr')[0], 'gridBefore')[0]?.getAttributeNS(W, 'val') || 0);
-      for (const cell of direct(row, 'tc')) {
-        const count = spans(cell), width = widths.slice(column, column + count).reduce((sum, width) => sum + width, 0);
-        column += count;
-        if (!width) continue;
-        let properties = direct(cell, 'tcPr')[0];
-        if (!properties) { properties = wordNode(cell.ownerDocument, 'tcPr'); cell.prepend(properties); }
-        let node = direct(properties, 'tcW')[0];
-        if (!node) { node = wordNode(cell.ownerDocument, 'tcW'); properties.prepend(node); }
-        node.setAttributeNS(W, 'w:type', 'dxa'); node.setAttributeNS(W, 'w:w', String(width));
-      }
-    }
-  }
-
-  // Keep identifiers and money on one line without widening the template table.
-  function fitWordDetailCell(cell, table, businessKey) {
-    const doc = cell.ownerDocument;
-    const ensure = (parent, name) => {
-      let node = direct(parent, name)[0];
-      if (!node) { node = wordNode(doc, name); if (name === 'pPr' || name === 'rPr') parent.prepend(node); else parent.append(node); }
-      return node;
-    };
-    let properties = direct(cell, 'tcPr')[0];
-    if (!properties) { properties = wordNode(doc, 'tcPr'); cell.prepend(properties); }
-    ensure(properties, 'noWrap').setAttributeNS(W, 'w:val', '1');
-    // Font size is fitted explicitly; native fit-text can compress it again in PDF conversion.
-    direct(properties, 'tcFitText').forEach(node => node.remove());
-    const widthNode = direct(properties, 'tcW')[0];
-    let width = widthNode?.getAttributeNS(W, 'type') === 'dxa' ? Number(widthNode.getAttributeNS(W, 'w')) : 0;
-    if (!width) {
-      const siblings = direct(cell.parentNode, 'tc');
-      const span = item => Number(all(item, 'gridSpan')[0]?.getAttributeNS(W, 'val') || 1);
-      const start = siblings.slice(0, siblings.indexOf(cell)).reduce((sum, item) => sum + span(item), 0);
-      width = direct(direct(table, 'tblGrid')[0], 'gridCol').slice(start, start + span(cell))
-        .reduce((sum, item) => sum + Number(item.getAttributeNS(W, 'w') || 0), 0);
-    }
-    const tableMargins = all(direct(table, 'tblPr')[0], 'tblCellMar')[0];
-    const cellMargins = direct(properties, 'tcMar')[0];
-    const margin = side => Number((direct(cellMargins, side)[0] || direct(tableMargins, side)[0])?.getAttributeNS(W, 'w') ?? 108);
-    const available = (width - margin('left') - margin('right')) / 20 - 2;
-    const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
-    for (const paragraph of direct(cell, 'p')) {
-      const paragraphProperties = ensure(paragraph, 'pPr');
-      // Template first-line/hanging indents must not steal space from a short field.
-      direct(paragraphProperties, 'ind').forEach(node => node.remove());
-      ensure(paragraphProperties, 'wordWrap').setAttributeNS(W, 'w:val', '0');
-      for (const run of direct(paragraph, 'r')) {
-        const rp = ensure(run, 'rPr');
-        for (const name of ['fitText', 'w', 'spacing']) direct(rp, name).forEach(node => node.remove());
-        const fonts = direct(rp, 'rFonts')[0];
-        const size = Math.max(businessKey === 'sku' ? 8 : 0, Number(direct(rp, 'sz')[0]?.getAttributeNS(W, 'val') || 22) / 2);
-        const font = fonts?.getAttributeNS(W, 'ascii') || 'Times New Roman';
-        context.font = `${direct(rp, 'b').length ? 'bold ' : ''}${size}px "${font}"`;
-        const measured = context.measureText(all(run, 't').map(node => node.textContent).join('')).width;
-        for (const name of ['sz', 'szCs']) ensure(rp, name).setAttributeNS(W, 'w:val', String(size * 2));
-        if (available > 0 && measured > available) {
-          const fitted = Math.max(1, Math.floor(size * available / measured * 0.95 * 2)) / 2;
-          if (businessKey === 'sku' && fitted < 8) throw new Error('SKU列宽不足以清晰单行显示，请加宽模板中的SKU列后重新生成');
-          for (const name of ['sz', 'szCs']) ensure(rp, name).setAttributeNS(W, 'w:val', String(fitted * 2));
-        }
-      }
-    }
-  }
-
   async function fitExcelDetailCells(zip, cells) {
     if (!cells.length || !zip.file('xl/styles.xml')) return;
     const doc = parseXml(await zip.file('xl/styles.xml').async('string'));
@@ -1742,33 +1429,6 @@
       const labelIndex = row.cells.findIndex(cell => compactText(cell.value) === '合同条款');
       return labelIndex >= 0 && row.cells.slice(labelIndex + 1).some(cell => looksLikeStandardContractTerms(cell.value));
     });
-  }
-
-  function normalizeWordContractTerms(doc) {
-    for (const table of all(all(doc, 'body')[0], 'tbl')) {
-      for (const row of direct(table, 'tr')) {
-        const cells = direct(row, 'tc'), labelIndex = cells.findIndex(cell => compactText(wordCellText(cell)) === '合同条款');
-        if (labelIndex < 0) continue;
-        const contentCell = cells.slice(labelIndex + 1).find(cell => looksLikeStandardContractTerms(wordCellText(cell)));
-        if (!contentCell) continue;
-        putWordText(contentCell, CONTRACT_TERMS_TEXT);
-        const rowProperties = direct(row, 'trPr')[0];
-        if (rowProperties) {
-          direct(rowProperties, 'trHeight').forEach(item => item.remove());
-          direct(rowProperties, 'cantSplit').forEach(item => item.remove());
-        }
-        let cellProperties = direct(contentCell, 'tcPr')[0];
-        if (!cellProperties) { cellProperties = wordNode(doc, 'tcPr'); contentCell.insertBefore(cellProperties, contentCell.firstChild); }
-        direct(cellProperties, 'noWrap').forEach(item => item.remove());
-        let vertical = direct(cellProperties, 'vAlign')[0];
-        if (!vertical) { vertical = wordNode(doc, 'vAlign'); cellProperties.append(vertical); }
-        vertical.setAttributeNS(W, 'w:val', 'top');
-        const paragraphProperties = direct(direct(contentCell, 'p')[0], 'pPr')[0];
-        if (paragraphProperties) ['keepLines', 'keepNext', 'pageBreakBefore'].forEach(name => direct(paragraphProperties, name).forEach(item => item.remove()));
-        return true;
-      }
-    }
-    return false;
   }
 
   function findExcelContractTermsTarget() {
@@ -2374,11 +2034,13 @@
 
   function wordNode(doc, name) { return doc.createElementNS(W, `w:${name}`); }
   function putWordText(target, value) {
+    if ((target.localName === 'p' ? wordText(target) : wordCellText(target)) === C.text(value)) return;
     const doc = target.ownerDocument;
     let paragraph = target.localName === 'p' ? target : direct(target, 'p')[0];
     if (!paragraph) { paragraph = wordNode(doc, 'p'); target.append(paragraph); }
     if (target !== paragraph) direct(target, 'p').slice(1).forEach(item => item.remove());
-    const runProperties = all(paragraph, 'rPr')[0]?.cloneNode(true);
+    const contentRun = direct(paragraph, 'r').find(run => wordText(run).trim()) || direct(paragraph, 'r')[0];
+    const runProperties = (contentRun ? direct(contentRun, 'rPr')[0] : direct(direct(paragraph, 'pPr')[0], 'rPr')[0])?.cloneNode(true);
     [...paragraph.children].filter(item => item.localName !== 'pPr').forEach(item => item.remove());
     const run = wordNode(doc, 'r'); if (runProperties) run.append(runProperties);
     C.text(value).split('\n').forEach((line, index) => {

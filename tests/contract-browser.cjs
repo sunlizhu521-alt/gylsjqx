@@ -88,17 +88,17 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       const fontAliases = ['宋体', 'SimSun', '黑体', 'SimHei'];
       const headerRow = headers.map((value, index) => {
         const font = fontAliases[index % fontAliases.length];
-        return `<w:tc><w:p><w:pPr><w:spacing w:line="60" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}"/><w:b/><w:bCs/></w:rPr><w:t>${value}</w:t></w:r></w:p></w:tc>`;
+        return `<w:tc><w:p><w:pPr><w:spacing w:line="320" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}"/><w:b/><w:bCs/></w:rPr><w:t>${value}</w:t></w:r></w:p></w:tc>`;
       }).join('');
-      const detailRow = headers.map((_, index) => `<w:tc><w:tcPr><w:tcW w:w="${widths[index]}" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:ind w:firstLine="200"/></w:pPr><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>${index === 5 ? '' : '待填写'}</w:t></w:r></w:p></w:tc>`).join('');
-      const reservedDetailRows = [2, 3].map(sequence => `<w:tr>${headers.map((_, index) => `<w:tc><w:p><w:r><w:t>${index === 0 ? sequence : ''}</w:t></w:r></w:p></w:tc>`).join('')}</w:tr>`).join('');
+      const detailRow = headers.map((_, index) => `<w:tc><w:tcPr><w:tcW w:w="${widths[index]}" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:ind w:firstLine="200"/><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="40"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="宋体"/><w:sz w:val="28"/></w:rPr><w:t>${index === 5 ? '' : '待填写'}</w:t></w:r></w:p></w:tc>`).join('');
+      const reservedDetailRows = [2, 3].map(sequence => `<w:tr><w:trPr><w:trHeight w:val="${640 + sequence * 20}" w:hRule="atLeast"/></w:trPr>${headers.map((_, index) => `<w:tc><w:tcPr><w:tcW w:w="${widths[index]}" w:type="dxa"/><w:shd w:fill="E8F0FF"/></w:tcPr><w:p><w:pPr><w:spacing w:before="${sequence * 20}" w:line="300" w:lineRule="exact"/><w:ind w:firstLine="${sequence * 40}"/><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="40"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="SimSun"/><w:sz w:val="24"/></w:rPr><w:t>${index === 0 ? sequence : ''}</w:t></w:r>${index === 0 && sequence === 2 ? '<w:bookmarkStart w:id="7" w:name="RetainedSequence"/><w:r><w:rPr><w:b/></w:rPr><w:t></w:t></w:r><w:bookmarkEnd w:id="7"/>' : ''}</w:p></w:tc>`).join('')}</w:tr>`).join('');
       const deliveryRow = headers.map((_, index) => `<w:tc><w:p><w:r><w:t>${index === 7 ? '交货时间：' : (index === 8 ? '待填写' : '')}</w:t></w:r></w:p></w:tc>`).join('');
       const labeledRow = (label, placeholder = '待填写') => `<w:tr><w:tc><w:p><w:r><w:t>${label}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>${placeholder}</w:t></w:r></w:p></w:tc></w:tr>`;
       const signatureRows = '<w:tr><w:tc><w:p><w:r><w:t>甲方</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>乙方</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>签署时间：</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>待填写</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>签署时间：</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>待填写</w:t></w:r></w:p></w:tc></w:tr>';
       const totalRow = '<w:tr><w:tc><w:p><w:r><w:t>含税合计</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space="preserve">人民币小写：            元</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space="preserve">人民币大写：              圆整</w:t></w:r></w:p></w:tc></w:tr>';
       const incompleteTerms = terms.slice(1).join('\n').replace('复印件与本合同原件具有同等法律效力。', '复印件与本合同原件');
       const termsRow = `<w:tr><w:trPr><w:trHeight w:val="2600" w:hRule="exact"/><w:cantSplit/></w:trPr><w:tc><w:p><w:r><w:t>合同条款</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:keepLines/></w:pPr><w:r><w:t xml:space="preserve">${incompleteTerms}</w:t></w:r></w:p></w:tc></w:tr>`;
-      zip.folder('word').file('document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>采购合同</w:t></w:r></w:p><w:p><w:r><w:t>合同编号：OLD-WORD-123</w:t></w:r></w:p><w:p><w:r><w:t>供应商名称：</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="8700" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders></w:tblPr><w:tblGrid>${widths.map(width => `<w:gridCol w:w="${width}"/>`).join('')}</w:tblGrid><w:tr>${headerRow}</w:tr><w:tr>${detailRow}</w:tr>${reservedDetailRows}<w:tr>${deliveryRow}</w:tr>${labeledRow('合同编号：', 'OLD-CELL-456')}${labeledRow('交货地点：')}${signatureRows}${totalRow}${termsRow}</w:tbl><w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:t>通用条款</w:t></w:r></w:p>${extraParagraphs}<w:p><w:r><w:t>附件一：供应方廉洁诚信承诺书</w:t></w:r></w:p><w:p><w:r><w:t>供应方廉洁诚信承诺书</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:after="160" w:line="360" w:lineRule="auto"/><w:ind w:firstLineChars="200"/></w:pPr><w:r><w:t>虚构附件内容完整保留。</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`);
+      zip.folder('word').file('document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t>采购合同</w:t></w:r></w:p><w:p><w:r><w:t>合同编号：OLD-WORD-123</w:t></w:r></w:p><w:p><w:r><w:t>供应商名称：</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="8700" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders></w:tblPr><w:tblGrid>${widths.map(width => `<w:gridCol w:w="${width}"/>`).join('')}</w:tblGrid><w:tr>${headerRow}</w:tr><w:tr>${detailRow}</w:tr>${reservedDetailRows}<w:tr>${deliveryRow}</w:tr>${labeledRow('合同编号：', 'OLD-CELL-456')}${labeledRow('交货地点：')}${signatureRows}${totalRow}${termsRow}</w:tbl><w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:t>通用条款</w:t></w:r></w:p>${extraParagraphs}<w:p><w:r><w:t>附件一：供应方廉洁诚信承诺书</w:t></w:r></w:p><w:p><w:r><w:t>供应方廉洁诚信承诺书</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:after="160" w:line="360" w:lineRule="auto"/><w:ind w:firstLineChars="200"/></w:pPr><w:r><w:t>虚构附件内容完整保留。</w:t></w:r></w:p><w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1327" w:bottom="1327" w:left="1304" w:right="1304"/><w:docGrid w:linePitch="360"/></w:sectPr></w:body></w:document>`);
       zip.file('word/fontTable.xml', `<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${fontAliases.map(font => `<w:font w:name="${font}"><w:altName w:val="${font === '宋体' ? '汉仪书宋二KW' : font}"/><w:charset w:val="86"/></w:font>`).join('')}<w:font w:name="Arial"><w:altName w:val="Arial MT"/></w:font></w:fonts>`);
       zip.file('word/styles.xml', '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="SimSun" w:eastAsia="黑体" w:cs="SimHei"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="character" w:styleId="UnchangedFont"><w:rPr><w:rFonts w:ascii="Arial"/></w:rPr></w:style></w:styles>');
       zip.file('word/header1.xml', '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="SimSun" w:eastAsia="黑体" w:cs="SimHei"/></w:rPr><w:t>正文中的宋体、SimSun、黑体、SimHei不得被替换</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial"/></w:rPr><w:t>Arial text</w:t></w:r></w:p></w:hdr>');
@@ -268,74 +268,62 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       return [...doc.getElementsByTagNameNS(ns, 'tr')].slice(1, 3).map(row => [...row.children].filter(cell => cell.localName === 'tc').map(cell => [...cell.getElementsByTagNameNS(ns, 't')].map(node => node.textContent).join('')));
     }, generatedXml);
     assert.deepEqual(generatedDetailValues.map(row => [row[3], row[5], row[9]]), [['A型', '/', '0'], ['B型', '/', '/']], '明细空白补斜杠，零值和已有内容保留');
-    const singleLine = await page.evaluate(xml => {
-      const doc = new DOMParser().parseFromString(xml, 'application/xml'), ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-      return [...doc.getElementsByTagNameNS(ns, 'tc')].filter(cell => cell.getElementsByTagNameNS(ns, 'noWrap').length).map(cell => ({
-        text: [...cell.getElementsByTagNameNS(ns, 't')].map(node => node.textContent).join(''),
-        noWrap: cell.getElementsByTagNameNS(ns, 'noWrap')[0]?.getAttributeNS(ns, 'val'),
-        indentCount: cell.getElementsByTagNameNS(ns, 'ind').length,
-        size: Number(cell.getElementsByTagNameNS(ns, 'sz')[0]?.getAttributeNS(ns, 'val'))
-      }));
-    }, generatedXml);
-    assert.equal(singleLine.length, 8);
-    assert.doesNotMatch(generatedXml, /<w:tcFitText/);
-    assert.doesNotMatch(generatedXml, /w:lineRule="exact"/);
-    assert.doesNotMatch(generatedXml, /<w:br w:type="page"/);
-    assert.match(generatedXml, /<w:pageBreakBefore w:val="1"/);
-    assert.match(generatedXml, /<w:snapToGrid w:val="0"/);
-    const proseIndents = await page.evaluate(xml => {
-      const doc = new DOMParser().parseFromString(xml, 'application/xml'), ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-      return [...doc.getElementsByTagNameNS(ns, 'p')].filter(p => p.textContent.startsWith('附加条款')).map(p => {
-        const indent = p.getElementsByTagNameNS(ns, 'ind')[0];
-        return ['left', 'right', 'firstLineChars'].map(key => indent?.getAttributeNS(ns, key));
-      });
-    }, generatedXml);
-    const appendixLayout = await page.evaluate(xml => {
-      const doc = new DOMParser().parseFromString(xml, 'application/xml'), ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-      const paragraphs = [...doc.getElementsByTagNameNS(ns, 'p')];
-      return ['附件一：供应方廉洁诚信承诺书', '供应方廉洁诚信承诺书', '虚构附件内容完整保留。'].map(text => {
-        const p = paragraphs.find(p => p.textContent === text);
-        return { pageBreak: p?.getElementsByTagNameNS(ns, 'pageBreakBefore')[0]?.getAttributeNS(ns, 'val'),
-          line: p?.getElementsByTagNameNS(ns, 'spacing')[0]?.getAttributeNS(ns, 'line'),
-          indent: p?.getElementsByTagNameNS(ns, 'ind')[0]?.getAttributeNS(ns, 'firstLineChars') };
-      });
-    }, generatedXml);
-    const termsBreak = await page.evaluate(xml => {
+    const preservedWord = await page.evaluate(async ({ bytes, output }) => {
+      const zip = await JSZip.loadAsync(new Uint8Array(bytes));
       const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-      const doc = new DOMParser().parseFromString(xml, 'application/xml');
-      const p = [...doc.getElementsByTagNameNS(ns, 'p')].find(p => p.textContent === '通用条款');
-      return p.getElementsByTagNameNS(ns, 'pageBreakBefore')[0]?.getAttributeNS(ns, 'val');
-    }, generatedXml);
-    assert.equal(termsBreak, '1', '通用条款必须另起一页');
-    assert.equal(appendixLayout[0].pageBreak, '1');
-    assert.equal(appendixLayout[1].pageBreak, '0');
-    assert.equal(appendixLayout[2].line, '360');
-    assert.equal(appendixLayout[2].indent, '200');
-    assert.equal(proseIndents.length, 50);
-    assert.ok(proseIndents.every(values => values.join(',') === '0,0,100'), '正文取消左右缩进、首行缩进一字');
-
-    assert.equal((generatedXml.match(/附加条款 \d+：/g) || []).length, 50, '紧凑排版必须保留全部条款');
-
-    const fittedGrid = await page.evaluate(xml => {
-      const doc = new DOMParser().parseFromString(xml, 'application/xml'), ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-      return [...doc.getElementsByTagNameNS(ns, 'gridCol')].map(node => Number(node.getAttributeNS(ns, 'w')));
-    }, generatedXml);
-    assert.ok(Math.abs(fittedGrid.reduce((sum, width) => sum + width, 0) - 10466) <= 5, '主体表格铺满A4可打印宽度');
-    assert.ok(fittedGrid[4] > 500, '窄SKU列应先加宽');
-
-    assert.ok(singleLine.filter(cell => /SKU/.test(cell.text)).every(cell => cell.size >= 16), 'SKU字号不得小于8pt');
-    assert.deepEqual(singleLine.filter(cell => /MAT|SKU/.test(cell.text)).map(cell => cell.text), ['MAT-001', 'SKU-A', 'MAT-002', 'SKU-B']);
-    for (const cell of singleLine) { assert.equal(cell.noWrap, '1'); assert.equal(cell.indentCount, 0); assert.ok(cell.size > 0 && cell.size <= 28); }
-    assert.ok(singleLine.some(cell => cell.size < 28), '窄列应自动缩小字号');
-
+      const parser = new DOMParser();
+      const source = parser.parseFromString(await zip.file('word/document.xml').async('string'), 'application/xml');
+      const generated = parser.parseFromString(output, 'application/xml');
+      const direct = (node, name) => [...(node?.children || [])].filter(child => child.namespaceURI === ns && child.localName === name);
+      const first = (node, name) => direct(node, name)[0];
+      const snapshot = node => node ? {
+        name: `${node.namespaceURI || ''}:${node.localName || '#text'}`,
+        attributes: [...(node.attributes || [])].filter(a => a.namespaceURI !== 'http://www.w3.org/2000/xmlns/')
+          .map(a => [`${a.namespaceURI || ''}:${a.localName}`, a.value]).sort(([a], [b]) => a.localeCompare(b)),
+        children: [...(node.childNodes || [])].map(child => child.nodeType === 3 ? child.textContent : snapshot(child)),
+      } : null;
+      const body = doc => doc.getElementsByTagNameNS(ns, 'body')[0];
+      const table = doc => first(body(doc), 'tbl');
+      const rows = doc => direct(table(doc), 'tr');
+      const stableBody = doc => [...body(doc).children].filter(node => node.localName !== 'tbl' && !node.textContent.startsWith('合同编号：')).map(snapshot);
+      const rowLayout = row => ({
+        properties: snapshot(first(row, 'trPr')),
+        cells: direct(row, 'tc').map(cell => {
+          const p = first(cell, 'p');
+          return { cell: snapshot(first(cell, 'tcPr')), paragraph: snapshot(first(p, 'pPr')),
+            run: snapshot(first(first(p, 'r'), 'rPr')) };
+        }),
+      });
+      return {
+        sourceBody: stableBody(source), generatedBody: stableBody(generated),
+        sourceTable: ['tblPr', 'tblGrid'].map(tag => snapshot(first(table(source), tag))),
+        generatedTable: ['tblPr', 'tblGrid'].map(tag => snapshot(first(table(generated), tag))),
+        sourceHeader: snapshot(rows(source)[0]), generatedHeader: snapshot(rows(generated)[0]),
+        sourceTerms: snapshot(rows(source).at(-1)), generatedTerms: snapshot(rows(generated).at(-1)),
+        sourceDetails: rows(source).slice(1, 3).map(rowLayout), generatedDetails: rows(generated).slice(1, 3).map(rowLayout),
+        sourceUnchangedCell: snapshot(first(rows(source)[2], 'tc')), generatedUnchangedCell: snapshot(first(rows(generated)[2], 'tc')),
+        addedNoWrap: generated.getElementsByTagNameNS(ns, 'noWrap').length,
+        titleSize: first(first(first(body(generated), 'p'), 'r'), 'rPr')?.getElementsByTagNameNS(ns, 'sz')[0]?.getAttributeNS(ns, 'val'),
+      };
+    }, { bytes: docxBytes, output: generatedXml });
+    assert.deepEqual(preservedWord.generatedBody, preservedWord.sourceBody, '保留模板正文、分页、缩进、附录及分节页边距');
+    assert.deepEqual(preservedWord.generatedTable, preservedWord.sourceTable, '保留表格宽度及每一列原宽度，不自动铺满A4');
+    assert.deepEqual(preservedWord.generatedHeader, preservedWord.sourceHeader, '表头文字和格式不改写');
+    assert.deepEqual(preservedWord.generatedTerms, preservedWord.sourceTerms, '原条款及行高、对齐、分页设置保持完整，不替换为内置条款');
+    assert.deepEqual(preservedWord.generatedDetails, preservedWord.sourceDetails, '每条明细沿用对应预留行样式及实际文字字体，不采用段落标记字体');
+    assert.deepEqual(preservedWord.generatedUnchangedCell, preservedWord.sourceUnchangedCell, '同值字段不重写，保留书签及独立文字run');
+    assert.equal(preservedWord.addedNoWrap, 0, '不强制改变模板明细换行设置');
+    assert.equal(preservedWord.titleSize, '40', '保留模板标题字号');
+    assert.equal((generatedXml.match(/附加条款 \d+：/g) || []).length, 50);
     assert.ok(generatedXml.includes('>21.00<')); assert.ok(generatedXml.includes('>60.00<'));
     assert.doesNotMatch(generatedXml, /合同编号：HT-TEST-001|交货地点：虚构交货地点|交货时间：2026-10-01/);
     assert.equal((generatedXml.match(/2026年9月24日/g) || []).length, 1);
     assert.equal((generatedXml.match(/<w:tr(?:\s|>)/g) || []).length, 10);
-    for (const term of CONTRACT_TERMS) assert.ok(generatedXml.includes(term), term.slice(0, 24));
-    assert.doesNotMatch(generatedXml, /<w:trHeight\b/);
-    assert.doesNotMatch(generatedXml, /<w:cantSplit\b|<w:keepLines\b/);
-    assert.match(generatedXml, /<w:vAlign[^>]*(?:w:val|val)="top"/);
+    const sourceWordParts = await page.evaluate(async bytes => {
+      const zip = await JSZip.loadAsync(new Uint8Array(bytes));
+      return Object.fromEntries(await Promise.all(['word/fontTable.xml', 'word/styles.xml', 'word/header1.xml', 'word/theme/theme1.xml'].map(async name => [name, await zip.file(name).async('string')])));
+    }, docxBytes);
+    for (const [name, xml] of Object.entries(sourceWordParts)) assert.equal(generatedParts[name], xml, `${name} 原样保留`);
     const pdfDownloadPromise = page.waitForEvent('download'); await page.locator('#downloadPdf').click(); const pdfDownload = await pdfDownloadPromise;
     assert.equal(pdfDownload.suggestedFilename(), '虚构采购合同.pdf');
     const pdfPath = path.join(out, '虚构采购合同.pdf'); await pdfDownload.saveAs(pdfPath);
