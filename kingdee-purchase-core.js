@@ -4,12 +4,12 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(X, Zip) {
   'use strict';
   const HEADERS = {
-    orders: ['创建人','事业部','运营','供应商','采购订单号','采购日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量'],
-    receipts: ['创建人','事业部','运营','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量'],
-    deliveries: ['创建人','事业部','运营','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']
+    orders: ['创建人','事业部','运营','采购组织','供应商','采购订单号','采购日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量'],
+    receipts: ['创建人','事业部','运营','采购组织','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量'],
+    deliveries: ['创建人','事业部','运营','采购组织','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']
   };
   const FIELDS = {
-    orders: {number:['单据编号','采购订单号'],date:['采购日期'],supplier:['供应商','供应商名称'],status:['单据状态'],closing:['关闭状态'],business:['业务关闭','业务关闭状态'],material:['物料编码'],name:['物料名称','名称'],department:['事业部'],operator:['运营'],creator:['创建人'],quantity:['采购数量'],delivered:['累计入库数量'],remaining:['剩余入库数量'],deadline:['交货日期'],sku:['SKU']},
+    orders: {number:['单据编号','采购订单号'],date:['采购日期'],supplier:['供应商','供应商名称'],status:['单据状态'],closing:['关闭状态'],business:['业务关闭','业务关闭状态'],material:['物料编码'],name:['物料名称','名称'],department:['事业部'],operator:['运营'],creator:['创建人'],organization:['采购组织'],quantity:['采购数量'],delivered:['累计入库数量'],remaining:['剩余入库数量'],deadline:['交货日期'],sku:['SKU']},
     receipts: {type:['单据类型'],number:['单据编号','入库单号','采购入库号'],date:['入库日期'],supplier:['供应商','供应商名称'],status:['单据状态'],material:['物料编码'],name:['物料名称','名称'],quantity:['实收数量'],warehouse:['仓库','仓库名称'],order:['订单单号','采购订单号'],sku:['SKU']},
     division: {material:['正确物料编码','物料编码'],sku:['SKU']},
     warehouses: {warehouse:['金蝶名称','仓库名称'],type:['仓库类型']}
@@ -90,7 +90,7 @@
         const label = aliases.map(norm).find(v => labels.has(v)), cols = labels.get(label);
         columns[field] = cols?.[0] ?? null;
         if (cols?.length > 1) duplicate.push(aliases[0]);
-        if (!cols && !(kind === 'orders' && ['sku','creator'].includes(field))) missing.push(aliases[0]);
+        if (!cols && !(kind === 'orders' && ['sku','creator','organization'].includes(field))) missing.push(aliases[0]);
       }
       const score = Object.values(columns).filter(c => c != null).length;
       if (!best || score > best.score) best = {row,columns,duplicate,missing,score,dataRows};
@@ -114,6 +114,7 @@
     const {name,header} = selectSheet(book,kind,filename), sheet = book.Sheets[name];
     const result = {kind,filename,rows:[],errors:[],warnings:[]}, date1904 = !!book.Workbook?.WBProps?.date1904;
     if (kind === 'orders' && header.columns.creator == null) result.warnings.push(location(filename,name,header.row)+'：缺少“创建人”列，创建人筛选按“（空白）”处理；可补充来源列后重新上传');
+    if (kind === 'orders' && header.columns.organization == null) result.warnings.push(location(filename,name,header.row)+'：缺少“采购组织”列，采购组织已留空；可补充来源列后重新上传');
     for (const r of [...header.dataRows].sort((a,b)=>a-b)) {
       if (r <= header.row) continue;
       const raw = {}, row = {source:location(filename,name,r)};
@@ -260,16 +261,17 @@
     for (const o of selectedOrders) {
       const adjusted = o.closing==='已关闭' && o.business==='正常' ? o.delivered : o.quantity;
       const remaining = o.closing==='已关闭' ? 0 : o.remaining;
-      group(og,[o.creator || '',o.department,o.operator,o.supplier,o.number,o.date,o.material,skuFor(o),o.name],[adjusted,o.delivered,remaining]);
+      group(og,[o.creator || '',o.department,o.operator,o.organization || '',o.supplier,o.number,o.date,o.material,skuFor(o),o.name],[adjusted,o.delivered,remaining]);
       add(totals.purchaseQty,adjusted); add(totals.deliveredQty,o.delivered); add(totals.remainingQty,remaining);
     }
     for (const r of selectedReceipts) {
       const candidates = orderCandidates(r);
-      const notes = [], creator = uniqueField(candidates,'creator') || '', department = uniqueField(candidates,'department'), operator = uniqueField(candidates,'operator');
+      const notes = [], creator = uniqueField(candidates,'creator') || '', department = uniqueField(candidates,'department'), operator = uniqueField(candidates,'operator'), organization = uniqueField(candidates,'organization') || '';
       const deadline = uniqueField(candidates,'deadline'), warehouseType = warehouseFor(r);
       if (!candidates.length) notes.push('未找到采购订单号、物料编码、供应商一致的订单；请核实编号或补充采购订单文件');
       else {
         if (new Set(candidates.map(o=>o.creator || '')).size>1) notes.push('关联采购订单创建人不一致，已留空；请核实对应订单行的创建人');
+        if (new Set(candidates.map(o=>norm(o.organization))).size>1) notes.push('关联采购订单采购组织不一致，已留空；请核实对应订单行的采购组织');
         if (receiptCreatorGroups.get(r)==='待核对') notes.push('关联采购订单创建人的采购履约分类不一致，分类待核对；请核实对应订单行或维护采购履约人员名单');
         if (new Set(candidates.map(o=>norm(o.department))).size>1) notes.push('采购订单事业部不一致，已留空；请核实对应订单行');
         if (new Set(candidates.map(o=>norm(o.operator))).size>1) notes.push('采购订单运营不一致，已留空；请核实对应订单行');
@@ -286,7 +288,7 @@
       if (!sku) sku = skuFor(r);
       const type = PURCHASE_TYPES.has(r.type)?'采购入库':'内部交易入库';
       const purchase = type==='采购入库' ? r.quantity : 0, internal = type==='内部交易入库' ? r.quantity : 0;
-      group(rg,[creator,department,operator,r.supplier,r.order,r.number,r.date,r.material,sku,r.name,warehouseType,r.warehouse],[purchase,internal]);
+      group(rg,[creator,department,operator,organization,r.supplier,r.order,r.number,r.date,r.material,sku,r.name,warehouseType,r.warehouse],[purchase,internal]);
       add(totals.purchaseReceiptQty,purchase); add(totals.internalReceiptQty,internal); add(totals.receiptQty,r.quantity);
       let note = '';
       if (notes.length) {
@@ -294,7 +296,7 @@
         if (candidates.length) note += '\n订单来源：'+candidates.map(o=>o.source).join('；');
         warn(note);
       }
-      deliveries.push([creator,department,operator,r.supplier,r.order,r.number,r.material,sku,r.name,warehouseType,r.warehouse,type,r.date,deadline,r.quantity,late,judgement,note]);
+      deliveries.push([creator,department,operator,organization,r.supplier,r.order,r.number,r.material,sku,r.name,warehouseType,r.warehouse,type,r.date,deadline,r.quantity,late,judgement,note]);
     }
     const orderRows = groupedRows(og,errors,'采购订单汇总'), receiptRows = groupedRows(rg,errors,'采购入库汇总');
     const stats = {orderCount:selectedOrders.length,receiptCount:selectedReceipts.length,...Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,number(v,errors,k)]))};

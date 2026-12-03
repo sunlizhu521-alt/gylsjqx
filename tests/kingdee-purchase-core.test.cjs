@@ -49,9 +49,9 @@ test('数量显示格式不改变精度，不可精确表示的原值和汇总�
 });
 
 test('固定三个工作表表头、文件名及北京时间上月边界', () => {
-  assert.deepEqual(C.HEADERS.orders, ['创建人','事业部','运营','供应商','采购订单号','采购日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量']);
-  assert.deepEqual(C.HEADERS.receipts, ['创建人','事业部','运营','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量']);
-  assert.deepEqual(C.HEADERS.deliveries, ['创建人','事业部','运营','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']);
+  assert.deepEqual(C.HEADERS.orders, ['创建人','事业部','运营','采购组织','供应商','采购订单号','采购日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量']);
+  assert.deepEqual(C.HEADERS.receipts, ['创建人','事业部','运营','采购组织','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量']);
+  assert.deepEqual(C.HEADERS.deliveries, ['创建人','事业部','运营','采购组织','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']);
   assert.equal(C.filename('2026-11'), '2026年11月金蝶采购订单和采购入库单.xlsx');
   assert.equal(C.previousMonth(new Date('2026-12-31T15:59:59Z')), '2026-11');
   assert.equal(C.previousMonth(new Date('2026-12-31T16:00:00Z')), '2026-12');
@@ -71,7 +71,7 @@ test('四种关闭组合分别归一，累计及剩余真正空白按0，重复�
   ];
   const result = run({orders:records,receipts:[]});
   assert.equal(result.stats.orderCount, 7);
-  const quantities = Object.fromEntries(result.orders.rows.map(row => [row[6],row.slice(9)]));
+  const quantities = Object.fromEntries(result.orders.rows.map(row => [row[7],row.slice(10)]));
   assert.deepEqual(quantities, {a:[100,40,60],b:[200,80,120],c:[40,40,0],d:[100,40,0],e:[0,0,0],f:[100,0,0]});
   assert.equal(result.stats.purchaseQty, 540);
   assert.equal(result.stats.deliveredQty, 200);
@@ -88,7 +88,7 @@ test('按采购与入库各自业务月份筛选，订单查找仍包含往月�
   assert.equal(result.stats.receiptCount, 1);
   assert.equal(result.deliveries.rows[0][1], '海外事业一部');
   assert.equal(result.deliveries.rows[0][2], '运营甲');
-  assert.equal(result.deliveries.rows[0][16], '按期');
+  assert.equal(result.deliveries.rows[0][17], '按期');
 });
 
 test('采购入库三类与其他单据分类，全部状态默认纳入，仓库筛选只影响入库', () => {
@@ -122,8 +122,8 @@ test('采购及入库状态支持多选和空选，重复选项不重复统计�
   assert.equal(selected.stats.receiptQty,80);
   assert.equal(selected.deliveries.rows.length,2);
   const blank=run(input,{orderStatuses:['（空白）'],receiptStatuses:['（空白）']});
-  assert.deepEqual(blank.orders.rows.map(row=>row[4]),['CGDD3']);
-  assert.deepEqual(blank.receipts.rows.map(row=>row[5]),['RK3']);
+  assert.deepEqual(blank.orders.rows.map(row=>row[5]),['CGDD3']);
+  assert.deepEqual(blank.receipts.rows.map(row=>row[6]),['RK3']);
   const noOrders=run(input,{orderStatuses:[]});
   assert.deepEqual(noOrders.orders.rows,[]);
   assert.deepEqual(noOrders.receipts,all.receipts);
@@ -150,8 +150,8 @@ test('状态多选与月份仓库叠加，入库关联仍使用全部上传订�
   assert.equal(result.stats.orderCount,1);
   assert.equal(result.stats.receiptCount,2);
   assert.equal(result.stats.receiptQty,52);
-  assert.deepEqual(result.deliveries.rows.map(row=>row[5]),['CGRK0001','RK2']);
-  assert(result.deliveries.rows.every(row=>row[1]==='海外事业一部' && row[2]==='运营甲' && row[16]==='按期'));
+  assert.deepEqual(result.deliveries.rows.map(row=>row[6]),['CGRK0001','RK2']);
+  assert(result.deliveries.rows.every(row=>row[1]==='海外事业一部' && row[2]==='运营甲' && row[17]==='按期'));
 });
 
 test('新状态筛选的全部值覆盖旧单选，旧字段缺省兼容，非法类型明确报错', () => {
@@ -208,17 +208,17 @@ test('创建人多选只筛采购汇总，与月份及状态相交且不改变�
   assert.equal(selected.stats.purchaseQty,110);
   assert.equal(selected.stats.deliveredQty,40);
   assert.equal(selected.stats.remainingQty,70);
-  assert.deepEqual(selected.orders.rows.map(row=>row[4]),['CGDD0001','CGDD2']);
+  assert.deepEqual(selected.orders.rows.map(row=>row[5]),['CGDD0001','CGDD2']);
   assert.deepEqual(selected.receipts,all.receipts);assert.deepEqual(selected.deliveries,all.deliveries);
   for(const [creators,count] of [[[],0],[['徐英'],1],[['（空白）'],1]]){
     const result=run(input,{orderCreators:creators});
     assert.equal(result.stats.orderCount,count);
     assert.deepEqual(result.receipts,all.receipts);assert.deepEqual(result.deliveries,all.deliveries);
-    assert.equal(result.deliveries.rows[0][16],'按期');
+    assert.equal(result.deliveries.rows[0][17],'按期');
   }
   assert.equal(run(input,{month:'2026-10',orderCreators:['徐英']}).stats.purchaseQty,30);
   for(const value of ['李奇',0,{},[null],[1]])assert.throws(()=>run(input,{orderCreators:value}),/创建人筛选/);
-  assert.equal(C.HEADERS.orders.length,12);
+  assert.equal(C.HEADERS.orders.length,13);
 });
 
 test('采购履约分类覆盖16名确认人员，精确姓名不模糊匹配，空白不按运营推断', () => {
@@ -237,7 +237,7 @@ test('采购履约分类覆盖16名确认人员，精确姓名不模糊匹配，
   const fulfillment=run(input,{orderCreatorGroups:['采购履约']});
   assert.equal(fulfillment.stats.orderCount,17);
   assert.equal(fulfillment.stats.purchaseQty,153);
-  assert.deepEqual(fulfillment.orders.rows.map(row=>row[4]),Array.from({length:17},(_,i)=>'CGDD'+i));
+  assert.deepEqual(fulfillment.orders.rows.map(row=>row[5]),Array.from({length:17},(_,i)=>'CGDD'+i));
   const other=run(input,{orderCreatorGroups:['非采购履约']});
   assert.equal(other.stats.orderCount,3);assert.equal(other.stats.purchaseQty,57);
   const blank=run(input,{orderCreatorGroups:['（空白）']});
@@ -295,7 +295,7 @@ test('采购履约分类与创建人状态月份相交，分类空选同时清�
   const all=run(input);
   const options={orderCreatorGroups:['采购履约'],orderCreators:['李奇'],orderStatuses:['已审核']};
   const selected=run(input,options);
-  assert.deepEqual(selected.orders.rows.map(row=>row[4]),['CGDD0001']);
+  assert.deepEqual(selected.orders.rows.map(row=>row[5]),['CGDD0001']);
   assert.equal(selected.stats.purchaseQty,100);
   assert.deepEqual(selected.receipts,all.receipts);assert.deepEqual(selected.deliveries,all.deliveries);
   for(const groups of [[],['非采购履约']]){
@@ -306,7 +306,7 @@ test('采购履约分类与创建人状态月份相交，分类空选同时清�
   }
   assert.equal(run(input,{...options,month:'2026-10'}).stats.purchaseQty,40);
   for(const value of ['采购履约',0,{},[null],[1]])assert.throws(()=>run(input,{orderCreatorGroups:value}),/采购履约分类筛选/);
-  assert.equal(C.HEADERS.orders.length,12);
+  assert.equal(C.HEADERS.orders.length,13);
 });
 
 test('采购履约名单新增或移除人员同步改变三表，名单去重及去首尾空格不改变数量，错误名单明确报错', () => {
@@ -323,9 +323,9 @@ test('采购履约名单新增或移除人员同步改变三表，名单去重�
   assert.equal(added.stats.receiptCount,2);assert.equal(added.stats.receiptQty,50);
   assert.deepEqual(added.receipts,all.receipts);assert.deepEqual(added.deliveries,all.deliveries);
   const removed=run(input,{...options,fulfillmentCreators:['新同事']});
-  assert.deepEqual(removed.orders.rows.map(row=>row[4]),['CGDD2']);
-  assert.deepEqual(removed.receipts.rows.map(row=>row[4]),['CGDD2']);
-  assert.deepEqual(removed.deliveries.rows.map(row=>row[4]),['CGDD2']);
+  assert.deepEqual(removed.orders.rows.map(row=>row[5]),['CGDD2']);
+  assert.deepEqual(removed.receipts.rows.map(row=>row[5]),['CGDD2']);
+  assert.deepEqual(removed.deliveries.rows.map(row=>row[5]),['CGDD2']);
   assert.equal(removed.stats.receiptQty,10);
   const noMembers=run(input,{...options,fulfillmentCreators:[]});
   assert.equal(noMembers.stats.orderCount,0);assert.equal(noMembers.stats.receiptCount,0);assert.equal(noMembers.deliveries.rows.length,0);
@@ -355,13 +355,13 @@ test('入库履约分类关联全部订单，同类多候选可归类，跨类�
   for(const [group,numbers,qty] of expected){
     const result=run(input,{orderCreatorGroups:[group],orderCreators:[],orderStatuses:[]});
     assert.equal(result.stats.orderCount,0);
-    assert.deepEqual(result.receipts.rows.map(row=>row[5]),numbers);
-    assert.deepEqual(result.deliveries.rows.map(row=>row[5]),numbers);
+    assert.deepEqual(result.receipts.rows.map(row=>row[6]),numbers);
+    assert.deepEqual(result.deliveries.rows.map(row=>row[6]),numbers);
     assert.equal(result.stats.receiptQty,qty);
     totalCount+=result.stats.receiptCount;totalQty+=result.stats.receiptQty;
   }
   assert.equal(totalCount,all.stats.receiptCount);assert.equal(totalQty,all.stats.receiptQty);
-  const issuesByNumber=Object.fromEntries(all.deliveries.rows.map(row=>[row[5],row[17]]));
+  const issuesByNumber=Object.fromEntries(all.deliveries.rows.map(row=>[row[6],row[18]]));
   assert.match(issuesByNumber.RK1,/创建人不一致/);assert.match(issuesByNumber.RK2,/创建人不一致/);assert.equal(issuesByNumber.RK4,'');
   for(const number of ['RK3','RK5'])assert.match(issuesByNumber[number],/采购履约分类不一致[\s\S]*receipts.xlsx \/ Sheet1 第 \d+ 行[\s\S]*orders.xlsx \/ Sheet1 第 \d+ 行/);
   for(const number of ['RK6','RK7','RK8']){
@@ -371,7 +371,7 @@ test('入库履约分类关联全部订单，同类多候选可归类，跨类�
   const selectedAll=run(input,{orderCreatorGroups:all.filters.orderCreatorGroups,orderCreators:[],orderStatuses:[]});
   assert.deepEqual(selectedAll,all);
   const dynamic=run(input,{orderCreatorGroups:['采购履约'],fulfillmentCreators:['李奇','徐英','其他甲','其他乙']});
-  assert.deepEqual(dynamic.deliveries.rows.map(row=>row[5]),['RK1','RK2','RK3']);
+  assert.deepEqual(dynamic.deliveries.rows.map(row=>row[6]),['RK1','RK2','RK3']);
   assert.equal(dynamic.stats.receiptQty,6);
   assert.deepEqual(run(input,{orderCreatorGroups:['采购履约','采购履约']}).receipts,run(input,{orderCreatorGroups:['采购履约']}).receipts);
 });
@@ -395,7 +395,7 @@ test('仓库多选按OR筛选，可全选或空选，与月份和审核状态叠
   const selected=run(input,{warehouseTypes:['采购&交易入库仓','生产材料仓','采购&交易入库仓']});
   assert.equal(selected.stats.receiptCount,3);
   assert.equal(selected.stats.receiptQty,76);
-  assert.deepEqual(selected.deliveries.rows.map(row=>row[5]),['CGRK0001','RK2','RK4']);
+  assert.deepEqual(selected.deliveries.rows.map(row=>row[6]),['CGRK0001','RK2','RK4']);
   assert.deepEqual(selected.orders,all.orders);
   const approved=run(input,{warehouseTypes:['采购&交易入库仓','生产材料仓'],receiptStatus:'已审核'});
   assert.equal(approved.stats.receiptCount,2);
@@ -417,13 +417,13 @@ test('仓库多选按OR筛选，可全选或空选，与月份和审核状态叠
     const deliveries=X.utils.sheet_to_json(b.Sheets.交付情况,{header:1,raw:true}).slice(1);
     assert.deepEqual(orderRows,result.orders.rows);
     assert.deepEqual(receiptRows,result.receipts.rows);
-    assert.deepEqual(deliveries.map(row=>row[5]),result.deliveries.rows.map(row=>row[5]));
-    assert.equal(receiptRows.reduce((sum,row)=>sum+row[12],0),result.stats.purchaseReceiptQty);
-    assert.equal(receiptRows.reduce((sum,row)=>sum+row[13],0),result.stats.internalReceiptQty);
+    assert.deepEqual(deliveries.map(row=>row[6]),result.deliveries.rows.map(row=>row[6]));
+    assert.equal(receiptRows.reduce((sum,row)=>sum+row[13],0),result.stats.purchaseReceiptQty);
+    assert.equal(receiptRows.reduce((sum,row)=>sum+row[14],0),result.stats.internalReceiptQty);
     for(const row of deliveries){
-      assert(['采购&交易入库仓','生产材料仓'].includes(row[9]));
-      assert(['测试入库仓','材料仓'].includes(row[10]));
-      assert.equal(row.length,18);
+      assert(['采购&交易入库仓','生产材料仓'].includes(row[10]));
+      assert(['测试入库仓','材料仓'].includes(row[11]));
+      assert.equal(row.length,19);
     }
   }
 });
@@ -434,23 +434,23 @@ test('采购入库汇总按仓库名称分行，同类型不同仓库不合并�
     receipts:[{}, {'单据编号':'CGRK0001','实收数量':5}, {'单据编号':'RK3','仓库':'另一个入库仓','实收数量':30,'单据类型':'销售公司内部交易采购入库单'}, {'单据编号':'RK4','仓库':'','实收数量':7}]
   });
   assert.equal(result.receipts.rows.length,3);
-  assert(result.receipts.rows.every(row=>row.length===14));
-  const byWarehouse=Object.fromEntries(result.receipts.rows.map(row=>[row[11],row]));
-  assert.equal(byWarehouse['测试入库仓'][10],'采购&交易入库仓');
-  assert.equal(byWarehouse['另一个入库仓'][10],'采购&交易入库仓');
-  assert.deepEqual(byWarehouse['测试入库仓'].slice(12),[45,0]);
-  assert.deepEqual(byWarehouse['另一个入库仓'].slice(12),[0,30]);
-  assert.equal(byWarehouse[''][11],'');
-  assert.deepEqual(byWarehouse[''].slice(12),[7,0]);
+  assert(result.receipts.rows.every(row=>row.length===15));
+  const byWarehouse=Object.fromEntries(result.receipts.rows.map(row=>[row[12],row]));
+  assert.equal(byWarehouse['测试入库仓'][11],'采购&交易入库仓');
+  assert.equal(byWarehouse['另一个入库仓'][11],'采购&交易入库仓');
+  assert.deepEqual(byWarehouse['测试入库仓'].slice(13),[45,0]);
+  assert.deepEqual(byWarehouse['另一个入库仓'].slice(13),[0,30]);
+  assert.equal(byWarehouse[''][12],'');
+  assert.deepEqual(byWarehouse[''].slice(13),[7,0]);
   assert.equal(result.stats.receiptCount,4);
   assert.equal(result.stats.purchaseReceiptQty,52);
   assert.equal(result.stats.internalReceiptQty,30);
   assert.equal(result.stats.receiptQty,82);
-  assert.equal(result.receipts.rows.reduce((sum,row)=>sum+row[12]+row[13],0),82);
+  assert.equal(result.receipts.rows.reduce((sum,row)=>sum+row[13]+row[14],0),82);
   assert.equal(result.deliveries.rows.length,4);
-  assert(result.deliveries.rows.every(row=>row.length===18));
-  assert.deepEqual(result.deliveries.rows.map(row=>row[10]),['测试入库仓','测试入库仓','另一个入库仓','']);
-  assert.deepEqual(result.deliveries.rows.map(row=>row[14]),[40,5,30,7]);
+  assert(result.deliveries.rows.every(row=>row.length===19));
+  assert.deepEqual(result.deliveries.rows.map(row=>row[11]),['测试入库仓','测试入库仓','另一个入库仓','']);
+  assert.deepEqual(result.deliveries.rows.map(row=>row[15]),[40,5,30,7]);
 });
 
 test('按订单号加物料加供应商关联，逐次入库分别判断交期，不重复计入', () => {
@@ -458,7 +458,7 @@ test('按订单号加物料加供应商关联，逐次入库分别判断交期�
     orders:[{}, {'物料编码':'00234','交货日期':'2026/11/10','运营':'运营乙'}],
     receipts:[{}, {'单据编号':'CGRK0002','入库日期':'2026/11/15'}, {'单据编号':'CGRK0003','入库日期':'2026/11/17'}, {'单据编号':'CGRK0004','物料编码':'00234','入库日期':'2026/11/12','SKU':'SKU-02'}]
   });
-  assert.deepEqual(result.deliveries.rows.map(row => [row[2],row[15],row[16]]), [['运营甲',0,'按期'],['运营甲',0,'按期'],['运营甲',2,'逾期'],['运营乙',2,'逾期']]);
+  assert.deepEqual(result.deliveries.rows.map(row => [row[2],row[16],row[17]]), [['运营甲',0,'按期'],['运营甲',0,'按期'],['运营甲',2,'逾期'],['运营乙',2,'逾期']]);
   assert.equal(result.stats.receiptCount,4);
   assert.equal(result.stats.receiptQty,160);
 });
@@ -468,14 +468,14 @@ test('相同订单重复行信息一致只读取一次，日期冲突待核对�
   assert.equal(same.stats.purchaseQty,200);
   assert.equal(same.stats.receiptQty,40);
   assert.equal(same.deliveries.rows.length,1);
-  assert.equal(same.deliveries.rows[0][16],'按期');
+  assert.equal(same.deliveries.rows[0][17],'按期');
   const conflict = run({orders:[{}, {'交货日期':'2026/11/20'}]});
   assert.equal(conflict.stats.receiptQty,40);
   assert.equal(conflict.deliveries.rows[0][1],'海外事业一部');
   assert.equal(conflict.deliveries.rows[0][2],'运营甲');
-  assert.equal(conflict.deliveries.rows[0][13],'');
-  assert.equal(conflict.deliveries.rows[0][16],'待核对');
-  assert.match(conflict.deliveries.rows[0][17],/交货|交期/);
+  assert.equal(conflict.deliveries.rows[0][14],'');
+  assert.equal(conflict.deliveries.rows[0][17],'待核对');
+  assert.match(conflict.deliveries.rows[0][18],/交货|交期/);
 });
 
 test('三表首列创建人保留唯一源值，不同创建人的采购不能合并，入库歧义不任取', () => {
@@ -488,24 +488,24 @@ test('三表首列创建人保留唯一源值，不同创建人的采购不能�
   assert.deepEqual(result.errors,[]);
   assert.equal(result.stats.orderCount,9);assert.equal(result.stats.purchaseQty,900);
   assert.equal(result.orders.rows.length,8);
-  assert.deepEqual(result.orders.rows.filter(row=>row[4]==='CG1').map(row=>[row[0],row[9]]),[['李奇',200]]);
-  assert.deepEqual(result.orders.rows.filter(row=>row[4]==='CG2').map(row=>row[0]),['李奇','徐英']);
-  assert.deepEqual(result.orders.rows.filter(row=>row[4]==='CG6').map(row=>row[0]),['李奇','李 奇']);
+  assert.deepEqual(result.orders.rows.filter(row=>row[5]==='CG1').map(row=>[row[0],row[10]]),[['李奇',200]]);
+  assert.deepEqual(result.orders.rows.filter(row=>row[5]==='CG2').map(row=>row[0]),['李奇','徐英']);
+  assert.deepEqual(result.orders.rows.filter(row=>row[5]==='CG6').map(row=>row[0]),['李奇','李 奇']);
   assert.deepEqual(result.receipts.rows.map(row=>row[0]),['李奇','','','','','']);
   assert.deepEqual(result.deliveries.rows.map(row=>row[0]),['李奇','','','','','']);
   assert.equal(result.stats.receiptCount,6);assert.equal(result.stats.receiptQty,210);
-  assert(result.orders.rows.every(row=>row.length===12));
-  assert(result.receipts.rows.every(row=>row.length===14));
-  assert(result.deliveries.rows.every(row=>row.length===18));
-  const byNumber=Object.fromEntries(result.deliveries.rows.map(row=>[row[5],row]));
-  assert.equal(byNumber.RK1[17],'');assert.equal(byNumber.RK3[17],'');
+  assert(result.orders.rows.every(row=>row.length===13));
+  assert(result.receipts.rows.every(row=>row.length===15));
+  assert(result.deliveries.rows.every(row=>row.length===19));
+  const byNumber=Object.fromEntries(result.deliveries.rows.map(row=>[row[6],row]));
+  assert.equal(byNumber.RK1[18],'');assert.equal(byNumber.RK3[18],'');
   for(const number of ['RK2','RK4','RK6']){
-    assert.match(byNumber[number][17],/创建人不一致，已留空[\s\S]*入库来源：[\s\S]*订单来源：/);
-    assert.equal(byNumber[number][16],'按期');
+    assert.match(byNumber[number][18],/创建人不一致，已留空[\s\S]*入库来源：[\s\S]*订单来源：/);
+    assert.equal(byNumber[number][17],'按期');
   }
-  assert.match(byNumber.RK5[17],/未找到采购订单号/);
+  assert.match(byNumber.RK5[18],/未找到采购订单号/);
   const fulfilled=run(input,{orderCreatorGroups:['采购履约']});
-  assert.deepEqual(fulfilled.deliveries.rows.map(row=>row[5]),['RK1','RK2']);
+  assert.deepEqual(fulfilled.deliveries.rows.map(row=>row[6]),['RK1','RK2']);
   assert.equal(fulfilled.deliveries.rows[1][0],'');
   const inputs={orders:source('orders'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')};
   delete inputs.orders.rows[0].creator;
@@ -513,19 +513,71 @@ test('三表首列创建人保留唯一源值，不同创建人的采购不能�
   for(const kind of ['orders','receipts','deliveries'])assert.equal(rawMissing[kind].rows[0][0],'');
 });
 
+test('采购组织按表头定位，旧文件缺列可用且提示来源，公式异常继续阻止使用', () => {
+  const shifted=book('orders',[{'采购组织':'组织甲'}],[...headers.orders].reverse());
+  const before=JSON.stringify(shifted),parsed=C.readSource(shifted,'orders','组织移位.xlsx');
+  assert.equal(parsed.rows[0].organization,'组织甲');assert.deepEqual(parsed.errors,[]);assert.deepEqual(parsed.warnings,[]);
+  assert.equal(JSON.stringify(shifted),before);
+  const old=C.readSource(book('orders',[{},{}],headers.orders.filter(h=>h!=='采购组织')),'orders','旧订单.xlsx');
+  assert.deepEqual(old.errors,[]);assert.deepEqual(old.rows.map(row=>row.organization),['','']);
+  assert.equal(old.warnings.length,1);assert.match(old.warnings[0],/旧订单.xlsx \/ Sheet1 第 1 行.*缺少“采购组织”列.*留空.*重新上传/);
+  const inputs={orders:old,receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')};
+  const result=C.build(inputs,{month:'2026-11'});
+  for(const kind of ['orders','receipts','deliveries'])assert.equal(result[kind].rows[0][3],'');
+  const b=book('orders');
+  for(const cell of [{t:'e',v:23},{t:'s',f:'A99'},{t:'s',f:'A99',v:''}]){
+    valueCell(b,'orders','采购组织',2,cell);
+    assert.match(C.readSource(b,'orders','组织错误.xlsx').errors.join(' '),/组织错误.xlsx \/ Sheet1 第 2 行 E2（采购组织）.*公式/);
+  }
+  valueCell(b,'orders','采购组织',2,{t:'s',f:'A99',v:'组织乙'});
+  const cached=C.readSource(b,'orders','组织有效.xlsx');
+  assert.deepEqual(cached.errors,[]);assert.equal(cached.rows[0].organization,'组织乙');
+});
+
+test('三表供应商前为采购组织，不同组织的采购分开，入库仅取唯一关联组织且数量不变', () => {
+  const order=(number,organization)=>({'单据编号':number,'采购组织':organization,'创建人':'李奇'});
+  const input={
+    orders:[order('CG1','组织甲'),order('CG1','组织甲'),order('CG2','组织甲'),order('CG2','组织乙'),order('CG3',''),order('CG4','组织甲'),order('CG4','')],
+    receipts:Array.from({length:5},(_,i)=>({'单据编号':'RK'+(i+1),'订单单号':'CG'+(i+1),'实收数量':(i+1)*10}))
+  };
+  const result=run(input);
+  assert.deepEqual(result.errors,[]);
+  assert.equal(result.stats.orderCount,7);assert.equal(result.stats.purchaseQty,700);assert.equal(result.orders.rows.length,6);
+  assert.deepEqual(result.orders.rows.filter(row=>row[5]==='CG1').map(row=>[row[3],row[10]]),[['组织甲',200]]);
+  assert.deepEqual(result.orders.rows.filter(row=>row[5]==='CG2').map(row=>row[3]),['组织甲','组织乙']);
+  assert.deepEqual(result.receipts.rows.map(row=>row[3]),['组织甲','','','','']);
+  assert.deepEqual(result.deliveries.rows.map(row=>row[3]),['组织甲','','','','']);
+  assert.equal(result.stats.receiptCount,5);assert.equal(result.stats.receiptQty,150);
+  const notes=Object.fromEntries(result.deliveries.rows.map(row=>[row[6],row]));
+  assert.equal(notes.RK1[18],'');assert.equal(notes.RK3[18],'');
+  for(const number of ['RK2','RK4']){
+    assert.match(notes[number][18],/采购组织不一致，已留空[\s\S]*入库来源：[\s\S]*订单来源：/);
+    assert.equal(notes[number][17],'按期');assert.equal(notes[number][0],'李奇');
+  }
+  assert.match(notes.RK5[18],/未找到采购订单号/);
+  const selected=run(input,{orderCreatorGroups:['采购履约']});
+  assert.equal(selected.stats.orderCount,7);assert.equal(selected.stats.receiptCount,4);
+  assert.deepEqual(selected.deliveries.rows.map(row=>row[6]),['RK1','RK2','RK3','RK4']);
+  assert.deepEqual(C.HEADERS.orders.slice(0,6),['创建人','事业部','运营','采购组织','供应商','采购订单号']);
+  const inputs={orders:source('orders'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')};
+  delete inputs.orders.rows[0].organization;
+  const rawMissing=C.build(inputs,{month:'2026-11'});
+  for(const kind of ['orders','receipts','deliveries'])assert.equal(rawMissing[kind].rows[0][3],'');
+});
+
 test('归属冲突只留空冲突字段，同一明确交期仍可判断；编号物料供应商未匹配不猜测', () => {
   const conflict = run({orders:[{}, {'运营':'运营乙','事业部':'国内事业部'}]});
   assert.equal(conflict.deliveries.rows[0][1],'');
   assert.equal(conflict.deliveries.rows[0][2],'');
-  assert.equal(conflict.deliveries.rows[0][16],'按期');
-  assert.match(conflict.deliveries.rows[0][17],/事业部|运营/);
+  assert.equal(conflict.deliveries.rows[0][17],'按期');
+  assert.match(conflict.deliveries.rows[0][18],/事业部|运营/);
   assert.equal(conflict.stats.receiptQty,40);
   for (const extra of [{'订单单号':'CGDD其他'},{'物料编码':'其他编码'},{'供应商':'另一家供应商'}]) {
     const result = run({receipts:[extra]});
     assert.equal(result.deliveries.rows[0][1],'');
-    assert.equal(result.deliveries.rows[0][16],'待核对');
+    assert.equal(result.deliveries.rows[0][17],'待核对');
     assert.equal(result.stats.receiptQty,40);
-    assert.match(result.deliveries.rows[0][17],/订单|关联/);
+    assert.match(result.deliveries.rows[0][18],/订单|关联/);
   }
 });
 
@@ -534,34 +586,34 @@ test('采购分工优先产品线明细，只按正确编码补SKU，入库原SK
   X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([headers.division,['00123','旧表SKU']]),'整理');
   const inputs = {orders:source('orders'),receipts:source('receipts'),warehouses:source('warehouses'),division:C.readSource(b,'division','分工.xlsx')};
   const result=C.build(inputs,{month:'2026-11'});
-  assert.equal(result.orders.rows[0][7],'维度SKU');
-  assert.equal(result.receipts.rows[0][8],'SKU-01');
+  assert.equal(result.orders.rows[0][8],'维度SKU');
+  assert.equal(result.receipts.rows[0][9],'SKU-01');
   const fallback=run({division:[]});
-  assert.equal(fallback.orders.rows[0][7],'SKU-01');
+  assert.equal(fallback.orders.rows[0][8],'SKU-01');
   const collision=run({division:[{'SKU':'甲'},{'SKU':'乙'}]});
-  assert.equal(collision.orders.rows[0][7],'');
+  assert.equal(collision.orders.rows[0][8],'');
   assert.match(issues(collision),/SKU/);
 });
 
 test('前导零与业务文本保留，按不同事业部运营分别汇总，空运营不用创建人替代', () => {
   const result=run({orders:[{}, {'事业部':'国内事业部'}, {'运营':'运营乙'}, {'运营':''}]});
   assert.equal(result.orders.rows.length,4);
-  assert(result.orders.rows.every(row=>row[6]==='00123'));
+  assert(result.orders.rows.every(row=>row[7]==='00123'));
   assert(result.orders.rows.some(row=>row[2]===''));
   assert(!result.orders.rows.some(row=>row[2]==='采购员'));
   const b=book('orders');valueCell(b,'orders','物料编码',2,{t:'n',v:123,z:'00000'});
   const inputs={orders:C.readSource(b,'orders','带格式编码.xlsx'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')};
-  assert.equal(C.build(inputs,{month:'2026-11'}).orders.rows[0][6],'00123');
+  assert.equal(C.build(inputs,{month:'2026-11'}).orders.rows[0][7],'00123');
 });
 
 test('小数量精度及明确0保留，单号相同的重复记录各自计数', () => {
   const result=run({orders:[{'采购数量':.1,'累计入库数量':0,'剩余入库数量':.1},{'采购数量':.2,'累计入库数量':0,'剩余入库数量':.2},{'采购数量':0,'累计入库数量':0,'剩余入库数量':0}], receipts:[{'实收数量':.1},{'实收数量':.2},{'实收数量':0}]});
   assert.equal(result.stats.orderCount,3);
-  assert.equal(result.orders.rows[0][9],.3);
-  assert.equal(result.orders.rows[0][10],0);
-  assert.equal(result.orders.rows[0][11],.3);
+  assert.equal(result.orders.rows[0][10],.3);
+  assert.equal(result.orders.rows[0][11],0);
+  assert.equal(result.orders.rows[0][12],.3);
   assert.equal(result.stats.receiptCount,3);
-  assert.deepEqual(result.receipts.rows[0].slice(12),[.3,0]);
+  assert.deepEqual(result.receipts.rows[0].slice(13),[.3,0]);
 });
 
 test('原生Excel日期、1904日期系统、日期对象均按实际日判断，非法日期不归入月份', () => {
@@ -572,13 +624,13 @@ test('原生Excel日期、1904日期系统、日期对象均按实际日判断�
     valueCell(b,'orders','交货日期',2,{t:'n',v:(Date.UTC(2026,10,15)-start)/86400000,z:'yyyy-mm-dd'});
     const result=C.build({orders:C.readSource(b,'orders','日期.xlsx'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
     assert.equal(result.stats.orderCount,1);
-    assert.equal(result.orders.rows[0][5],'2026-11-01');
-    assert.equal(result.deliveries.rows[0][13],'2026-11-15');
+    assert.equal(result.orders.rows[0][6],'2026-11-01');
+    assert.equal(result.deliveries.rows[0][14],'2026-11-15');
   }
   const b=book('receipts');valueCell(b,'receipts','入库日期',2,{t:'d',v:new Date('2026-11-17T00:00:00Z')});
   const typed=C.build({orders:source('orders'),receipts:C.readSource(b,'receipts','日期.xlsx'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
-  assert.equal(typed.deliveries.rows[0][12],'2026-11-17');
-  assert.equal(typed.deliveries.rows[0][15],2);
+  assert.equal(typed.deliveries.rows[0][13],'2026-11-17');
+  assert.equal(typed.deliveries.rows[0][16],2);
   const invalid=run({orders:[{'采购日期':'2026-11-31'}]});
   assert.equal(invalid.stats.orderCount,0);
   assert.match(issues(invalid),/日期|时间/);
@@ -608,7 +660,7 @@ test('仓库缺失和映射冲突不丢入库，保留核对来源', () => {
     assert.equal(result.stats.receiptQty,40);
     assert.equal(result.deliveries.rows.length,1);
     assert.match(issues(result),/仓库/);
-    assert.match(result.deliveries.rows[0][17],/仓库/);
+    assert.match(result.deliveries.rows[0][18],/仓库/);
   }
 });
 
@@ -660,17 +712,17 @@ test('汇总按采购订单号和采购入库号分行，同号同物料累加�
   });
   assert.deepEqual(result.errors,[]);
   assert.equal(result.orders.rows.length,2);
-  assert.deepEqual(result.orders.rows.map(r=>[r[4],...r.slice(9)]),[['000012',100.25,40,60.25],['000013',100,40,60]]);
-  assert.deepEqual(result.receipts.rows.map(r=>[r[4],r[5],...r.slice(12)]),[
+  assert.deepEqual(result.orders.rows.map(r=>[r[5],...r.slice(10)]),[['000012',100.25,40,60.25],['000013',100,40,60]]);
+  assert.deepEqual(result.receipts.rows.map(r=>[r[5],r[6],...r.slice(13)]),[
     ['000012','000021',.3,0],['000012','000022',0,0],['000013','000021',5,0],['','000023',7,0]
   ]);
   assert.equal(result.stats.purchaseQty,200.25);assert.equal(result.stats.receiptQty,12.3);
   const bytes=await require('../kingdee-purchase-export.js')(result), b=X.read(bytes,{type:'array',cellNF:true});
   for(const [key,name] of [['orders','采购订单汇总'],['receipts','采购入库汇总']]){
     assert.deepEqual(exportedRows(b.Sheets[name],key),result[key].rows);
-    assert.equal(b.Sheets[name].E2.t,'s');assert.equal(b.Sheets[name].E2.v,'000012');
+    assert.equal(b.Sheets[name].F2.t,'s');assert.equal(b.Sheets[name].F2.v,'000012');
   }
-  assert.equal(b.Sheets.采购入库汇总.F2.t,'s');assert.equal(b.Sheets.采购入库汇总.F2.v,'000021');
+  assert.equal(b.Sheets.采购入库汇总.G2.t,'s');assert.equal(b.Sheets.采购入库汇总.G2.v,'000021');
 });
 
 test('来源单号按表头读取，兼容采购入库号并保留数值格式中的前导零', () => {
@@ -679,9 +731,9 @@ test('来源单号按表头读取，兼容采购入库号并保留数值格式�
   valueCell(receipts,'receipts','订单单号',2,{t:'n',v:12,z:'000000'});
   receipts.Sheets.Sheet1.B1={t:'s',v:'采购入库号'};
   const result=C.build({orders:C.readSource(orders,'orders'),receipts:C.readSource(receipts,'receipts'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
-  assert.equal(result.orders.rows[0][4],'000012');
-  assert.deepEqual(result.receipts.rows[0].slice(4,6),['000012','000021']);
-  assert.equal(result.deliveries.rows[0][16],'按期');
+  assert.equal(result.orders.rows[0][5],'000012');
+  assert.deepEqual(result.receipts.rows[0].slice(5,7),['000012','000021']);
+  assert.equal(result.deliveries.rows[0][17],'按期');
 });
 
 test('三表保留来源供应商，汇总按供应商与日期分别分组且数量不变', () => {
@@ -702,11 +754,11 @@ test('汇总只取采购日期，创建日期字段不参与读取和分组，�
   for(const label of ['创建日期','创建时间']){
     const h=headers.orders.filter(v=>v!=='创建日期').concat(label);
     const result=build(book('orders',[{[label]:'2026/10/31 23:59:59'},{[label]:'2026/11/02 09:00:00'}],h));
-    assert.equal(result.orders.rows.length,1);assert.equal(result.orders.rows[0][5],'2026-11-01');assert.equal(result.orders.rows[0][9],200);
+    assert.equal(result.orders.rows.length,1);assert.equal(result.orders.rows[0][6],'2026-11-01');assert.equal(result.orders.rows[0][10],200);
     assert.doesNotMatch(issues(result),/创建日期|创建时间/);
   }
   const missing=build(book('orders',[{}],headers.orders.filter(v=>v!=='创建日期')));
-  assert.equal(missing.orders.rows[0][5],'2026-11-01');assert.doesNotMatch(issues(missing),/创建日期|创建时间/);
+  assert.equal(missing.orders.rows[0][6],'2026-11-01');assert.doesNotMatch(issues(missing),/创建日期|创建时间/);
   const ignored=book('orders');valueCell(ignored,'orders','创建日期',2,{t:'e',v:23});
   assert.deepEqual(build(ignored).errors,[]);
   for(const date of ['', '2026-02-30', '-', false]){
