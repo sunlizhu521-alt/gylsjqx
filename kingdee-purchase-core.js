@@ -9,7 +9,7 @@
     deliveries: ['事业部','运营','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']
   };
   const FIELDS = {
-    orders: {number:['单据编号','采购订单号'],date:['采购日期'],supplier:['供应商','供应商名称'],status:['单据状态'],closing:['关闭状态'],business:['业务关闭','业务关闭状态'],material:['物料编码'],name:['物料名称','名称'],department:['事业部'],operator:['运营'],quantity:['采购数量'],delivered:['累计入库数量'],remaining:['剩余入库数量'],deadline:['交货日期'],sku:['SKU']},
+    orders: {number:['单据编号','采购订单号'],date:['采购日期'],supplier:['供应商','供应商名称'],status:['单据状态'],closing:['关闭状态'],business:['业务关闭','业务关闭状态'],material:['物料编码'],name:['物料名称','名称'],department:['事业部'],operator:['运营'],creator:['创建人'],quantity:['采购数量'],delivered:['累计入库数量'],remaining:['剩余入库数量'],deadline:['交货日期'],sku:['SKU']},
     receipts: {type:['单据类型'],number:['单据编号','入库单号','采购入库号'],date:['入库日期'],supplier:['供应商','供应商名称'],status:['单据状态'],material:['物料编码'],name:['物料名称','名称'],quantity:['实收数量'],warehouse:['仓库','仓库名称'],order:['订单单号','采购订单号'],sku:['SKU']},
     division: {material:['正确物料编码','物料编码'],sku:['SKU']},
     warehouses: {warehouse:['金蝶名称','仓库名称'],type:['仓库类型']}
@@ -89,7 +89,7 @@
         const label = aliases.map(norm).find(v => labels.has(v)), cols = labels.get(label);
         columns[field] = cols?.[0] ?? null;
         if (cols?.length > 1) duplicate.push(aliases[0]);
-        if (!cols && !(kind === 'orders' && field === 'sku')) missing.push(aliases[0]);
+        if (!cols && !(kind === 'orders' && ['sku','creator'].includes(field))) missing.push(aliases[0]);
       }
       const score = Object.values(columns).filter(c => c != null).length;
       if (!best || score > best.score) best = {row,columns,duplicate,missing,score,dataRows};
@@ -112,6 +112,7 @@
   function readSource(book, kind, filename = '未命名文件.xlsx') {
     const {name,header} = selectSheet(book,kind,filename), sheet = book.Sheets[name];
     const result = {kind,filename,rows:[],errors:[],warnings:[]}, date1904 = !!book.Workbook?.WBProps?.date1904;
+    if (kind === 'orders' && header.columns.creator == null) result.warnings.push(location(filename,name,header.row)+'：缺少“创建人”列，创建人筛选按“（空白）”处理；可补充来源列后重新上传');
     for (const r of [...header.dataRows].sort((a,b)=>a-b)) {
       if (r <= header.row) continue;
       const raw = {}, row = {source:location(filename,name,r)};
@@ -200,15 +201,16 @@
     if (!/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(month || '')) throw Error('请选择有效月份');
     return month.slice(0,4)+'年'+month.slice(5)+'月金蝶采购订单和采购入库单.xlsx';
   }
-  function selectedStatuses(options, key, legacyKey, label) {
-    const values = Object.prototype.hasOwnProperty.call(options,key) ? options[key] : options[legacyKey] ? [options[legacyKey]] : null;
+  function selectedNames(options, key, label, legacyKey) {
+    const values = Object.prototype.hasOwnProperty.call(options,key) ? options[key] : legacyKey && options[legacyKey] ? [options[legacyKey]] : null;
     if (values != null && (!Array.isArray(values) || values.some(value=>typeof value !== 'string'))) throw Error(label+'筛选须为名称数组或全部');
     return values == null ? null : new Set(values);
   }
   function build(sources, options = {}) {
     const month = options.month || previousMonth(); filename(month);
-    const selectedOrderStatuses = selectedStatuses(options,'orderStatuses','orderStatus','采购单据状态');
-    const selectedReceiptStatuses = selectedStatuses(options,'receiptStatuses','receiptStatus','入库单据状态');
+    const selectedOrderStatuses = selectedNames(options,'orderStatuses','采购单据状态','orderStatus');
+    const selectedReceiptStatuses = selectedNames(options,'receiptStatuses','入库单据状态','receiptStatus');
+    const selectedOrderCreators = selectedNames(options,'orderCreators','创建人');
     if (options.warehouseTypes != null && (!Array.isArray(options.warehouseTypes) || options.warehouseTypes.some(type=>typeof type !== 'string'))) throw Error('仓库类型筛选须为名称数组或全部');
     const selectedWarehouseTypes = options.warehouseTypes == null ? null : new Set(options.warehouseTypes);
     const kinds = Object.keys(FIELDS);
@@ -234,10 +236,11 @@
     };
     const filters = {
       orderStatuses:[...new Set(orders.map(r=>r.status || '（空白）'))],
+      orderCreators:[...new Set(orders.map(r=>r.creator || '（空白）'))],
       receiptStatuses:[...new Set(receipts.map(r=>r.status || '（空白）'))],
       warehouseTypes:[...new Set(receipts.map(warehouseFor))]
     };
-    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')));
+    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')));
     const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))));
     const og = new Map(), rg = new Map(), deliveries = [];
     const totals = Object.fromEntries(['purchaseQty','deliveredQty','remainingQty','purchaseReceiptQty','internalReceiptQty','receiptQty'].map(k=>[k,accumulator()]));

@@ -11,6 +11,7 @@
   let result = null, exporting = false, issues = [], cacheQueue = Promise.resolve();
   const filters = {
     order:{field:'orderStatus',key:'orderStatuses',selection:null,values:[]},
+    creator:{field:'orderCreator',key:'orderCreators',selection:null,values:[]},
     receipt:{field:'receiptStatus',key:'receiptStatuses',selection:null,values:[]},
     warehouse:{field:'warehouseType',key:'warehouseTypes',selection:null,values:[]}
   };
@@ -71,7 +72,7 @@
       $('clear-'+kind).hidden=slots[kind].state==='empty';
       $('clear-'+kind).disabled=exporting;
     }
-    for(const id of ['reportMonth','orderStatus','receiptStatus','warehouseType']) $(id).disabled=exporting;
+    for(const id of ['reportMonth',...Object.values(filters).map(filter=>filter.field)]) $(id).disabled=exporting;
     $('download').disabled=exporting || !canDownload();
   }
   function preview(kind) {
@@ -99,7 +100,7 @@
     filter.values=values;
     if(filter.selection!==null)filter.selection=filter.selection.filter(value=>values.includes(value));
     const selected=new Set(filter.selection ?? values);
-    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':'状态');
+    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':'状态');
     $(name+'Choices').replaceChildren();
     for(const value of values){
       const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
@@ -145,7 +146,7 @@
     controls();
   }
   function resetFilter(kind){
-    const names={orders:['order'],receipts:['receipt','warehouse'],warehouses:['warehouse']}[kind] || [];
+    const names={orders:['order','creator'],receipts:['receipt','warehouse'],warehouses:['warehouse']}[kind] || [];
     for(const name of names){filters[name].selection=null;filterOptions(name);$(name+'Filter').open=false;}
   }
   async function parseFile(kind,bytes,filename) {

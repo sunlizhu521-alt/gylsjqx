@@ -50,7 +50,7 @@ function harness(options={}){
   for(const m of html.matchAll(/\bid="([^"]+)"/g))nodes.set(m[1],new Element());
   const doc=Object.assign(new Element('document'),{getElementById:id=>{assert(nodes.has(id),id);return nodes.get(id);},createElement:tag=>new Element(tag),body:new Element('body')});
   const parentDoc=Object.assign(new Element('document'),{createElement:tag=>new Element(tag),body:new Element('body')});
-  for(const [name,field] of [['order','orderStatus'],['receipt','receiptStatus'],['warehouse','warehouseType']]){
+  for(const [name,field] of [['order','orderStatus'],['creator','orderCreator'],['receipt','receiptStatus'],['warehouse','warehouseType']]){
     nodes.get(name+'Filter').append(nodes.get(name+'Summary'),nodes.get(field));
     nodes.get(field).append(nodes.get(name+'All'),nodes.get(name+'None'),nodes.get(name+'Choices'));
   }
@@ -64,7 +64,7 @@ function harness(options={}){
       const rows=sources.orders.rows.map(row=>['事业部','运营','供应商甲','CGDD0001','2026-10-31','0001','SKU',row.name,row.quantity,0,row.quantity]);
       const warehouseTypes=['材料仓','配件仓','未匹配仓库'];
       const receiptRows=warehouseTypes.filter(type=>settings.warehouseTypes==null || settings.warehouseTypes.includes(type)).map(type=>['事业部','运营','供应商甲','CGDD0001','CGRK0001','2026-11-19','0001','SKU',sources.receipts.rows[0].name,type,'仓库甲',3,1]);
-      return {month:settings.month,orders:{rows},receipts:{rows:receiptRows},deliveries:{rows:[]},errors:Object.values(sources).flatMap(s=>s.errors),warnings:Object.values(sources).flatMap(s=>s.warnings),stats:{orderCount:rows.length,receiptCount:receiptRows.length,purchaseQty:rows.reduce((n,r)=>n+r[8],0),deliveredQty:0,remainingQty:0,purchaseReceiptQty:receiptRows.length*3,internalReceiptQty:receiptRows.length,receiptQty:receiptRows.length*4},filters:{orderStatuses:['已审核','创建','（空白）'],receiptStatuses:['已审核','审核中'],warehouseTypes}};
+      return {month:settings.month,orders:{rows},receipts:{rows:receiptRows},deliveries:{rows:[]},errors:Object.values(sources).flatMap(s=>s.errors),warnings:Object.values(sources).flatMap(s=>s.warnings),stats:{orderCount:rows.length,receiptCount:receiptRows.length,purchaseQty:rows.reduce((n,r)=>n+r[8],0),deliveredQty:0,remainingQty:0,purchaseReceiptQty:receiptRows.length*3,internalReceiptQty:receiptRows.length,receiptQty:receiptRows.length*4},filters:{orderCreators:['李奇','徐英','（空白）'],orderStatuses:['已审核','创建','（空白）'],receiptStatuses:['已审核','审核中'],warehouseTypes}};
     },...options.core
   };
   const db=options.db||database(),storage=options.storage||localStore();
@@ -76,7 +76,7 @@ function harness(options={}){
   const get=id=>nodes.get(id);
   const filterInputs=name=>get(name+'Choices').children.flatMap(label=>label.children.filter(child=>child.tagName==='INPUT'));
   const warehouseInputs=()=>filterInputs('warehouse');
-  const check=async(name,value,checked)=>{const input=filterInputs(name).find(node=>node.value===value);assert(input,'筛选选项不存在：'+value);input.checked=checked;await get({order:'orderStatus',receipt:'receiptStatus',warehouse:'warehouseType'}[name]).dispatch('change',input);};
+  const check=async(name,value,checked)=>{const input=filterInputs(name).find(node=>node.value===value);assert(input,'筛选选项不存在：'+value);input.checked=checked;await get({order:'orderStatus',creator:'orderCreator',receipt:'receiptStatus',warehouse:'warehouseType'}[name]).dispatch('change',input);};
   const select=async(name,values)=>{await get(name+'None').click();for(const value of values)await check(name,value,true);};
   return {get,db,storage,downloads,exports,builds,reads,doc,parentDoc,warehouseInputs,filterInputs,check,select,
     checkWarehouse:(value,checked)=>check('warehouse',value,checked),
@@ -93,7 +93,7 @@ test('四槽齐备才生成三表，月份与状态筛选只重算，不重新�
  assert.equal(h.get('download').disabled,false);assert.equal(h.get('result').hidden,false);
  const count=h.reads.length;
  await h.change('reportMonth','2026-10');await h.select('order',['创建']);await h.select('receipt',['审核中']);await h.get('warehouseNone').click();await h.checkWarehouse('未匹配仓库',true);
- assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',orderStatuses:['创建'],receiptStatuses:['审核中'],warehouseTypes:['未匹配仓库']});
+ assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',orderStatuses:['创建'],orderCreators:null,receiptStatuses:['审核中'],warehouseTypes:['未匹配仓库']});
  await h.get('download').click();assert.equal(h.downloads[0],'2026年10月金蝶采购订单和采购入库单.xlsx');assert.equal(h.exports[0].month,'2026-10');
  await h.change('reportMonth','2026-13');assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
 });
@@ -164,10 +164,13 @@ test('真实核心集成：四份Excel上传、日期和状态筛选、下载结
  const h=harness({core:{...real,previousMonth:()=> '2026-11'}});await flush();
  await h.upload('division',input('分工.xlsx',[['正确物料编码','SKU'],['000123','型号甲']]));
  await h.upload('warehouses',input('仓库.xlsx',[['金蝶名称','仓库类型'],['仓库甲','采购&交易入库仓']]));
- const headers=['单据编号','采购日期','供应商','单据状态','关闭状态','业务关闭','物料编码','物料名称','事业部','运营','采购数量','累计入库数量','剩余入库数量','交货日期','创建时间'];
- await h.upload('orders',input('订单.xlsx',[headers,['CGDD0001','2026/11/1','供应商甲','已审核','未关闭','正常','000123','商品甲','事业部甲','运营甲',10,8,2,'2026/11/20','2026/10/31 12:01:02'],['CGDD0002','2026/11/1','供应商甲','创建','未关闭','正常','000123','商品甲','事业部甲','运营甲',3,0,3,'2026/11/21','2026/11/01 09:00:00']]));
+ const headers=['单据编号','采购日期','供应商','单据状态','关闭状态','业务关闭','物料编码','物料名称','事业部','运营','采购数量','累计入库数量','剩余入库数量','交货日期','创建时间','创建人'];
+ await h.upload('orders',input('订单.xlsx',[headers,['CGDD0001','2026/11/1','供应商甲','已审核','未关闭','正常','000123','商品甲','事业部甲','运营甲',10,8,2,'2026/11/20','2026/10/31 12:01:02','李奇'],['CGDD0002','2026/11/1','供应商甲','创建','未关闭','正常','000123','商品甲','事业部甲','运营甲',3,0,3,'2026/11/21','2026/11/01 09:00:00','徐英']]));
  await h.upload('receipts',input('入库.xlsx',[['单据类型','单据编号','入库日期','供应商','单据状态','物料编码','物料名称','实收数量','仓库','订单单号','SKU'],['标准采购入库','CGRK0001','2026/11/19','供应商甲','已审核','000123','商品甲',8,'仓库甲','CGDD0001','型号甲']]));
  assert.equal(h.get('download').disabled,false);assert.match(h.get('ordersStats').textContent,/采购数量 13.00/);assert.match(h.get('deliveriesPreview').innerHTML,/>按期</);
+ await h.select('creator',['徐英']);assert.match(h.get('ordersStats').textContent,/采购数量 3.00/);await h.get('download').click();
+ assert.equal(h.exports[0].orders.rows[0][3],'CGDD0002');assert.equal(h.exports[0].receipts.rows.length,1);assert.equal(h.exports[0].deliveries.rows[0][3],'CGDD0001');
+ h.exports.length=0;await h.get('creatorAll').click();
  await h.select('order',['已审核']);assert.match(h.get('ordersStats').textContent,/采购数量 10.00/);await h.get('download').click();
  assert.equal(h.exports[0].orders.rows[0][8],10);assert.equal(h.exports[0].deliveries.rows[0][11],'2026-11-19');assert.equal(h.exports[0].deliveries.rows[0][12],'2026-11-20');assert.deepEqual(h.exports[0].receipts.rows[0].slice(11),[8,0]);
  assert.doesNotMatch(h.get('receiptsPreview').innerHTML,/>入库数量</);assert.match(h.get('deliveriesPreview').innerHTML,/>入库数量</);
@@ -292,7 +295,7 @@ test('两类单据状态支持多选、清空、全选，切月保留；只重�
 
 test('选项内点击保留面板，点击其他筛选或页面外部收起，首页父页面同样生效',async()=>{
  const h=harness({parentMode:'same-origin'});await fill(h);
- for(const name of ['order','receipt','warehouse']){
+ for(const name of ['order','creator','receipt','warehouse']){
   const panel=h.get(name+'Filter');panel.open=true;
   await h.doc.dispatch('click',h.filterInputs(name)[0]);assert.equal(panel.open,true,'选项内点击');
   await h.doc.dispatch('click',h.get(name+'None'));assert.equal(panel.open,true,'清空按钮内点击');
@@ -300,4 +303,17 @@ test('选项内点击保留面板，点击其他筛选或页面外部收起，�
   panel.open=true;await h.doc.dispatch('click',h.get('reportMonth'));assert.equal(panel.open,false,'页面其他位置');
   panel.open=true;await h.parentDoc.dispatch('click',h.parentDoc.body);assert.equal(panel.open,false,'首页父页面');
  }
+});
+
+
+test('创建人多选与状态独立，切月和替换入库保留，替换订单重置',async()=>{
+ const h=harness();await fill(h);assert.equal(h.builds.at(-1).settings.orderCreators,null);
+ await h.select('creator',['李奇','徐英']);assert.deepEqual(h.builds.at(-1).settings.orderCreators,['李奇','徐英']);assert.equal(h.get('creatorSummary').textContent,'已选 2 项');
+ const reads=h.reads.length;await h.change('reportMonth','2026-10');await h.select('order',['已审核']);assert.equal(h.reads.length,reads);
+ assert.deepEqual(h.builds.at(-1).settings.orderCreators,['李奇','徐英']);
+ await h.upload('receipts',file('新入库.xlsx'));assert.deepEqual(h.builds.at(-1).settings.orderCreators,['李奇','徐英']);
+ await h.get('creatorNone').click();assert.deepEqual(h.builds.at(-1).settings.orderCreators,[]);assert.equal(h.get('creatorSummary').textContent,'未选创建人');
+ await h.get('creatorAll').click();assert.equal(h.builds.at(-1).settings.orderCreators,null);
+ await h.select('creator',['（空白）']);await h.upload('orders',file('新订单.xlsx'));assert.equal(h.builds.at(-1).settings.orderCreators,null);
+ await h.select('creator',['李奇']);await h.get('clear-orders').click();assert.equal(h.filterInputs('creator').length,0);assert.equal(h.get('creatorSummary').textContent,'全部');
 });

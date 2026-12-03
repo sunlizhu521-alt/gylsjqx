@@ -166,6 +166,61 @@ test('新状态筛选的全部值覆盖旧单选，旧字段缺省兼容，非�
   }
 });
 
+test('创建人按表头定位且缺列兼容，源值及空白不从运营或其他人名推断', () => {
+  const moved=book('orders',[{'创建人':'李奇'},{'单据编号':'CGDD2','创建人':''}], [...headers.orders].reverse());
+  const parsed=C.readSource(moved,'orders','创建人移位.xlsx');
+  assert.deepEqual(parsed.errors,[]);
+  assert.deepEqual(parsed.rows.map(row=>row.creator),['李奇','']);
+  assert.deepEqual(parsed.warnings,[]);
+  const absent=C.readSource(book('orders',[{},{}],headers.orders.filter(h=>h!=='创建人')),'orders','旧采购订单.xlsx');
+  assert.deepEqual(absent.errors,[]);
+  assert.deepEqual(absent.rows.map(row=>row.creator),['','']);
+  assert.equal(absent.warnings.length,1);
+  assert.match(absent.warnings[0],/旧采购订单.xlsx \/ Sheet1 第 1 行.*缺少“创建人”列.*（空白）/);
+  const inputs={orders:absent,receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')};
+  const result=C.build(inputs,{month:'2026-11',orderCreators:['（空白）']});
+  assert.equal(result.stats.orderCount,2);
+  assert.deepEqual(result.filters.orderCreators,['（空白）']);
+  const invalid=book('orders');
+  for(const cell of [{t:'e',v:23},{t:'s',f:'A99'},{t:'s',f:'A99',v:''}]){
+    valueCell(invalid,'orders','创建人',2,cell);
+    assert.match(C.readSource(invalid,'orders','错误人名.xlsx').errors.join(' '),/错误人名.xlsx \/ Sheet1 第 2 行 Q2（创建人）.*公式/);
+  }
+  valueCell(invalid,'orders','创建人',2,{t:'s',f:'A99',v:'李奇'});
+  const valid=C.readSource(invalid,'orders','有效人名.xlsx');
+  assert.deepEqual(valid.errors,[]);assert.equal(valid.rows[0].creator,'李奇');
+});
+
+test('创建人多选只筛采购汇总，与月份及状态相交且不改变入库或交付关联', () => {
+  const input={orders:[
+    {'创建人':'李奇'},
+    {'创建人':'徐英','单据编号':'CGDD2','采购数量':10,'累计入库数量':0,'剩余入库数量':10},
+    {'创建人':'李奇','单据编号':'CGDD3','采购数量':20,'单据状态':'创建'},
+    {'创建人':'徐英','单据编号':'CGDD4','采购数量':30,'采购日期':'2026/10/31'},
+    {'创建人':'','单据编号':'CGDD5','采购数量':5},
+    {'创建人':'李 奇','单据编号':'CGDD6','采购数量':7}
+  ]};
+  const all=run(input);
+  assert.deepEqual(all.filters.orderCreators,['李奇','徐英','（空白）','李 奇']);
+  for(const value of [null,undefined])assert.deepEqual(run(input,{orderCreators:value}),all);
+  const selected=run(input,{orderCreators:['李奇','徐英','李奇'],orderStatuses:['已审核']});
+  assert.equal(selected.stats.orderCount,2);
+  assert.equal(selected.stats.purchaseQty,110);
+  assert.equal(selected.stats.deliveredQty,40);
+  assert.equal(selected.stats.remainingQty,70);
+  assert.deepEqual(selected.orders.rows.map(row=>row[3]),['CGDD0001','CGDD2']);
+  assert.deepEqual(selected.receipts,all.receipts);assert.deepEqual(selected.deliveries,all.deliveries);
+  for(const [creators,count] of [[[],0],[['徐英'],1],[['（空白）'],1]]){
+    const result=run(input,{orderCreators:creators});
+    assert.equal(result.stats.orderCount,count);
+    assert.deepEqual(result.receipts,all.receipts);assert.deepEqual(result.deliveries,all.deliveries);
+    assert.equal(result.deliveries.rows[0][15],'按期');
+  }
+  assert.equal(run(input,{month:'2026-10',orderCreators:['徐英']}).stats.purchaseQty,30);
+  for(const value of ['李奇',0,{},[null],[1]])assert.throws(()=>run(input,{orderCreators:value}),/创建人筛选/);
+  assert.equal(C.HEADERS.orders.length,11);
+});
+
 test('仓库多选按OR筛选，可全选或空选，与月份和审核状态叠加且不影响采购', async () => {
   const input={
     receipts:[
@@ -452,7 +507,7 @@ test('三表保留来源供应商，汇总按供应商与日期分别分组且�
   assert.equal(result.stats.purchaseQty,300);assert.equal(result.stats.receiptQty,120);
 });
 
-test('汇总只取采购日期，创建字段不再参与读取和分组，采购日期异常不使用创建日期补齐', () => {
+test('汇总只取采购日期，创建日期字段不参与读取和分组，采购日期异常不使用创建日期补齐', () => {
   const build=b=>C.build({orders:C.readSource(b,'orders','采购日期测试.xlsx'),receipts:source('receipts'),division:source('division'),warehouses:source('warehouses')},{month:'2026-11'});
   for(const label of ['创建日期','创建时间']){
     const h=headers.orders.filter(v=>v!=='创建日期').concat(label);
