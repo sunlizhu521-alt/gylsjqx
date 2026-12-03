@@ -253,6 +253,37 @@ test('采购履约分类覆盖16名确认人员，精确姓名不模糊匹配，
   assert.deepEqual(run({orders:[{'创建人':'李奇'}]}).filters.orderCreatorGroups,['采购履约','非采购履约']);
 });
 
+test('创建人候选随采购履约分类及名单联动，不受月份状态或已选创建人限制', () => {
+  const input={orders:[
+    {'创建人':'李奇'},
+    {'创建人':'外部甲','单据编号':'CG2'},
+    {'创建人':'徐英','单据编号':'CG3','单据状态':'创建','采购日期':'2026/10/31'},
+    {'创建人':'','单据编号':'CG4'},
+    {'创建人':'外部乙','单据编号':'CG5'},
+    {'创建人':'李奇','单据编号':'CG6'}
+  ]};
+  const all=['李奇','外部甲','徐英','（空白）','外部乙'];
+  const candidates=options=>run(input,options).filters.orderCreators;
+  for(const groups of [null,undefined])assert.deepEqual(candidates({orderCreatorGroups:groups}),all);
+  for(const [groups,expected] of [
+    [[],[]],
+    [['采购履约'],['李奇','徐英']],
+    [['非采购履约'],['外部甲','外部乙']],
+    [['（空白）'],['（空白）']],
+    [['待核对'],[]],
+    [['非采购履约','采购履约','采购履约'],['李奇','外部甲','徐英','外部乙']],
+    [['（空白）','采购履约','待核对'],['李奇','徐英','（空白）']],
+    [['采购履约','非采购履约','（空白）','待核对'],all]
+  ])assert.deepEqual(candidates({orderCreatorGroups:groups}),expected);
+  const options={orderCreatorGroups:['采购履约'],month:'2026-12',orderStatuses:[],orderCreators:['外部甲']};
+  assert.deepEqual(candidates(options),['李奇','徐英']);
+  assert.deepEqual(candidates({...options,fulfillmentCreators:['外部甲','李奇','外部甲']}),['李奇','外部甲']);
+  assert.deepEqual(candidates({...options,fulfillmentCreators:[]}),[]);
+  const selected=run(input,{orderCreatorGroups:['采购履约'],orderCreators:['李奇'],orderStatuses:['已审核']});
+  assert.equal(selected.stats.orderCount,2);assert.equal(selected.stats.purchaseQty,200);
+  assert.deepEqual(selected.receipts,run(input).receipts);assert.deepEqual(selected.deliveries,run(input).deliveries);
+});
+
 test('采购履约分类与创建人状态月份相交，分类空选同时清空三表', () => {
   const input={orders:[
     {'创建人':'李奇'},

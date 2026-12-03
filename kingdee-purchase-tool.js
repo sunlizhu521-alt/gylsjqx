@@ -114,7 +114,11 @@
   function filterOptions(name, values=[]) {
     const filter=filters[name],previous=filter.selection;
     filter.values=values;
-    if(filter.selection!==null)filter.selection=filter.selection.filter(value=>values.includes(value));
+    if(filter.selection!==null){
+      filter.selection=filter.selection.filter(value=>values.includes(value));
+      // 分类或人员名单改变后，已选人员全部失效时恢复全部；主动清空仍保留。
+      if(name==='creator' && previous.length && !filter.selection.length)filter.selection=null;
+    }
     const selected=new Set(filter.selection ?? values);
     $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':name==='creatorGroup'?'分类':'状态');
     $(name+'Choices').replaceChildren();

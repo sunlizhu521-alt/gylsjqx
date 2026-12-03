@@ -247,7 +247,7 @@
     };
     const filters = {
       orderStatuses:[...new Set(orders.map(r=>r.status || '（空白）'))],
-      orderCreators:[...new Set(orders.map(r=>r.creator || '（空白）'))],
+      orderCreators:[...new Set(orders.filter(r=>selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))).map(r=>r.creator || '（空白）'))],
       orderCreatorGroups:['采购履约','非采购履约',...(orders.some(r=>!r.creator)?['（空白）']:[]),...([...receiptCreatorGroups.values()].includes('待核对')?['待核对']:[])],
       receiptStatuses:[...new Set(receipts.map(r=>r.status || '（空白）'))],
       warehouseTypes:[...new Set(receipts.map(warehouseFor))]

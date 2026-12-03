@@ -335,6 +335,33 @@ test('采购履约分类多选默认全部，可与创建人叠加；换订单�
  const names=h.get('fulfillmentNames').value;await h.upload('orders',file('新订单.xlsx'));assert.equal(h.builds.at(-1).settings.orderCreatorGroups,null);assert.equal(h.get('fulfillmentNames').value,names);
 });
 
+test('真实核心联动：分类缩小创建人选项，保留有效选择，失效恢复全部，主动清空不覆盖',async()=>{
+ const real=require('../kingdee-purchase-core.js');
+ const h=harness({core:{build:real.build}});await flush();
+ const order={date:'2026-11-01',supplier:'供应商甲',material:'0001',sku:'SKU',name:'商品',department:'事业部',operator:'运营',closing:'未关闭',business:'正常',quantity:10,delivered:0,remaining:10,deadline:'2026-11-20',status:'已审核'};
+ await h.upload('orders',file('订单.xlsx',{rows:['李奇','徐英','外部人员',''].map((creator,i)=>({...order,number:'PO'+i,creator}))}));
+ await h.upload('division',file('分工.xlsx',{rows:[]}));await h.upload('warehouses',file('仓库.xlsx',{rows:[]}));await h.upload('receipts',file('入库.xlsx',{rows:[]}));
+ const names=()=>h.filterInputs('creator').map(node=>node.value);
+ assert.deepEqual(names(),['李奇','徐英','外部人员','（空白）']);
+ await h.select('creator',['李奇','外部人员']);
+ await h.check('creatorGroup','非采购履约',false);await h.check('creatorGroup','（空白）',false);
+ assert.deepEqual(names(),['李奇','徐英']);assert.equal(h.get('creatorSummary').textContent,'已选 1 项');
+ assert.deepEqual(h.filterInputs('creator').filter(node=>node.checked).map(node=>node.value),['李奇']);
+ await h.get('download').click();assert.equal(h.exports.at(-1).orders.rows.length,1);assert.equal(h.exports.at(-1).orders.rows[0][3],'PO0');
+ await h.check('creatorGroup','非采购履约',true);await h.check('creatorGroup','采购履约',false);
+ assert.deepEqual(names(),['外部人员']);assert.equal(h.get('creatorSummary').textContent,'全部');
+ await h.get('download').click();assert.equal(h.exports.at(-1).orders.rows[0][3],'PO2');
+ await h.get('creatorNone').click();await h.get('creatorGroupAll').click();
+ assert.equal(h.get('creatorSummary').textContent,'未选创建人');await h.get('download').click();assert.equal(h.exports.at(-1).orders.rows.length,0);
+ await h.get('creatorAll').click();await h.select('creatorGroup',['（空白）']);assert.deepEqual(names(),['（空白）']);
+ await h.get('creatorGroupNone').click();assert.deepEqual(names(),[]);await h.get('download').click();assert.equal(h.exports.at(-1).orders.rows.length,0);
+ await h.get('creatorGroupAll').click();assert.deepEqual(names(),['李奇','徐英','外部人员','（空白）']);
+ await h.select('creatorGroup',['采购履约']);await h.select('creator',['李奇']);
+ h.get('fulfillmentNames').value='徐英\n外部人员';await h.get('saveFulfillmentNames').click();
+ assert.deepEqual(names(),['徐英','外部人员']);assert.equal(h.get('creatorSummary').textContent,'全部');
+ await h.get('download').click();assert.deepEqual(h.exports.at(-1).orders.rows.map(row=>row[3]),['PO1','PO2']);
+});
+
 test('人员名单增改去重后立即重算并缓存，重新打开恢复；空名单不覆盖',async()=>{
  const h=harness();await fill(h);const original=h.get('fulfillmentNames').value;assert.equal(original.split('\n').length,16);
  h.get('fulfillmentNames').value=original+'\n新增同事，新增同事';const reads=h.reads.length;await h.get('saveFulfillmentNames').click();
