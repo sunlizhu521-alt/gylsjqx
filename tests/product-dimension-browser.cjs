@@ -9,6 +9,7 @@ const headers = ['物料编码','领星SKU','SKU','金蝶名称','金蝶创建�
 const materialHeaders = ['创建组织','使用组织','编码','领星SKU','SKU','名称','数据状态','禁用状态','物料属性','已使用','物料分组','创建人','创建日期','备案产品型号','UPC'];
 const required = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类','型号','当前日期','上架时间（月）','生命周期'];
 const editableRequired = required.slice(0,8), computed = required.slice(8);
+const optionalClassFields = ['三级分类','国家','销售区域'];
 const manual = {'销售产品线':'测试产品线','销售系列':'测试系列','销售产品分类':'全新品','场景分组':'测试场景','一级品类':'测试一级','二级分类':'测试二级','三级分类':'测试三级','型号':'TEST-1','销售区域':'中国'};
 const originalRow = ['OLD',0,'保留SKU','原商品名称','2024/11/30','原分组','人工分类','','',0];
 function historyRow(code,sku,model,returned=false) {
@@ -141,7 +142,7 @@ function assertOutput(bytes) {
   assert.equal(get('0001','物料编码').t,'s');assert.equal(get('0001','领星SKU').v,'M-BASE1');assert.equal(get('0001','SKU').v,'M-BASE1');assert.equal(get('0001','金蝶名称').v,'带前导零新增');
   assert.equal(get('0001','上架时间（月）').v,'0个月');assert.equal(get('0001','生命周期').v,'新品期');
   assert.equal(get('0001','销售产品线').v,'轮椅产品线');assert.equal(get('0001','销售系列').v,'测试1系列');assert.equal(get('0001','销售产品分类').v,'全新品');
-  assert.equal(get('RETURN','销售产品分类').v,'全新换包装-九大产品线');assert.equal(get('RETURN','三级分类').v,'二手商品');assert.equal(get('RETURN','型号').v,'RE-MD-BASE3');
+  assert.equal(get('RETURN','销售产品分类').v,'全新换包装-九大产品线');assert.equal(get('RETURN','三级分类').v,'二手商品');assert.equal(get('RETURN','型号').v,'MD-BASE3');
   assert.equal(get('NEW','领星SKU').v,'0');assert.equal(get('NEW','SKU').v,'000SKU');assert.equal(get('NEW','销售系列').v,'手工指定系列');assert.equal(get('NEW','金蝶名称').v,'<img src=x onerror=alert(1)> & 新商品');
   for(const code of ['0001','RETURN','NEW'])for(const name of editableRequired){const cell=get(code,name);assert(cell&&cell.v!==''&&!/待确认|待补充|未知|^\/$/.test(String(cell.v)),code+' 必填 '+name);assert.equal(cell.f,undefined);}
   for(const code of ['0001','NEW'])for(const name of ['财务加权平均价','不含税结算价','结算价'])assert([undefined,null,''].includes(get(code,name)?.v),'新编码不继承历史价格');
@@ -166,6 +167,36 @@ function assertOutput(bytes) {
     });
     await page.goto(new URL('product-dimension.html',base).href,{waitUntil:'networkidle'});
     assert.equal(await page.locator('h1').innerText(),'维护商品维度表');assert(await page.locator('#download').isDisabled());
+    const originalModel=historyRow('MODEL-SOURCE','M-APPROVED','MD-APPROVED'),secondHistory=historyRow('SECOND-HISTORY','K1-M-OTHER','K1-MD-OTHER'),wrapHistory=historyRow('WRAP-HISTORY','RE-M-OTHER','RE-MD-OTHER',true);
+    secondHistory[3]='二手历史轮椅国内';secondHistory[8]='二手商品-九大产品线';wrapHistory[3]='全新换包装历史轮椅国内';
+    const namedTargets=[['NAME-SECOND','K1-M-APPROVED','二手测试甲轮椅国内','二手商品-九大产品线'],['NAME-WRAP','RE-M-APPROVED','全新换包装测试乙轮椅国内','全新换包装-九大产品线'],['NAME-NEW-WRAP','RE-M-APPROVED','新换包装测试丙轮椅国内','全新换包装-九大产品线']];
+    const namedRows=namedTargets.map(([code,sku,name])=>{const row=historyRow(code,sku,'');row[3]=name;row[8]='';return row;});
+    const manuallyNamed=historyRow('NAME-PRESERVE','RE-M-APPROVED','人工型号');manuallyNamed[3]='全新换包装保留人工商品国内';manuallyNamed[8]='人工原分类';
+    await upload(page,'dimension',dimensionFixture([originalModel,secondHistory,wrapHistory,...namedRows,manuallyNamed]),'名称和型号规则.xlsx');
+    await ready(page,'按名称和场景自动分类，唯一型号采用候选原文');
+    for(const [code,,,category] of namedTargets){const row=await previewRow(page,code);assert.equal(row[8],category,'名称标记对应历史分类');assert.equal(row[16],'MD-APPROVED','唯一候选不补RE或K1前缀');}
+    assert.equal((await previewRow(page,'NAME-PRESERVE'))[8],'人工原分类');assert.equal((await previewRow(page,'NAME-PRESERVE'))[16],'人工型号');
+    const namedBook=X.read(await download(page,page)),namedSheet=namedBook.Sheets[namedBook.SheetNames[0]];
+    for(const [index,[,,,category]] of namedTargets.entries()){assert.equal(namedSheet['I'+(index+5)].v,category);assert.equal(namedSheet['Q'+(index+5)].v,'MD-APPROVED');}
+    const optionalRows=Array.from({length:2},(_,i)=>{
+      const row=historyRow('OPTIONAL-EMPTY'+i,'OPT-SKU-'+i,'OPT-MODEL-'+i);row[3]='合成零件'+i;row[5]='独立选填组';
+      for(const name of optionalClassFields)row[headers.indexOf(name)]='';return row;
+    });
+    await upload(page,'dimension',dimensionFixture(optionalRows),'三列允许空白.xlsx');
+    await ready(page,'只有三级分类、国家、销售区域为空，无需确认');assert.equal(await page.locator('#reviews .confirm-review').count(),0);
+    let optionalBook=X.read(await download(page,page)),optionalSheet=optionalBook.Sheets[optionalBook.SheetNames[0]];
+    for(const column of ['P','S','T'])for(const r of [2,3])assert.equal(optionalSheet[column+r]?.v??'','',column+r+'可选字段留空导出');
+    await allReviews(page);
+    const optionalManual={'三级分类':'人工三级','国家':'德国','销售区域':'欧洲'};
+    for(const name of optionalClassFields){assert.equal(await field(page,'OPTIONAL-EMPTY0',name).getAttribute('readonly'),null,name+'原空白仍可手填');await setField(page,'OPTIONAL-EMPTY0',name,optionalManual[name]);}
+    await ready(page,'可选字段手工填写后无需额外确认');const optionalEdited=await download(page,page);optionalBook=X.read(optionalEdited);optionalSheet=optionalBook.Sheets[optionalBook.SheetNames[0]];
+    for(const name of optionalClassFields){const column=X.utils.encode_col(headers.indexOf(name));assert.equal(optionalSheet[column+'2'].v,optionalManual[name]);assert.equal(optionalSheet[column+'3']?.v??'','','本次手填不作为其他行学习样本');}
+    for(const name of optionalClassFields)await setField(page,'OPTIONAL-EMPTY0',name,'');await ready(page,'可选字段再次清空直接可下载');
+    optionalBook=X.read(await download(page,page));optionalSheet=optionalBook.Sheets[optionalBook.SheetNames[0]];for(const column of ['P','S','T'])assert.equal(optionalSheet[column+'2']?.v??'','');
+    await upload(page,'dimension',optionalEdited,'保留人工分类.xlsx');await ready(page,'已有人工可选分类保持原值');await allReviews(page);
+    for(const name of optionalClassFields){assert.equal(await field(page,'OPTIONAL-EMPTY0',name).locator('xpath=self::*[not(@readonly) and not(@disabled)]').count(),0,name+'来源非空不可覆盖');assert.equal((await previewRow(page,'OPTIONAL-EMPTY0'))[headers.indexOf(name)],optionalManual[name]);}
+    const requiredMissing=optionalRows.map(row=>{const copy=row.slice();copy[6]='';return copy;});
+    await upload(page,'dimension',dimensionFixture(requiredMissing),'必填缺失仍核对.xlsx');assert(await page.locator('#download').isDisabled(),'其他必填空白仍需确认');assert((await page.locator('#reviews .confirm-review').count())>0);
     const original=dimensionFixture(),material=materialFixture();
     await upload(page,'dimension',original,'合成维度.xlsx');
     assert(await page.locator('#download').isDisabled(),'原有未确定字段须确认后才能下载');
@@ -208,7 +239,7 @@ function assertOutput(bytes) {
     assert.equal(await field(page,'NEW','销售系列').count(),1);assert.equal(await field(page,'0001','销售系列').count(),0,'默认仅显示待补商品');
     const auto=await previewRow(page,'0001'),returned=await previewRow(page,'RETURN');
     assert.equal(auto[6],'轮椅产品线');assert.equal(auto[7],'测试1系列');assert.equal(auto[8],'全新品');
-    assert.equal(returned[8],'全新换包装-九大产品线');assert.equal(returned[15],'二手商品');assert.equal(returned[16],'RE-MD-BASE3');
+    assert.equal(returned[8],'全新换包装-九大产品线');assert.equal(returned[15],'二手商品');assert.equal(returned[16],'MD-BASE3');
     assert.equal((await previewRow(page,'NEW'))[6],'','精确SKU冲突保留空白，不使用宽泛同组产品线');
     assert.equal(await field(page,'NEW','销售产品线').getAttribute('aria-invalid'),'false','空白不是错误');
     await confirmedReady(page,'逐行确认保留空白');
@@ -220,7 +251,7 @@ function assertOutput(bytes) {
       const output=page.locator(`#reviews output[data-code="0001"][data-field=${JSON.stringify(name)}]`);assert.equal(await output.count(),1);assert(await output.textContent(),name+'只读结果');
     }
     for(const name of editableRequired){
-      const prior=await field(page,'0001',name).inputValue();await setField(page,'0001',name,'');assert(await page.locator('#download').isDisabled(),name+'清空后须重新确认');
+      const prior=await field(page,'0001',name).inputValue();await setField(page,'0001',name,'');if(optionalClassFields.includes(name))assert(await page.locator('#download').isEnabled(),name+'清空无需确认');else assert(await page.locator('#download').isDisabled(),name+'清空后须重新确认');
       await setField(page,'0001',name,'待确认');assert(await page.locator('#download').isDisabled(),name+'占位值阻断');
       await setField(page,'0001',name,prior);await confirmedReady(page,'恢复'+name+'='+prior);
     }
@@ -306,6 +337,6 @@ function assertOutput(bytes) {
       // Real business records are inspected only; test automation never confirms or exports them.
       console.log('REAL READ-ONLY:',await page.locator('#counts').innerText(),await page.locator('#enrichment-counts').innerText(),await page.locator('#pending-counts').innerText());
     }
-    assert.deepEqual(errors,[]);console.log('PASS: 商品维度单文件自动补全、原重复记录保留、退回学习、未确定字段逐行确认/历史空白补填/确认失效与重复编码隔离、替换清理、未来日期留空、24列分页搜索、前导零/零值、UVW公式缓存、导出回读、辅助表保留、原名下载/重复导入、可选物料移除、布局及首页切换'+(process.env.QA_DIMENSION_FILE?'、真实样表本地验收':''));
+    assert.deepEqual(errors,[]);console.log('PASS: 名称分类与型号候选原文、三级分类/国家/销售区域可留空且可手填、其他未定仍门禁、商品维度单文件自动补全、原重复记录保留、退回学习、未确定字段逐行确认/历史空白补填/确认失效与重复编码隔离、替换清理、未来日期留空、24列分页搜索、前导零/零值、UVW公式缓存、导出回读、辅助表保留、原名下载/重复导入、可选物料移除、布局及首页切换'+(process.env.QA_DIMENSION_FILE?'、真实样表本地验收':''));
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

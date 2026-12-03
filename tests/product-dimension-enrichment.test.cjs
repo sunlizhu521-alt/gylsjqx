@@ -37,16 +37,16 @@ test('explicit country labels fill country/region while group alone cannot inven
  const a=analyze([old('旧','S',{品牌:'迈德斯特',国家:'英国',是否正常备货:'正常备货'})],[material('美','','新品（美国）'),material('英','','新品（英国）'),material('中','','新品国内')]),r=C.resolve(a);
  for(const [code,country,area]of [['美','美国','美国'],['英','英国','欧洲'],['中','中国','中国']]){const n=r.rows.find(x=>x.code===code);assert.equal(get(n,'国家'),country);assert.equal(get(n,'销售区域'),area);assert.equal(get(n,'品牌'),'');assert.equal(get(n,'是否正常备货'),'');}
 });
-test('return state reuses the exact original SKU and validates model transformation with two pairs',()=>{
+test('return state directly uses the unique original model candidate without prefixes or paired-history gates',()=>{
  const history=[old('b1','M-BASE1',{型号:'MD-BASE1'}),old('b2','M-BASE2',{型号:'MD-BASE2'}),old('b3','M-BASE3',{型号:'MD-BASE3'}),old('r1','RE-M-BASE1',{型号:'RE-MD-BASE1',销售产品分类:'退回分类',三级分类:'退回三级'}),old('r2','RE-M-BASE2',{型号:'RE-MD-BASE2',销售产品分类:'退回分类',三级分类:'退回三级'})];
  let a=analyze(history,[material('新','RE-M-BASE3','全新换包装新品国内')]),r=C.resolve(a),n=r.rows.at(-1);
- assert.equal(r.canExport,true);assert.equal(get(n,'型号'),'RE-MD-BASE3');assert.equal(get(n,'销售产品分类'),'退回分类');assert.equal(get(n,'三级分类'),'退回三级');assert.equal(get(n,'财务加权平均价'),'');
- a=analyze(history.slice(0,-1),[material('新','RE-M-BASE3')]);n=C.resolve(a).rows.at(-1);assert.equal(get(n,'型号'),'');assert.match(n.fields.型号.reason,/不足两组/);
- history[4][H.indexOf('型号')]='RE-错误型号';a=analyze(history,[material('新','RE-M-BASE3')]);n=C.resolve(a).rows.at(-1);assert.equal(get(n,'型号'),'');assert.match(n.fields.型号.reason,/反例/);
+ assert.equal(r.canExport,true);assert.equal(get(n,'型号'),'MD-BASE3');assert.equal(get(n,'销售产品分类'),'退回分类');assert.equal(get(n,'三级分类'),'退回三级');assert.equal(get(n,'财务加权平均价'),'');
+ a=analyze(history.slice(0,-1),[material('新','RE-M-BASE3')]);n=C.resolve(a).rows.at(-1);assert.equal(get(n,'型号'),'MD-BASE3');assert.match(n.fields.型号.reason,/候选原文/);
+ history[4][H.indexOf('型号')]='RE-错误型号';a=analyze(history,[material('新','RE-M-BASE3')]);n=C.resolve(a).rows.at(-1);assert.equal(get(n,'型号'),'MD-BASE3');assert.match(n.fields.型号.reason,/候选原文/);
 });
-test('state classification conflicts and unresolved models require review',()=>{
+test('state classification conflicts require review while a unique model is filled',()=>{
  const history=[old('b','BASE'),old('r1','RE-X',{销售产品分类:'甲',三级分类:'退回'}),old('r2','RE-Y',{销售产品分类:'乙',三级分类:'退回'})];
- const a=analyze(history,[material('新','RE-BASE')]),r=C.resolve(a);assert.equal(r.canExport,false);assert(r.pendingFields.some(p=>p.field==='销售产品分类'));assert(r.pendingFields.some(p=>p.field==='型号'));
+ const a=analyze(history,[material('新','RE-BASE')]),r=C.resolve(a);assert.equal(r.canExport,false);assert(r.pendingFields.some(p=>p.field==='销售产品分类'));assert(!r.pendingFields.some(p=>p.field==='型号'));assert.equal(get(r.rows.at(-1),'型号'),'型号-b');
 });
 test('complete months and lifecycle boundaries use the fixed processing date',()=>{
  for(const [date,months,stage]of [['2026-05-14',6,'新品期'],['2026-05-15',5,'新品期'],['2024-11-14',24,'稳定期'],['2024-10-14',25,'衰弱期']]){
@@ -64,10 +64,10 @@ test('1904 dates are normalized and validation independently rejects forged comp
 });
 test('unmatched, indistinguishable and check-needed placeholders never satisfy a mandatory field',()=>{
  for(const placeholder of ['未匹配','无法区分','待核对']) {
-  const a=analyze([old('旧','S',{销售区域:placeholder})],[material('新','S')]),r=C.resolve(a);
-  assert.equal(get(r.rows.at(-1),'销售区域'),'');assert(r.pendingFields.some(p=>p.field==='销售区域'));
-  const manual=C.resolve(a,{'新':{销售区域:placeholder}});assert.equal(manual.canExport,false);assert(manual.pendingFields.some(p=>p.field==='销售区域'));
-  const forged=structuredClone(r);forged.canExport=true;forged.rows.at(-1).values[H.indexOf('销售区域')]=placeholder;assert(C.validateResult(a,forged).some(p=>p.field==='销售区域'));
+  const a=analyze([old('旧','S',{销售系列:placeholder})],[material('新','S')]),r=C.resolve(a);
+  assert.equal(get(r.rows.at(-1),'销售系列'),'');assert(r.pendingFields.some(p=>p.field==='销售系列'));
+  const manual=C.resolve(a,{'新':{销售系列:placeholder}});assert.equal(manual.canExport,false);assert(manual.pendingFields.some(p=>p.field==='销售系列'));
+  const forged=structuredClone(r);forged.canExport=true;forged.rows.at(-1).values[H.indexOf('销售系列')]=placeholder;assert(C.validateResult(a,forged).some(p=>p.field==='销售系列'));
  }
 });
 test('explicit other country names are facts, while regions still require unique historical evidence',()=>{
@@ -83,8 +83,8 @@ test('new prices stay empty even for exact SKU and near-zero old prices; whitesp
 });
 test('return fields and stock never borrow normal-state data when return history is absent',()=>{
  const a=analyze([old('base','BASE',{金蝶名称:'相同名称',是否正常备货:'正常备货'})],[material('新','RE-BASE','相同名称')]),r=C.resolve(a),n=r.rows.at(-1);
- assert.equal(get(n,'销售产品线'),'产品线甲');for(const h of ['销售产品分类','三级分类','型号','是否正常备货'])assert.equal(get(n,h),'');
- assert(r.pendingFields.some(p=>p.field==='销售产品分类'));assert(r.pendingFields.some(p=>p.field==='三级分类'));
+ assert.equal(get(n,'销售产品线'),'产品线甲');for(const h of ['销售产品分类','三级分类','是否正常备货'])assert.equal(get(n,h),'');assert.equal(get(n,'型号'),'型号-base');
+ assert(r.pendingFields.some(p=>p.field==='销售产品分类'));assert(!r.pendingFields.some(p=>p.field==='三级分类'));
  const normal=analyze([old('returned','RE-S',{金蝶名称:'同名',销售产品分类:'退回',三级分类:'退回',型号:'RE-M',是否正常备货:'正常备货'})],[material('普通','S','同名')]);
  const output=C.resolve(normal).rows.at(-1);for(const h of ['销售产品分类','三级分类','型号','是否正常备货'])assert.equal(get(output,h),'');
 });
@@ -93,19 +93,19 @@ test('restoring product line and series keeps precise SKU evidence above broader
  assert.equal(get(C.resolve(a).rows.at(-1),'三级分类'),'细类甲');
  const restored=C.resolve(a,{'新':{销售产品线:'产品线甲',销售系列:'系列甲'}});
  assert.equal(restored.canExport,true);assert.equal(get(restored.rows.at(-1),'三级分类'),'细类甲');assert.equal(restored.rows.at(-1).fields.三级分类.method,'history-sku');
- const changed=C.resolve(a,{'新':{销售产品线:'不同产品线'}});assert.equal(changed.canExport,false);assert(changed.pendingFields.some(p=>p.field==='三级分类'));assert.equal(get(changed.rows.at(-1),'三级分类'),'');
+ const changed=C.resolve(a,{'新':{销售产品线:'不同产品线'}});assert.equal(changed.canExport,false);assert(!changed.pendingFields.some(p=>p.field==='三级分类'));assert.equal(get(changed.rows.at(-1),'三级分类'),'');
 });
 test('all named countries are collected before selecting a country or sales region',()=>{
  for(const name of ['商品美国、加拿大','商品英国、德国']) {
   const a=analyze([old('旧','S',{国家:'英国',销售区域:'欧洲'})],[material('新','S',name)]),r=C.resolve(a),n=r.rows.at(-1);
-  assert.equal(get(n,'国家'),'');assert.equal(get(n,'销售区域'),'');assert(r.pendingFields.some(p=>p.field==='销售区域'));assert.match(n.fields.销售区域.reason,/多个国家/);
+  assert.equal(get(n,'国家'),'');assert.equal(get(n,'销售区域'),'');assert(!r.pendingFields.some(p=>p.field==='销售区域'));assert.match(n.fields.销售区域.reason,/多个国家/);
  }
 });
 test('Indonesia aliases do not match India and explicit countries never fall back to a generic group region',()=>{
  const indian=old('印度旧','IND',{金蝶名称:'印度商品',销售区域:'印度'});
  for(const name of ['商品印度尼西亚','商品印尼']) {
   let a=analyze([indian],[material('新','NEW',name)]),r=C.resolve(a),n=r.rows.at(-1);
-  assert.equal(get(n,'国家'),'印度尼西亚');assert.equal(get(n,'销售区域'),'');assert(r.pendingFields.some(p=>p.field==='销售区域'));
+  assert.equal(get(n,'国家'),'印度尼西亚');assert.equal(get(n,'销售区域'),'');assert(!r.pendingFields.some(p=>p.field==='销售区域'));
   a=analyze([indian,old('印尼旧','IDN',{金蝶名称:'印尼商品',销售区域:'东南亚'})],[material('新','NEW',name)]);n=C.resolve(a).rows.at(-1);
   assert.equal(get(n,'国家'),'印度尼西亚');assert.equal(get(n,'销售区域'),'东南亚');
  }
@@ -118,7 +118,7 @@ test('negative or paused normal-stock phrases cannot be overridden by historical
 });
 test('completion placeholders and numeric classifications are blocked but numeric models and price zero remain valid',()=>{
  for(const value of ['待补全','--','—','－－','0',0,'123','1e3']) {
-  const a=analyze([old('旧','S',{销售区域:value})],[material('新','S')]),r=C.resolve(a);assert.equal(r.canExport,false);assert.equal(get(r.rows.at(-1),'销售区域'),'');
+  const a=analyze([old('旧','S',{销售区域:value})],[material('新','S')]),r=C.resolve(a);assert.equal(r.canExport,true);assert.equal(get(r.rows.at(-1),'销售区域'),'');
   const manual=C.resolve(a,{'新':{销售区域:value}});assert.equal(manual.canExport,false);assert(manual.pendingFields.some(p=>p.field==='销售区域'));assert(C.validateResult(a,manual).some(p=>p.field==='销售区域'));
  }
  const a=analyze([old('旧','S')],[material('新','S')]);
@@ -150,7 +150,7 @@ test('manual clearing preserves blanks instead of repeating automatic enrichment
 test('dimension alone fills only genuinely empty historical cells with original classification constraints',()=>{
  const source=[old('teacher','SHARED',{销售产品线:'甲',销售系列:'甲系列',三级分类:'甲三级',型号:'123'}),old('other','SHARED',{销售产品线:'乙',销售系列:'乙系列',三级分类:'乙三级'}),old('target','SHARED',{销售产品线:'甲',销售系列:'甲系列',三级分类:'',型号:'',品牌:'/',国家:'无',销售区域:' ',是否正常备货:0,财务加权平均价:''})];
  const a=C.analyze(book(H,source),null,{asOfDate:'2026-11-14'}),r=C.resolve(a),n=r.rows[2];
- assert.equal(r.canExport,false);assert.equal(a.counts.materialRows,0);assert.equal(get(n,'三级分类'),'甲三级');assert.equal(get(n,'型号'),'123');
+ assert.equal(r.canExport,true);assert.equal(a.counts.materialRows,0);assert.equal(get(n,'三级分类'),'甲三级');assert.equal(get(n,'型号'),'123');
  for(const [field,v]of [['品牌','/'],['国家','无'],['销售区域',' '],['是否正常备货',0],['财务加权平均价',''],['金蝶创建时间','2024/01/01']])assert.equal(get(n,field),v);
  assert(n.updatedColumns.includes(H.indexOf('三级分类')));assert(!n.updatedColumns.includes(H.indexOf('品牌')));
  const bad=structuredClone(r);bad.rows[2].values[H.indexOf('品牌')]='换品牌';bad.rows[2].cells[H.indexOf('品牌')]={t:'s',v:'换品牌'};bad.rows[2].updatedColumns.push(H.indexOf('品牌'));
@@ -159,7 +159,7 @@ test('dimension alone fills only genuinely empty historical cells with original 
 
 test('duplicate original codes retain contradictory learning evidence and every occurrence',()=>{
  const a=C.analyze(book(H,[old('dup','SHARED',{三级分类:'甲'}),old('x','X'),old('dup','SHARED',{三级分类:'乙'}),old('target','SHARED',{三级分类:''})]),null,{asOfDate:'2026-11-14'}),r=C.resolve(a);
- assert.equal(r.canExport,false);assert.deepEqual(r.rows.map(x=>x.code),['dup','x','dup','target']);assert.equal(get(r.rows[3],'三级分类'),'');
+ assert.equal(r.canExport,true);assert.deepEqual(r.rows.map(x=>x.code),['dup','x','dup','target']);assert.equal(get(r.rows[3],'三级分类'),'');
  assert.deepEqual(r.rows[3].fields.三级分类.candidates.map(c=>c.value),['甲','乙']);assert.deepEqual(r.rows[3].fields.三级分类.sourceRows,[2,4]);
  const bad=structuredClone(r);[bad.rows[0],bad.rows[1]]=[bad.rows[1],bad.rows[0]];assert(C.validateResult(a,bad).length>0);
 });
@@ -190,11 +190,11 @@ test('classification mappings use original history only and can resolve missing 
 
 test('old-prefixed return SKUs are recognized and cannot use a normal-state category',()=>{
  const a=C.analyze(book(H,[old('base','Z21-A',{三级分类:'普通'}),old('target','L-RE-Z21-A',{金蝶名称:'老款全新换包装Z21',三级分类:''})]),null,{asOfDate:'2026-11-14'}),r=C.resolve(a);
- assert.equal(get(r.rows[1],'三级分类'),'');assert.equal(r.canExport,false);
+ assert.equal(get(r.rows[1],'三级分类'),'');assert.equal(r.canExport,true);
 });
 
 test('unresolved historical fields require row-specific confirmation and never share a review across duplicate codes',()=>{
- const source=[old('dup','A',{三级分类:'',销售区域:''}),old('dup','B',{三级分类:'',销售区域:''})];
+ const source=[old('dup','A',{销售系列:'',型号:''}),old('dup','B',{销售系列:'',型号:''})];
  const a=C.analyze(book(H,source),null,{asOfDate:'2026-11-14'}),r=C.resolve(a);
  assert.equal(r.canExport,false);assert.equal(C.unconfirmedRows(r).length,2);assert.equal(r.unresolved.length,4);
  const first=C.rowKey(r.rows[0]),second=C.rowKey(r.rows[1]);assert.notEqual(first,second);
@@ -224,4 +224,56 @@ test('editing a reviewed row revokes its token, while a next-day formula refresh
  const tomorrow=C.analyze(d,null,{asOfDate:'2026-11-15'}),retained=C.resolve(tomorrow,{},confirmations);assert.equal(retained.canExport,true);assert.notEqual(get(retained.rows[0],'当前日期'),get(r.rows[0],'当前日期'));
  const invalid=C.resolve(a,{[key]:{三级分类:'123'}},confirmations),reviewed=C.resolve(a,{[key]:{三级分类:'123'}},{[key]:C.reviewToken(invalid,invalid.rows[0])});assert.equal(reviewed.canExport,false);assert(C.validateResult(a,reviewed).some(field=>field.field==='三级分类'));
  assert(invalid.pendingFields.some(field=>field.field==='三级分类'&&!field.isNew));assert(invalid.unresolved.some(field=>field.field==='三级分类'));
+});
+
+test('explicit product-name states use existing scene-specific categories and preserve all maintained classifications',()=>{
+ const history=[
+  old('used','K1-OLD',{金蝶名称:'二手历史商品',场景分组:'九大产品线',销售产品分类:'二手商品-九大产品线'}),
+  old('repack','RE-OLD',{金蝶名称:'全新换包装历史商品',场景分组:'九大产品线',销售产品分类:'全新换包装-九大产品线'}),
+  old('polluted','RE-OTHER',{金蝶名称:'全新换包装旧记录',场景分组:'九大产品线',销售产品分类:'全新品'}),
+  ...[['new-used','K1-TARGET','二手新商品'],['new-repack','RE-TARGET','全新换包装新商品'],['alias','RE-ALIAS','新换包装新商品'],['old-prefix','L-RE-TARGET','老款全新换包装新商品']].map(([code,sku,name])=>old(code,sku,{金蝶名称:name,场景分组:'九大产品线',销售产品分类:''}))
+ ];
+ const a=C.analyze(book(H,history),null,{asOfDate:'2026-11-14'}),r=C.resolve(a);
+ assert.equal(get(r.rows[2],'销售产品分类'),'全新品');
+ for(const row of r.rows.slice(3)){
+  const expected=row.code==='new-used'?'二手商品-九大产品线':'全新换包装-九大产品线';
+  assert.equal(get(row,'销售产品分类'),expected);assert.equal(row.fields.销售产品分类.method,'derived');assert.match(row.fields.销售产品分类.reason,/金蝶名称/);
+  assert.deepEqual(row.fields.销售产品分类.sourceRows,row.code==='new-used'?[2]:[3]);
+ }
+ assert.deepEqual(a.groups.flatMap(g=>g.rows).map(row=>row.values),history);
+});
+
+test('name-based classes distinguish other finished goods from accessories and do not invent unseen categories',()=>{
+ const history=[
+  old('other-used','K1-OTHER',{金蝶名称:'二手马桶椅',场景分组:'其他',销售产品分类:'二手商品-其他/成品'}),
+  old('other-repack','RE-OTHER',{金蝶名称:'全新换包装马桶椅',场景分组:'其他',销售产品分类:'全新换包装-其他/成品'}),
+  old('part-used','K1-PART',{金蝶名称:'二手配件',销售产品线:'其他/配件',销售系列:'售后配件',场景分组:'其他',销售产品分类:'其他/配件'}),
+  old('target-used','K1-NEW',{金蝶名称:'二手另系列马桶椅',销售系列:'新系列',场景分组:'其他',销售产品分类:''}),
+  old('target-repack','RE-NEW',{金蝶名称:'全新换包装另系列马桶椅',销售系列:'新系列',场景分组:'其他',销售产品分类:''}),
+  old('target-part','K1-NEWPART',{金蝶名称:'二手配件新品',销售产品线:'其他/配件',销售系列:'售后配件',场景分组:'其他',销售产品分类:''}),
+  old('no-history','K1-NINE',{金蝶名称:'二手九大商品',销售系列:'新系列',场景分组:'九大产品线',销售产品分类:''})
+ ];
+ const r=C.resolve(C.analyze(book(H,history),null,{asOfDate:'2026-11-14'}));
+ assert.deepEqual(r.rows.slice(3).map(row=>get(row,'销售产品分类')),['二手商品-其他/成品','全新换包装-其他/成品','其他/配件','']);
+ assert(r.pendingFields.some(field=>field.code==='no-history'&&field.field==='销售产品分类'));assert.match(r.rows[6].fields.销售产品分类.reason,/没有对应场景的历史分类/);
+});
+
+test('ambiguous ordinary names and contradictory name/SKU states remain unresolved rather than defaulting to new products',()=>{
+ const history=[
+  old('normal','S',{金蝶名称:'普通马桶椅',场景分组:'其他',销售产品分类:'全新品'}),
+  old('other','T',{金蝶名称:'普通马桶椅改款',场景分组:'其他',销售产品分类:'其他/成品'}),
+  old('used','K1-OLD',{金蝶名称:'二手历史商品',场景分组:'九大产品线',销售产品分类:'二手商品-九大产品线'}),
+  old('ordinary','NO-MATCH',{金蝶名称:'普通新品',场景分组:'其他',销售产品分类:''}),
+  old('conflict','RE-CONFLICT',{金蝶名称:'二手但SKU冲突',场景分组:'九大产品线',销售产品分类:''})
+ ];
+ const r=C.resolve(C.analyze(book(H,history),null,{asOfDate:'2026-11-14'}));
+ assert.equal(get(r.rows[3],'销售产品分类'),'');assert.equal(get(r.rows[4],'销售产品分类'),'');assert.match(r.rows[4].fields.销售产品分类.reason,/冲突/);
+});
+
+test('model candidates preserve PRO/color text and multiple or missing candidates still need review',()=>{
+ const history=[old('base','AY08-A-PRO',{型号:'AY08-PRO'}),old('one','Z1-BL',{型号:'Z1-BL'}),old('two','Z1-BL',{型号:'Z1-BL-PRO'})];
+ const r=C.resolve(analyze(history,[material('used','K1-AY08-A-PRO','二手AY08'),material('repack','RE-AY08-A-PRO','全新换包装AY08'),material('many','RE-Z1-BL','全新换包装Z1'),material('none','K1-NONE','二手未知','无历史组')]));
+ for(const code of ['used','repack'])assert.equal(get(r.rows.find(row=>row.code===code),'型号'),'AY08-PRO');
+ for(const code of ['many','none']){assert.equal(get(r.rows.find(row=>row.code===code),'型号'),'');assert(r.pendingFields.some(field=>field.code===code&&field.field==='型号'));}
+ assert.deepEqual(r.rows.find(row=>row.code==='many').fields.型号.candidates.map(candidate=>candidate.value),['Z1-BL','Z1-BL-PRO']);
 });

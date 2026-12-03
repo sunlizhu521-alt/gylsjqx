@@ -3,7 +3,7 @@
   else root.ProductDimensionEnrichment = factory(root.XLSX);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(XLSX) {
   'use strict';
-  const REQUIRED_CLASS = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类','型号'];
+  const REQUIRED_CLASS = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','型号'];
   const CLASS_FIELDS = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类'];
   const BLANK_FIELDS = [...CLASS_FIELDS,'型号','品牌','国家','销售区域','是否正常备货'];
   const blankCell = cell => !cell?.f && cell?.t !== 'e' && (cell?.v == null || cell.v === '');
@@ -13,7 +13,7 @@
   const DATES = ['当前日期','上架时间（月）','生命周期'];
   const FIELD_HEADERS = ['销售产品线','销售系列','销售产品分类',...PRICES,'场景分组','一级品类','二级分类','三级分类',...OPTIONAL.slice(0,3),'销售区域',...DATES,'是否正常备货'];
   const REQUIRED_HEADERS = [...REQUIRED_CLASS,...DATES];
-  const EDITABLE_HEADERS = [...new Set(['金蝶创建时间',...REQUIRED_CLASS,...OPTIONAL,'销售区域',...PRICES])];
+  const EDITABLE_HEADERS = [...new Set(['金蝶创建时间',...CLASS_FIELDS,...OPTIONAL,'销售区域',...PRICES])];
   const own = (o,k) => Object.prototype.hasOwnProperty.call(o || {},k);
   const text = v => String(v ?? '').trim();
   const missing = v => !text(v) || /^(?:待确认|待补|待补全|待补充|待核对|未匹配|无法区分|未知|无|无资料|N\/A|NA|null|undefined|\/)$/i.test(text(v)) || /^[-—–―－﹣−]+$/.test(text(v));
@@ -67,10 +67,13 @@
     if(!candidates.length)return null;
     return {value:candidates.length===1?candidates[0].value:'待确认',field:detail(candidates.length===1?method:'pending',candidates.length===1?reason:reason+'存在不同值，需确认',candidates),conflict:candidates.length>1};
   }
+  function nameState(name) {
+    return /^(?:老款)?(?:全新|新)换包装/.test(name)?'RE':/^(?:老款)?二手/.test(name)?'K1':'';
+  }
   function states(values,headers) {
     const ss=unique(['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)]).match(/^(?:L-)?(RE|K1)-/i)?.[1]?.toUpperCase()).filter(Boolean));
     const name=text(values[headers.indexOf('金蝶名称')]);
-    const ns=/^(?:老款)?全新换包装/.test(name)?'RE':/^(?:老款)?二手/.test(name)?'K1':'';
+    const ns=nameState(name);
     return ss.length>1 || (ss[0]&&ns&&ss[0]!==ns) ? 'conflict' : ss[0]||ns||'';
   }
   function model(values,headers) {
@@ -184,6 +187,20 @@
     }
     return field==='场景分组'&&!missing(g)?select(analysis,values,field,ix.g.get(g)||[],'derived','按销售产品线的已维护场景'):null;
   }
+  function namedClassification(analysis,values) {
+    const headers=analysis.headers,get=h=>text(values[headers.indexOf(h)]),state=nameState(get('金蝶名称'));
+    if(!state)return null;
+    const scene=get('场景分组'),accessory=['销售产品线','销售系列','场景分组'].some(h=>['其他/配件','售后配件'].includes(get(h)));
+    const suffix=scene==='九大产品线'?'九大产品线':scene==='其他'?'其他/成品':'';
+    if(!accessory&&!suffix)return null;
+    const category=accessory?'其他/配件':(state==='K1'?'二手商品-':'全新换包装-')+suffix;
+    const records=(analysis.learning.index.classification.get(key(['销售产品分类',category]))||[]).filter(record=>{
+      const value=h=>text(rawValue(record,h,headers));
+      return nameState(value('金蝶名称'))===state&&(accessory||value('场景分组')===scene);
+    });
+    return choose(records,'销售产品分类',headers,'derived','按金蝶名称的二手／换包装标记及本行场景，采用对应历史分类')
+      || {value:'待确认',conflict:true,field:detail('pending','金蝶名称已标明二手／换包装，但没有对应场景的历史分类，请确认')};
+  }
   function returnValue(analysis,values,field) {
     const headers=analysis.headers,state=states(values,headers);
     if(!state)return null;
@@ -198,21 +215,13 @@
       || {value:'待确认',conflict:true,field:detail('pending','缺少同系列、同退回状态的分类记录，请确认')};
     if(field!=='型号'||missing(g)||missing(h))return null;
     const qs=options(bases,'型号',headers);
-    if(qs.length!==1||/售后配件|待确认|定制|--/.test(String(qs[0]?.value||'')))return {value:'待确认',conflict:true,field:detail('pending','无法唯一确认退回商品对应的原成品型号',qs)};
-    const pairs=[];
-    for(const record of analysis.learning.index.state.get(key([g,h,state]))||[]) {
-      const actual=learnedValue(record,'型号',headers);
-      if(actual===null||/--/.test(String(actual)))continue;
-      const oldBase=baseRecords(analysis,record.values),oldQ=options(oldBase,'型号',headers);
-      if(oldQ.length!==1||/售后配件|待确认|定制|--/.test(String(oldQ[0].value)))continue;
-      pairs.push({record,valid:actual===state+'-'+oldQ[0].value,sourceRows:[record.rowNumber,...oldQ[0].sourceRows]});
-    }
-    if(pairs.length<2||pairs.some(pair=>!pair.valid))return {value:'待确认',conflict:true,field:detail('pending',pairs.length<2?'同系列同状态不足两组成对型号记录':'同系列退回型号转换存在反例，需确认',qs,pairs.flatMap(p=>p.sourceRows))};
-    return {value:state+'-'+qs[0].value,field:detail('derived','原成品型号增加'+state+'-；已由至少两组同系列同状态记录验证',[],[...qs[0].sourceRows,...pairs.flatMap(p=>p.sourceRows)])};
+    if(qs.length!==1)return {value:'待确认',conflict:true,field:detail('pending','无法唯一确认退回商品对应的原成品型号',qs)};
+    return {value:qs[0].value,field:detail('derived','SKU对应唯一型号候选，直接填写候选原文，不增加RE-/K1-前缀',qs)};
   }
   function automatic(analysis,values,field,manual) {
     const headers=analysis.headers,name=text(values[headers.indexOf('金蝶名称')]);
     if(['销售产品分类','三级分类','型号','是否正常备货'].includes(field)&&states(values,headers)==='conflict')return {value:'待确认',conflict:true,field:detail('pending','名称与SKU的退回状态冲突')};
+    if(field==='销售产品分类') {const named=namedClassification(analysis,values);if(named)return named;}
     if(field==='品牌') {
       const brands=[...analysis.learning.index.brands].filter(([v])=>name.includes(v)).map(([value,records])=>({value,sourceRows:records.map(r=>r.rowNumber)}));
       if(brands.length)return {value:brands.length===1?brands[0].value:'待确认',field:detail(brands.length===1?'derived':'pending',brands.length===1?'商品名称明确包含品牌':'名称包含多个品牌，需确认',brands)};
@@ -305,9 +314,9 @@
       const formulas=dateFormulas(headers,analysis.headerRow+rowIndex+1,analysis.date1904);
       for(const field of DATES){const c=headers.indexOf(field);row.cells[c].f=formulas[field];if(field!=='当前日期')row.cells[c].z='@';}
       row.updatedColumns=[...changed].filter(c=>row.isNew||DATES.includes(headers[c])||text(row.values[c])!=='');
-      for(const field of [...REQUIRED_CLASS,'销售区域'])if(missing(row.values[headers.indexOf(field)]))addPending(row.code,field,fields[field]?.reason||'信息待补，请确认是否保留原值或空白',fields[field]?.candidates||[]);
-      for(const field of [...CLASS_FIELDS,'销售区域','品牌','国家','是否正常备货'])if((row.isNew||row.updatedColumns.includes(headers.indexOf(field)))&&numericCategory(row.values[headers.indexOf(field)])) {
-        fields[field].reason='分类字段不能填写纯数值，请填写实际分类';
+      for(const field of REQUIRED_CLASS)if(missing(row.values[headers.indexOf(field)]))addPending(row.code,field,fields[field]?.reason||'信息待补，请确认是否保留原值或空白',fields[field]?.candidates||[]);
+      for(const field of [...CLASS_FIELDS,'销售区域','品牌','国家','是否正常备货'])if((row.isNew||row.updatedColumns.includes(headers.indexOf(field)))&&(numericCategory(row.values[headers.indexOf(field)])||text(row.values[headers.indexOf(field)])!==''&&missing(row.values[headers.indexOf(field)]))) {
+        fields[field].reason='请填写明确的分类内容，不能填写纯数值或待确认等占位文字；也可留空';
         addPending(row.code,field,fields[field].reason);
       }
     }
