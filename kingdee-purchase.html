@@ -13,6 +13,7 @@
     .uploads-scroll{overflow-x:auto}.uploads{display:grid;grid-template-columns:repeat(4,minmax(245px,1fr));gap:14px}.upload{padding:14px;border:1px solid var(--line);border-radius:10px;min-width:0}
     .reference,#status{white-space:pre-wrap;overflow-wrap:anywhere}.reference{margin:12px 0;min-height:64px}.remove{padding:5px 0;background:transparent;color:var(--muted);font-size:.9rem;text-decoration:underline}
     .actions{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;margin-top:20px}.actions label{margin:0 0 6px}#status{margin:14px 0 0}
+    .warehouse-filter{position:relative;min-width:200px;margin:0}.warehouse-filter summary{padding:9px 12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text);font-weight:400}.warehouse-filter fieldset{position:absolute;z-index:5;min-width:100%;box-sizing:border-box;margin:4px 0 0;padding:12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);box-shadow:0 6px 18px #0002}.warehouse-filter .choices{max-height:250px;overflow:auto;margin-top:10px}.warehouse-filter .choices label{display:flex;gap:8px;align-items:center;white-space:nowrap;font-weight:400;margin:8px 0}.warehouse-filter button{padding:5px 9px}.warehouse-filter input{accent-color:#315b9d}
     details{margin-top:14px}summary{cursor:pointer;color:var(--accent);font-weight:600}details li{margin:6px 0}#issues{max-height:350px;overflow:auto;padding-left:24px}.error{color:#b42318}
     .preview{max-height:520px;overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:13px}th,td{border:1px solid #667085;text-align:center;vertical-align:middle;padding:8px 12px;white-space:nowrap;min-width:80px}th{position:sticky;top:0;background:#315b9d;color:#fff}td{background:#fff;color:#172033}
     .count{font-size:.95rem;font-weight:400;color:var(--muted)}.pager{display:flex;gap:12px;align-items:center;justify-content:flex-end;margin-top:12px}[hidden]{display:none!important}
@@ -34,12 +35,12 @@
       <div><label for="reportMonth">汇总月份</label><input id="reportMonth" type="month" required></div>
       <div><label for="orderStatus">采购单据状态</label><select id="orderStatus"><option value="">全部</option></select></div>
       <div><label for="receiptStatus">入库单据状态</label><select id="receiptStatus"><option value="">全部</option></select></div>
-      <div><label for="warehouseType">仓库类型（仅入库）</label><select id="warehouseType"><option value="">全部</option></select></div>
+      <div><label id="warehouseLabel">仓库类型（仅入库）</label><details class="warehouse-filter"><summary id="warehouseSummary" aria-labelledby="warehouseLabel warehouseSummary">全部</summary><fieldset id="warehouseType" aria-labelledby="warehouseLabel"><button id="warehouseAll" type="button">全选</button> <button id="warehouseNone" type="button">清空</button><div id="warehouseChoices" class="choices"></div></fieldset></details></div>
       <button id="download" disabled>下载汇总及交付情况</button>
     </div>
     <p id="status" role="status" aria-live="polite">正在加载工具…</p>
     <details><summary>查看整理规则</summary><ul>
-      <li>默认上月；采购按采购日期、入库按入库日期筛选。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。状态和仓库默认全部，仓库筛选仅影响入库。</li>
+      <li>默认上月；采购按采购日期、入库按入库日期筛选。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。状态和仓库默认全部；仓库类型可勾选多项，影响入库汇总及交付情况，不影响采购订单汇总。清空后不显示入库记录。</li>
       <li>未关闭订单：采购数量取原采购数量，交付数量取累计入库，未交付取剩余入库。已关闭且正常：采购数量和交付数量均取累计入库，未交付为0。已关闭且业务关闭：保留原采购数量，交付取累计入库，未交付为0。</li>
       <li>累计入库数量、剩余入库数量的空白按0处理；公式错误或必要数量异常仍需修正，不用0掩盖错误。源表合计行不重复统计。</li>
       <li>标准采购入库、委外入库单、工厂端内部交易采购入库单归为采购入库；其他有效类型归为内部交易入库。仓库类型按仓库列表的金蝶名称匹配。</li>
@@ -57,8 +58,8 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="kingdee-purchase-core.js?v=20261203-1"></script>
+<script src="kingdee-purchase-core.js?v=20261203-3"></script>
 <script src="kingdee-purchase-export.js?v=20261203-1"></script>
-<script src="kingdee-purchase-tool.js?v=20261203-2"></script>
+<script src="kingdee-purchase-tool.js?v=20261203-3"></script>
 </body>
 </html>

@@ -42,7 +42,7 @@ function harness(options={}){
     set textContent(v){this._text=String(v);this.children=[];} get textContent(){return this._text+this.children.map(c=>c.textContent).join('');}
     set innerHTML(v){this._html=String(v);this.children=[];this._text='';}get innerHTML(){return this._html;}
     append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;this._text='';this._html='';}
-    addEventListener(type,fn){(this.listeners[type]||=[]).push(fn);}async dispatch(type){for(const fn of this.listeners[type]||[])await fn({target:this});}
+    addEventListener(type,fn){(this.listeners[type]||=[]).push(fn);}async dispatch(type,target=this){for(const fn of this.listeners[type]||[])await fn({target});}
     click(){if(this.disabled)return Promise.resolve();if(this.tagName==='A')downloads.push(this.download);return this.dispatch('click');}remove(){}
   }
   const html=fs.readFileSync(require.resolve('../kingdee-purchase.html'),'utf8');
@@ -55,9 +55,11 @@ function harness(options={}){
     readBook:async bytes=>JSON.parse(Buffer.from(bytes).toString()),
     readSource:(book,kind,filename)=>{reads.push({kind,filename});if(book.bad)throw Error('缺少表头');return {kind,filename,rows:book.rows||[{name:book.name||kind,quantity:book.quantity??12}],errors:book.errors||[],warnings:book.warnings||[]};},
     build:(sources,settings)=>{
-      builds.push({sources,settings:{...settings}});
+      builds.push({sources,settings:JSON.parse(JSON.stringify(settings))});
       const rows=sources.orders.rows.map(row=>['事业部','运营','0001','SKU',row.name,row.quantity,0,row.quantity]);
-      return {month:settings.month,orders:{rows},receipts:{rows:[['事业部','运营','0001','SKU',sources.receipts.rows[0].name,'材料仓',3,1,4]]},deliveries:{rows:[]},errors:Object.values(sources).flatMap(s=>s.errors),warnings:Object.values(sources).flatMap(s=>s.warnings),stats:{orderCount:rows.length,receiptCount:1,purchaseQty:rows.reduce((n,r)=>n+r[5],0),deliveredQty:0,remainingQty:0,purchaseReceiptQty:3,internalReceiptQty:1,receiptQty:4},filters:{orderStatuses:['已审核','创建','（空白）'],receiptStatuses:['已审核','审核中'],warehouseTypes:['材料仓','未匹配仓库']}};
+      const warehouseTypes=['材料仓','配件仓','未匹配仓库'];
+      const receiptRows=warehouseTypes.filter(type=>settings.warehouseTypes==null || settings.warehouseTypes.includes(type)).map(type=>['事业部','运营','0001','SKU',sources.receipts.rows[0].name,type,3,1,4]);
+      return {month:settings.month,orders:{rows},receipts:{rows:receiptRows},deliveries:{rows:[]},errors:Object.values(sources).flatMap(s=>s.errors),warnings:Object.values(sources).flatMap(s=>s.warnings),stats:{orderCount:rows.length,receiptCount:receiptRows.length,purchaseQty:rows.reduce((n,r)=>n+r[5],0),deliveredQty:0,remainingQty:0,purchaseReceiptQty:receiptRows.length*3,internalReceiptQty:receiptRows.length,receiptQty:receiptRows.length*4},filters:{orderStatuses:['已审核','创建','（空白）'],receiptStatuses:['已审核','审核中'],warehouseTypes}};
     },...options.core
   };
   const db=options.db||database(),storage=options.storage||localStore();
@@ -67,7 +69,9 @@ function harness(options={}){
   function Option(text,value){const e=new Element('option');e.textContent=text;e.value=value;return e;}
   vm.runInNewContext(fs.readFileSync(require.resolve('../kingdee-purchase-tool.js'),'utf8'),{window,document:doc,Option,Date,Intl,Blob,console,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},setTimeout:fn=>{fn();return 1;}},{filename:'kingdee-purchase-tool.js'});
   const get=id=>nodes.get(id);
-  return {get,db,storage,downloads,exports,builds,reads,doc,parentDoc,
+  const warehouseInputs=()=>get('warehouseChoices').children.flatMap(label=>label.children.filter(child=>child.tagName==='INPUT'));
+  return {get,db,storage,downloads,exports,builds,reads,doc,parentDoc,warehouseInputs,
+    checkWarehouse:async(value,checked)=>{const input=warehouseInputs().find(node=>node.value===value);assert(input,'仓库选项不存在：'+value);input.checked=checked;await get('warehouseType').dispatch('change',input);},
     upload:async(kind,f)=>{get(kind+'File').files=[f];await get(kind+'File').dispatch('change');},
     change:async(id,v)=>{get(id).value=v;await get(id).dispatch('change');}
   };
@@ -80,8 +84,8 @@ test('四槽齐备才生成三表，月份与状态筛选只重算，不重新�
  await h.upload('division',file('分工.xlsx'));await h.upload('receipts',file('入库.xlsx'));await h.upload('warehouses',file('仓库.xlsx'));
  assert.equal(h.get('download').disabled,false);assert.equal(h.get('result').hidden,false);
  const count=h.reads.length;
- await h.change('reportMonth','2026-10');await h.change('orderStatus','创建');await h.change('receiptStatus','审核中');await h.change('warehouseType','未匹配仓库');
- assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',orderStatus:'创建',receiptStatus:'审核中',warehouseType:'未匹配仓库'});
+ await h.change('reportMonth','2026-10');await h.change('orderStatus','创建');await h.change('receiptStatus','审核中');await h.get('warehouseNone').click();await h.checkWarehouse('未匹配仓库',true);
+ assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',orderStatus:'创建',receiptStatus:'审核中',warehouseTypes:['未匹配仓库']});
  await h.get('download').click();assert.equal(h.downloads[0],'2026年10月金蝶采购订单和采购入库单.xlsx');assert.equal(h.exports[0].month,'2026-10');
  await h.change('reportMonth','2026-13');assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
 });
@@ -205,5 +209,48 @@ test('同源内嵌由父文档触发下载，跨域或独立页面回退当前�
   const anchor=(parentMode==='same-origin'?parentAnchors:childAnchors)[0];
   assert.equal(anchor.href,'blob:test');assert.equal(anchor.download,h.downloads[0]);
   assert.match(h.get('status').textContent,/已生成/);assert.equal(h.get('download').disabled,false);
+ }
+});
+
+test('仓库多选以OR传入筛选，清空与全选不同，预览下载一致',async()=>{
+ const h=harness();await fill(h);
+ assert.equal(h.builds.at(-1).settings.warehouseTypes,null);
+ assert(h.warehouseInputs().every(input=>input.checked));assert.equal(h.get('warehouseSummary').textContent,'全部');
+ await h.get('warehouseNone').click();
+ assert.deepEqual(h.builds.at(-1).settings.warehouseTypes,[]);assert(h.warehouseInputs().every(input=>!input.checked));assert.equal(h.get('warehouseSummary').textContent,'未选仓库');
+ assert.equal(h.get('receiptsCount').textContent,'（0 条）');assert.equal(h.get('download').disabled,false);
+ await h.get('download').click();assert.equal(h.exports.at(-1).receipts.rows.length,0);
+ await h.checkWarehouse('材料仓',true);await h.checkWarehouse('配件仓',true);
+ assert.deepEqual(h.builds.at(-1).settings.warehouseTypes,['材料仓','配件仓']);assert.equal(h.get('warehouseSummary').textContent,'已选 2 项');assert.equal(h.get('receiptsCount').textContent,'（2 条）');
+ assert.match(h.get('receiptsPreview').innerHTML,/>材料仓</);assert.match(h.get('receiptsPreview').innerHTML,/>配件仓</);assert.doesNotMatch(h.get('receiptsPreview').innerHTML,/>未匹配仓库</);
+ await h.get('download').click();assert.deepEqual(h.exports.at(-1).receipts.rows.map(row=>row[5]),['材料仓','配件仓']);
+ await h.checkWarehouse('材料仓',false);assert.deepEqual(h.builds.at(-1).settings.warehouseTypes,['配件仓']);
+ await h.checkWarehouse('配件仓',false);assert.deepEqual(h.builds.at(-1).settings.warehouseTypes,[]);assert.equal(h.get('warehouseSummary').textContent,'未选仓库');
+ await h.get('warehouseAll').click();assert.equal(h.builds.at(-1).settings.warehouseTypes,null);assert(h.warehouseInputs().every(input=>input.checked));assert.equal(h.get('receiptsCount').textContent,'（3 条）');
+ await h.get('download').click();assert.equal(h.exports.at(-1).receipts.rows.length,3);
+});
+
+test('仓库多选在月份及单据状态切换时保留，修改时不重读文件',async()=>{
+ const h=harness();await fill(h);await h.checkWarehouse('配件仓',false);
+ const expected=['材料仓','未匹配仓库'],reads=h.reads.length;
+ for(const [id,value] of [['reportMonth','2026-10'],['orderStatus','创建'],['receiptStatus','审核中']]){
+  await h.change(id,value);assert.deepEqual(h.builds.at(-1).settings.warehouseTypes,expected);
+  assert.deepEqual(h.warehouseInputs().filter(input=>input.checked).map(input=>input.value),expected);
+ }
+ assert.equal(h.reads.length,reads);await h.get('download').click();assert.equal(h.exports.at(-1).month,'2026-10');assert.deepEqual(h.exports.at(-1).receipts.rows.map(row=>row[5]),expected);
+});
+
+test('替换或移除入库与仓库来源重置全选，替换订单或分工保留选择',async()=>{
+ const h=harness();await fill(h);
+ for(const kind of ['orders','division']){
+  await h.get('warehouseNone').click();await h.checkWarehouse('配件仓',true);
+  await h.upload(kind,file('新'+kind+'.xlsx'));assert.deepEqual(h.builds.at(-1).settings.warehouseTypes,['配件仓']);
+ }
+ for(const kind of ['receipts','warehouses']){
+  await h.get('warehouseNone').click();await h.checkWarehouse('材料仓',true);
+  await h.upload(kind,file('替换'+kind+'.xlsx'));assert.equal(h.builds.at(-1).settings.warehouseTypes,null);assert(h.warehouseInputs().every(input=>input.checked));
+  await h.get('warehouseNone').click();await h.checkWarehouse('配件仓',true);
+  await h.get('clear-'+kind).click();assert.equal(h.get('warehouseSummary').textContent,'全部');assert.equal(h.warehouseInputs().length,0);assert.equal(h.get('download').disabled,true);
+  await h.upload(kind,file('重传'+kind+'.xlsx'));assert.equal(h.builds.at(-1).settings.warehouseTypes,null);assert(h.warehouseInputs().every(input=>input.checked));
  }
 });

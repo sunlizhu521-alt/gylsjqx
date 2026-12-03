@@ -23,7 +23,7 @@ function book(kind, records = [{}], customHeaders = headers[kind], name = sheetN
 function source(kind, records = [{}]) { return C.readSource(book(kind, records), kind, kind + '.xlsx'); }
 function run(records = {}, options = {}) {
   const inputs = Object.fromEntries(Object.keys(headers).map(kind => [kind, source(kind, records[kind] ?? [{}])]));
-  return C.build(inputs, {month:'2026-11', orderStatus:'', receiptStatus:'', warehouseType:'', ...options});
+  return C.build(inputs, {month:'2026-11', orderStatus:'', receiptStatus:'', warehouseTypes:null, ...options});
 }
 function issues(result) { return [...(result.errors || []), ...(result.warnings || [])].join('\n'); }
 function valueCell(b, kind, key, row, cell) { b.Sheets[sheetName(kind)][X.utils.encode_cell({r:row - 1,c:headers[kind].indexOf(key)})] = cell; }
@@ -94,11 +94,58 @@ test('采购入库三类与其他单据分类，全部状态默认纳入，仓�
   assert.equal(all.stats.internalReceiptQty, 9);
   assert.equal(all.stats.receiptQty, 15);
   assert(all.filters.receiptStatuses.includes('审核中'));
-  const selected = run(inputs,{receiptStatus:'已审核',warehouseType:'采购&交易入库仓'});
+  const selected = run(inputs,{receiptStatus:'已审核',warehouseTypes:['采购&交易入库仓']});
   assert.equal(selected.stats.receiptCount,3);
   assert.equal(selected.stats.receiptQty,6);
   assert.equal(selected.stats.purchaseQty,100);
   assert.equal(selected.stats.orderCount,1);
+});
+
+test('仓库多选按OR筛选，可全选或空选，与月份和审核状态叠加且不影响采购', async () => {
+  const input={
+    receipts:[
+      {},
+      {'单据编号':'RK2','仓库':'材料仓','实收数量':30,'单据类型':'销售公司内部交易采购入库单'},
+      {'单据编号':'RK3','仓库':'样品仓','实收数量':9},
+      {'单据编号':'RK4','仓库':'材料仓','实收数量':6,'单据状态':'审核中'},
+      {'单据编号':'RK5','实收数量':5,'入库日期':'2026/10/31'},
+      {'单据编号':'RK6','仓库':'材料仓','实收数量':8,'入库日期':'2026/12/1'}
+    ],
+    warehouses:[{}, {'金蝶名称':'材料仓','仓库类型':'生产材料仓'}, {'金蝶名称':'样品仓','仓库类型':'样品仓'}]
+  };
+  const all=run(input), implicitAll=run(input,{warehouseTypes:undefined});
+  assert.equal(all.stats.receiptQty,85);
+  assert.deepEqual(implicitAll,all);
+  assert.deepEqual(run(input,{warehouseTypes:all.filters.warehouseTypes}).stats,all.stats);
+  const selected=run(input,{warehouseTypes:['采购&交易入库仓','生产材料仓','采购&交易入库仓']});
+  assert.equal(selected.stats.receiptCount,3);
+  assert.equal(selected.stats.receiptQty,76);
+  assert.deepEqual(selected.deliveries.rows.map(row=>row[4]),['CGRK0001','RK2','RK4']);
+  assert.deepEqual(selected.orders,all.orders);
+  const approved=run(input,{warehouseTypes:['采购&交易入库仓','生产材料仓'],receiptStatus:'已审核'});
+  assert.equal(approved.stats.receiptCount,2);
+  assert.equal(approved.stats.receiptQty,70);
+  assert.equal(approved.stats.purchaseReceiptQty,40);
+  assert.equal(approved.stats.internalReceiptQty,30);
+  const empty=run(input,{warehouseTypes:[]});
+  assert.equal(empty.stats.receiptCount,0);
+  assert.equal(empty.stats.receiptQty,0);
+  assert.deepEqual(empty.receipts.rows,[]);
+  assert.deepEqual(empty.deliveries.rows,[]);
+  assert.deepEqual(empty.orders,all.orders);
+  for(const warehouseTypes of ['采购&交易入库仓',[null],[1]]) assert.throws(()=>run(input,{warehouseTypes}),/仓库类型筛选/);
+  const Export=require('../kingdee-purchase-export.js');
+  for(const result of [approved,empty]){
+    const bytes=await Export(result), b=X.read(bytes,{type:'array',cellNF:true});
+    const orderRows=X.utils.sheet_to_json(b.Sheets.采购订单汇总,{header:1,raw:true}).slice(1);
+    const receiptRows=X.utils.sheet_to_json(b.Sheets.采购入库汇总,{header:1,raw:true}).slice(1);
+    const deliveries=X.utils.sheet_to_json(b.Sheets.交付情况,{header:1,raw:true}).slice(1);
+    assert.deepEqual(orderRows,result.orders.rows);
+    assert.deepEqual(receiptRows,result.receipts.rows);
+    assert.deepEqual(deliveries.map(row=>row[4]),result.deliveries.rows.map(row=>row[4]));
+    assert.equal(receiptRows.reduce((sum,row)=>sum+row[8],0),result.stats.receiptQty);
+    for(const row of deliveries)assert(['采购&交易入库仓','生产材料仓'].includes(row[8]));
+  }
 });
 
 test('按订单号加物料加供应商关联，逐次入库分别判断交期，不重复计入', () => {

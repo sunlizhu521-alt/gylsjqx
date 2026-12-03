@@ -202,6 +202,8 @@
   }
   function build(sources, options = {}) {
     const month = options.month || previousMonth(); filename(month);
+    if (options.warehouseTypes != null && (!Array.isArray(options.warehouseTypes) || options.warehouseTypes.some(type=>typeof type !== 'string'))) throw Error('仓库类型筛选须为名称数组或全部');
+    const selectedWarehouseTypes = options.warehouseTypes == null ? null : new Set(options.warehouseTypes);
     const kinds = Object.keys(FIELDS);
     for (const kind of kinds) if (!sources[kind]?.rows) throw Error('请上传全部四份文件');
     const orders = sources.orders.rows, receipts = sources.receipts.rows;
@@ -229,7 +231,7 @@
       warehouseTypes:[...new Set(receipts.map(warehouseFor))]
     };
     const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (!options.orderStatus || (r.status || '（空白）')===options.orderStatus));
-    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (!options.receiptStatus || (r.status || '（空白）')===options.receiptStatus) && (!options.warehouseType || warehouseFor(r)===options.warehouseType));
+    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (!options.receiptStatus || (r.status || '（空白）')===options.receiptStatus) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))));
     const og = new Map(), rg = new Map(), deliveries = [];
     const totals = Object.fromEntries(['purchaseQty','deliveredQty','remainingQty','purchaseReceiptQty','internalReceiptQty','receiptQty'].map(k=>[k,accumulator()]));
     for (const o of selectedOrders) {

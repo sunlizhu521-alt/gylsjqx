@@ -9,6 +9,7 @@
   const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const display = v => typeof v === 'number' ? v.toFixed(2) : String(v ?? '');
   let result = null, exporting = false, issues = [], cacheQueue = Promise.resolve();
+  let warehouseSelection = null, warehouseValues = [];
   if (!C || !window.KingdeePurchaseExport || !window.XLSX || !window.JSZip) {
     $('status').textContent='工具加载失败，请刷新页面后重试。'; return;
   }
@@ -96,7 +97,21 @@
     select.value=(values || []).includes(selected)?selected:'';
     return selected!==select.value;
   }
-  function settings(){return {month:$('reportMonth').value,orderStatus:$('orderStatus').value,receiptStatus:$('receiptStatus').value,warehouseType:$('warehouseType').value};}
+  function warehouseOptions(values=[]) {
+    const previous=warehouseSelection;
+    warehouseValues=values;
+    if(warehouseSelection!==null)warehouseSelection=warehouseSelection.filter(value=>values.includes(value));
+    const selected=new Set(warehouseSelection ?? values);
+    $('warehouseSummary').textContent=warehouseSelection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选仓库';
+    $('warehouseChoices').replaceChildren();
+    for(const value of values){
+      const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
+      input.type='checkbox';input.value=value;input.checked=selected.has(value);text.textContent=value;
+      label.append(input,text);$('warehouseChoices').append(label);
+    }
+    return JSON.stringify(previous)!==JSON.stringify(warehouseSelection);
+  }
+  function settings(){return {month:$('reportMonth').value,orderStatus:$('orderStatus').value,receiptStatus:$('receiptStatus').value,warehouseTypes:warehouseSelection};}
   function refresh(resetPages=false) {
     if(resetPages)for(const key of Object.keys(pages))pages[key]=0;
     result=null;issues=[];
@@ -111,7 +126,8 @@
         const sources=Object.fromEntries(kinds.map(kind=>[kind,slots[kind].parsed]));
         result=C.build(sources,settings());
         let changed=false;
-        for(const [id,key] of [['orderStatus','orderStatuses'],['receiptStatus','receiptStatuses'],['warehouseType','warehouseTypes']]) changed=filterOptions(id,result.filters?.[key]) || changed;
+        for(const [id,key] of [['orderStatus','orderStatuses'],['receiptStatus','receiptStatuses']]) changed=filterOptions(id,result.filters?.[key]) || changed;
+        changed=warehouseOptions(result.filters?.warehouseTypes) || changed;
         if(changed)result=C.build(sources,settings());
         issues.push(...result.errors.map(text=>({error:true,text})),...result.warnings.map(text=>({error:false,text})));
       } catch(error) { result=null;issues.push({error:true,text:'整理失败：'+error.message}); }
@@ -133,7 +149,8 @@
     controls();
   }
   function resetFilter(kind){
-    const id={orders:'orderStatus',receipts:'receiptStatus',warehouses:'warehouseType'}[kind];
+    if(kind==='receipts' || kind==='warehouses'){warehouseSelection=null;warehouseOptions([]);}
+    const id={orders:'orderStatus',receipts:'receiptStatus'}[kind];
     if(id)$(id).replaceChildren(new Option('全部',''));
     if(id)$(id).value='';
   }
@@ -176,7 +193,15 @@
       }
     });
   }
-  for(const id of ['reportMonth','orderStatus','receiptStatus','warehouseType'])$(id).addEventListener('change',()=>refresh(true));
+  for(const id of ['reportMonth','orderStatus','receiptStatus'])$(id).addEventListener('change',()=>refresh(true));
+  $('warehouseType').addEventListener('change',event=>{
+    const input=event.target;if(input.type!=='checkbox' || exporting)return;
+    const selected=new Set(warehouseSelection ?? warehouseValues);
+    if(input.checked)selected.add(input.value);else selected.delete(input.value);
+    warehouseSelection=[...selected];refresh(true);
+  });
+  $('warehouseAll').addEventListener('click',()=>{if(!exporting){warehouseSelection=null;warehouseOptions(warehouseValues);refresh(true);}});
+  $('warehouseNone').addEventListener('click',()=>{if(!exporting){warehouseSelection=[];warehouseOptions(warehouseValues);refresh(true);}});
   for(const kind of [...tables,'issues'])for(const [suffix,delta] of [['Prev',-1],['Next',1]])$(kind+suffix).addEventListener('click',()=>{
     pages[kind]=Math.max(0,pages[kind]+delta);if(kind==='issues')renderIssues();else preview(kind);
   });
