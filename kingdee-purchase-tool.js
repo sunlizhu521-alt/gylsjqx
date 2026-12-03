@@ -35,6 +35,22 @@
     $('fulfillmentRosterSummary').textContent='维护采购履约人员（'+fulfillmentCreators.length+' 人）';
   }
   showRoster();
+  const supplierRosterKey='gylsjqx-kingdee-purchase-internal-suppliers';
+  const uniqueSuppliers=names=>[...new Map(names.map(name=>[name.normalize('NFKC').replace(/\s+/g,'').toUpperCase(),name.trim()])).values()];
+  let internalSuppliers=[...C.DEFAULT_INTERNAL_SUPPLIERS];
+  try{
+    const saved=window.localStorage.getItem(supplierRosterKey);
+    if(saved!==null){
+      const names=JSON.parse(saved);
+      if(!Array.isArray(names) || names.some(name=>typeof name!=='string' || !name.trim()))throw Error('名单格式无效');
+      internalSuppliers=uniqueSuppliers(names);
+    }
+  }catch(_error){$('supplierRosterStatus').textContent='供应商名单无法恢复，已使用默认名单；请核实后重新保存。';}
+  function showSupplierRoster(){
+    $('internalSupplierNames').value=internalSuppliers.join('\n');
+    $('supplierRosterSummary').textContent='维护内部交易供应商（'+internalSuppliers.length+' 家）';
+  }
+  showSupplierRoster();
   $('reportMonth').value=C.previousMonth();
   const validMonth = () => /^\d{4}-(0[1-9]|1[0-2])$/.test($('reportMonth').value) && Number($('reportMonth').value.slice(0,4))>0;
   const canDownload = () => !!result && !result.errors.length && validMonth() && kinds.every(kind=>slots[kind].state==='ready');
@@ -89,7 +105,7 @@
       $('clear-'+kind).hidden=slots[kind].state==='empty';
       $('clear-'+kind).disabled=exporting;
     }
-    for(const id of ['reportMonth','fulfillmentNames','saveFulfillmentNames',...Object.values(filters).map(filter=>filter.field)]) $(id).disabled=exporting;
+    for(const id of ['reportMonth','fulfillmentNames','saveFulfillmentNames','internalSupplierNames','saveInternalSuppliers',...Object.values(filters).map(filter=>filter.field)]) $(id).disabled=exporting;
     $('download').disabled=exporting || !canDownload();
   }
   function preview(kind) {
@@ -130,7 +146,7 @@
     }
     return JSON.stringify(previous)!==JSON.stringify(filter.selection);
   }
-  function settings(){return {month:$('reportMonth').value,fulfillmentCreators,...Object.fromEntries(Object.values(filters).map(filter=>[filter.key,filter.selection]))};}
+  function settings(){return {month:$('reportMonth').value,fulfillmentCreators,internalSuppliers,...Object.fromEntries(Object.values(filters).map(filter=>[filter.key,filter.selection]))};}
   function refresh(resetPages=false) {
     if(resetPages)for(const key of Object.keys(pages))pages[key]=0;
     result=null;issues=[];
@@ -221,6 +237,17 @@
     refresh(true);
   });
   $('reportMonth').addEventListener('change',()=>refresh(true));
+  $('saveInternalSuppliers').addEventListener('click',()=>{
+    if(exporting)return;
+    // Company names may contain commas; use one complete supplier name per line.
+    internalSuppliers=uniqueSuppliers($('internalSupplierNames').value.split(/[\r\n]+/).map(name=>name.trim()).filter(Boolean));
+    showSupplierRoster();
+    try{
+      window.localStorage.setItem(supplierRosterKey,JSON.stringify(internalSuppliers));
+      $('supplierRosterStatus').textContent='已保存 '+internalSuppliers.length+' 家内部交易供应商，三张结果表已重新分类；下次打开自动恢复。';
+    }catch(_error){$('supplierRosterStatus').textContent='本次名单已生效，但浏览器未能保存；下次打开需重新填写。';}
+    refresh(true);
+  });
   for(const [name,filter] of Object.entries(filters)){
     $(filter.field).addEventListener('change',event=>{
       const input=event.target;if(input.type!=='checkbox' || exporting)return;

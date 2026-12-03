@@ -173,6 +173,46 @@ test('供应商分类与月份状态履约分类人员仓库相交，入库按�
   assert.deepEqual(run({orders:[],receipts:[{'供应商':''}]}).filters.supplierGroups,['内部交易供应商','非内部交易供应商','（空白）']);
 });
 
+test('内部供应商名单可新增移除或清空，标准化去重且各次整理配置互不污染', () => {
+  const defaults=['MATESIDE GLOBAL US INC.','杭州奇邦医疗器械有限公司','浙江迈德斯特医疗器械科技有限公司','杭州欧德佳医疗器械有限公司'];
+  assert.deepEqual(C.DEFAULT_INTERNAL_SUPPLIERS,defaults);assert(Object.isFrozen(C.DEFAULT_INTERNAL_SUPPLIERS));
+  const names=['杭州奇邦医疗器械有限公司','新增供应商','MATESIDE GLOBAL US INC.',''];
+  const input={
+    orders:names.map((name,i)=>({'供应商':name,'单据编号':'CG'+i,'采购数量':i+1})),
+    receipts:names.map((name,i)=>({'供应商':name,'单据编号':'RK'+i,'订单单号':'CG'+i,'实收数量':i+1}))
+  };
+  const selected={supplierGroups:['内部交易供应商']},baseline=run(input,selected);
+  assert.deepEqual(baseline.orders.rows.map(row=>row[5]),['CG0','CG2']);
+  const added=run(input,{...selected,internalSuppliers:[...defaults,' 新增供应商 ','新增供应商']});
+  assert.equal(added.stats.orderCount,3);assert.equal(added.stats.purchaseQty,6);
+  assert.equal(added.stats.receiptCount,3);assert.equal(added.stats.receiptQty,6);
+  assert.deepEqual(added.deliveries.rows.map(row=>row[6]),['RK0','RK1','RK2']);
+  const override=[' ｍａｔｅｓｉｄｅ  global us inc. ','MATESIDEGLOBALUSINC.'];
+  const copy=[...override],removed=run(input,{...selected,internalSuppliers:override});
+  assert.deepEqual(override,copy);
+  assert.deepEqual(removed.orders.rows.map(row=>row[5]),['CG2']);
+  assert.deepEqual(removed.receipts.rows.map(row=>row[6]),['RK2']);
+  assert.deepEqual(removed.deliveries.rows.map(row=>row[6]),['RK2']);
+  assert.equal(removed.stats.purchaseQty,3);assert.equal(removed.stats.receiptQty,3);
+  const cleared=run(input,{...selected,internalSuppliers:[]});
+  for(const kind of ['orders','receipts','deliveries'])assert.deepEqual(cleared[kind].rows,[]);
+  const other=run(input,{supplierGroups:['非内部交易供应商'],internalSuppliers:[]});
+  assert.equal(other.stats.orderCount,3);assert.equal(other.stats.receiptCount,3);
+  assert.equal(other.stats.purchaseQty,6);assert.equal(other.stats.receiptQty,6);
+  const blank=run(input,{supplierGroups:['（空白）'],internalSuppliers:[]});
+  assert.equal(blank.stats.orderCount,1);assert.equal(blank.stats.receiptCount,1);
+  assert.deepEqual(run(input,selected),baseline);
+  assert.deepEqual(run(input,{...selected,internalSuppliers:undefined}),baseline);
+  assert.deepEqual(run(input,{internalSuppliers:[]}),run(input));
+  assert.deepEqual(C.DEFAULT_INTERNAL_SUPPLIERS,defaults);
+});
+
+test('内部供应商名单拒绝异常类型和空白名称，不静默套用默认名单', () => {
+  for(const internalSuppliers of [null,0,'杭州奇邦医疗器械有限公司',{},[null],[1],[''],[' \n　 ']]){
+    assert.throws(()=>run({}, {internalSuppliers}),/内部交易供应商名单/);
+  }
+});
+
 test('采购及入库状态支持多选和空选，重复选项不重复统计，空白状态可单独选择', () => {
   const input = {
     orders:[{}, {'单据编号':'CGDD2','单据状态':'创建'}, {'单据编号':'CGDD3','单据状态':''}],

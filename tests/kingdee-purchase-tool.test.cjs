@@ -57,6 +57,7 @@ function harness(options={}){
   const core={
     HEADERS:require('../kingdee-purchase-core.js').HEADERS,
     DEFAULT_FULFILLMENT_CREATORS:require('../kingdee-purchase-core.js').DEFAULT_FULFILLMENT_CREATORS,
+    DEFAULT_INTERNAL_SUPPLIERS:require('../kingdee-purchase-core.js').DEFAULT_INTERNAL_SUPPLIERS,
     previousMonth:()=> '2026-11',filename:month=>month.replace('-','年')+'月金蝶采购订单和采购入库单.xlsx',
     readBook:async bytes=>JSON.parse(Buffer.from(bytes).toString()),
     readSource:(book,kind,filename)=>{reads.push({kind,filename});if(book.bad)throw Error('缺少表头');return {kind,filename,rows:book.rows||[{name:book.name||kind,quantity:book.quantity??12}],errors:book.errors||[],warnings:book.warnings||[]};},
@@ -94,7 +95,7 @@ test('四槽齐备才生成三表，月份与状态筛选只重算，不重新�
  assert.equal(h.get('download').disabled,false);assert.equal(h.get('result').hidden,false);
  const count=h.reads.length;
  await h.change('reportMonth','2026-10');await h.select('order',['创建']);await h.select('receipt',['审核中']);await h.get('warehouseNone').click();await h.checkWarehouse('未匹配仓库',true);
- assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',fulfillmentCreators:[...require('../kingdee-purchase-core.js').DEFAULT_FULFILLMENT_CREATORS],orderStatuses:['创建'],orderCreatorGroups:null,orderCreators:null,supplierGroups:null,receiptStatuses:['审核中'],warehouseTypes:['未匹配仓库']});
+ assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',fulfillmentCreators:[...require('../kingdee-purchase-core.js').DEFAULT_FULFILLMENT_CREATORS],internalSuppliers:[...require('../kingdee-purchase-core.js').DEFAULT_INTERNAL_SUPPLIERS],orderStatuses:['创建'],orderCreatorGroups:null,orderCreators:null,supplierGroups:null,receiptStatuses:['审核中'],warehouseTypes:['未匹配仓库']});
  await h.get('download').click();assert.equal(h.downloads[0],'2026年10月金蝶采购订单和采购入库单.xlsx');assert.equal(h.exports[0].month,'2026-10');
  await h.change('reportMonth','2026-13');assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
 });
@@ -425,4 +426,51 @@ test('真实核心集成：内部交易供应商筛选同步三个预览和导�
  for(const kind of ['orders','receipts','deliveries'])assert.deepEqual(h.exports.at(-1)[kind].rows.map(row=>row[4]),[suppliers[0]]);
  await h.get('creatorGroupAll').click();await h.get('download').click();
  for(const kind of ['orders','receipts','deliveries'])assert.equal(h.exports.at(-1)[kind].rows.length,2);
+});
+
+
+test('内部供应商名单可增改删除、标准化去重，持久保存且刷新恢复，允许清空',async()=>{
+ const h=harness();await fill(h);const defaults=require('../kingdee-purchase-core.js').DEFAULT_INTERNAL_SUPPLIERS;
+ assert.equal(h.get('internalSupplierNames').value,defaults.join('\n'));assert.match(h.get('supplierRosterSummary').textContent,/4 家/);
+ const reads=h.reads.length,roster=h.get('fulfillmentNames').value,key='gylsjqx-kingdee-purchase-internal-suppliers';
+ h.get('internalSupplierNames').value=' 新增供应商有限公司 \n新增供应商有限公司\nAcme, Inc.\n acme, inc. ';
+ await h.get('saveInternalSuppliers').click();
+ const expected=['新增供应商有限公司','acme, inc.'];assert.deepEqual(h.builds.at(-1).settings.internalSuppliers,expected);
+ assert.equal(h.reads.length,reads);assert.equal(h.get('fulfillmentNames').value,roster);assert.deepEqual(JSON.parse(h.storage.getItem(key)),expected);
+ assert.match(h.get('supplierRosterStatus').textContent,/已保存 2 家/);
+ const reopened=harness({storage:h.storage,db:h.db});await flush();assert.equal(reopened.get('internalSupplierNames').value,expected.join('\n'));
+ reopened.get('internalSupplierNames').value=' \n ';await reopened.get('saveInternalSuppliers').click();assert.deepEqual(JSON.parse(h.storage.getItem(key)),[]);
+ assert.match(reopened.get('supplierRosterSummary').textContent,/0 家/);
+ const empty=harness({storage:h.storage});await flush();assert.equal(empty.get('internalSupplierNames').value,'');assert.match(empty.get('supplierRosterSummary').textContent,/0 家/);
+});
+
+test('供应商名单缓存异常使用默认并提示，存储失败时本次名单生效且不伪称保存',async()=>{
+ const key='gylsjqx-kingdee-purchase-internal-suppliers',defaults=require('../kingdee-purchase-core.js').DEFAULT_INTERNAL_SUPPLIERS;
+ for(const invalid of ['bad json','null','{}','[" "]','[7]']){
+  const storage=localStore();storage.setItem(key,invalid);const h=harness({storage});await flush();
+  assert.equal(h.get('internalSupplierNames').value,defaults.join('\n'));assert.match(h.get('supplierRosterStatus').textContent,/无法恢复/);assert.equal(storage.getItem(key),invalid);
+ }
+ const h=harness();await fill(h);h.storage.setFail(true);h.get('internalSupplierNames').value='新供应商';await h.get('saveInternalSuppliers').click();
+ assert.deepEqual(h.builds.at(-1).settings.internalSuppliers,['新供应商']);assert.match(h.get('supplierRosterStatus').textContent,/本次名单已生效.*未能保存/);assert.equal(h.get('download').disabled,false);
+});
+
+test('真实核心集成：供应商名单保存立即更新三表，保留分类选择并传递同一下载结果',async()=>{
+ const real=require('../kingdee-purchase-core.js'),h=harness({core:{build:real.build}});await flush();
+ const suppliers=['MATESIDE GLOBAL US INC.','新增供应商有限公司'];
+ const order={date:'2026-11-01',material:'0001',sku:'SKU',name:'商品',department:'事业部',operator:'运营',organization:'采购组织',creator:'李奇',closing:'未关闭',business:'正常',quantity:10,delivered:4,remaining:6,deadline:'2026-11-20',status:'已审核'};
+ await h.upload('orders',file('订单.xlsx',{rows:suppliers.map((supplier,i)=>({...order,number:'PO'+i,supplier}))}));
+ await h.upload('division',file('分工.xlsx',{rows:[]}));await h.upload('warehouses',file('仓库.xlsx',{rows:[{warehouse:'仓库甲',type:'材料仓'}]}));
+ await h.upload('receipts',file('入库.xlsx',{rows:suppliers.map((supplier,i)=>({date:'2026-11-10',supplier,material:'0001',sku:'SKU',name:'商品',number:'RK'+i,order:'PO'+i,status:'已审核',type:'标准采购入库',quantity:4,warehouse:'仓库甲'}))}));
+ await h.select('supplierGroup',['内部交易供应商']);await h.get('download').click();
+ for(const kind of ['orders','receipts','deliveries'])assert.deepEqual(h.exports.at(-1)[kind].rows.map(row=>row[4]),[suppliers[0]]);
+ h.get('internalSupplierNames').value=suppliers[1];await h.get('saveInternalSuppliers').click();await h.get('download').click();
+ for(const kind of ['orders','receipts','deliveries']){
+  assert.deepEqual(h.exports.at(-1)[kind].rows.map(row=>row[4]),[suppliers[1]]);
+  assert(h.get(kind+'Preview').innerHTML.includes('<td>'+suppliers[1]+'</td>'));assert.equal(h.get(kind+'Count').textContent,'（1 条）');
+ }
+ assert.equal(h.get('supplierGroupSummary').textContent,'已选 1 项');
+ h.get('internalSupplierNames').value='';await h.get('saveInternalSuppliers').click();await h.get('download').click();
+ for(const kind of ['orders','receipts','deliveries'])assert.equal(h.exports.at(-1)[kind].rows.length,0);
+ await h.select('supplierGroup',['非内部交易供应商']);await h.get('download').click();
+ for(const kind of ['orders','receipts','deliveries'])assert.deepEqual(h.exports.at(-1)[kind].rows.map(row=>row[4]),suppliers);
 });
