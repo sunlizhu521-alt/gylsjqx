@@ -53,7 +53,7 @@
       styles.set(format,start+styles.size);
       xml=appendStyle(xml,'cellXfs',`<xf numFmtId="${formatIds.get(format)}" fontId="0" fillId="${fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyAlignment="1" applyBorder="1" applyFill="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`,'xf');
     }
-    return {xml,styles};
+    return {xml,styles,formatIds};
   }
   function cachedValue(cell,sheetName) {
     const f=first(cell,'f');if(!f)return cell;
@@ -121,13 +121,17 @@
     for(const tag of ['mergeCells','tableParts','sheetProtection','protectedRanges','dataValidations','drawing','oleObjects','controls','scenarios','customSheetViews'])if(first(sheet,tag))throw Error('商品维度表包含暂不支持的'+tag+'，请先移除后再维护。');
     const originalRows=new Map(tags(data,'row').map(row=>[Number(attr(row,'r')),row]));
     if(!originalRows.has(headerRow))throw Error('原商品维度表表头行不存在。');
-    // Inspect raw formula cells as SheetJS can omit a string formula with no cached value.
-    for(const row of originalRows.values())for(const cell of tags(row,'c'))cachedValue(cell,name);
+    const formulaColumns=new Set(['当前日期','上架时间（月）','生命周期'].map(header=>headers.indexOf(header)));
+    // Rebuilt date formulas do not depend on the source formula cache.
+    for(const row of originalRows.values())for(const cell of tags(row,'c')){
+      const address=X.utils.decode_cell(attr(cell,'r'));
+      if(address.r<headerRow||!formulaColumns.has(address.c))cachedValue(cell,name);
+    }
     const rowMap=new Map();for(let row=1;row<=headerRow;row++)rowMap.set(row,row);
-    const codes=new Set();let last=headerRow,newSeen=false;
+    const newCodes=new Set();let last=headerRow,newSeen=false;
     result.rows.forEach((row,index)=>{
-      if(typeof row.code!=='string'||!row.code||codes.has(row.code))throw Error('结果包含空白或重复物料编码，请重新整理。');codes.add(row.code);
-      if(isNew(row))newSeen=true;
+      if(typeof row.code!=='string'||!row.code)throw Error('结果包含空白物料编码，请重新整理。');
+      if(isNew(row)){if(newCodes.has(row.code))throw Error('结果包含重复的新增物料编码，请重新整理。');newCodes.add(row.code);newSeen=true;}
       else{if(newSeen||!Number.isSafeInteger(row.sourceRow)||row.sourceRow<=last||!originalRows.has(row.sourceRow))throw Error('原商品行顺序或来源无效，请重新整理。');rowMap.set(row.sourceRow,headerRow+index+1);last=row.sourceRow;}
     });
     const mapRange=rangeMapper(rowMap),moved=[...rowMap].some(([a,b])=>a!==b)||[...originalRows.keys()].some(row=>!rowMap.has(row)),end=headerRow+result.rows.length,lastCol=X.utils.encode_col(headers.length-1),range=`A${headerRow}:${lastCol}${end}`;
@@ -136,8 +140,17 @@
       for(const other of entries){if(other===entry)continue;const otherRel=relationships.find(n=>attr(n,'Id')===attr(other,'(?:[\\w.-]+:)?id'));if(!otherRel)continue;const otherXml=await read(zip,resolve('xl/workbook.xml',attr(otherRel,'Target')));if(tags(otherXml,'f').some(f=>target.test(decode(content(f)).replace(/"(?:[^"]|"")*"/g,''))))throw Error('其他工作表公式引用了商品维度主表，去重会改变引用位置，请先核对并转为值。');}
     }
     const dateColumns=new Set(['金蝶创建时间','当前日期'].map(header=>headers.indexOf(header))),formats=new Set();
-    if(result.rows.some(isNew))formats.add('yyyy-mm-dd');
+    formats.add('yyyy-mm-dd');
     const stylePath=resolve('xl/workbook.xml',attr(styleRel,'Target')),styles=addStyles(await read(zip,stylePath),formats),p=prefix(data);
+    const dateStyles=new Map();
+    function formulaStyle(original,format) {
+      const base=Number(original||0),key=base+':'+format;
+      if(dateStyles.has(key))return dateStyles.get(key);
+      const xfs=tags(content(first(styles.xml,'cellXfs')),'xf'),xf=xfs[base];
+      if(!xf)throw Error('原商品单元格样式无效。');
+      const id=xfs.length,updated=setAttr(setAttr(xf,'numFmtId',styles.formatIds.get(format)),'applyNumberFormat','1');
+      styles.xml=appendStyle(styles.xml,'cellXfs',updated,'xf');dateStyles.set(key,id);return id;
+    }
     function valueCell(address,value,style,kind='s') {
       const attrs=`r="${address}" s="${style}"`;
       if(value==null||value==='')return `<${p}c ${attrs}/>`;
@@ -145,24 +158,43 @@
       if(kind==='b')return `<${p}c ${attrs} t="b"><${p}v>${value?1:0}</${p}v></${p}c>`;
       return `<${p}c ${attrs} t="inlineStr"><${p}is><${p}t xml:space="preserve">${cellText(value)}</${p}t></${p}is></${p}c>`;
     }
-    function originalRow(row,number,code) {
+    function updatedCell(original,address,cell,col) {
+      const value=cell?.v??'',kind=cell?.t|| (typeof value==='number'?'n':'s');
+      let node=original?setAttr(original,'r',address):`<${p}c r="${address}" s="${styles.styles.get(kind==='n'?'0.00':'@')}"/>`;
+      if(cell?.f){
+        if(!formulaColumns.has(col)||typeof cell.f!=='string')throw Error('结果含未授权的公式更新。');
+        node=setAttr(node,'s',formulaStyle(attr(node,'s'),headers[col]==='当前日期'?'yyyy-mm-dd':'@'));
+        node=setAttr(node,'t',kind==='n'?null:'str');
+        return body(node,`<${prefix(node)}f>${escape(cell.f)}</${prefix(node)}f><${prefix(node)}v>${kind==='n'?value:cellText(value)}</${prefix(node)}v>`);
+      }
+      const rendered=valueCell(address,value,attr(node,'s')??0,kind);
+      return body(setAttr(node,'t',attr(rendered,'t')),content(rendered));
+    }
+    function originalRow(row,number,resultRow) {
       row=setAttr(setAttr(setAttr(row,'r',number),'hidden',null),'collapsed',null);
-      row=row.replace(tagRE('c'),cell=>{
+      const updates=new Set(resultRow?.updatedColumns||[]),seen=new Set();
+      const cells=tags(row,'c').map(cell=>{
         const old=attr(cell,'r'),match=/^([A-Z]+)\d+$/.exec(old||'');if(!match)throw Error('主表单元格地址无效。');
+        const col=X.utils.decode_col(match[1]);seen.add(col);
+        if(updates.has(col))return updatedCell(cell,match[1]+number,resultRow.cells[col],col);
         cell=setAttr(cachedValue(cell,name),'r',match[1]+number);
-        if(code!==undefined&&match[1]===X.utils.encode_col(codeColumn))cell=body(setAttr(cell,'t','inlineStr'),`<${prefix(cell)}is><${prefix(cell)}t xml:space="preserve">${cellText(code)}</${prefix(cell)}t></${prefix(cell)}is>`);
+        if(resultRow&&col===codeColumn)cell=body(setAttr(cell,'t','inlineStr'),`<${prefix(cell)}is><${prefix(cell)}t xml:space="preserve">${cellText(resultRow.code)}</${prefix(cell)}t></${prefix(cell)}is>`);
         return cell;
-      });return row;
+      });
+      for(const col of updates)if(!seen.has(col))cells.push(updatedCell(null,X.utils.encode_col(col)+number,resultRow.cells[col],col));
+      cells.sort((a,b)=>X.utils.decode_cell(attr(a,'r')).c-X.utils.decode_cell(attr(b,'r')).c);
+      return body(row,cells.join('')+content(row).replace(tagRE('c'),''));
     }
     const output=[];for(let row=1;row<=headerRow;row++)if(originalRows.has(row))output.push(originalRow(originalRows.get(row),row));
     result.rows.forEach((row,index)=>{
       const number=headerRow+index+1;
-      if(!isNew(row)){output.push(originalRow(originalRows.get(row.sourceRow),number,row.code));return;}
+      if(!isNew(row)){output.push(originalRow(originalRows.get(row.sourceRow),number,row));return;}
       if(!Array.isArray(row.values)||row.values.length!==headers.length)throw Error('新增商品列结构与原表不一致。');
       output.push(`<${p}row r="${number}" ht="30" customHeight="1">`+headers.map((header,col)=>{
         const value=col===codeColumn?row.code:row.values[col],text=[codeColumn,headers.indexOf('SKU'),headers.indexOf('领星SKU')].includes(col),kind=text?'s':typeof value==='number'?'n':typeof value==='boolean'?'b':'s';
         const format=dateColumns.has(col)&&kind==='n'?'yyyy-mm-dd':kind==='s'?'@':kind==='n'?'0.00':'General';
-        return valueCell(X.utils.encode_col(col)+number,value,styles.styles.get(format),kind);
+        const address=X.utils.encode_col(col)+number,cell=valueCell(address,value,styles.styles.get(format),kind);
+        return formulaColumns.has(col)&&row.cells[col]?.f?updatedCell(cell,address,row.cells[col],col):cell;
       }).join('')+`</${p}row>`);
     });
     sheet=sheet.replace(data,body(data,output.join('')));
@@ -190,6 +222,9 @@
       return node;
     });
     if(!foundFilter){const node=`<${prefix(entry)}definedName name="_xlnm._FilterDatabase" localSheetId="${sheetIndex}" hidden="1">${escape(filterRef)}</${prefix(entry)}definedName>`,names=first(workbook,'definedNames'),insert=`<${prefix(entry)}definedNames>${node}</${prefix(entry)}definedNames>`;if(names)workbook=workbook.replace(names,body(names,content(names)+node));else{const after=first(workbook,'externalReferences')||first(workbook,'functionGroups')||first(workbook,'sheets');workbook=workbook.replace(after,after+insert);}}
+    const calc=first(workbook,'calcPr'),calcNode=calc||`<${prefix(entry)}calcPr/>`;
+    const autoCalc=setAttr(setAttr(setAttr(calcNode,'calcMode','auto'),'fullCalcOnLoad','1'),'forceFullCalc','1');
+    if(calc)workbook=workbook.replace(calc,autoCalc);else{const after=first(workbook,'definedNames')||first(workbook,'externalReferences')||first(workbook,'sheets');workbook=workbook.replace(after,after+autoCalc);}
     for(const chainRel of relationships.filter(n=>attr(n,'Type').endsWith('/calcChain'))){const chainPath=resolve('xl/workbook.xml',attr(chainRel,'Target'));let chain=await read(zip,chainPath),current=0,remaining=0;chain=chain.replace(tagRE('c'),node=>{if(attr(node,'i')!==null)current=Number(attr(node,'i'));if(current===Number(attr(entry,'sheetId')))return '';remaining++;return setAttr(node,'i',current);});if(remaining)zip.file(chainPath,chain);else{zip.remove(chainPath);workbookRels=workbookRels.replace(chainRel,'');types=types.replace(tagRE('Override'),node=>attr(node,'PartName')==='/'+chainPath?'':node);}}
     zip.file(path,sheet);zip.file(stylePath,styles.xml);zip.file('xl/workbook.xml',workbook);zip.file('xl/_rels/workbook.xml.rels',workbookRels);zip.file('[Content_Types].xml',types);
     return zip.generateAsync({type:'uint8array',compression:'DEFLATE'});

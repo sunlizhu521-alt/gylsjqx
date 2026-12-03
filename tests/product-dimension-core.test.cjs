@@ -49,17 +49,17 @@ test('zero is a valid code and leading zeros are never discarded', () => {
   assert.equal(result.rows[2].cells[0].t, 's');
 });
 
-test('existing duplicate codes always retain the first row and conflicts identify discarded rows', () => {
+test('existing duplicate codes preserve every original row in source order', () => {
   const analysis = C.analyze(dimension([drow('1'),drow('1'),drow('2'),drow('2',{manual:'另一个人工值'})]), material([]));
   assert.equal(analysis.counts.dimensionDuplicateRows, 2);
   assert.equal(analysis.counts.dimensionConflictGroups, 1);
   const result = resolve(analysis);
   assert.equal(result.canExport, true);
-  assert.equal(result.rows[1].sourceRow, 4);
-  assert.equal(result.rows[1].values[6], '人工保留');
+  assert.deepEqual(result.rows.map(r=>r.sourceRow),[2,3,4,5]);
+  assert.deepEqual(result.rows.map(r=>r.values[6]),['人工保留','人工保留','人工保留','另一个人工值']);
   assert.equal(analysis.issues[0].severity, 'warning');
-  assert.equal(analysis.issues[0].keptRow, 4);
-  assert.deepEqual(analysis.issues[0].droppedRows, [5]);
+  assert.deepEqual(analysis.issues[0].sourceRows,[4,5]);
+  assert.match(analysis.issues[0].message,/全部保留/);
 });
 
 test('numeric and text values in existing duplicate rows are distinct', () => {

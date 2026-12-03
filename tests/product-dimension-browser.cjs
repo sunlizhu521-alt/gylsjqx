@@ -7,9 +7,9 @@ const root = path.resolve(__dirname,'..'), base = new URL(process.env.QA_URL || 
 const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const headers = ['物料编码','领星SKU','SKU','金蝶名称','金蝶创建时间','物料分组','销售产品线','销售系列','销售产品分类','财务加权平均价','不含税结算价','结算价','场景分组','一级品类','二级分类','三级分类','型号','品牌','国家','销售区域','当前日期','上架时间（月）','生命周期','是否正常备货'];
 const materialHeaders = ['创建组织','使用组织','编码','领星SKU','SKU','名称','数据状态','禁用状态','物料属性','已使用','物料分组','创建人','创建日期','备案产品型号','UPC'];
-const required = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类','销售区域','当前日期','上架时间（月）','生命周期'];
+const required = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类','型号','当前日期','上架时间（月）','生命周期'];
 const editableRequired = required.slice(0,8), computed = required.slice(8);
-const manual = {'销售产品线':'测试产品线','销售系列':'测试系列','销售产品分类':'全新品','场景分组':'测试场景','一级品类':'测试一级','二级分类':'测试二级','三级分类':'测试三级','销售区域':'中国'};
+const manual = {'销售产品线':'测试产品线','销售系列':'测试系列','销售产品分类':'全新品','场景分组':'测试场景','一级品类':'测试一级','二级分类':'测试二级','三级分类':'测试三级','型号':'TEST-1','销售区域':'中国'};
 const originalRow = ['OLD',0,'保留SKU','原商品名称','2024/11/30','原分组','人工分类','','',0];
 function historyRow(code,sku,model,returned=false) {
   return [code,sku,sku,(returned?'退回':'正常')+'轮椅国内','2025/01/01','轮椅组','轮椅产品线','测试1系列',returned?'全新换包装-九大产品线':'全新品',10,20,30,'九大产品线','轮椅','手动轮椅',returned?'二手商品':'低靠背',model,'测试品牌','中国','中国',46000,'21个月','稳定期','是'];
@@ -19,9 +19,13 @@ function conflictHistory(code,line) {
 }
 const dimensionRows = [originalRow,originalRow,['1','','','短编码'],[0,'','','零编码'],['C','','','冲突旧名称'],['C','','','冲突新名称','','','人工选择分类'],
   historyRow('BASE1','M-BASE1','MD-BASE1'),historyRow('RET1','RE-M-BASE1','RE-MD-BASE1',true),historyRow('BASE2','M-BASE2','MD-BASE2'),historyRow('RET2','RE-M-BASE2','RE-MD-BASE2',true),historyRow('BASE3','M-BASE3','MD-BASE3'),conflictHistory('CLASH1','冲突甲线'),conflictHistory('CLASH2','冲突乙线')];
+const oldFill=historyRow('OLD-FILL','M-BASE1','MD-BASE1');
+for(const field of editableRequired)oldFill[headers.indexOf(field)]='';
+oldFill[6]='轮椅产品线';oldFill[9]=0;
+dimensionRows.push(oldFill);
 function dimensionFixture(rows=dimensionRows) {
   const book = X.utils.book_new(), sheet = X.utils.aoa_to_sheet([headers,...rows]);
-  sheet.E2.z='m/d/yy'; sheet.E3.z='m/d/yy';
+  if(sheet.E2)sheet.E2.z='m/d/yy'; if(sheet.E3)sheet.E3.z='m/d/yy';
   sheet.U2={t:'n',f:'10+32',v:42};sheet.U3={t:'n',f:'10+32',v:42};
   sheet['!autofilter']={ref:`A1:X${rows.length+1}`}; sheet['!rows']=[{}, {hidden:true}];
   X.utils.book_append_sheet(book,sheet,'Dim-YL医疗器械商品分类');
@@ -66,18 +70,18 @@ async function fillRequired(scope,code,values=manual) {
 async function previewRow(scope,code) {
   return scope.locator('#preview tbody tr').evaluateAll((rows,key)=>rows.map(row=>Array.from(row.cells,cell=>cell.textContent)).find(values=>values[0]===key),code);
 }
-async function download(page,scope,version) {
+let expectedVersion=0;
+async function download(page,scope) {
   const pending=page.waitForEvent('download',{timeout:120000}); await scope.locator('#download').click();
   const file=await pending, chunks=[];
   for await(const chunk of await file.createReadStream())chunks.push(chunk);
   assert.match(file.suggestedFilename(),/_V[1-9]\d*\.xlsx$/);
-  if(version)assert.match(file.suggestedFilename(),new RegExp('_V'+version+'\\.xlsx$'));
+  assert.match(file.suggestedFilename(),new RegExp('_V'+(++expectedVersion)+'\\.xlsx$'));
   return Buffer.concat(chunks);
 }
 async function preserved(before,after) {
   const a=await Zip.loadAsync(before),b=await Zip.loadAsync(after);
-  // Only the auxiliary sheet's own relationship graph stays byte-identical;
-  // main-sheet comment/VML addresses move when duplicate rows are removed.
+  // Auxiliary worksheets and their comments/drawings must remain byte-identical.
   const pending=['xl/worksheets/sheet2.xml'],seen=new Set();
   while(pending.length){
     const name=pending.pop();if(seen.has(name))continue;seen.add(name);
@@ -96,27 +100,37 @@ async function preserved(before,after) {
   }
 }
 function assertOutput(bytes) {
-  const book=X.read(bytes,{type:'buffer',cellNF:true,cellStyles:true}),sheet=book.Sheets['Dim-YL医疗器械商品分类'];
+  const book=X.read(bytes,{type:'buffer',cellNF:true,cellStyles:true,cellFormula:true}),sheet=book.Sheets['Dim-YL医疗器械商品分类'];
   assert.deepEqual(book.SheetNames,['Dim-YL医疗器械商品分类','Sheet1']);
-  const expected=['OLD','1','0','C','BASE1','RET1','BASE2','RET2','BASE3','CLASH1','CLASH2','0001','RETURN','NEW'];
-  assert.equal(sheet['!ref'],'A1:X15');
-  const rows=new Map();for(let r=2;r<=15;r++){const code=String(sheet['A'+r].v);assert(!rows.has(code),'每个编码只有一行');rows.set(code,r);}
-  assert.deepEqual([...rows.keys()],expected);
-  const original=X.read(dimensionFixture(),{type:'buffer',cellNF:true}).Sheets['Dim-YL医疗器械商品分类'],seen=new Set();
+  const expected=[...dimensionRows.map(row=>String(row[0])),'0001','RETURN','NEW'];
+  assert.equal(sheet['!ref'],`A1:X${expected.length+1}`);
+  const codes=expected.map((_,index)=>String(sheet['A'+(index+2)].v));
+  assert.deepEqual(codes,expected,'原记录含重复编码保序，新增编码追加');
+  const rows=new Map(codes.map((code,index)=>[code,index+2]));
+  const original=X.read(dimensionFixture(),{type:'buffer',cellNF:true}).Sheets['Dim-YL医疗器械商品分类'];
   dimensionRows.forEach((values,index)=>{
-    const code=String(values[0]);if(seen.has(code))return;seen.add(code);const target=rows.get(code);
-    for(let c=1;c<24;c++)assert.equal(sheet[X.utils.encode_col(c)+target]?.v??'',original[X.utils.encode_col(c)+(index+2)]?.v??'',code+' 原有 '+headers[c]+' 不覆盖');
+    for(let c=1;c<24;c++) {
+      if(computed.includes(headers[c]))continue;
+      const address=X.utils.encode_col(c)+(index+2),prior=original[address]?.v??'';
+      if(prior!=='')assert.equal(sheet[address]?.v??'',prior,`${address} 原有 ${headers[c]} 不覆盖`);
+    }
   });
+  for(let r=2;r<=expected.length+1;r++) {
+    assert.equal(sheet['U'+r].f,'TODAY()');assert.equal(sheet['U'+r].v,46340);
+    assert(sheet['V'+r].f,`V${r} 月龄为公式`);assert(sheet['W'+r].f,`W${r} 生命周期为公式`);
+  }
   const get=(code,name)=>sheet[X.utils.encode_col(headers.indexOf(name))+rows.get(code)];
-  assert.equal(get('OLD','当前日期').v,42);assert.equal(get('OLD','当前日期').f,undefined,'主表公式转已保存结果值');
+  assert.equal(get('OLD','金蝶创建时间').v,'2024/11/30','旧创建日期原文不改');
+  assert.equal(get('OLD','财务加权平均价').v,0,'零值不改');
+  assert.equal(get('OLD-FILL','销售系列').v,'测试1系列');assert.equal(get('OLD-FILL','型号').v,'MD-BASE1');
   assert.equal(get('0001','物料编码').t,'s');assert.equal(get('0001','领星SKU').v,'M-BASE1');assert.equal(get('0001','SKU').v,'M-BASE1');assert.equal(get('0001','金蝶名称').v,'带前导零新增');
-  assert.equal(get('0001','金蝶创建时间').v,46340);assert.equal(get('0001','当前日期').v,46340);assert.equal(get('0001','上架时间（月）').v,'0个月');assert.equal(get('0001','生命周期').v,'新品期');
+  assert.equal(get('0001','上架时间（月）').v,'0个月');assert.equal(get('0001','生命周期').v,'新品期');
   assert.equal(get('0001','销售产品线').v,'轮椅产品线');assert.equal(get('0001','销售系列').v,'测试1系列');assert.equal(get('0001','销售产品分类').v,'全新品');
   assert.equal(get('RETURN','销售产品分类').v,'全新换包装-九大产品线');assert.equal(get('RETURN','三级分类').v,'二手商品');assert.equal(get('RETURN','型号').v,'RE-MD-BASE3');
   assert.equal(get('NEW','领星SKU').v,'0');assert.equal(get('NEW','SKU').v,'000SKU');assert.equal(get('NEW','销售系列').v,'手工指定系列');assert.equal(get('NEW','金蝶名称').v,'<img src=x onerror=alert(1)> & 新商品');
-  for(const code of ['0001','RETURN','NEW'])for(const name of required){const cell=get(code,name);assert(cell&&cell.v!==''&&!/待确认|待补充|未知|^\/$/.test(String(cell.v)),code+' 必填 '+name);assert.equal(cell.f,undefined);}
+  for(const code of ['0001','RETURN','NEW'])for(const name of editableRequired){const cell=get(code,name);assert(cell&&cell.v!==''&&!/待确认|待补充|未知|^\/$/.test(String(cell.v)),code+' 必填 '+name);assert.equal(cell.f,undefined);}
   for(const code of ['0001','NEW'])for(const name of ['财务加权平均价','不含税结算价','结算价'])assert([undefined,null,''].includes(get(code,name)?.v),'新编码不继承历史价格');
-  assert.equal(sheet['!autofilter'].ref,'A1:X15');assert(!(sheet['!rows']||[]).some(r=>r?.hidden),'所有记录可见');
+  assert.equal(sheet['!autofilter'].ref,`A1:X${expected.length+1}`);assert(!(sheet['!rows']||[]).some(r=>r?.hidden),'所有记录可见');
   return book;
 }
 (async()=>{
@@ -137,11 +151,16 @@ function assertOutput(bytes) {
     await page.goto(new URL('product-dimension.html',base).href,{waitUntil:'networkidle'});
     assert.equal(await page.locator('h1').innerText(),'维护商品维度表');assert(await page.locator('#download').isDisabled());
     const original=dimensionFixture(),material=materialFixture();
-    await upload(page,'dimension',original,'合成维度.xlsx');assert(await page.locator('#download').isDisabled());
+    await upload(page,'dimension',original,'合成维度.xlsx');await ready(page,'只上传维度表');
+    assert.equal((await previewRow(page,'OLD-FILL'))[7],'测试1系列','原空白按历史自动补齐');
+    assert.equal(await field(page,'OLD-FILL','销售系列').count(),0,'旧商品不要求人工选择');
+    const dimensionOnly=await download(page,page);await preserved(original,dimensionOnly);
+    const onlySheet=X.read(dimensionOnly,{cellFormula:true}).Sheets['Dim-YL医疗器械商品分类'];
+    assert.equal(onlySheet['!ref'],`A1:X${dimensionRows.length+1}`);assert.equal(onlySheet.U2.f,'TODAY()');assert(onlySheet.V2.f);assert(onlySheet.W2.f);
     await upload(page,'material',material,'合成物料.xlsx');
     assert(await page.locator('#download').isEnabled(),'未确认字段留空也允许下载');
     assert.equal(await page.locator('#review-filter').inputValue(),'pending');
-    assert.match(await page.locator('#pending-counts').innerText(),/1/);
+    assert.match(await page.locator('#pending-counts').innerText(),/[1-9]/);
     assert.equal(await page.locator('#preview th').count(),24,'完整24列预览');
     assert.match(await page.locator('#preview').innerText(),/0001/);assert.match(await page.locator('#preview').innerText(),/NEW/);assert.equal(await page.locator('#preview img').count(),0);
     assert.equal(await field(page,'NEW','销售系列').count(),1);assert.equal(await field(page,'0001','销售系列').count(),0,'默认仅显示待补商品');
@@ -150,7 +169,7 @@ function assertOutput(bytes) {
     assert.equal(returned[8],'全新换包装-九大产品线');assert.equal(returned[15],'二手商品');assert.equal(returned[16],'RE-MD-BASE3');
     assert.equal((await previewRow(page,'NEW'))[6],'','精确SKU冲突保留空白，不使用宽泛同组产品线');
     assert.equal(await field(page,'NEW','销售产品线').getAttribute('aria-invalid'),'false','空白不是错误');
-    const initial=await download(page,page,1),initialBook=X.read(initial),initialRows=X.utils.sheet_to_json(initialBook.Sheets[initialBook.SheetNames[0]],{header:1,defval:''});
+    const initial=await download(page,page),initialBook=X.read(initial),initialRows=X.utils.sheet_to_json(initialBook.Sheets[initialBook.SheetNames[0]],{header:1,defval:''});
     assert.equal(initialRows.find(row=>row[0]==='NEW')[6],'','下载不写待确认或零');await preserved(original,initial);
     await fillRequired(page,'NEW');await ready(page);
     for(const name of computed){
@@ -160,7 +179,6 @@ function assertOutput(bytes) {
     for(const name of editableRequired){
       const prior=await field(page,'0001',name).inputValue();await setField(page,'0001',name,'');assert(await page.locator('#download').isEnabled(),name+'空白允许下载');
       await setField(page,'0001',name,'待确认');assert(await page.locator('#download').isDisabled(),name+'占位值阻断');
-      if(name==='销售区域'){await setField(page,'0001',name,'无法区分');assert(await page.locator('#download').isDisabled(),'销售区域不能填无法区分');}
       await setField(page,'0001',name,prior);await ready(page,'恢复'+name+'='+prior);
     }
     await setField(page,'NEW','销售系列','手工指定系列');await setField(page,'NEW','金蝶创建时间','2026-11-01');await ready(page);
@@ -171,13 +189,13 @@ function assertOutput(bytes) {
     await fillRequired(page,'NEW');await setField(page,'NEW','销售系列','手工指定系列');await ready(page);
     await upload(page,'dimension',original,'合成维度.xlsx');assert(await page.locator('#download').isEnabled(),'替换维度清除旧补录后允许留空下载');
     await fillRequired(page,'NEW');await setField(page,'NEW','销售系列','手工指定系列');await ready(page);
-    await page.locator('#issue-title').click();assert.match(await page.locator('#issues').innerText(),/C/,'首行冲突仍提示来源');
-    const bytes=await download(page,page,2);assertOutput(bytes);await preserved(original,bytes);
+    assert.match(await page.locator('#issues').textContent(),/C/,'重复编码内容不同仍提示来源且不丢弃');
+    const bytes=await download(page,page);assertOutput(bytes);await preserved(original,bytes);
     if(process.env.QA_SCREENSHOT)await page.screenshot({path:process.env.QA_SCREENSHOT,fullPage:true});
     await page.setViewportSize({width:390,height:844});const dimensions=await page.locator('body').evaluate(body=>({width:body.clientWidth,scroll:body.scrollWidth}));assert(dimensions.scroll<=dimensions.width+2,'窄屏仅表格横向滚动');
     if(process.env.QA_MOBILE_SCREENSHOT)await page.screenshot({path:process.env.QA_MOBILE_SCREENSHOT,fullPage:true});
     await page.setViewportSize({width:1440,height:1000});
-    await upload(page,'dimension',bytes,'合成维度_V1.xlsx');await ready(page);assertOutput(await download(page,page,3));
+    await upload(page,'dimension',bytes,'合成维度_V1.xlsx');await ready(page);assertOutput(await download(page,page));
     assert.equal(await page.locator('#reviews input').count(),0,'重新上传已补全结果无需重复补录');
     for(const slot of ['material','dimension']){
       await upload(page,slot,Buffer.from('broken'),'损坏.xlsx');assert(await page.locator('#download').isDisabled());assert.match(await page.locator('#status').innerText(),/失败|异常|有效|格式/);
@@ -192,27 +210,44 @@ function assertOutput(bytes) {
     await upload(page,'material',materialFixture([materialRow('CONFLICT','名称甲'),materialRow('CONFLICT','名称乙')]),'冲突物料.xlsx');assert(await page.locator('#download').isDisabled());assert.match(await page.locator('#issues').innerText(),/冲突|不同/);
     await upload(page,'material',material,'合成物料.xlsx');await ready(page);
     await upload(page,'material',materialFixture([materialRow('FUTURE','未来创建国内','集团','M-BASE1','轮椅组','2026/12/01')]),'未来日期.xlsx');
-    assert(await page.locator('#download').isDisabled(),'未来创建日期不得计算月龄');await allReviews(page);
-    assert.match(await page.locator('#pending-counts').innerText(),/[1-9]/);await setField(page,'FUTURE','金蝶创建时间','日期不详');assert(await page.locator('#download').isDisabled());
+    assert(await page.locator('#download').isEnabled(),'未来创建日期留空月龄，不要求人工确认');assert.deepEqual((await previewRow(page,'FUTURE')).slice(21,23),['','']);await allReviews(page);
+    assert.match(await page.locator('#pending-counts').innerText(),/[1-9]/);await setField(page,'FUTURE','金蝶创建时间','日期不详');assert(await page.locator('#download').isEnabled());assert.deepEqual((await previewRow(page,'FUTURE')).slice(21,23),['','']);
     await setField(page,'FUTURE','金蝶创建时间','');assert(await page.locator('#download').isEnabled());assert.deepEqual((await previewRow(page,'FUTURE')).slice(21,23),['',''],'清空日期时派生字段一起留空');
     await setField(page,'FUTURE','金蝶创建时间','2026-04-14');await ready(page);const repaired=await previewRow(page,'FUTURE');assert.equal(repaired[21],'7个月');assert.equal(repaired[22],'稳定期');
     await upload(page,'material',material,'合成物料.xlsx');await ready(page);
     await page.evaluate(()=>{window.__realDimensionExport=window.ProductDimensionExport;window.ProductDimensionExport=async()=>{throw Error('测试生成失败');};});
     await page.locator('#download').click();await page.locator('#status').filter({hasText:'测试生成失败'}).waitFor();
-    await page.evaluate(()=>window.ProductDimensionExport=window.__realDimensionExport);await download(page,page,4);
-    await page.reload({waitUntil:'networkidle'});await upload(page,'dimension',bytes,'合成维度.xlsx');await upload(page,'material',material,'合成物料.xlsx');await ready(page);await download(page,page,5);
+    await page.evaluate(()=>window.ProductDimensionExport=window.__realDimensionExport);await download(page,page);
+    await page.reload({waitUntil:'networkidle'});await upload(page,'dimension',bytes,'合成维度.xlsx');await upload(page,'material',material,'合成物料.xlsx');await ready(page);await download(page,page);
     await page.locator('#clear').click();assert(await page.locator('#download').isDisabled());assert.equal(await page.locator('#dimensionFile').inputValue(),'');assert.equal(await page.locator('#materialFile').inputValue(),'');
     await page.goto(new URL('index.html',base).href,{waitUntil:'networkidle'});await page.locator('button[data-tool="product-dimension"]').click();
     const frame=page.frameLocator('iframe[data-tool="product-dimension"]');await upload(frame,'dimension',bytes,'合成维度.xlsx');await upload(frame,'material',material,'合成物料.xlsx');await ready(frame);
-    await page.locator('button[data-tool="funds"]').click();await page.locator('button[data-tool="product-dimension"]').click();await ready(frame);assert.match(await frame.locator('#dimensionReference').innerText(),/合成维度.xlsx/);assertOutput(await download(page,frame,6));
-    if(process.env.QA_DIMENSION_FILE&&process.env.QA_MATERIAL_FILE){
+    await page.locator('button[data-tool="funds"]').click();await page.locator('button[data-tool="product-dimension"]').click();await ready(frame);assert.match(await frame.locator('#dimensionReference').innerText(),/合成维度.xlsx/);assertOutput(await download(page,frame));
+    await page.goto(new URL('product-dimension.html',base).href,{waitUntil:'networkidle'});
+    const pagedRows=Array.from({length:121},(_,i)=>historyRow('PAGE-'+String(i).padStart(3,'0'),'M-BASE1','MD-BASE1'));
+    await upload(page,'dimension',dimensionFixture(pagedRows),'分页维度.xlsx');await ready(page);
+    assert.equal(await page.locator('#preview tbody tr').count(),50);assert(await page.locator('#preview-prev').isDisabled());
+    await page.locator('#preview-next').click();assert.equal((await page.locator('#preview tbody tr').first().innerText()).split('\t')[0],'PAGE-050');
+    await page.locator('#preview-next').click();assert.equal(await page.locator('#preview tbody tr').count(),21);assert(await page.locator('#preview-next').isDisabled());
+    await page.locator('#preview-search').fill('PAGE-120');assert.equal(await page.locator('#preview tbody tr').count(),1);assert(await page.locator('#preview-prev').isDisabled());
+    await page.locator('#preview-search').fill('');assert.equal(await page.locator('#preview tbody tr').count(),50);
+    await allReviews(page);assert.equal(await page.locator('#reviews details.review').count(),50,'核对区域分页限制');
+    await page.locator('#review-next').click();assert.equal(await page.locator('#reviews details.review').first().getAttribute('data-code'),'PAGE-050');
+    await page.locator('#review-prev').click();assert.equal(await page.locator('#reviews details.review').first().getAttribute('data-code'),'PAGE-000');
+    await upload(page,'material',materialFixture([materialRow('OPTIONAL','可移除新增','集团','M-BASE1','轮椅组')]),'可选物料.xlsx');await ready(page);
+    await page.locator('#remove-material').click();await ready(page,'移除可选物料');
+    assert.equal(await page.locator('#materialFile').inputValue(),'');await page.locator('#preview-search').fill('OPTIONAL');assert.equal(await page.locator('#preview tbody tr').count(),0);
+    if(process.env.QA_DIMENSION_FILE){
       await page.goto(new URL('product-dimension.html',base).href,{waitUntil:'networkidle'});
-      await upload(page,'dimension',fs.readFileSync(process.env.QA_DIMENSION_FILE),path.basename(process.env.QA_DIMENSION_FILE));await upload(page,'material',fs.readFileSync(process.env.QA_MATERIAL_FILE),path.basename(process.env.QA_MATERIAL_FILE));
-      assert(await page.locator('#download').isEnabled(),'真实新增商品允许未确认信息留空下载');
-      assert.match(await page.locator('#counts').innerText(),/43/);assert.match(await page.locator('#counts').innerText(),/23,718/);assert.match(await page.locator('#pending-counts').innerText(),/[1-9]/);
-      assert.equal(await page.locator('#preview tbody tr').count(),43);
-      const codes=await page.locator('#preview tbody tr').evaluateAll(rows=>rows.map(row=>row.cells[0].textContent));assert.equal(new Set(codes).size,43);assert(codes.includes('000000001'));
+      const realBytes=fs.readFileSync(process.env.QA_DIMENSION_FILE);
+      await upload(page,'dimension',realBytes,path.basename(process.env.QA_DIMENSION_FILE));
+      if(process.env.QA_MATERIAL_FILE)await upload(page,'material',fs.readFileSync(process.env.QA_MATERIAL_FILE),path.basename(process.env.QA_MATERIAL_FILE));
+      await ready(page,'真实样表单文件自动补全');
+      assert((await page.locator('#preview tbody tr').count())<=50);assert((await page.locator('#reviews details.review').count())<=50);
+      const realExport=await download(page,page);await preserved(realBytes,realExport);
+      if(process.env.QA_OUTPUT)fs.writeFileSync(process.env.QA_OUTPUT,realExport);
+      console.log('REAL:',await page.locator('#counts').innerText(),await page.locator('#enrichment-counts').innerText());
     }
-    assert.deepEqual(errors,[]);console.log('PASS: 商品维度自动补全、退回学习、空白可下载/非空异常校验/手工补录、覆盖保留与替换清理、未来日期、24列预览、前导零/零值、只追加、导出回读、辅助表保留、公式缓存、版本/重复导入、布局及首页切换'+(process.env.QA_DIMENSION_FILE?'、真实样表本地验收':''));
+    assert.deepEqual(errors,[]);console.log('PASS: 商品维度单文件自动补全、原重复记录保留、退回学习、空白可下载/可选补录、替换清理、未来日期留空、24列分页搜索、前导零/零值、UVW公式缓存、导出回读、辅助表保留、版本/重复导入、可选物料移除、布局及首页切换'+(process.env.QA_DIMENSION_FILE?'、真实样表本地验收':''));
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -15,39 +15,39 @@
 <body><main>
   <a href="index.html">← 返回工具箱</a>
   <h1>维护商品维度表</h1>
-  <p>根据物料表补充新编码，已有商品资料优先保留，每个物料编码只保留一行。</p>
+  <p>学习已有商品资料，自动补全原有及新增物料的空白分类，保留已填内容。</p>
   <section aria-label="上传来源文件">
     <div class="slots">
       <div class="slot"><label for="dimensionFile">商品维度表</label><input id="dimensionFile" type="file" accept=".xlsx" aria-describedby="dimensionReference" disabled><p id="dimensionReference" class="reference muted">尚未上传商品维度表</p></div>
-      <div class="slot"><label for="materialFile">物料表</label><input id="materialFile" type="file" accept=".xlsx" aria-describedby="materialReference" disabled><p id="materialReference" class="reference muted">尚未上传物料表</p></div>
+      <div class="slot"><label for="materialFile">物料表（可选，仅补充新增物料）</label><input id="materialFile" type="file" accept=".xlsx" aria-describedby="materialReference" disabled><p id="materialReference" class="reference muted">尚未上传物料表</p><button id="remove-material" class="secondary" disabled>移除物料表</button></div>
     </div>
     <div class="actions"><button id="download" disabled>下载商品维度表</button><button id="clear" class="secondary" disabled>清除文件</button><p id="status" role="status" aria-live="polite">正在加载工具…</p></div>
     <details id="issue-panel" hidden><summary id="issue-title">需要核对</summary><ul id="issues"></ul></details>
   </section>
-  <section id="result" hidden><h2>维护结果</h2><p id="counts"></p><p id="enrichment-counts"></p><h3>新增商品预览</h3><p id="preview-note" class="muted"></p><div id="preview" class="preview"></div></section>
+  <section id="result" hidden><h2>维护结果</h2><p id="counts"></p><p id="enrichment-counts"></p><h3>全部商品预览</h3><div class="review-toolbar"><label for="preview-search">搜索编码、SKU或名称</label><input id="preview-search" type="search" placeholder="输入关键词"><button id="preview-prev" class="secondary">上一页</button><span id="preview-page" role="status"></span><button id="preview-next" class="secondary">下一页</button></div><p id="preview-note" class="muted"></p><div id="preview" class="preview"></div></section>
   <section id="review-panel" hidden>
-    <h2>信息补充（可选）</h2><p id="pending-counts" role="status" aria-live="polite"></p>
-    <p class="muted">未确认的信息可保留空白直接下载，也可展开商品选择历史候选或手动填写。已填写的异常内容需核对或清空；已有商品内容保留。</p>
-    <div class="review-toolbar"><label for="review-filter">查看商品</label><select id="review-filter"><option value="pending">仅待补全商品</option><option value="all">全部新增商品</option></select></div>
+    <h2>自动补全依据</h2><p id="pending-counts" role="status" aria-live="polite"></p>
+    <p class="muted">无需逐项确认。历史资料不能唯一确定时保留空白，可直接下载；原有商品的已填内容不覆盖。新增商品也可按需补充资料。</p>
+    <div class="review-toolbar"><label for="review-filter">查看商品</label><select id="review-filter"><option value="pending">有未确定字段的商品</option><option value="all">全部商品</option></select><button id="review-prev" class="secondary">上一页</button><span id="review-page" role="status"></span><button id="review-next" class="secondary">下一页</button></div>
     <div id="reviews"></div>
   </section>
-  <section><h2>处理说明</h2><ul>
+  <section><details><summary>查看整理规则</summary><ul>
     <li>按完整物料编码匹配，保留前导零；读取全部数据行，包括被筛选隐藏的行。</li>
-    <li>只追加商品维度表没有的编码。物料表提供编码、领星SKU、SKU、名称、创建日期和物料分组；其余字段从现有商品资料总结规律补充，已有商品内容不覆盖。</li>
-    <li>新增商品缺少资料或历史候选不唯一时保留空白，允许下载；候选和来源可展开查看。不按多数票选择，也不以“其他”作为缺失默认值。</li>
-    <li>优先匹配有效SKU，其次同分组同名称、同分组同基础型号、同物料分组。全新换包装和二手商品按退回状态区分，不照搬原成品“全新品”分类。品牌和备货状态仅复用明确资料。</li>
-    <li>当前日期按北京时间处理当天；月龄按金蝶创建日期计算完整月数，≤6个月为新品期，7–24个月为稳定期，超过24个月为衰弱期。创建日期空白时月龄和生命周期也留空；无效或未来日期需核对。</li>
-    <li>型号、品牌、国家、是否正常备货无法确定时留空。三个价格字段缺少来源时留空，不套用同系列价格。人工填写只用于本次新增商品，后续重算不会覆盖。</li>
-    <li>商品维度表的重复编码统一保留原表第一行，内容不同会列出来源提示。物料表的多个使用组织如提供相同商品资料，只补入一行；新增编码的映射资料不一致时，请先核对物料表。</li>
-    <li>下载的商品维度表连续排列，公式转为文件中已保存的结果值，其他工作表保留。清除商品维度表的筛选条件，默认显示全部记录，可重新筛选。</li>
+    <li>单独上传商品维度表即可整理。物料表为可选，只追加维度表没有的编码，提供编码、领星SKU、SKU、名称、创建日期和物料分组。</li>
+    <li>G、H、I、M、N、O、P、Q的真空白自动填充。以原行已填分类为约束，结合SKU、物料分组、名称、型号和历史分类关系选择唯一可信结果；不按多数票选择，不以“其他”作默认值。</li>
+    <li>保留已有非空内容、零值及人工填写。全新换包装、二手和普通商品分别学习，型号保留颜色、PRO/LITE等历史差异。本轮推算内容不作为其他商品的学习样本。</li>
+    <li>U、V、W全部更新为公式：当前日期使用TODAY()；月龄计算自创建日期起的完整月数；≤6个月为新品期，7–24个月为稳定期，超过24个月为衰弱期。原创建时间不变，缺失、无效或未来日期对应的月龄和生命周期留空并提示。</li>
+    <li>历史冲突或资料不足的字段保留空白，允许下载，无需逐项确认。品牌、国家、销售区域、是否正常备货沿用明确资料；三个价格字段不套用其他商品价格。</li>
+    <li>商品维度表所有原记录按原顺序保留，包括重复编码；重复内容不同会提示。物料表相同新增编码只追加一行，映射内容冲突时需先核对来源。</li>
+    <li>U、V、W保留公式和当前计算结果，打开Excel/WPS后可重新计算；其他主表公式沿用已保存结果值。保留原样式、批注及其他工作表。清除主表筛选条件，默认显示全部记录。</li>
     <li>文件在当前浏览器本地处理，原文件不修改。切换工具保留文件及人工填写；替换来源文件会清除本次填写，刷新后需重新上传和填写。每次成功下载的文件名附带递增的 V 版本号。</li>
-  </ul></section>
+  </ul></details></section>
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="product-dimension-enrichment.js?v=dimension-allow-blanks-20261116"></script>
-<script src="product-dimension-core.js?v=dimension-allow-blanks-20261116"></script>
-<script src="product-dimension-export.js?v=dimension-allow-blanks-20261116"></script>
-<script src="product-dimension-tool.js?v=dimension-allow-blanks-20261116"></script>
+<script src="product-dimension-enrichment.js?v=dimension-history-formulas-20261204"></script>
+<script src="product-dimension-core.js?v=dimension-history-formulas-20261204"></script>
+<script src="product-dimension-export.js?v=dimension-history-formulas-20261204"></script>
+<script src="product-dimension-tool.js?v=dimension-history-formulas-20261204"></script>
 </body>
 </html>

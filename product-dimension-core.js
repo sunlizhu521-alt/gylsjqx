@@ -75,6 +75,7 @@
       for (let c = 0; c < cells.length; c++) {
         if (role === 'material' && c !== codeColumn && (existingCodes.has(code) || !mappedColumns.has(c))) continue;
         const cell = cells[c];
+        if (role === 'dimension' && ['当前日期','上架时间（月）','生命周期'].includes(table.headers[c])) { if (cell?.f) formulaCount++; continue; }
         const address = XLSX.utils.encode_cell({r, c});
         const details = {role, sheet:table.name, row:r + 1, column:table.headers[c], address};
         if (cell?.f) formulaCount++;
@@ -107,24 +108,24 @@
   function analyze(dimensionWorkbook, materialWorkbook, settings = {}) {
     const issues = [];
     const dimension = locate(dimensionWorkbook, 'dimension', issues);
-    const material = locate(materialWorkbook, 'material', issues);
+    const material = materialWorkbook ? locate(materialWorkbook, 'material', issues) : null;
     const result = {
       dimensionSheet:dimension?.name || '', materialSheet:material?.name || '',
       headerRow:dimension?.headerRow || 0, materialHeaderRow:material?.headerRow || 0,
       headers:dimension?.headers || [], groups:[], added:[], counts:{}, issues
     };
-    if (!dimension || !material) return result;
+    if (!dimension || (materialWorkbook && !material)) return result;
     const target1904 = date1904(dimensionWorkbook), source1904 = date1904(materialWorkbook);
     const existing = readRows(dimension, 'dimension', issues);
-    const incoming = readRows(material, 'material', issues, existing.groups);
+    const incoming = material ? readRows(material, 'material', issues, existing.groups) : {groups:new Map(),total:0,formulaCount:0};
     result.groups = [...existing.groups.values()].map(group => ({
       ...group, conflict:group.rows.some(row => signature(row.cells) !== signature(group.rows[0].cells))
     }));
     for (const group of result.groups.filter(group => group.conflict)) {
       const keptRow = group.rows[0].rowNumber, droppedRows = group.rows.slice(1).map(row => row.rowNumber);
       issues.push({severity:'warning', code:'dimension-duplicate-conflict', role:'dimension', sheet:dimension.name,
-        row:keptRow, keptRow, droppedRows,
-        message:`编码${group.code}的重复行内容不同，保留原第${keptRow}行，去除原第${droppedRows.join('、')}行`});
+        row:keptRow, sourceRows:[keptRow,...droppedRows],
+        message:`编码${group.code}的重复行内容不同，原第${[keptRow,...droppedRows].join('、')}行全部保留，不合并或去重`});
     }
     for (const group of incoming.groups.values()) {
       if (existing.groups.has(group.code)) continue;
@@ -165,24 +166,20 @@
       materialRows:incoming.total, materialUnique:incoming.groups.size,
       materialDuplicateRows:[...incoming.groups.values()].reduce((n, group) => n + group.rows.length - 1, 0),
       materialConflictGroups:result.added.filter(group => group.conflict).length,
-      addedUnique:result.added.length, finalUnique:existing.groups.size + result.added.length,
+      addedUnique:result.added.length, finalUnique:existing.groups.size + result.added.length, finalRows:existing.total + result.added.length,
       formulaCount:existing.formulaCount
     };
     return Enrichment.prepare(result,{...settings,date1904:target1904});
   }
   function resolve(analysis, overrides = {}) {
     const rows = [];
-    for (const [kind, groups] of [['dimension', analysis.groups], ['material', analysis.added]]) {
-      for (const group of groups) {
-        const chosen = group.rows[0];
-        const values = chosen.values.slice(), cells = chosen.cells.slice(), codeColumn = analysis.headers.indexOf('物料编码');
-        values[codeColumn] = group.code;
-        cells[codeColumn] = {...cells[codeColumn], t:'s', v:group.code};
-        delete cells[codeColumn].f;
-        delete cells[codeColumn].F;
-        delete cells[codeColumn].w;
-        rows.push({code:group.code, sourceRow:chosen.rowNumber, values, cells, isNew:kind === 'material'});
-      }
+    const sources = analysis.groups.flatMap(group=>group.rows.map(chosen=>({group,chosen,isNew:false})))
+      .sort((a,b)=>a.chosen.rowNumber-b.chosen.rowNumber)
+      .concat(analysis.added.map(group=>({group,chosen:group.rows[0],isNew:true})));
+    for (const {group,chosen,isNew} of sources) {
+      const values=chosen.values.slice(),cells=chosen.cells.slice(),codeColumn=analysis.headers.indexOf('物料编码');
+      values[codeColumn]=group.code;cells[codeColumn]={...cells[codeColumn],t:'s',v:group.code};delete cells[codeColumn].f;delete cells[codeColumn].F;delete cells[codeColumn].w;
+      rows.push({code:group.code,sourceRow:chosen.rowNumber,values,cells,isNew,updatedColumns:[]});
     }
     const blocked = analysis.issues.some(item => item.severity === 'error');
     const enriched = !blocked ? Enrichment.enrich(analysis,rows,overrides) : {rows:[],pendingFields:[],pendingRows:0};

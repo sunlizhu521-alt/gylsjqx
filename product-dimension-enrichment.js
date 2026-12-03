@@ -3,13 +3,16 @@
   else root.ProductDimensionEnrichment = factory(root.XLSX);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(XLSX) {
   'use strict';
-  const REQUIRED_CLASS = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类','销售区域'];
+  const REQUIRED_CLASS = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类','型号'];
+  const CLASS_FIELDS = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类'];
+  const BLANK_FIELDS = [...CLASS_FIELDS,'型号','品牌','国家','销售区域','是否正常备货'];
+  const blankCell = cell => !cell?.f && cell?.t !== 'e' && (cell?.v == null || cell.v === '');
   const OPTIONAL = ['型号','品牌','国家','是否正常备货'];
   const PRICES = ['财务加权平均价','不含税结算价','结算价'];
   const DATES = ['当前日期','上架时间（月）','生命周期'];
   const FIELD_HEADERS = ['销售产品线','销售系列','销售产品分类',...PRICES,'场景分组','一级品类','二级分类','三级分类',...OPTIONAL.slice(0,3),'销售区域',...DATES,'是否正常备货'];
   const REQUIRED_HEADERS = [...REQUIRED_CLASS,...DATES];
-  const EDITABLE_HEADERS = ['金蝶创建时间',...REQUIRED_CLASS,...OPTIONAL,...PRICES];
+  const EDITABLE_HEADERS = [...new Set(['金蝶创建时间',...REQUIRED_CLASS,...OPTIONAL,'销售区域',...PRICES])];
   const own = (o,k) => Object.prototype.hasOwnProperty.call(o || {},k);
   const text = v => String(v ?? '').trim();
   const missing = v => !text(v) || /^(?:待确认|待补|待补全|待补充|待核对|未匹配|无法区分|未知|无|无资料|N\/A|NA|null|undefined|\/)$/i.test(text(v)) || /^[-—–―－﹣−]+$/.test(text(v));
@@ -64,14 +67,14 @@
     return {value:candidates.length===1?candidates[0].value:'待确认',field:detail(candidates.length===1?method:'pending',candidates.length===1?reason:reason+'存在不同值，需确认',candidates),conflict:candidates.length>1};
   }
   function states(values,headers) {
-    const ss=unique(['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)]).match(/^(RE|K1)-/i)?.[1]?.toUpperCase()).filter(Boolean));
+    const ss=unique(['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)]).match(/^(?:L-)?(RE|K1)-/i)?.[1]?.toUpperCase()).filter(Boolean));
     const name=text(values[headers.indexOf('金蝶名称')]);
-    const ns=/^全新换包装/.test(name)?'RE':/^二手/.test(name)?'K1':'';
+    const ns=/^(?:老款)?全新换包装/.test(name)?'RE':/^(?:老款)?二手/.test(name)?'K1':'';
     return ss.length>1 || (ss[0]&&ns&&ss[0]!==ns) ? 'conflict' : ss[0]||ns||'';
   }
   function model(values,headers) {
     const valuesToTry=['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)])).filter(Boolean);
-    const roots=unique(valuesToTry.map(v=>v.replace(/^(RE|K1)-/i,'').match(/^([A-Z]{1,8}\d{1,6})(?:-|$)/i)?.[1]?.toUpperCase()).filter(Boolean));
+    const roots=unique(valuesToTry.map(v=>v.replace(/^(?:L-)?(RE|K1)-/i,'').match(/^([A-Z]{1,8}\d{1,6})(?:-|$)/i)?.[1]?.toUpperCase()).filter(Boolean));
     if(roots.length===1)return roots[0];
     if(roots.length>1)return '';
     return text(values[headers.indexOf('金蝶名称')]).replace(/^(全新换包装|二手)/,'').match(/^([A-Z]{1,8}\d{1,6})(?!\d)/i)?.[1]?.toUpperCase() || '';
@@ -81,23 +84,27 @@
     analysis.asOfDate=settings.asOfDate || today();
     const asOf=dateValue(analysis.asOfDate,analysis.date1904);
     if(!asOf)analysis.issues.push({severity:'error',code:'invalid-as-of-date',message:'处理日期无效，请使用YYYY-MM-DD'});
-    const history=analysis.groups.map(group=>({code:group.code,...group.rows[0]})), headers=analysis.headers;
-    const index={sku:new Map(),name:new Map(),model:new Map(),group:new Map(),gh:new Map(),g:new Map(),state:new Map()};
+    const history=analysis.groups.flatMap(group=>group.rows.map(r=>({code:group.code,...r}))), headers=analysis.headers;
+    const index={sku:new Map(),name:new Map(),model:new Map(),group:new Map(),gh:new Map(),g:new Map(),state:new Map(),classification:new Map(),brands:new Map(),countries:new Map(),regions:new Map()};
     const add=(map,k,r)=>{if(!k)return;if(!map.has(k))map.set(k,[]);map.get(k).push(r);};
     for(const r of history) {
       const get=h=>text(rawValue(r,h,headers)),group=get('物料分组'),name=get('金蝶名称'),base=model(r.values,headers),g=get('销售产品线'),h=get('销售系列');
+      for(const field of CLASS_FIELDS){const v=get(field);if(v)add(index.classification,key([field,v]),r);}
+      const brand=learnedValue(r,'品牌',headers);if(brand!==null)add(index.brands,brand,r);
+      const countries=countryFacts(r.values,headers);if(countries.length===1)add(index.countries,countries[0],r);
+      for(const region of ['欧洲','欧盟'])if(name.includes(region))add(index.regions,region,r);
       for(const s of unique(['领星SKU','SKU'].map(f=>sku(rawValue(r,f,headers))).filter(Boolean)))add(index.sku,s,r);
       if(group&&name)add(index.name,key([group,name]),r);
       if(group&&base)add(index.model,key([group,base]),r);
       add(index.group,group,r);add(index.g,g,r);
       if(g&&h){add(index.gh,key([g,h]),r);const state=states(r.values,headers);if(state&&state!=='conflict')add(index.state,key([g,h,state]),r);}
     }
-    analysis.learning={history,index,asOf};
+    analysis.learning={history,index,asOf,selectionCache:new Map(),recordIds:new WeakMap(),nextRecordId:1};
     return analysis;
   }
-  function matches(index,keys) { return [...new Map(keys.flatMap(k=>index.get(k)||[]).map(r=>[r.code,r])).values()]; }
+  function matches(index,keys) { return [...new Map(keys.flatMap(k=>index.get(k)||[]).map(r=>[r.rowNumber,r])).values()]; }
   function baseRecords(analysis,values) {
-    const keys=['领星SKU','SKU'].map(h=>sku(values[analysis.headers.indexOf(h)])).filter(s=>/^(RE|K1)-/i.test(s)).map(s=>s.replace(/^(RE|K1)-/i,''));
+    const keys=['领星SKU','SKU'].map(h=>sku(values[analysis.headers.indexOf(h)])).filter(s=>/^(?:L-)?(RE|K1)-/i.test(s)).map(s=>s.replace(/^(?:L-)?(RE|K1)-/i,''));
     return matches(analysis.learning.index.sku,keys).filter(r=>!states(r.values,analysis.headers));
   }
   function tiers(analysis,values) {
@@ -109,9 +116,28 @@
       ['history-group','按相同完整物料分组',group?ix.group.get(group)||[]:[]]
     ];
   }
+  function constrained(analysis,values,field,records) {
+    const hs=analysis.headers;
+    return sameState(analysis,values,field,records).filter(r=>CLASS_FIELDS.every(h=>h===field || !text(values[hs.indexOf(h)]) || text(rawValue(r,h,hs))===text(values[hs.indexOf(h)])));
+  }
+  function select(analysis,values,field,records,method,reason) {
+    if(!records.length)return null;
+    const l=analysis.learning;
+    if(!l.recordIds.has(records))l.recordIds.set(records,l.nextRecordId++);
+    const id=key([l.recordIds.get(records),field,method,states(values,analysis.headers),...CLASS_FIELDS.map(h=>h===field?'':text(values[analysis.headers.indexOf(h)]))]);
+    if(!l.selectionCache.has(id))l.selectionCache.set(id,choose(constrained(analysis,values,field,records),field,analysis.headers,method,reason));
+    return l.selectionCache.get(id);
+  }
+  function taxonomy(analysis,values,field) {
+    if(!CLASS_FIELDS.includes(field))return null;
+    const groups=CLASS_FIELDS.filter(h=>h!==field&&text(values[analysis.headers.indexOf(h)])).map(h=>analysis.learning.index.classification.get(key([h,text(values[analysis.headers.indexOf(h)])]))||[]);
+    if(!groups.length)return null;
+    const records=groups.reduce((a,b)=>a.length<=b.length?a:b);
+    return select(analysis,values,field,records,'history-classification','按原有分类共同约束的唯一历史值');
+  }
   function lookup(analysis,values,field,limit=4) {
     for(const [method,reason,records]of tiers(analysis,values).slice(0,limit)) {
-      const selected=choose(sameState(analysis,values,field,records),field,analysis.headers,method,reason);
+      const selected=select(analysis,values,field,records,method,reason);
       if(selected)return selected;
     }
     return null;
@@ -145,20 +171,17 @@
     const country=countries[0],fixed={美国:'美国',英国:'欧洲',中国:'中国'};
     if(country&&fixed[country])return {value:fixed[country],field:detail('derived','根据明确国家填写销售区域；英国对应欧洲',[{value:fixed[country],sourceRows:[]}])};
     const exact=lookup(analysis,values,field,2);if(exact)return exact;
-    const records=analysis.learning.history.filter(r=>{
-      const found=countryFacts(r.values,analysis.headers);
-      return country?found.length===1&&found[0]===country:regionWords.some(word=>text(rawValue(r,'金蝶名称',analysis.headers)).includes(word));
-    });
+    const records=country?analysis.learning.index.countries.get(country)||[]:matches(analysis.learning.index.regions,regionWords);
     return choose(records,field,analysis.headers,'derived','按明确国家或地区对应的唯一历史区域')
       || {value:'待确认',conflict:true,field:detail('pending','已识别国家或地区，但没有唯一的历史销售区域，请确认')};
   }
   function dependencies(analysis,values,field) {
     const get=h=>text(values[analysis.headers.indexOf(h)]),g=get('销售产品线'),h=get('销售系列'),ix=analysis.learning.index;
     if(!missing(g)&&!missing(h)) {
-      const picked=choose(sameState(analysis,values,field,ix.gh.get(key([g,h]))||[]),field,analysis.headers,'derived','按销售产品线、销售系列的已维护值');
+      const picked=select(analysis,values,field,ix.gh.get(key([g,h]))||[],'derived','按销售产品线、销售系列的已维护值');
       if(picked)return picked;
     }
-    return field==='场景分组'&&!missing(g)?choose(ix.g.get(g)||[],field,analysis.headers,'derived','按销售产品线的已维护场景'):null;
+    return field==='场景分组'&&!missing(g)?select(analysis,values,field,ix.g.get(g)||[],'derived','按销售产品线的已维护场景'):null;
   }
   function returnValue(analysis,values,field) {
     const headers=analysis.headers,state=states(values,headers);
@@ -168,9 +191,9 @@
     if(['销售产品线','销售系列','场景分组','一级品类','二级分类','销售区域'].includes(field)) {
       const bg=options(bases,'销售产品线',headers),bh=options(bases,'销售系列',headers);
       if((!missing(g)&&bg.length===1&&g!==bg[0].value)||(!missing(h)&&bh.length===1&&h!==bh[0].value))return null;
-      return choose(bases,field,headers,'derived','去掉RE-/K1-后，SKU精确对应原成品');
+      return select(analysis,values,field,bases,'derived','去掉RE-/K1-后，SKU精确对应原成品');
     }
-    if(['销售产品分类','三级分类'].includes(field))return (!missing(g)&&!missing(h)?choose(analysis.learning.index.state.get(key([g,h,state]))||[],field,headers,'derived','按同系列、同退回状态的已维护记录'):null)
+    if(['销售产品分类','三级分类'].includes(field))return (!missing(g)&&!missing(h)?select(analysis,values,field,analysis.learning.index.state.get(key([g,h,state]))||[],'derived','按同系列、同退回状态的已维护记录'):null)
       || {value:'待确认',conflict:true,field:detail('pending','缺少同系列、同退回状态的分类记录，请确认')};
     if(field!=='型号'||missing(g)||missing(h))return null;
     const qs=options(bases,'型号',headers);
@@ -190,7 +213,7 @@
     const headers=analysis.headers,name=text(values[headers.indexOf('金蝶名称')]);
     if(['销售产品分类','三级分类','型号','是否正常备货'].includes(field)&&states(values,headers)==='conflict')return {value:'待确认',conflict:true,field:detail('pending','名称与SKU的退回状态冲突')};
     if(field==='品牌') {
-      const brands=unique(analysis.learning.history.map(r=>learnedValue(r,field,headers)).filter(v=>v!==null&&name.includes(v))).map(value=>({value,sourceRows:analysis.learning.history.filter(r=>learnedValue(r,field,headers)===value).map(r=>r.rowNumber)}));
+      const brands=[...analysis.learning.index.brands].filter(([v])=>name.includes(v)).map(([value,records])=>({value,sourceRows:records.map(r=>r.rowNumber)}));
       if(brands.length)return {value:brands.length===1?brands[0].value:'待确认',field:detail(brands.length===1?'derived':'pending',brands.length===1?'商品名称明确包含品牌':'名称包含多个品牌，需确认',brands)};
       return lookup(analysis,values,field,2);
     }
@@ -211,20 +234,41 @@
       if(changed)return dependencies(analysis,values,field)||{value:'待确认',conflict:true,field:detail('pending','人工产品线或系列已变更，尚无对应的分类依据')};
     }
     const direct=lookup(analysis,values,field,2);if(direct)return direct;
+    const classified=taxonomy(analysis,values,field);if(classified&&!classified.conflict)return classified;
     const returned=returnValue(analysis,values,field);if(returned)return returned;
     for(const [method,reason,records]of tiers(analysis,values).slice(2)) {
-      const chosen=choose(sameState(analysis,values,field,records),field,headers,method,reason);if(chosen)return chosen;
+      const chosen=select(analysis,values,field,records,method,reason);if(chosen)return chosen;
     }
     return ['场景分组','一级品类','二级分类','三级分类'].includes(field)?dependencies(analysis,values,field):null;
   }
+  function dateFormulas(headers,rowNumber,date1904=false) {
+    const ref=h=>XLSX.utils.encode_cell({r:rowNumber-1,c:headers.indexOf(h)}),e=ref('金蝶创建时间'),u=ref('当前日期'),v=ref('上架时间（月）');
+    const cleaned=`SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(TRIM(${e}),"年","/"),"月","/"),"日",""),".","/"),"-","/")`;
+    const time=`MID(${cleaned},MIN(FIND(" ",${cleaned}&" "),FIND("T",${cleaned}&"T"))+1,99)`;
+    const invalidTime=`AND(${time}<>"",IFERROR(TEXT(TIMEVALUE(${time}),"hh:mm:ss"),"")<>RIGHT("0"&${time}&IF(LEN(${time})<6,":00",""),8))`;
+    const invalid=`AND(NOT(ISNUMBER(${e})),OR(NOT(ISNUMBER(IFERROR(VALUE(LEFT(TRIM(${e}),4)),""))),MID(${cleaned},5,1)<>"/",${invalidTime}))${date1904?'':`,AND(ISNUMBER(${e}),IFERROR(INT(${e}),0)=60)`}`;
+    const date=`IF(ISNUMBER(${e}),INT(${e}),DATEVALUE(LEFT(${cleaned},MIN(FIND(" ",${cleaned}&" "),FIND("T",${cleaned}&"T"))-1)))`;
+
+    return {
+      '当前日期':'TODAY()',
+      '上架时间（月）':`IFERROR(IF(OR(TRIM(${e})="",${invalid},${date}<DATE(${date1904?1904:1900},1,1),${date}>${u}),"",DATEDIF(${date},${u},"m")&"个月"),"")`,
+      '生命周期':`IFERROR(IF(${v}="","",IF(VALUE(SUBSTITUTE(${v},"个月",""))<=6,"新品期",IF(VALUE(SUBSTITUTE(${v},"个月",""))<=24,"稳定期","衰弱期"))),"")`
+    };
+  }
   function enrich(analysis,rows,overrides={}) {
-    const headers=analysis.headers,newCodes=new Set(analysis.added.map(r=>r.code)),asOf=analysis.learning?.asOf;
-    const pendingFields=[],addPending=(code,field,reason,candidates=[])=>{if(!pendingFields.some(p=>p.code===code&&p.field===field))pendingFields.push({code,field,reason,candidates});};
-    for(const row of rows) {
-      if(!newCodes.has(row.code))continue;
-      const manual=own(overrides,row.code)?overrides[row.code]||{}:{},fields={};row.fields=fields;
-      const set=(field,v,metadata)=>{const c=headers.indexOf(field);if(c<0)return;row.values[c]=v;row.cells[c]={t:typeof v==='number'?'n':'s',v};fields[field]=metadata;};
+    const headers=analysis.headers,asOf=analysis.learning?.asOf;
+    const pendingFields=[],pendingKeys=new Set();let activeRow;
+    const addPending=(code,field,reason,candidates=[])=>{const id=key([activeRow.isNew,activeRow.sourceRow,code,field]);if(!pendingKeys.has(id)){pendingKeys.add(id);pendingFields.push({code,field,reason,candidates,sourceRow:activeRow.sourceRow,isNew:activeRow.isNew});}};
+    for(const [rowIndex,row] of rows.entries()) {
+      activeRow=row;
+      const manual=row.isNew&&own(overrides,row.code)?overrides[row.code]||{}:{},fields={};row.fields=fields;
+      const changed=new Set();row.updatedColumns=[];
+      const set=(field,v,metadata)=>{const c=headers.indexOf(field);if(c<0)return;row.values[c]=v;row.cells[c]={t:typeof v==='number'?'n':'s',v};fields[field]=metadata;changed.add(c);};
+      for(let pass=0;pass<BLANK_FIELDS.length;pass++){
+      const filledBefore=BLANK_FIELDS.filter(h=>text(row.values[headers.indexOf(h)])!=='').length;
       for(const field of ['销售产品线','销售系列','场景分组','销售产品分类','一级品类','二级分类','三级分类','型号','销售区域','品牌','国家','是否正常备货',...PRICES]) {
+        if(pass>0&&(own(manual,field)||!blankCell(row.cells[headers.indexOf(field)])||PRICES.includes(field)))continue;
+        if(!row.isNew && (PRICES.includes(field)||!blankCell(row.cells[headers.indexOf(field)])))continue;
         if(own(manual,field)) {
           let v=manual[field]??'';
           if(PRICES.includes(field)&&text(v)==='')v='';
@@ -235,57 +279,81 @@
           set(field,v,detail('manual',text(v)===''?'已人工清空，不自动覆盖':'人工填写优先'));
         } else {
           const selected=automatic(analysis,row.values,field,manual);
-          if(selected&&(!PRICES.includes(field)||!selected.conflict))set(field,missing(selected.value)?'':selected.value,selected.field);
-          else set(field,'',selected?.field||detail(PRICES.includes(field)?'empty':'pending',PRICES.includes(field)?'新增编码没有可靠价格来源，留空可下载，可人工填写':'没有无冲突的历史依据，保留空白，可下载'));
+          if(selected&&(!PRICES.includes(field)||!selected.conflict)&&(row.isNew||!missing(selected.value)))set(field,missing(selected.value)?'':selected.value,selected.field);
+          else {fields[field]=selected?.field||detail(PRICES.includes(field)?'empty':'pending',PRICES.includes(field)?'新增编码没有可靠价格来源，留空可下载，可人工填写':'没有无冲突的历史依据，保留空白，可下载');if(row.isNew)set(field,'',fields[field]);}
         }
       }
+      if(BLANK_FIELDS.filter(h=>text(row.values[headers.indexOf(h)])!=='').length===filledBefore)break;
+      }
       const rawCreated=own(manual,'金蝶创建时间')?manual['金蝶创建时间']:row.values[headers.indexOf('金蝶创建时间')];
-      const created=dateValue(rawCreated,analysis.date1904),creationMethod=own(manual,'金蝶创建时间')?'manual':'source';
+      const creationCell=row.cells[headers.indexOf('金蝶创建时间')];
+      const created=creationCell?.t==='e'||(creationCell?.f&&creationCell.v==null)?null:dateValue(rawCreated,analysis.date1904),creationMethod=own(manual,'金蝶创建时间')?'manual':'source';
       if(!created||!asOf||created.serial>asOf.serial) {
         const reason=!created?'创建日期缺失或无法识别，请填写有效日期':'创建日期晚于处理日期，请核对';
-        set('金蝶创建时间',text(rawCreated)===''?'':rawCreated,detail(creationMethod,reason));addPending(row.code,'金蝶创建时间',reason);
+        if(row.isNew)set('金蝶创建时间',text(rawCreated)===''?'':rawCreated,detail(creationMethod,reason));addPending(row.code,'金蝶创建时间',reason);
         set('上架时间（月）','',detail('pending','缺少有效创建日期，暂留空'));
         set('生命周期','',detail('pending','缺少有效创建日期，暂留空'));
       } else {
-        set('金蝶创建时间',created.serial,detail(creationMethod,'按目标工作簿日期系统保存日期'));
-        row.cells[headers.indexOf('金蝶创建时间')].z='yyyy-mm-dd';
+        if(row.isNew){set('金蝶创建时间',created.serial,detail(creationMethod,'按目标工作簿日期系统保存日期'));row.cells[headers.indexOf('金蝶创建时间')].z='yyyy-mm-dd';}
         const computed=age(created,asOf);
         set('上架时间（月）',computed.age,detail('derived','按创建日期至处理日期计算完整月数'));
         set('生命周期',computed.stage,detail('derived','完整月数≤6新品期，≤24稳定期，其余衰弱期'));
       }
       if(asOf){set('当前日期',asOf.serial,detail('derived','北京时间处理日期 '+analysis.asOfDate));row.cells[headers.indexOf('当前日期')].z='yyyy-mm-dd';}
-      for(const field of REQUIRED_CLASS)if(missing(row.values[headers.indexOf(field)]))addPending(row.code,field,fields[field]?.reason||'信息待补，可留空下载',fields[field]?.candidates||[]);
-      for(const field of [...REQUIRED_CLASS,'品牌','国家','是否正常备货'])if(numericCategory(row.values[headers.indexOf(field)])) {
+      const formulas=dateFormulas(headers,analysis.headerRow+rowIndex+1,analysis.date1904);
+      for(const field of DATES){const c=headers.indexOf(field);row.cells[c].f=formulas[field];if(field!=='当前日期')row.cells[c].z='@';}
+      row.updatedColumns=[...changed].filter(c=>row.isNew||DATES.includes(headers[c])||text(row.values[c])!=='');
+      for(const field of [...REQUIRED_CLASS,'销售区域'])if(missing(row.values[headers.indexOf(field)]))addPending(row.code,field,fields[field]?.reason||'信息待补，可留空下载',fields[field]?.candidates||[]);
+      for(const field of [...CLASS_FIELDS,'销售区域','品牌','国家','是否正常备货'])if(row.isNew&&numericCategory(row.values[headers.indexOf(field)])) {
         fields[field].reason='分类字段不能填写纯数值，请填写实际分类';
         addPending(row.code,field,fields[field].reason);
       }
     }
-    return {rows,pendingFields,pendingRows:new Set(pendingFields.map(p=>p.code)).size};
+    return {rows,pendingFields,pendingRows:new Set(pendingFields.map(p=>key([p.isNew,p.sourceRow,p.code]))).size};
   }
   function validateResult(analysis,result) {
-    const errors=[],push=(code,field,reason)=>errors.push({code,field,reason,message:reason}),headers=analysis.headers;
+    let validatingRow;
+    const errors=[],push=(code,field,reason)=>errors.push({code,field,reason,message:reason,...(validatingRow?{sourceRow:validatingRow.sourceRow,isNew:validatingRow.isNew}:{})}),headers=analysis.headers;
     if(!Array.isArray(result?.rows)){push('','','缺少输出数据');return errors;}
-    const newCodes=new Set(analysis.added.map(r=>r.code)),expected=new Map([...analysis.groups.map(g=>[g.code,g]),...analysis.added.map(g=>[g.code,g])]),seen=new Set();
+    const originals=analysis.groups.flatMap(g=>g.rows.map(r=>({code:g.code,...r}))).sort((a,b)=>a.rowNumber-b.rowNumber);
+    const expected=originals.map(r=>({...r,isNew:false})).concat(analysis.added.map(g=>({code:g.code,...g.rows[0],isNew:true})));
     const asOf=dateValue(analysis.asOfDate,analysis.date1904);
-    for(const row of result.rows) {
-      if(seen.has(row.code)){push(row.code,'物料编码','物料编码重复');continue;}seen.add(row.code);
-      if(!expected.has(row.code)){push(row.code,'物料编码','输出包含来源之外的物料编码');continue;}
+    if(result.rows.length!==expected.length)push('','','输出记录数与来源不一致');
+    for(const [index,row] of result.rows.entries()) {
+      validatingRow=row;
+      const source=expected[index];
+      if(!source||row.code!==source.code||row.sourceRow!==source.rowNumber||row.isNew!==source.isNew){push(row.code,'物料编码','输出记录或顺序与来源不一致');continue;}
       if(!Array.isArray(row.values)||row.values.length!==headers.length){push(row.code,'','输出列数不一致');continue;}
-      const get=h=>row.values[headers.indexOf(h)];
-      if(get('物料编码')!==row.code){push(row.code,'物料编码','输出编码与原始分组不一致');}
-      if(!newCodes.has(row.code))continue;
-      for(const field of REQUIRED_CLASS)if(typeof get(field)!=='string'||text(get(field))!==''&&(missing(get(field))||numericCategory(get(field))))push(row.code,field,'分类内容无效，请填写明确内容或留空');
-      for(const field of ['品牌','国家','是否正常备货'])if(numericCategory(get(field)))push(row.code,field,'分类字段不能填写纯数值');
-      for(const field of PRICES)if(get(field)!==''&&get(field)!=null&&(typeof get(field)!=='number'||!Number.isFinite(get(field))))push(row.code,field,'价格必须是有限数值或空白');
-      const created=typeof get('金蝶创建时间')==='number'?dateValue(get('金蝶创建时间'),analysis.date1904):null;
-      if(text(get('金蝶创建时间'))!==''&&(!created||!asOf||created.serial>asOf.serial||created.serial!==get('金蝶创建时间')))push(row.code,'金蝶创建时间','创建日期必须为有效、非未来的Excel日期数值，也可留空');
+      const get=h=>row.values[headers.indexOf(h)],updated=new Set(row.updatedColumns||[]);
+      if(get('物料编码')!==row.code)push(row.code,'物料编码','输出编码与原始分组不一致');
+      for(const c of updated)if(!Number.isInteger(c)||c<0||c>=headers.length)push(row.code,'','更新列无效');
+      if(!row.isNew)for(let c=0;c<headers.length;c++){
+        const h=headers[c];if(h==='物料编码')continue;
+        const allowed=DATES.includes(h)||(BLANK_FIELDS.includes(h)&&blankCell(source.cells[c]));
+        if(updated.has(c)&&!allowed)push(row.code,h,'原有非空值或未授权列不能修改');
+        if(!DATES.includes(h)&&!Object.is(row.values[c],source.values[c])&&(!allowed||!updated.has(c)))push(row.code,h,'来源值被未授权修改');
+      }
+      for(const field of [...CLASS_FIELDS,'销售区域','品牌','国家','是否正常备货']) {
+        const c=headers.indexOf(field);
+        if(!row.isNew&&!updated.has(c))continue;
+        if(typeof get(field)!=='string'||text(get(field))!==''&&(missing(get(field))||numericCategory(get(field))))push(row.code,field,'分类内容无效，请填写明确内容或留空');
+      }
+      if(row.isNew)for(const field of PRICES)if(get(field)!==''&&get(field)!=null&&(typeof get(field)!=='number'||!Number.isFinite(get(field))))push(row.code,field,'价格必须是有限数值或空白');
+      const modelColumn=headers.indexOf('型号');
+      if((row.isNew||updated.has(modelColumn))&&text(get('型号'))!==''&&missing(get('型号')))push(row.code,'型号','型号内容无效，请填写明确内容或留空');
+      const creationCell=row.cells[headers.indexOf('金蝶创建时间')];
+      const created=creationCell?.t==='e'||(creationCell?.f&&creationCell.v==null)?null:dateValue(get('金蝶创建时间'),analysis.date1904);
+      if(row.isNew){const expectedCreated=dateValue(source.values[headers.indexOf('金蝶创建时间')],analysis.date1904);if(row.fields?.金蝶创建时间?.method!=='manual'&&!Object.is(get('金蝶创建时间'),expectedCreated&&asOf&&expectedCreated.serial<=asOf.serial?expectedCreated.serial:text(source.values[headers.indexOf('金蝶创建时间')])===''?'':source.values[headers.indexOf('金蝶创建时间')]))push(row.code,'金蝶创建时间','创建日期与物料来源不一致');}
       if(!asOf||typeof get('当前日期')!=='number'||get('当前日期')!==asOf.serial)push(row.code,'当前日期','当前日期与处理日期不一致');
       if(created&&asOf&&created.serial<=asOf.serial){const computed=age(created,asOf);if(get('上架时间（月）')!==computed.age)push(row.code,'上架时间（月）','上架月龄与完整月数不一致');if(get('生命周期')!==computed.stage)push(row.code,'生命周期','生命周期与完整月数不一致');}
       else {if(text(get('上架时间（月）'))!=='')push(row.code,'上架时间（月）','缺少有效创建日期时月龄须留空');if(text(get('生命周期'))!=='')push(row.code,'生命周期','缺少有效创建日期时生命周期须留空');}
+      const formulas=dateFormulas(headers,analysis.headerRow+index+1,analysis.date1904);
+      for(const field of DATES){const c=headers.indexOf(field),cell=row.cells[c];if(!updated.has(c)||cell?.f!==formulas[field]||!Object.is(cell?.v,row.values[c]))push(row.code,field,'日期公式或计算结果不一致');}
+      for(const c of updated)if(!Object.is(row.cells[c]?.v,row.values[c]))push(row.code,headers[c],'单元格与预览内容不一致');
     }
-    for(const code of expected.keys())if(!seen.has(code))push(code,'物料编码','输出缺少来源记录');
+    validatingRow=null;
     for(const problem of analysis.issues.filter(i=>i.severity==='error'))push('','',problem.message);
     return errors;
   }
-  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue};
+  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell};
 });

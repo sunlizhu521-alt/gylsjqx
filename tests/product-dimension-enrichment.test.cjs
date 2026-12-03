@@ -7,9 +7,10 @@ function old(code,sku,extra={}){const values={物料编码:code,领星SKU:sku,SK
 const material=(code,sku,name='新商品',group='测试组',date='2026/01/15')=>[code,sku,sku,name,date,group];
 const analyze=(history,incoming,opts={})=>C.analyze(book(H,history),book(M,incoming),{asOfDate:'2026-11-14',...opts});
 const get=(r,h)=>r.values[H.indexOf(h)];
+const unchangedExceptDates=(actual,source)=>H.forEach((h,c)=>{if(!['当前日期','上架时间（月）','生命周期'].includes(h))assert.deepEqual(actual[c],source[c],h);});
 test('exact SKU fills only new fields, does not copy old prices, records evidence and preserves old values',()=>{
  const source=old('旧编码','S-1',{品牌:'迈德斯特',是否正常备货:'正常备货',当前日期:1,生命周期:'原状态'}),a=analyze([source],[material('新增','S-1')]),r=C.resolve(a);
- assert.equal(r.canExport,true);assert.equal(r.pendingRows,0);assert.deepEqual(r.rows[0].values,source);
+ assert.equal(r.canExport,true);assert.equal(r.pendingRows,0);unchangedExceptDates(r.rows[0].values,source);
  const n=r.rows[1];assert.equal(get(n,'销售产品线'),'产品线甲');assert.equal(get(n,'财务加权平均价'),'');assert.equal(get(n,'不含税结算价'),'');assert.equal(get(n,'品牌'),'迈德斯特');assert.equal(get(n,'是否正常备货'),'正常备货');
  assert.equal(n.fields.销售产品线.method,'history-sku');assert.deepEqual(n.fields.销售产品线.sourceRows,[2]);
  assert(C.EDITABLE_HEADERS.every(h=>n.fields[h]));assert.equal(get(n,'当前日期'),46340);assert.equal(get(n,'上架时间（月）'),'9个月');assert.equal(get(n,'生命周期'),'稳定期');
@@ -45,19 +46,19 @@ test('return state reuses the exact original SKU and validates model transformat
 });
 test('state classification conflicts remain pending and optional model does not gate export',()=>{
  const history=[old('b','BASE'),old('r1','RE-X',{销售产品分类:'甲',三级分类:'退回'}),old('r2','RE-Y',{销售产品分类:'乙',三级分类:'退回'})];
- const a=analyze(history,[material('新','RE-BASE')]),r=C.resolve(a);assert.equal(r.canExport,true);assert(r.pendingFields.some(p=>p.field==='销售产品分类'));assert(!r.pendingFields.some(p=>p.field==='型号'));
+ const a=analyze(history,[material('新','RE-BASE')]),r=C.resolve(a);assert.equal(r.canExport,true);assert(r.pendingFields.some(p=>p.field==='销售产品分类'));assert(r.pendingFields.some(p=>p.field==='型号'));
 });
 test('complete months and lifecycle boundaries use the fixed processing date',()=>{
  for(const [date,months,stage]of [['2026-05-14',6,'新品期'],['2026-05-15',5,'新品期'],['2024-11-14',24,'稳定期'],['2024-10-14',25,'衰弱期']]){
   const r=C.resolve(analyze([old('a','S')],[material('新','S','新','测试组',date)]));assert.equal(r.canExport,true);assert.equal(get(r.rows.at(-1),'上架时间（月）'),months+'个月');assert.equal(get(r.rows.at(-1),'生命周期'),stage);
  }
  const leap=C.resolve(analyze([old('a','S')],[material('新','S','新','测试组','2024-02-29')],{asOfDate:'2025-02-28'}));assert.equal(get(leap.rows.at(-1),'上架时间（月）'),'11个月');
- for(const date of ['2026-02-30','2026-11-15']){const r=C.resolve(analyze([old('a','S')],[material('新','S','新','测试组',date)]));assert.equal(r.canExport,false);assert(r.pendingFields.some(p=>p.field==='金蝶创建时间'));assert.equal(r.rows.length,2);assert(!r.issues.some(i=>i.severity==='error'));}
+ for(const date of ['2026-02-30','2026-11-15']){const r=C.resolve(analyze([old('a','S')],[material('新','S','新','测试组',date)]));assert.equal(r.canExport,true);assert(r.pendingFields.some(p=>p.field==='金蝶创建时间')); assert.equal(r.rows.length,2);assert(!r.issues.some(i=>i.severity==='error'));}
 });
 test('1904 dates are normalized and validation independently rejects forged completion',()=>{
  const d=book(H,[old('a','S')],true),m=book(M,[material('新','S','新','测试组','2026-01-15')]);
  const a=C.analyze(d,m,{asOfDate:'2026-11-14'}),r=C.resolve(a);assert.equal(r.canExport,true);assert.equal(get(r.rows.at(-1),'当前日期'),46340-1462);assert.deepEqual(C.validateResult(a,r),[]);
- const fake=structuredClone(r);fake.canExport=true;fake.rows.at(-1).isNew=false;fake.rows.at(-1).values[H.indexOf('销售区域')]='待确认';assert(C.validateResult(a,fake).some(e=>e.field==='销售区域'));
+ const fake=structuredClone(r);fake.canExport=true;fake.rows.at(-1).isNew=false;fake.rows.at(-1).values[H.indexOf('销售区域')]='待确认';assert(C.validateResult(a,fake).length>0);
  for(const field of ['金蝶创建时间','当前日期']){const bad=structuredClone(r);bad.rows.at(-1).values[H.indexOf(field)]='2026-01-15';assert(C.validateResult(a,bad).some(e=>e.field===field));}
  const bad=structuredClone(r);bad.rows.at(-1).values[H.indexOf('上架时间（月）')]='999个月';assert(C.validateResult(a,bad).some(e=>e.field==='上架时间（月）'));
 });
@@ -131,7 +132,7 @@ test('missing creation dates and unsupported classifications stay blank without 
   const a=analyze([original],[material('新','NO-MATCH','陌生商品','陌生组',date)]),r=C.resolve(a),n=r.rows.at(-1);
   assert.equal(r.canExport,true);assert(r.pendingFields.length>0);assert.deepEqual(C.validateResult(a,r),[]);
   for(const field of [...C.REQUIRED_HEADERS.filter(h=>h!=='当前日期'),'金蝶创建时间','型号','品牌','国家','是否正常备货'])assert.equal(get(n,field),'',field);
-  assert.equal(get(n,'当前日期'),46340);assert.deepEqual(r.rows[0].values,original);assert.deepEqual(C.resolve(a).rows,r.rows);
+  assert.equal(get(n,'当前日期'),46340);unchangedExceptDates(r.rows[0].values,original);assert.deepEqual(C.resolve(a).rows,r.rows);
   for(const field of ['上架时间（月）','生命周期']){
    const forged=structuredClone(r);forged.rows.at(-1).values[H.indexOf(field)]=field==='上架时间（月）'?'0个月':'新品期';
    assert(C.validateResult(a,forged).some(e=>e.field===field),'missing creation date must not permit fabricated '+field);
@@ -144,4 +145,50 @@ test('manual clearing preserves blanks instead of repeating automatic enrichment
  assert.equal(r.canExport,true);assert.deepEqual(C.validateResult(a,r),[]);
  for(const field of ['销售产品线','销售区域','品牌','金蝶创建时间','上架时间（月）','生命周期'])assert.equal(get(n,field),'');
  assert.equal(n.fields.销售产品线.method,'manual');assert.deepEqual(C.resolve(a,overrides).rows,r.rows);
+});
+
+test('dimension alone fills only genuinely empty historical cells with original classification constraints',()=>{
+ const source=[old('teacher','SHARED',{销售产品线:'甲',销售系列:'甲系列',三级分类:'甲三级',型号:'123'}),old('other','SHARED',{销售产品线:'乙',销售系列:'乙系列',三级分类:'乙三级'}),old('target','SHARED',{销售产品线:'甲',销售系列:'甲系列',三级分类:'',型号:'',品牌:'/',国家:'无',销售区域:' ',是否正常备货:0,财务加权平均价:''})];
+ const a=C.analyze(book(H,source),null,{asOfDate:'2026-11-14'}),r=C.resolve(a),n=r.rows[2];
+ assert.equal(r.canExport,true);assert.equal(a.counts.materialRows,0);assert.equal(get(n,'三级分类'),'甲三级');assert.equal(get(n,'型号'),'123');
+ for(const [field,v]of [['品牌','/'],['国家','无'],['销售区域',' '],['是否正常备货',0],['财务加权平均价',''],['金蝶创建时间','2024/01/01']])assert.equal(get(n,field),v);
+ assert(n.updatedColumns.includes(H.indexOf('三级分类')));assert(!n.updatedColumns.includes(H.indexOf('品牌')));
+ const bad=structuredClone(r);bad.rows[2].values[H.indexOf('品牌')]='换品牌';bad.rows[2].cells[H.indexOf('品牌')]={t:'s',v:'换品牌'};bad.rows[2].updatedColumns.push(H.indexOf('品牌'));
+ assert(C.validateResult(a,bad).some(e=>e.field==='品牌'&&e.sourceRow===4&&e.isNew===false));
+});
+
+test('duplicate original codes retain contradictory learning evidence and every occurrence',()=>{
+ const a=C.analyze(book(H,[old('dup','SHARED',{三级分类:'甲'}),old('x','X'),old('dup','SHARED',{三级分类:'乙'}),old('target','SHARED',{三级分类:''})]),null,{asOfDate:'2026-11-14'}),r=C.resolve(a);
+ assert.equal(r.canExport,true);assert.deepEqual(r.rows.map(x=>x.code),['dup','x','dup','target']);assert.equal(get(r.rows[3],'三级分类'),'');
+ assert.deepEqual(r.rows[3].fields.三级分类.candidates.map(c=>c.value),['甲','乙']);assert.deepEqual(r.rows[3].fields.三级分类.sourceRows,[2,4]);
+ const bad=structuredClone(r);[bad.rows[0],bad.rows[1]]=[bad.rows[1],bad.rows[0]];assert(C.validateResult(a,bad).length>0);
+});
+
+test('original formula blanks are not filled and original date errors are handled without fabricating ages',()=>{
+ const d=book(H,[old('a','S'),old('b','S',{三级分类:'',金蝶创建时间:'11月6日'}),old('c','S',{金蝶创建时间:'2030-01-01'})]);
+ d.Sheets.数据.P3={t:'s',v:'',f:'IF(1,"",1)'};d.Sheets.数据.U2={t:'e',f:'BAD()',v:23};d.Sheets.数据.V2={t:'n',f:'1+2'};
+ const a=C.analyze(d,null,{asOfDate:'2026-11-14'}),r=C.resolve(a);assert.equal(r.canExport,true);assert.equal(get(r.rows[1],'三级分类'),'');assert.equal(r.rows[1].cells[15].f,'IF(1,"",1)');
+ for(const row of r.rows.slice(1)){assert.equal(get(row,'上架时间（月）'),'');assert.equal(get(row,'生命周期'),'');assert(r.pendingFields.some(p=>p.sourceRow===row.sourceRow&&p.field==='金蝶创建时间'));}
+ assert.equal(r.rows[0].cells[H.indexOf('当前日期')].f,'TODAY()');
+ d.Sheets.数据.E2={t:'n',f:'TODAY()'};assert.equal(C.resolve(C.analyze(d,null)).canExport,false);
+});
+
+test('date formulas use compacted final row numbers and cached values, including prefixed header and source gaps',()=>{
+ const d=book(H,[old('a','S'),[],old('b','S')]);d.Sheets.数据.A1={t:'s',v:'物料编码'};
+ const a=C.analyze(d,null,{asOfDate:'2026-11-14'}),r=C.resolve(a),n=r.rows[1],v=n.cells[H.indexOf('上架时间（月）')];
+ assert.equal(n.sourceRow,4);assert.match(v.f,/E3/);assert.doesNotMatch(v.f,/E4/);assert.match(v.f,/DATEDIF/);assert.match(v.f,/MID\(.+,5,1\)/);assert.equal(v.v,'34个月');
+ for(const row of r.rows)for(const field of ['当前日期','上架时间（月）','生命周期'])assert(row.updatedColumns.includes(H.indexOf(field)));
+ const bad=structuredClone(r);bad.rows[1].cells[H.indexOf('上架时间（月）')].f='1';assert(C.validateResult(a,bad).some(e=>e.field==='上架时间（月）'&&e.sourceRow===4));
+});
+
+test('classification mappings use original history only and can resolve missing taxonomy without shared SKU',()=>{
+ const teacher=old('a','A',{三级分类:'售后配件'}),target=old('b','B',{三级分类:'',型号:'不同型号'});
+ const a=C.analyze(book(H,[teacher,target]),null,{asOfDate:'2026-11-14'}),before=JSON.stringify(a.groups),r=C.resolve(a);
+ assert.equal(get(r.rows[1],'三级分类'),'售后配件');assert.equal(r.rows[1].fields.三级分类.method,'history-classification');
+ assert.equal(JSON.stringify(a.groups),before);assert.deepEqual(C.resolve(a).rows,r.rows);
+});
+
+test('old-prefixed return SKUs are recognized and cannot use a normal-state category',()=>{
+ const a=C.analyze(book(H,[old('base','Z21-A',{三级分类:'普通'}),old('target','L-RE-Z21-A',{金蝶名称:'老款全新换包装Z21',三级分类:''})]),null,{asOfDate:'2026-11-14'}),r=C.resolve(a);
+ assert.equal(get(r.rows[1],'三级分类'),'');assert.equal(r.canExport,true);
 });
