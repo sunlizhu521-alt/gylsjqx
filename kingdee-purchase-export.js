@@ -4,8 +4,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(X, Zip, Core) {
   'use strict';
   const definitions = [
-    {key:'orders', name:'采购订单汇总', numbers:[5,6,7], dates:[]},
-    {key:'receipts', name:'采购入库汇总', numbers:[7,8,9], dates:[]},
+    {key:'orders', name:'采购订单汇总', numbers:[6,7,8], dates:[]},
+    {key:'receipts', name:'采购入库汇总', numbers:[9,10,11], dates:[]},
     {key:'deliveries', name:'交付情况', numbers:[13,14], dates:[11,12]}
   ];
   const width = value => [...String(value)].reduce((n, ch) => n + (ch.codePointAt(0) > 255 ? 2 : 1), 0);

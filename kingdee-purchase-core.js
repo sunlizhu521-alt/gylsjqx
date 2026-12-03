@@ -4,13 +4,13 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(X, Zip) {
   'use strict';
   const HEADERS = {
-    orders: ['事业部','运营','物料编码','SKU','名称','采购数量','交付数量','未交付数量'],
-    receipts: ['事业部','运营','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量','入库数量'],
+    orders: ['事业部','运营','采购订单号','物料编码','SKU','名称','采购数量','交付数量','未交付数量'],
+    receipts: ['事业部','运营','采购订单号','采购入库号','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量','入库数量'],
     deliveries: ['事业部','运营','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']
   };
   const FIELDS = {
     orders: {number:['单据编号','采购订单号'],date:['采购日期'],supplier:['供应商','供应商名称'],status:['单据状态'],closing:['关闭状态'],business:['业务关闭','业务关闭状态'],material:['物料编码'],name:['物料名称','名称'],department:['事业部'],operator:['运营'],quantity:['采购数量'],delivered:['累计入库数量'],remaining:['剩余入库数量'],deadline:['交货日期'],sku:['SKU']},
-    receipts: {type:['单据类型'],number:['单据编号','入库单号'],date:['入库日期'],supplier:['供应商','供应商名称'],status:['单据状态'],material:['物料编码'],name:['物料名称','名称'],quantity:['实收数量'],warehouse:['仓库','仓库名称'],order:['订单单号','采购订单号'],sku:['SKU']},
+    receipts: {type:['单据类型'],number:['单据编号','入库单号','采购入库号'],date:['入库日期'],supplier:['供应商','供应商名称'],status:['单据状态'],material:['物料编码'],name:['物料名称','名称'],quantity:['实收数量'],warehouse:['仓库','仓库名称'],order:['订单单号','采购订单号'],sku:['SKU']},
     division: {material:['正确物料编码','物料编码'],sku:['SKU']},
     warehouses: {warehouse:['金蝶名称','仓库名称'],type:['仓库类型']}
   };
@@ -237,7 +237,7 @@
     for (const o of selectedOrders) {
       const adjusted = o.closing==='已关闭' && o.business==='正常' ? o.delivered : o.quantity;
       const remaining = o.closing==='已关闭' ? 0 : o.remaining;
-      group(og,[o.department,o.operator,o.material,skuFor(o),o.name],[adjusted,o.delivered,remaining]);
+      group(og,[o.department,o.operator,o.number,o.material,skuFor(o),o.name],[adjusted,o.delivered,remaining]);
       add(totals.purchaseQty,adjusted); add(totals.deliveredQty,o.delivered); add(totals.remainingQty,remaining);
     }
     for (const r of selectedReceipts) {
@@ -261,7 +261,7 @@
       if (!sku) sku = skuFor(r);
       const type = PURCHASE_TYPES.has(r.type)?'采购入库':'内部交易入库';
       const purchase = type==='采购入库' ? r.quantity : 0, internal = type==='内部交易入库' ? r.quantity : 0;
-      group(rg,[department,operator,r.material,sku,r.name,warehouseType,r.warehouse],[purchase,internal,r.quantity]);
+      group(rg,[department,operator,r.order,r.number,r.material,sku,r.name,warehouseType,r.warehouse],[purchase,internal,r.quantity]);
       add(totals.purchaseReceiptQty,purchase); add(totals.internalReceiptQty,internal); add(totals.receiptQty,r.quantity);
       let note = '';
       if (notes.length) {
