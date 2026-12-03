@@ -5,8 +5,8 @@
   'use strict';
   const definitions = [
     {key:'orders', name:'采购订单汇总', numbers:[5,6,7], dates:[]},
-    {key:'receipts', name:'采购入库汇总', numbers:[6,7,8], dates:[]},
-    {key:'deliveries', name:'交付情况', numbers:[12,13], dates:[10,11]}
+    {key:'receipts', name:'采购入库汇总', numbers:[7,8,9], dates:[]},
+    {key:'deliveries', name:'交付情况', numbers:[13,14], dates:[11,12]}
   ];
   const width = value => [...String(value)].reduce((n, ch) => n + (ch.codePointAt(0) > 255 ? 2 : 1), 0);
   const lines = value => String(value).split(/\r\n?|\n/);
@@ -32,7 +32,7 @@
       if (dates.includes(column)) return {t:'n', v:dateSerial(value,location), z:'yyyy-mm-dd'};
       if (numbers.includes(column)) {
         if (typeof value !== 'number' || !Number.isFinite(value)) throw Error(location + ' 数量异常，不能导出');
-        return {t:'n', v:value, z:'0.00'};
+        return {t:'n', v:value, z:'0'};
       }
       if (!['string','number','boolean'].includes(typeof value)) throw Error(location + ' 文本字段异常，不能导出');
       return {t:'s', v:String(value), z:'@'};
@@ -58,7 +58,7 @@
     const fills = '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF315B9D"/><bgColor indexed="64"/></patternFill></fill></fills>';
     const borders = '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>' + ['thin','hair'].map(style => '<border>' + ['left','right','top','bottom'].map(side => `<${side} style="${style}"><color rgb="FF404040"/></${side}>`).join('') + '<diagonal/></border>').join('') + '</borders>';
     const xf = (format,header=false,wrap=false) => `<xf numFmtId="${format}" fontId="${header?1:0}" fillId="${header?3:2}" borderId="${header?1:2}" xfId="0" applyNumberFormat="1" applyAlignment="1" applyBorder="1" applyFill="1" applyFont="1"><alignment horizontal="center" vertical="center" wrapText="${wrap?1:0}"/></xf>`;
-    const xfs = '<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' + xf(49,true) + xf(49) + xf(2) + xf(49,false,true) + xf(164) + '</cellXfs>';
+    const xfs = '<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' + xf(49,true) + xf(49) + xf(1) + xf(49,false,true) + xf(164) + '</cellXfs>';
     const formats = '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts>';
     styles = /<numFmts\b/.test(styles) ? styles.replace(/<numFmts\b[^>]*(?:\/>|>[\s\S]*?<\/numFmts>)/,formats) : styles.replace(/<fonts\b/,formats + '<fonts');
     styles = styles.replace(/<fonts\b[^>]*>[\s\S]*?<\/fonts>/,fonts).replace(/<fills\b[^>]*>[\s\S]*?<\/fills>/,fills).replace(/<borders\b[^>]*>[\s\S]*?<\/borders>/,borders).replace(/<cellXfs\b[^>]*>[\s\S]*?<\/cellXfs>/,xfs);

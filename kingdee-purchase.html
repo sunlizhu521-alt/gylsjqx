@@ -43,10 +43,10 @@
       <li>默认上月；采购按采购日期、入库按入库日期筛选。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。状态和仓库默认全部；仓库类型可勾选多项，影响入库汇总及交付情况，不影响采购订单汇总。清空后不显示入库记录。</li>
       <li>未关闭订单：采购数量取原采购数量，交付数量取累计入库，未交付取剩余入库。已关闭且正常：采购数量和交付数量均取累计入库，未交付为0。已关闭且业务关闭：保留原采购数量，交付取累计入库，未交付为0。</li>
       <li>累计入库数量、剩余入库数量的空白按0处理；公式错误或必要数量异常仍需修正，不用0掩盖错误。源表合计行不重复统计。</li>
-      <li>标准采购入库、委外入库单、工厂端内部交易采购入库单归为采购入库；其他有效类型归为内部交易入库。仓库类型按仓库列表的金蝶名称匹配。</li>
+      <li>标准采购入库、委外入库单、工厂端内部交易采购入库单归为采购入库；其他有效类型归为内部交易入库。仓库类型按仓库列表的金蝶名称匹配，入库汇总按仓库名称分别汇总；入库汇总和交付情况均保留来源仓库名称。</li>
       <li>按采购订单号、物料编码、供应商关联；入库日期不晚于订单交货日期为按期，否则为逾期。交期不同或无法唯一关联时标为待核对，数量保留且不重复分配。</li>
       <li>订单交付数量是该月下单订单的累计入库，不是该月实际入库。运营取采购订单原值；SKU按采购分工明细补充，未匹配或冲突会提示。</li>
-      <li>下载三张表：采购订单汇总、采购入库汇总、交付情况。全部文件在浏览器本地处理，原文件不修改。仅分工明细与仓库列表持久保存；切换工具保留本次上传，刷新后订单和入库单须重新上传。</li>
+      <li>下载三张表：采购订单汇总、采购入库汇总、交付情况。数量和天数显示为整数，原数值精度保留。全部文件在浏览器本地处理，原文件不修改。仅分工明细与仓库列表持久保存；切换工具保留本次上传，刷新后订单和入库单须重新上传。</li>
     </ul></details>
     <details id="issuePanel" hidden><summary>读取与核对提示（<span id="issueCount">0</span> 项）</summary><ul id="issues"></ul><div class="pager"><button id="issuesPrev">上一页</button><span id="issuesPage"></span><button id="issuesNext">下一页</button></div></details>
   </section>
@@ -58,8 +58,8 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="kingdee-purchase-core.js?v=20261203-3"></script>
-<script src="kingdee-purchase-export.js?v=20261203-1"></script>
+<script src="kingdee-purchase-core.js?v=20261203-4"></script>
+<script src="kingdee-purchase-export.js?v=20261203-4"></script>
 <script src="kingdee-purchase-tool.js?v=20261203-3"></script>
 </body>
 </html>
