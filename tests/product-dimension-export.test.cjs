@@ -9,6 +9,10 @@ const M = ['编码','领星SKU','SKU','名称','创建日期','物料分组'];
 const MANUAL = {'销售产品线':'手动轮椅','销售系列':'1系列','销售产品分类':'全新品','场景分组':'九大产品线','一级品类':'轮椅','二级分类':'轮椅','三级分类':'手动轮椅','型号':'U1','销售区域':'中国'};
 const MIME = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 const MAIN='xl/worksheets/sheet1.xml';
+function confirmedResolve(analysis,overrides={}) {
+  const result=Core.resolve(analysis,overrides),confirmations=Object.fromEntries(Core.unconfirmedRows(result).map(row=>[Core.rowKey(row),Core.reviewToken(result,row)]));
+  return Core.resolve(analysis,overrides,confirmations);
+}
 function makeBook(headers,rows,name='维度原表') {
   const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([headers,...rows]),name);return book;
 }
@@ -29,7 +33,7 @@ async function fixture() {
   zip.file(MAIN,xml);zip.file('custom/keep.bin',new Uint8Array([0,255,1,99]));
   const source=await zip.generateAsync({type:'uint8array'});
   const material=makeBook(M,[['001','不得覆盖',10,'新名称','新日期','新分组'],['0003',0,'0000','新增名称',46340,'新增分组']],'物料');material.Sheets.物料.E3.z='yyyy-mm-dd';
-  const analysis=Core.analyze(X.read(source,{cellNF:true,cellStyles:true,cellDates:false}),material,{asOfDate:'2026-11-14'}),result=Core.resolve(analysis,{'0003':MANUAL});
+  const analysis=Core.analyze(X.read(source,{cellNF:true,cellStyles:true,cellDates:false}),material,{asOfDate:'2026-11-14'}),result=confirmedResolve(analysis,{'0003':MANUAL});
   assert.equal(result.canExport,true);return {source,analysis,result};
 }
 async function patch(source,path,fn) {
@@ -68,7 +72,7 @@ test('patches only original blank cells and date columns, retaining each origina
   const original=record('A'),target=record('B');target[D.indexOf('三级分类')]='';target[D.indexOf('品牌')]='/';target[D.indexOf('财务加权平均价')]=0;
   const book=makeBook(D,[original,target]),sheet=book.Sheets.维度原表;
   sheet.P3={t:'s',v:'',z:'@',c:[{a:'人工',t:'保留空白格批注'}]};sheet.V3={t:'s',v:'旧月龄',z:'@'};
-  const source=X.write(book,{type:'buffer',bookType:'xlsx'}),analysis=Core.analyze(book,null,{asOfDate:'2026-11-14'}),result=Core.resolve(analysis);
+  const source=X.write(book,{type:'buffer',bookType:'xlsx'}),analysis=Core.analyze(book,null,{asOfDate:'2026-11-14'}),result=confirmedResolve(analysis);
   assert.equal(result.rows[1].values[D.indexOf('三级分类')],'手动轮椅');
   const bytes=await Export(source,analysis,result),output=X.read(bytes,{cellNF:true}).Sheets.维度原表;
   assert.equal(output.P3.v,'手动轮椅');assert.equal(output.P3.c[0].t,'保留空白格批注');assert.equal(output.J3.v,0);assert.equal(output.R3.v,'/');assert.equal(output.E3.v,'2026/10/14');
@@ -141,18 +145,18 @@ test('derived formula and cache tampering is rejected at download',async()=>{
   }
   const invalid=structuredClone(result);invalid.rows[0].cells[D.indexOf('当前日期')].f='1+1';
   await assert.rejects(()=>Export(source,analysis,invalid),/校验未通过/);
-  const corrected=Core.resolve(analysis,{'0003':{...MANUAL,'金蝶创建时间':'2026-10-14'}});
+  const corrected=confirmedResolve(analysis,{'0003':{...MANUAL,'金蝶创建时间':'2026-10-14'}});
   const sheet=X.read(await Export(source,analysis,corrected),{cellNF:true}).Sheets.维度原表;
   assert.equal(sheet.E6.t,'n');assert.equal(sheet.E6.v,46309);assert.equal(sheet.V6.v,'1个月');assert.equal(sheet.W6.v,'新品期');
 });
 
 test('blank fields remain blank and manual prices keep numeric precision with 0.00 format',async()=>{
   const {source,analysis}=await fixture();
-  const blank=Core.resolve(analysis,{'0003':{金蝶创建时间:''}});assert.equal(blank.canExport,true);
+  const blank=confirmedResolve(analysis,{'0003':{金蝶创建时间:''}});assert.equal(blank.canExport,true);
   let sheet=X.read(await Export(source,analysis,blank)).Sheets.维度原表;
   for(const col of ['J','K','L','V','W'])assert.equal(sheet[col+'6']?.v??'','');
   assert.match(sheet.V6.f,/IFERROR/);assert.match(sheet.W6.f,/IFERROR/);
-  const prices=Core.resolve(analysis,{'0003':{...MANUAL,'财务加权平均价':'0','不含税结算价':12.345,'结算价':'0'}});assert.equal(prices.canExport,true);
+  const prices=confirmedResolve(analysis,{'0003':{...MANUAL,'财务加权平均价':'0','不含税结算价':12.345,'结算价':'0'}});assert.equal(prices.canExport,true);
   sheet=X.read(await Export(source,analysis,prices),{cellNF:true}).Sheets.维度原表;
   for(const [col,value] of [['J',0],['K',12.345],['L',0]]){assert.equal(sheet[col+'6'].t,'n');assert.equal(sheet[col+'6'].v,value);assert.equal(sheet[col+'6'].z,'0.00');}
   const invalid=structuredClone(prices);invalid.rows.at(-1).values[D.indexOf('结算价')]=Infinity;
@@ -163,7 +167,7 @@ test('automatic SKU conflicts export blank without changing history',async()=>{
   const history=(code,line)=>D.map(h=>({物料编码:code,领星SKU:'SHARED',SKU:'SHARED',金蝶名称:code,金蝶创建时间:'2026-01-01',物料分组:'共享组',...MANUAL,销售产品线:line}[h]??''));
   const dimension=makeBook(D,[history('A','候选甲'),history('B','候选乙')]),source=X.write(dimension,{type:'buffer',bookType:'xlsx'});
   const material=makeBook(M,[['NEW','SHARED','SHARED','新增','2026-01-01','共享组']],'物料');
-  const analysis=Core.analyze(dimension,material,{asOfDate:'2026-11-14'}),result=Core.resolve(analysis);
+  const analysis=Core.analyze(dimension,material,{asOfDate:'2026-11-14'}),result=confirmedResolve(analysis);
   assert.equal(result.canExport,true);
   const sheet=X.read(await Export(source,analysis,result)).Sheets.维度原表;
   assert.equal(sheet.G4?.v??'','');assert.equal(sheet.G2.v,'候选甲');assert.equal(sheet.G3.v,'候选乙');assert.equal(sheet.A4.v,'NEW');
@@ -172,8 +176,28 @@ test('automatic SKU conflicts export blank without changing history',async()=>{
 test('new material non-date source formulas export their valid saved values',async()=>{
   const {source}=await fixture(),dimension=X.read(source,{cellNF:true}),material=makeBook(M,[['NEW','','U1','缓存商品',46340,'缓存分组']],'物料');
   material.Sheets.物料.D2.f='"缓存商品"';material.Sheets.物料.F2.f='"缓存分组"';
-  const analysis=Core.analyze(dimension,material,{asOfDate:'2026-11-14'}),result=Core.resolve(analysis,{'NEW':MANUAL});
+  const analysis=Core.analyze(dimension,material,{asOfDate:'2026-11-14'}),result=confirmedResolve(analysis,{'NEW':MANUAL});
   const sheet=X.read(await Export(source,analysis,result)).Sheets.维度原表;
   assert.equal(sheet.D6.v,'缓存商品');assert.equal(sheet.D6.f,undefined);assert.equal(sheet.F6.v,'缓存分组');assert.equal(sheet.F6.f,undefined);
   assert.equal(sheet.U6.f,'TODAY()');
+});
+
+test('export independently blocks unconfirmed fields and permits explicit confirmation without filling guesses',async()=>{
+ const {source,analysis}=await fixture(),pending=Core.resolve(analysis,{'0003':MANUAL});
+ assert.equal(pending.canExport,false);assert(Core.unconfirmedRows(pending).length>0);
+ await assert.rejects(()=>Export(source,analysis,{...pending,canExport:true}),/未确认字段/);
+ const reviewed=confirmedResolve(analysis,{'0003':MANUAL});
+ const output=X.read(await Export(source,analysis,reviewed)).Sheets.维度原表;
+ assert.equal(output.E2.v,'原日期');assert.equal(output.H2?.v??'','');assert.equal(output.V2.v,'');assert.equal(output.W2.v,'');
+ const stale=structuredClone(reviewed);stale.confirmations={};
+ await assert.rejects(()=>Export(source,analysis,stale),/未确认字段/);
+});
+
+test('manual confirmation fills only authorized original blanks and preserves source styles and comments',async()=>{
+ const record=D.map(h=>({物料编码:'001',SKU:'NO-HISTORY',金蝶名称:'人工确认商品',金蝶创建时间:'2026-01-01',物料分组:'单独组',...MANUAL,三级分类:'',型号:'',销售区域:''}[h]??''));
+ const book=makeBook(D,[record]);book.Sheets.维度原表.P2={t:'s',v:'',z:'@',c:[{a:'人工',t:'原空格说明'}]};
+ const source=X.write(book,{type:'buffer',bookType:'xlsx'}),analysis=Core.analyze(book,null,{asOfDate:'2026-11-14'}),initial=Core.resolve(analysis),key=Core.rowKey(initial.rows[0]);
+ const result=Core.resolve(analysis,{[key]:{三级分类:'已核实分类',型号:'001-型号',销售区域:'中国'}});assert.equal(result.canExport,true);
+ const bytes=await Export(source,analysis,result),sheet=X.read(bytes,{cellNF:true}).Sheets.维度原表;
+ assert.equal(sheet.P2.v,'已核实分类');assert.equal(sheet.P2.z,'@');assert.equal(sheet.P2.c[0].t,'原空格说明');assert.equal(sheet.Q2.v,'001-型号');assert.equal(sheet.T2.v,'中国');assert.equal(sheet.A2.v,'001');assert.equal(sheet.E2.v,'2026-01-01');assert.equal(sheet.U2.f,'TODAY()');
 });

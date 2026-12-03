@@ -194,7 +194,24 @@
     };
     return Enrichment.prepare(result,{...settings,date1904:target1904});
   }
-  function resolve(analysis, overrides = {}) {
+  const rowKey=Enrichment.rowKey;
+  function pendingByRow(result) {
+    const grouped=new Map();
+    for(const field of result.pendingFields||[]){const key=rowKey(field);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(field);}
+    return grouped;
+  }
+  function reviewToken(result,row,fields) {
+    const pending=fields||(result.pendingFields||[]).filter(field=>rowKey(field)===rowKey(row));
+    if(!pending.length)return '';
+    // The processing date alone must not revoke a user's review on the next day.
+    const values=row.values.filter((_,c)=>!['当前日期','上架时间（月）','生命周期'].includes(result.headers[c]));
+    return JSON.stringify([rowKey(row),values,pending.map(({field,reason,candidates})=>({field,reason,candidates}))]);
+  }
+  function unconfirmedRows(result) {
+    const pending=pendingByRow(result);
+    return (result.rows||[]).filter(row=>pending.has(rowKey(row))&&result.confirmations?.[rowKey(row)]!==reviewToken(result,row,pending.get(rowKey(row))));
+  }
+  function resolve(analysis, overrides = {}, confirmations = {}) {
     const rows = [];
     const sources = analysis.groups.flatMap(group=>group.rows.map(chosen=>({group,chosen,isNew:false})))
       .sort((a,b)=>a.chosen.rowNumber-b.chosen.rowNumber)
@@ -206,9 +223,11 @@
     }
     const blocked = analysis.issues.some(item => item.severity === 'error');
     const enriched = !blocked ? Enrichment.enrich(analysis,rows,overrides) : {rows:[],pendingFields:[],pendingRows:0};
-    const result = {...enriched,unresolved:[],counts:{...analysis.counts,resolvedRows:enriched.rows.length,pendingRows:enriched.pendingRows},issues:analysis.issues,canExport:false};
-    result.canExport=!blocked&&!Enrichment.validateResult(analysis,result).length;
+    const result = {...enriched,headers:analysis.headers.slice(),confirmations:{...confirmations},unresolved:[],counts:{...analysis.counts,resolvedRows:enriched.rows.length,pendingRows:enriched.pendingRows},issues:analysis.issues,canExport:false};
+    const unconfirmed=new Set(unconfirmedRows(result).map(rowKey));
+    result.unresolved=result.pendingFields.filter(field=>unconfirmed.has(rowKey(field)));
+    result.canExport=!blocked&&!result.unresolved.length&&!Enrichment.validateResult(analysis,result).length;
     return result;
   }
-  return {MAPPING, analyze, resolve,REQUIRED_HEADERS:Enrichment.REQUIRED_HEADERS,EDITABLE_HEADERS:Enrichment.EDITABLE_HEADERS,FIELD_HEADERS:Enrichment.FIELD_HEADERS,validateResult:Enrichment.validateResult};
+  return {MAPPING, analyze, resolve,rowKey,reviewToken,unconfirmedRows,REQUIRED_HEADERS:Enrichment.REQUIRED_HEADERS,EDITABLE_HEADERS:Enrichment.EDITABLE_HEADERS,FIELD_HEADERS:Enrichment.FIELD_HEADERS,validateResult:Enrichment.validateResult};
 });

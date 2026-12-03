@@ -107,6 +107,7 @@
     const codeColumn=headers.indexOf('物料编码');if(codeColumn<0)throw Error('商品维度表缺少物料编码列。');
     const errors=Core.validateResult(analysis,result);
     if(errors.length)throw Error('商品维度表校验未通过：'+errors.map(error=>error.message||error.reason).join('；'));
+    if(Core.unconfirmedRows(result).length)throw Error('存在未确认字段，请完成手动确认后再下载商品维度表。');
     const addedCodes=new Set(analysis.added.map(group=>group.code)),isNew=row=>addedCodes.has(row.code);
     let zip;try{zip=await Zip.loadAsync(sourceBytes);}catch(_){throw Error('商品维度表必须为原始.xlsx文件，请另存为.xlsx后再上传。');}
     let workbook=await read(zip,'xl/workbook.xml'),workbookRels=await read(zip,'xl/_rels/workbook.xml.rels'),types=await read(zip,'[Content_Types].xml');

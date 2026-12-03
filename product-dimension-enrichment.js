@@ -7,6 +7,7 @@
   const CLASS_FIELDS = ['销售产品线','销售系列','销售产品分类','场景分组','一级品类','二级分类','三级分类'];
   const BLANK_FIELDS = [...CLASS_FIELDS,'型号','品牌','国家','销售区域','是否正常备货'];
   const blankCell = cell => !cell?.f && cell?.t !== 'e' && (cell?.v == null || cell.v === '');
+  const rowKey = row => `${row.isNew ? 'material' : 'dimension'}:${row.sourceRow}:${row.code}`;
   const OPTIONAL = ['型号','品牌','国家','是否正常备货'];
   const PRICES = ['财务加权平均价','不含税结算价','结算价'];
   const DATES = ['当前日期','上架时间（月）','生命周期'];
@@ -261,7 +262,8 @@
     const addPending=(code,field,reason,candidates=[])=>{const id=key([activeRow.isNew,activeRow.sourceRow,code,field]);if(!pendingKeys.has(id)){pendingKeys.add(id);pendingFields.push({code,field,reason,candidates,sourceRow:activeRow.sourceRow,isNew:activeRow.isNew});}};
     for(const [rowIndex,row] of rows.entries()) {
       activeRow=row;
-      const manual=row.isNew&&own(overrides,row.code)?overrides[row.code]||{}:{},fields={};row.fields=fields;
+      const requested=own(overrides,rowKey(row))?overrides[rowKey(row)]||{}:row.isNew&&own(overrides,row.code)?overrides[row.code]||{}:{};
+      const manual=Object.fromEntries(Object.entries(requested).filter(([field])=>EDITABLE_HEADERS.includes(field)&&(row.isNew||BLANK_FIELDS.includes(field)&&blankCell(row.cells[headers.indexOf(field)])))),fields={};row.fields=fields;
       const changed=new Set();row.updatedColumns=[];
       const set=(field,v,metadata)=>{const c=headers.indexOf(field);if(c<0)return;row.values[c]=v;row.cells[c]={t:typeof v==='number'?'n':'s',v};fields[field]=metadata;changed.add(c);};
       for(let pass=0;pass<BLANK_FIELDS.length;pass++){
@@ -280,7 +282,7 @@
         } else {
           const selected=automatic(analysis,row.values,field,manual);
           if(selected&&(!PRICES.includes(field)||!selected.conflict)&&(row.isNew||!missing(selected.value)))set(field,missing(selected.value)?'':selected.value,selected.field);
-          else {fields[field]=selected?.field||detail(PRICES.includes(field)?'empty':'pending',PRICES.includes(field)?'新增编码没有可靠价格来源，留空可下载，可人工填写':'没有无冲突的历史依据，保留空白，可下载');if(row.isNew)set(field,'',fields[field]);}
+          else {fields[field]=selected?.field||detail(PRICES.includes(field)?'empty':'pending',PRICES.includes(field)?'新增编码没有可靠价格来源，可人工填写':'没有无冲突的历史依据，请确认是否保留空白');if(row.isNew)set(field,'',fields[field]);}
         }
       }
       if(BLANK_FIELDS.filter(h=>text(row.values[headers.indexOf(h)])!=='').length===filledBefore)break;
@@ -303,8 +305,8 @@
       const formulas=dateFormulas(headers,analysis.headerRow+rowIndex+1,analysis.date1904);
       for(const field of DATES){const c=headers.indexOf(field);row.cells[c].f=formulas[field];if(field!=='当前日期')row.cells[c].z='@';}
       row.updatedColumns=[...changed].filter(c=>row.isNew||DATES.includes(headers[c])||text(row.values[c])!=='');
-      for(const field of [...REQUIRED_CLASS,'销售区域'])if(missing(row.values[headers.indexOf(field)]))addPending(row.code,field,fields[field]?.reason||'信息待补，可留空下载',fields[field]?.candidates||[]);
-      for(const field of [...CLASS_FIELDS,'销售区域','品牌','国家','是否正常备货'])if(row.isNew&&numericCategory(row.values[headers.indexOf(field)])) {
+      for(const field of [...REQUIRED_CLASS,'销售区域'])if(missing(row.values[headers.indexOf(field)]))addPending(row.code,field,fields[field]?.reason||'信息待补，请确认是否保留原值或空白',fields[field]?.candidates||[]);
+      for(const field of [...CLASS_FIELDS,'销售区域','品牌','国家','是否正常备货'])if((row.isNew||row.updatedColumns.includes(headers.indexOf(field)))&&numericCategory(row.values[headers.indexOf(field)])) {
         fields[field].reason='分类字段不能填写纯数值，请填写实际分类';
         addPending(row.code,field,fields[field].reason);
       }
@@ -355,5 +357,5 @@
     for(const problem of analysis.issues.filter(i=>i.severity==='error'))push('','',problem.message);
     return errors;
   }
-  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell};
+  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,rowKey};
 });

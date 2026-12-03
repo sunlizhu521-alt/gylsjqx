@@ -2,22 +2,23 @@
   'use strict';
   const $ = id => document.getElementById(id), C = window.ProductDimensionCore;
   const sources = {dimension:null,material:null};
-  let analysis = null, result = null, busy = false, overrides = Object.create(null);
-  let previewPage = 0, reviewPage = 0, pendingByRow = new Map(), invalidByRow = new Map();
+  let analysis = null, result = null, busy = false, overrides = Object.create(null), confirmations = Object.create(null);
+  let previewPage = 0, reviewPage = 0, pendingByRow = new Map(), invalidByRow = new Map(), originalByRow = new Map();
   const pageSize = 50;
-  const rowKey = row => `${row.isNew ? 'material' : 'dimension'}:${row.sourceRow}:${row.code}`;
+  const rowKey = row => C.rowKey(row);
   function controls() {
     for (const kind of ['dimension','material']) $(kind+'File').disabled = busy;
     $('clear').disabled = busy || !sources.dimension && !sources.material;
     $('download').disabled = busy || !result?.canExport;
     $('review-filter').disabled=busy;
     $('preview-search').disabled=busy;
+    $('review-search').disabled=busy;
     $('remove-material').disabled=busy || !sources.material;
-    $('reviews').querySelectorAll('input').forEach(input=>{input.disabled=busy;});
+    $('reviews').querySelectorAll('input,button').forEach(input=>{input.disabled=busy || input.dataset.blocked==='true';});
   }
   function invalidate() {
-    analysis=result=null;overrides=Object.create(null);
-    previewPage=reviewPage=0;pendingByRow=new Map();invalidByRow=new Map();$('preview-search').value='';
+    analysis=result=null;overrides=Object.create(null);confirmations=Object.create(null);
+    previewPage=reviewPage=0;pendingByRow=new Map();invalidByRow=new Map();originalByRow=new Map();$('preview-search').value='';$('review-search').value='';
     for(const id of ['result','issue-panel','review-panel']) $(id).hidden=true;
     for(const id of ['preview','issues','reviews']) $(id).replaceChildren();
     $('review-filter').value='pending';
@@ -60,50 +61,57 @@
     $('preview-note').textContent='显示自动整理后的全部商品；下载包含所有原记录及新增商品。';
   }
   function showReviews() {
-    const expanded=new Set(Array.from($('reviews').querySelectorAll('details.review[open]')).map(item=>item.dataset.code));
+    const expanded=new Set(Array.from($('reviews').querySelectorAll('details.review[open]')).map(item=>item.dataset.rowKey));
     const focused=document.activeElement?.closest('#reviews input'),focusId=focused?.id;
     const selection=focused ? [focused.selectionStart,focused.selectionEnd] : null;
     $('reviews').replaceChildren();
     const rows=result.rows,pending=result.pendingFields || [];
     const rowIndices=new Map(rows.map((row,index)=>[rowKey(row),index]));
-    const imported=new Map(analysis.added.map(row=>[row.code,row.values]));
+    const unconfirmed=new Set((result.unresolved||[]).map(rowKey));
     $('review-panel').hidden=!rows.length;
-    $('pending-counts').textContent=pending.length ? `有 ${pendingByRow.size} 行、${pending.length} 个字段尚无唯一可靠结果，已保留空白或原值，可以下载，无需逐项确认。` : '自动补全及公式校验通过，可以下载。';
-    const filtered=rows.filter(row=>$('review-filter').value==='all'||pendingByRow.has(rowKey(row)));
+    $('pending-counts').textContent=pending.length ? `未确定字段共 ${pendingByRow.size} 行、${pending.length} 项；还有 ${unconfirmed.size} 行未确认。请查看现有信息后补填，或确认保留空白／原值；全部处理后允许下载。` : '没有未确定字段。';
+    const query=$('review-search').value.trim().toLowerCase(),filter=$('review-filter').value;
+    const searchColumns=['物料编码','SKU','领星SKU','金蝶名称'].map(h=>analysis.headers.indexOf(h));
+    const filtered=rows.filter(row=>(filter==='all'||filter==='pending'&&unconfirmed.has(rowKey(row))||filter==='reviewed'&&pendingByRow.has(rowKey(row))&&!unconfirmed.has(rowKey(row)))&&(!query||searchColumns.some(c=>String(row.values[c]??'').toLowerCase().includes(query))));
     const page=paginate(filtered,reviewPage,'review-prev','review-next','review-page');reviewPage=page.page;
     const visible=page.rows;
-    const visibleCodes=new Set(visible.map(row=>row.code));
-    for(const code of expanded)if(!visibleCodes.has(code))expanded.delete(code);
-    if(!visible.length){const p=document.createElement('p');p.className='muted';p.textContent='没有未确定字段。可切换到“全部商品”查看自动填写依据。';$('reviews').append(p);}
+    const visibleKeys=new Set(visible.map(rowKey));
+    for(const key of expanded)if(!visibleKeys.has(key))expanded.delete(key);
+    if(!visible.length){const p=document.createElement('p');p.className='muted';p.textContent=query?'没有符合搜索条件的商品。':'当前没有待确认商品。可切换到“已确认”或“全部商品”查看。';$('reviews').append(p);}
     for(const [index,row] of visible.entries()) {
       const missing=pendingByRow.get(rowKey(row))||[],missingFields=new Set(missing.map(item=>item.field)),invalidFields=new Set((invalidByRow.get(rowKey(row))||[]).map(item=>item.field));
-      const card=document.createElement('details');card.className='review';card.dataset.code=row.code;
-      card.open=expanded.has(row.code)||(!expanded.size&&index===0);
-      const summary=document.createElement('summary');summary.textContent=`${row.code} · ${displayValue(row,'金蝶名称')}（${missing.length?`待补 ${missing.length} 项`:'已补全'}）`;card.append(summary);
+      const key=rowKey(row),original=originalByRow.get(key),manual=overrides[key]||{};
+      const card=document.createElement('details');card.className='review';card.dataset.code=row.code;card.dataset.rowKey=key;
+      card.open=expanded.has(key)||(!expanded.size&&index===0);
+      const summary=document.createElement('summary');summary.textContent=`${row.code} · ${displayValue(row,'金蝶名称')}（${missing.length?`${unconfirmed.has(key)?'待确认':'已确认保留'} ${missing.length} 项`:'已补全'}）`;card.append(summary);
       const provenance=document.createElement('p');provenance.className='muted';provenance.textContent=row.isNew?`${sources.material.filename} / ${analysis.materialSheet} 第${row.sourceRow}行`:`${sources.dimension.filename} / ${analysis.dimensionSheet} 第${row.sourceRow}行`;card.append(provenance);
-      if(!row.isNew) {
-        const fields=new Set([...(row.updatedColumns||[]).map(c=>analysis.headers[c]).filter(h=>!computedFields.includes(h)),...missingFields]);
-        const container=document.createElement('div');container.className='preview';
-        table(['字段','整理结果','填写依据或保留原因'],[...fields].map(header=>{
-          const meta=row.fields?.[header]||{},reason=missing.find(item=>item.field===header)?.reason||meta.reason||'';
-          return [header,displayValue(row,header),[reason,sourceLabel(meta.sourceRows)].filter(Boolean).join('；')];
-        }),container);card.append(container);
-        const formulas=document.createElement('p');formulas.className='computed';formulas.textContent=computedFields.map(header=>`${header}：${displayValue(row,header)}`).join('　');card.append(formulas);
-        $('reviews').append(card);continue;
+      const contextTitle=document.createElement('h3');contextTitle.textContent='来源表现有信息';card.append(contextTitle);
+      const context=document.createElement('dl');context.className='review-context';
+      for(const [c,header] of analysis.headers.entries()) {
+        if(computedFields.includes(header))continue;
+        const value=original?.values[c];
+        if(c>5&&(value==null||value===''))continue;
+        const item=document.createElement('div'),label=document.createElement('dt'),content=document.createElement('dd');
+        label.textContent=header;content.textContent=value==null||value===''?'（空白）':dateFields.includes(header)&&typeof value==='number'?XLSX.SSF.format('yyyy-mm-dd',value,{date1904:analysis.date1904}):String(value);
+        item.append(label,content);context.append(item);
       }
+      card.append(context);
       const grid=document.createElement('div');grid.className='editor-grid';
-      const editingFields=C.EDITABLE_HEADERS.map((header,fieldIndex)=>({header,fieldIndex}));
+      const changedFields=new Set((row.updatedColumns||[]).map(c=>analysis.headers[c]));
+      const editingFields=C.EDITABLE_HEADERS.map((header,fieldIndex)=>({header,fieldIndex})).filter(({header})=>row.isNew||missingFields.has(header)||changedFields.has(header));
       editingFields.sort((a,b)=>Number(missingFields.has(b.header))-Number(missingFields.has(a.header)));
       for(const {fieldIndex,header} of editingFields) {
         const meta=row.fields?.[header] || {},wrap=document.createElement('div');wrap.className='editor-field';
         const label=document.createElement('label'),input=document.createElement('input');
+        const sourceCell=original?.cells[analysis.headers.indexOf(header)];
+        const editable=row.isNew||header!=='金蝶创建时间'&&!priceFields.includes(header)&&!sourceCell?.f&&sourceCell?.t!=='e'&&(sourceCell?.v==null||sourceCell.v==='');
         input.type='text';input.id=`edit-${rowIndices.get(rowKey(row))}-${fieldIndex}`;input.dataset.code=row.code;input.dataset.field=header;
         let shown=displayValue(row,header);
         if(header==='金蝶创建时间'&&missingFields.has(header)){
-          const original=imported.get(row.code)?.[analysis.headers.indexOf(header)];
-          shown=typeof original==='number'?XLSX.SSF.format('yyyy-mm-dd',original,{date1904:analysis.date1904}):original??shown;
+          const raw=original?.values[analysis.headers.indexOf(header)];
+          shown=typeof raw==='number'?XLSX.SSF.format('yyyy-mm-dd',raw,{date1904:analysis.date1904}):raw??shown;
         }
-        input.autocomplete='off';input.value=String(Object.hasOwn(overrides[row.code]||{},header)?overrides[row.code][header]:shown);input.setAttribute('aria-invalid',String(invalidFields.has(header)));
+        input.autocomplete='off';input.value=String(Object.hasOwn(manual,header)?manual[header]:shown);input.setAttribute('aria-invalid',String(invalidFields.has(header)));input.readOnly=!editable;
         if(priceFields.includes(header))input.inputMode='decimal';
         label.htmlFor=input.id;label.textContent=header;
         const suggestions=document.createElement('datalist');suggestions.id=input.id+'-options';input.setAttribute('list',suggestions.id);
@@ -111,12 +119,12 @@
         const note=document.createElement('small');note.id=input.id+'-note';note.className=invalidFields.has(header)?'required-note':'muted';input.setAttribute('aria-describedby',note.id);
         const reason=missing.find(item=>item.field===header)?.reason || meta.reason || '';
         const candidates=(meta.candidates || []).slice(0,4).map(item=>`${item.value}（${sourceLabel(item.sourceRows)||'历史候选'}）`).join('；');
-        const origin=header==='金蝶创建时间'?`${analysis.materialSheet}物料表原第${row.sourceRow}行`:sourceLabel(meta.sourceRows);
-        note.textContent=[meta.method==='manual'?'人工填写':'',reason,origin,candidates?'候选：'+candidates:''].filter(Boolean).join('\n');
+        const origin=header==='金蝶创建时间'?`${row.isNew?analysis.materialSheet:analysis.dimensionSheet}原第${row.sourceRow}行`:sourceLabel(meta.sourceRows);
+        note.textContent=[!editable?'保留来源原值；需修改时请在原文件处理后重新上传。':meta.method==='manual'?'人工填写':'可补填；无法确定时可确认保留空白。',reason,origin,candidates?'候选：'+candidates:''].filter(Boolean).join('\n');
         input.addEventListener('change',()=>{
-          if(busy)return;
-          if(!Object.hasOwn(overrides,row.code))overrides[row.code]=Object.create(null);
-          overrides[row.code][header]=input.value;
+          if(busy||!editable)return;
+          if(!Object.hasOwn(overrides,key))overrides[key]=Object.create(null);
+          overrides[key][header]=input.value;delete confirmations[key];
           calculate();
         });
         wrap.append(label,input,suggestions,note);grid.append(wrap);
@@ -129,13 +137,27 @@
         computed.append(header+'：',output,'　');
       }
       card.append(computed);
+      if(missing.length) {
+        const actions=document.createElement('div');actions.className='actions';
+        const confirm=document.createElement('button');confirm.dataset.rowKey=key;
+        if(unconfirmed.has(key)) {
+          confirm.className='confirm-review';confirm.textContent='确认本行，保留其余空白／原值';
+          confirm.dataset.blocked=String(invalidFields.size>0);confirm.disabled=busy||invalidFields.size>0;
+          confirm.addEventListener('click',()=>{if(busy||invalidFields.size)return;confirmations[key]=C.reviewToken(result,row);calculate();});
+        } else {
+          confirm.className='reopen-review secondary';confirm.textContent='撤销本行确认';
+          confirm.addEventListener('click',()=>{if(busy)return;delete confirmations[key];calculate();});
+        }
+        actions.append(confirm);card.append(actions);
+      }
       $('reviews').append(card);
     }
     const restored=focusId&&document.getElementById(focusId);
     if(restored){restored.focus({preventScroll:true});if(selection)restored.setSelectionRange(...selection);}
   }
   function calculate() {
-    result=C.resolve(analysis,overrides);
+    result=C.resolve(analysis,overrides,confirmations);
+    originalByRow=new Map(analysis.groups.flatMap(group=>group.rows.map(source=>[rowKey({code:group.code,sourceRow:source.rowNumber,isNew:false}),source])).concat(analysis.added.map(group=>[rowKey({code:group.code,sourceRow:group.rows[0].rowNumber,isNew:true}),group.rows[0]])));
     const rowsByCode=new Map();
     for(const row of result.rows){if(!rowsByCode.has(row.code))rowsByCode.set(row.code,[]);rowsByCode.get(row.code).push(row);}
     function indexMessages(messages) {
@@ -162,10 +184,11 @@
     $('enrichment-counts').textContent=`自动补全 ${auto} 个字段；U/V/W公式更新 ${result.rows.length} 行${manual?`；本次填写 ${manual} 项`:''}。未能可靠确定的字段保留空白。`;
     showPreview();
     showReviews();
-    $('status').textContent=result.canExport?'已自动整理，可以下载。无需逐项确认，未确定的信息保留空白。':'存在异常内容，请核对下方标记字段。';
+    $('status').textContent=result.canExport?'整理与确认已完成，可以下载。':result.unresolved?.length?`还有 ${new Set(result.unresolved.map(rowKey)).size} 行未确认，请在下方核对后下载。`:'存在异常内容，请核对下方标记字段。';
     controls();
   }
   $('review-filter').addEventListener('change',()=>{reviewPage=0;if(result)showReviews();});
+  $('review-search').addEventListener('input',()=>{reviewPage=0;if(result)showReviews();});
   $('preview-search').addEventListener('input',()=>{previewPage=0;if(result)showPreview();});
   for(const [id,change] of [['preview-prev',-1],['preview-next',1]])$(id).addEventListener('click',()=>{if(!busy&&result){previewPage+=change;showPreview();}});
   for(const [id,change] of [['review-prev',-1],['review-next',1]])$(id).addEventListener('click',()=>{if(!busy&&result){reviewPage+=change;showReviews();}});

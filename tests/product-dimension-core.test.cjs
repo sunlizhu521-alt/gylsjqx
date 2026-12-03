@@ -3,7 +3,11 @@ const assert = require('node:assert/strict');
 const X = require('../vendor/xlsx.full.min.js');
 const C = require('../product-dimension-core.js');
 const D = ['物料编码','领星SKU','SKU','金蝶名称','金蝶创建时间','物料分组','人工分类',...C.FIELD_HEADERS];
-const resolve = analysis => C.resolve(analysis,Object.fromEntries(analysis.added.map(row=>[row.code,Object.fromEntries(C.REQUIRED_HEADERS.filter(h=>!['当前日期','上架时间（月）','生命周期'].includes(h)).map(h=>[h,'测试'+h]))])));
+function resolve(analysis) {
+  const overrides=Object.fromEntries(analysis.added.map(row=>[row.code,Object.fromEntries(C.REQUIRED_HEADERS.filter(h=>!['当前日期','上架时间（月）','生命周期'].includes(h)).map(h=>[h,'测试'+h]))]));
+  const result=C.resolve(analysis,overrides),confirmations=Object.fromEntries(C.unconfirmedRows(result).map(row=>[C.rowKey(row),C.reviewToken(result,row)]));
+  return C.resolve(analysis,overrides,confirmations);
+}
 const M = ['使用组织','编码','领星SKU','SKU','名称','创建日期','物料分组','备案产品型号'];
 function book(headers, rows, name='明细', prefix=[]) {
   const result = X.utils.book_new();
