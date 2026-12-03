@@ -200,8 +200,15 @@
     if (!/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(month || '')) throw Error('请选择有效月份');
     return month.slice(0,4)+'年'+month.slice(5)+'月金蝶采购订单和采购入库单.xlsx';
   }
+  function selectedStatuses(options, key, legacyKey, label) {
+    const values = Object.prototype.hasOwnProperty.call(options,key) ? options[key] : options[legacyKey] ? [options[legacyKey]] : null;
+    if (values != null && (!Array.isArray(values) || values.some(value=>typeof value !== 'string'))) throw Error(label+'筛选须为名称数组或全部');
+    return values == null ? null : new Set(values);
+  }
   function build(sources, options = {}) {
     const month = options.month || previousMonth(); filename(month);
+    const selectedOrderStatuses = selectedStatuses(options,'orderStatuses','orderStatus','采购单据状态');
+    const selectedReceiptStatuses = selectedStatuses(options,'receiptStatuses','receiptStatus','入库单据状态');
     if (options.warehouseTypes != null && (!Array.isArray(options.warehouseTypes) || options.warehouseTypes.some(type=>typeof type !== 'string'))) throw Error('仓库类型筛选须为名称数组或全部');
     const selectedWarehouseTypes = options.warehouseTypes == null ? null : new Set(options.warehouseTypes);
     const kinds = Object.keys(FIELDS);
@@ -230,8 +237,8 @@
       receiptStatuses:[...new Set(receipts.map(r=>r.status || '（空白）'))],
       warehouseTypes:[...new Set(receipts.map(warehouseFor))]
     };
-    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (!options.orderStatus || (r.status || '（空白）')===options.orderStatus));
-    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (!options.receiptStatus || (r.status || '（空白）')===options.receiptStatus) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))));
+    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')));
+    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))));
     const og = new Map(), rg = new Map(), deliveries = [];
     const totals = Object.fromEntries(['purchaseQty','deliveredQty','remainingQty','purchaseReceiptQty','internalReceiptQty','receiptQty'].map(k=>[k,accumulator()]));
     for (const o of selectedOrders) {

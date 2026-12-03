@@ -107,6 +107,65 @@ test('采购入库三类与其他单据分类，全部状态默认纳入，仓�
   assert.equal(selected.stats.orderCount,1);
 });
 
+test('采购及入库状态支持多选和空选，重复选项不重复统计，空白状态可单独选择', () => {
+  const input = {
+    orders:[{}, {'单据编号':'CGDD2','单据状态':'创建'}, {'单据编号':'CGDD3','单据状态':''}],
+    receipts:[{}, {'单据编号':'RK2','单据状态':'审核中'}, {'单据编号':'RK3','单据状态':''}]
+  };
+  const all=run(input);
+  assert.equal(all.stats.orderCount,3);
+  assert.equal(all.stats.receiptCount,3);
+  const selected=run(input,{orderStatuses:['已审核','创建','已审核'],receiptStatuses:['已审核','审核中','审核中']});
+  assert.equal(selected.stats.orderCount,2);
+  assert.equal(selected.stats.purchaseQty,200);
+  assert.equal(selected.stats.receiptCount,2);
+  assert.equal(selected.stats.receiptQty,80);
+  assert.equal(selected.deliveries.rows.length,2);
+  const blank=run(input,{orderStatuses:['（空白）'],receiptStatuses:['（空白）']});
+  assert.deepEqual(blank.orders.rows.map(row=>row[3]),['CGDD3']);
+  assert.deepEqual(blank.receipts.rows.map(row=>row[4]),['RK3']);
+  const noOrders=run(input,{orderStatuses:[]});
+  assert.deepEqual(noOrders.orders.rows,[]);
+  assert.deepEqual(noOrders.receipts,all.receipts);
+  assert.deepEqual(noOrders.deliveries,all.deliveries);
+  const noReceipts=run(input,{receiptStatuses:[]});
+  assert.deepEqual(noReceipts.receipts.rows,[]);
+  assert.deepEqual(noReceipts.deliveries.rows,[]);
+  assert.deepEqual(noReceipts.orders,all.orders);
+});
+
+test('状态多选与月份仓库叠加，入库关联仍使用全部上传订单', () => {
+  const input={
+    orders:[{'采购日期':'2026/10/31','单据状态':'创建'},{'单据编号':'CGDD2'}],
+    receipts:[
+      {},
+      {'单据编号':'RK2','单据状态':'审核中','仓库':'材料仓','实收数量':12},
+      {'单据编号':'RK3','单据状态':'创建','仓库':'材料仓','实收数量':5},
+      {'单据编号':'RK4','单据状态':'审核中','实收数量':8,'入库日期':'2026/10/31'},
+      {'单据编号':'RK5','单据状态':'审核中','仓库':'样品仓','实收数量':7}
+    ],
+    warehouses:[{}, {'金蝶名称':'材料仓','仓库类型':'生产材料仓'}, {'金蝶名称':'样品仓','仓库类型':'样品仓'}]
+  };
+  const result=run(input,{orderStatuses:['已审核'],receiptStatuses:['已审核','审核中'],warehouseTypes:['采购&交易入库仓','生产材料仓']});
+  assert.equal(result.stats.orderCount,1);
+  assert.equal(result.stats.receiptCount,2);
+  assert.equal(result.stats.receiptQty,52);
+  assert.deepEqual(result.deliveries.rows.map(row=>row[4]),['CGRK0001','RK2']);
+  assert(result.deliveries.rows.every(row=>row[0]==='海外事业一部' && row[1]==='运营甲' && row[15]==='按期'));
+});
+
+test('新状态筛选的全部值覆盖旧单选，旧字段缺省兼容，非法类型明确报错', () => {
+  const input={orders:[{}, {'单据状态':'创建','单据编号':'CGDD2'}],receipts:[{}, {'单据状态':'审核中','单据编号':'RK2'}]};
+  const all=run(input);
+  assert.deepEqual(run(input,{orderStatus:'创建',receiptStatus:'审核中'}).stats,run(input,{orderStatuses:['创建'],receiptStatuses:['审核中']}).stats);
+  for(const value of [null,undefined]) {
+    assert.deepEqual(run(input,{orderStatus:'创建',receiptStatus:'审核中',orderStatuses:value,receiptStatuses:value}),all);
+  }
+  for(const [key,label] of [['orderStatuses','采购单据状态'],['receiptStatuses','入库单据状态']]) {
+    for(const value of ['已审核',0,{},[null],[1]]) assert.throws(()=>run(input,{[key]:value}),new RegExp(label+'筛选'));
+  }
+});
+
 test('仓库多选按OR筛选，可全选或空选，与月份和审核状态叠加且不影响采购', async () => {
   const input={
     receipts:[

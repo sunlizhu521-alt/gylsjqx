@@ -9,7 +9,11 @@
   const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const display = v => typeof v === 'number' ? v.toFixed(2) : String(v ?? '');
   let result = null, exporting = false, issues = [], cacheQueue = Promise.resolve();
-  let warehouseSelection = null, warehouseValues = [];
+  const filters = {
+    order:{field:'orderStatus',key:'orderStatuses',selection:null,values:[]},
+    receipt:{field:'receiptStatus',key:'receiptStatuses',selection:null,values:[]},
+    warehouse:{field:'warehouseType',key:'warehouseTypes',selection:null,values:[]}
+  };
   if (!C || !window.KingdeePurchaseExport || !window.XLSX || !window.JSZip) {
     $('status').textContent='工具加载失败，请刷新页面后重试。'; return;
   }
@@ -90,28 +94,21 @@
     $('issuesPage').textContent=`第 ${pages.issues+1} / ${count} 页`;
     $('issuesPrev').disabled=pages.issues===0;$('issuesNext').disabled=pages.issues+1>=count;
   }
-  function filterOptions(id, values) {
-    const select=$(id),selected=select.value;
-    select.replaceChildren(new Option('全部',''));
-    for(const value of values || [])select.append(new Option(value || '（空白）',value));
-    select.value=(values || []).includes(selected)?selected:'';
-    return selected!==select.value;
-  }
-  function warehouseOptions(values=[]) {
-    const previous=warehouseSelection;
-    warehouseValues=values;
-    if(warehouseSelection!==null)warehouseSelection=warehouseSelection.filter(value=>values.includes(value));
-    const selected=new Set(warehouseSelection ?? values);
-    $('warehouseSummary').textContent=warehouseSelection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选仓库';
-    $('warehouseChoices').replaceChildren();
+  function filterOptions(name, values=[]) {
+    const filter=filters[name],previous=filter.selection;
+    filter.values=values;
+    if(filter.selection!==null)filter.selection=filter.selection.filter(value=>values.includes(value));
+    const selected=new Set(filter.selection ?? values);
+    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':'状态');
+    $(name+'Choices').replaceChildren();
     for(const value of values){
       const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
       input.type='checkbox';input.value=value;input.checked=selected.has(value);text.textContent=value;
-      label.append(input,text);$('warehouseChoices').append(label);
+      label.append(input,text);$(name+'Choices').append(label);
     }
-    return JSON.stringify(previous)!==JSON.stringify(warehouseSelection);
+    return JSON.stringify(previous)!==JSON.stringify(filter.selection);
   }
-  function settings(){return {month:$('reportMonth').value,orderStatus:$('orderStatus').value,receiptStatus:$('receiptStatus').value,warehouseTypes:warehouseSelection};}
+  function settings(){return {month:$('reportMonth').value,...Object.fromEntries(Object.values(filters).map(filter=>[filter.key,filter.selection]))};}
   function refresh(resetPages=false) {
     if(resetPages)for(const key of Object.keys(pages))pages[key]=0;
     result=null;issues=[];
@@ -126,8 +123,7 @@
         const sources=Object.fromEntries(kinds.map(kind=>[kind,slots[kind].parsed]));
         result=C.build(sources,settings());
         let changed=false;
-        for(const [id,key] of [['orderStatus','orderStatuses'],['receiptStatus','receiptStatuses']]) changed=filterOptions(id,result.filters?.[key]) || changed;
-        changed=warehouseOptions(result.filters?.warehouseTypes) || changed;
+        for(const [name,filter] of Object.entries(filters)) changed=filterOptions(name,result.filters?.[filter.key]) || changed;
         if(changed)result=C.build(sources,settings());
         issues.push(...result.errors.map(text=>({error:true,text})),...result.warnings.map(text=>({error:false,text})));
       } catch(error) { result=null;issues.push({error:true,text:'整理失败：'+error.message}); }
@@ -149,10 +145,8 @@
     controls();
   }
   function resetFilter(kind){
-    if(kind==='receipts' || kind==='warehouses'){warehouseSelection=null;warehouseOptions([]);}
-    const id={orders:'orderStatus',receipts:'receiptStatus'}[kind];
-    if(id)$(id).replaceChildren(new Option('全部',''));
-    if(id)$(id).value='';
+    const names={orders:['order'],receipts:['receipt','warehouse'],warehouses:['warehouse']}[kind] || [];
+    for(const name of names){filters[name].selection=null;filterOptions(name);$(name+'Filter').open=false;}
   }
   async function parseFile(kind,bytes,filename) {
     let book;
@@ -193,15 +187,27 @@
       }
     });
   }
-  for(const id of ['reportMonth','orderStatus','receiptStatus'])$(id).addEventListener('change',()=>refresh(true));
-  $('warehouseType').addEventListener('change',event=>{
-    const input=event.target;if(input.type!=='checkbox' || exporting)return;
-    const selected=new Set(warehouseSelection ?? warehouseValues);
-    if(input.checked)selected.add(input.value);else selected.delete(input.value);
-    warehouseSelection=[...selected];refresh(true);
-  });
-  $('warehouseAll').addEventListener('click',()=>{if(!exporting){warehouseSelection=null;warehouseOptions(warehouseValues);refresh(true);}});
-  $('warehouseNone').addEventListener('click',()=>{if(!exporting){warehouseSelection=[];warehouseOptions(warehouseValues);refresh(true);}});
+  $('reportMonth').addEventListener('change',()=>refresh(true));
+  for(const [name,filter] of Object.entries(filters)){
+    $(filter.field).addEventListener('change',event=>{
+      const input=event.target;if(input.type!=='checkbox' || exporting)return;
+      const selected=new Set(filter.selection ?? filter.values);
+      if(input.checked)selected.add(input.value);else selected.delete(input.value);
+      filter.selection=[...selected];refresh(true);
+    });
+    for(const [suffix,selection] of [['All',null],['None',[]]])$(name+suffix).addEventListener('click',()=>{
+      if(exporting)return;
+      filter.selection=selection;filterOptions(name,filter.values);refresh(true);
+    });
+  }
+  function closeOutsideFilters(event){
+    for(const name of Object.keys(filters)){
+      const panel=$(name+'Filter');if(!panel.contains(event.target))panel.open=false;
+    }
+  }
+  document.addEventListener('click',closeOutsideFilters,true);
+  // 首页同源内嵌时，点击侧栏等父页面区域也收起选项。
+  try{if(window.parent?.document && window.parent.document!==document)window.parent.document.addEventListener('click',closeOutsideFilters,true);}catch(_error){}
   for(const kind of [...tables,'issues'])for(const [suffix,delta] of [['Prev',-1],['Next',1]])$(kind+suffix).addEventListener('click',()=>{
     pages[kind]=Math.max(0,pages[kind]+delta);if(kind==='issues')renderIssues();else preview(kind);
   });
