@@ -107,6 +107,72 @@ test('采购入库三类与其他单据分类，全部状态默认纳入，仓�
   assert.equal(selected.stats.orderCount,1);
 });
 
+test('供应商分类精确识别四家内部供应商，三表分组隔离且不改变入库单据类型分类', () => {
+  const names=['MATESIDE GLOBAL US INC.','杭州奇邦医疗器械有限公司','浙江迈德斯特医疗器械科技有限公司','杭州欧德佳医疗器械有限公司',' mateside  global us inc. ','杭州奇邦医疗器械有限公司分公司','杭州欧德佳医疗器械科技有限公司','MATESIDE GLOBAL US INC',''];
+  const input={
+    orders:names.map((name,i)=>({'供应商':name,'单据编号':'CG'+i,'采购数量':i+1})),
+    receipts:names.map((name,i)=>({'供应商':name,'单据编号':'RK'+i,'订单单号':'CG'+i,'实收数量':i+1,'单据类型':i%2?'销售公司内部交易采购入库单':'标准采购入库'}))
+  };
+  const before=JSON.stringify(input),all=run(input);
+  assert.deepEqual(all.filters.supplierGroups,['内部交易供应商','非内部交易供应商','（空白）']);
+  const groups=[['内部交易供应商',[0,1,2,3,4],15],['非内部交易供应商',[5,6,7],21],['（空白）',[8],9]];
+  let totalOrders=0,totalReceipts=0;
+  for(const [group,indices,quantity] of groups){
+    const result=run(input,{supplierGroups:[group]});
+    assert.deepEqual(result.orders.rows.map(row=>row[5]),indices.map(i=>'CG'+i));
+    assert.deepEqual(result.receipts.rows.map(row=>row[6]),indices.map(i=>'RK'+i));
+    assert.deepEqual(result.deliveries.rows.map(row=>row[6]),indices.map(i=>'RK'+i));
+    assert.equal(result.stats.purchaseQty,quantity);assert.equal(result.stats.receiptQty,quantity);
+    assert.deepEqual(result.deliveries.rows.map(row=>row[12]),indices.map(i=>i%2?'内部交易入库':'采购入库'));
+    totalOrders+=result.stats.orderCount;totalReceipts+=result.stats.receiptCount;
+  }
+  assert.equal(totalOrders,all.stats.orderCount);assert.equal(totalReceipts,all.stats.receiptCount);
+  const internal=run(input,{supplierGroups:['内部交易供应商']});
+  assert.equal(internal.stats.purchaseReceiptQty,9);assert.equal(internal.stats.internalReceiptQty,6);
+  assert.equal(internal.orders.rows[4][4],'mateside  global us inc.');
+  const combined=run(input,{supplierGroups:['内部交易供应商','非内部交易供应商','内部交易供应商']});
+  assert.equal(combined.stats.orderCount,8);assert.equal(combined.stats.receiptCount,8);
+  assert.equal(combined.stats.purchaseQty,36);assert.equal(combined.stats.receiptQty,36);
+  for(const value of [null,undefined])assert.deepEqual(run(input,{supplierGroups:value}),all);
+  assert.deepEqual(run(input,{supplierGroups:all.filters.supplierGroups}),all);
+  const empty=run(input,{supplierGroups:[]});
+  for(const kind of ['orders','receipts','deliveries'])assert.deepEqual(empty[kind].rows,[]);
+  assert.equal(empty.stats.purchaseQty,0);assert.equal(empty.stats.receiptQty,0);
+  assert.deepEqual(run().filters.supplierGroups,['内部交易供应商','非内部交易供应商']);
+  assert.equal(JSON.stringify(input),before);
+  for(const value of ['内部交易供应商',0,{},[null],[1]])assert.throws(()=>run(input,{supplierGroups:value}),/供应商分类筛选/);
+});
+
+test('供应商分类与月份状态履约分类人员仓库相交，入库按自身来源供应商独立分类', () => {
+  const supplier='杭州奇邦医疗器械有限公司';
+  const input={
+    orders:[
+      {'单据编号':'CG1','供应商':supplier,'创建人':'李奇'},
+      {'单据编号':'CG2','供应商':'其他供应商','创建人':'李奇'},
+      {'单据编号':'CG3','供应商':supplier,'创建人':'其他人员'},
+      {'单据编号':'CG4','供应商':supplier,'创建人':'李奇','采购日期':'2026/10/31','单据状态':'创建'}
+    ],
+    receipts:[
+      {'单据编号':'RK1','订单单号':'CG1','供应商':supplier},
+      {'单据编号':'RK2','订单单号':'CG2','供应商':'其他供应商'},
+      {'单据编号':'RK3','订单单号':'CG3','供应商':supplier},
+      {'单据编号':'RK4','订单单号':'CG4','供应商':supplier,'仓库':'材料仓','单据状态':'审核中'}
+    ],
+    warehouses:[{}, {'金蝶名称':'材料仓','仓库类型':'生产材料仓'}]
+  };
+  const result=run(input,{supplierGroups:['内部交易供应商'],orderCreatorGroups:['采购履约'],orderCreators:['李奇'],orderStatuses:['已审核'],receiptStatuses:['已审核'],warehouseTypes:['采购&交易入库仓']});
+  assert.deepEqual(result.orders.rows.map(row=>row[5]),['CG1']);
+  assert.deepEqual(result.receipts.rows.map(row=>row[6]),['RK1']);
+  assert.deepEqual(result.deliveries.rows.map(row=>row[6]),['RK1']);
+  assert.equal(result.stats.purchaseQty,100);assert.equal(result.stats.receiptQty,40);
+  const independent=run({orders:[{'供应商':'其他供应商'}],receipts:[{'供应商':supplier}]},{supplierGroups:['内部交易供应商']});
+  assert.equal(independent.stats.orderCount,0);assert.equal(independent.stats.receiptCount,1);
+  assert.equal(independent.deliveries.rows[0][4],supplier);
+  assert.match(independent.deliveries.rows[0][18],/未找到采购订单号/);
+  assert.deepEqual(run({orders:[{'供应商':''}],receipts:[]}).filters.supplierGroups,['内部交易供应商','非内部交易供应商','（空白）']);
+  assert.deepEqual(run({orders:[],receipts:[{'供应商':''}]}).filters.supplierGroups,['内部交易供应商','非内部交易供应商','（空白）']);
+});
+
 test('采购及入库状态支持多选和空选，重复选项不重复统计，空白状态可单独选择', () => {
   const input = {
     orders:[{}, {'单据编号':'CGDD2','单据状态':'创建'}, {'单据编号':'CGDD3','单据状态':''}],

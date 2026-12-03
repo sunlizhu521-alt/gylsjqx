@@ -13,6 +13,7 @@
     order:{field:'orderStatus',key:'orderStatuses',selection:null,values:[]},
     creatorGroup:{field:'orderCreatorGroup',key:'orderCreatorGroups',selection:null,values:[]},
     creator:{field:'orderCreator',key:'orderCreators',selection:null,values:[]},
+    supplierGroup:{field:'supplierGroup',key:'supplierGroups',selection:null,values:[]},
     receipt:{field:'receiptStatus',key:'receiptStatuses',selection:null,values:[]},
     warehouse:{field:'warehouseType',key:'warehouseTypes',selection:null,values:[]}
   };
@@ -120,7 +121,7 @@
       if(name==='creator' && previous.length && !filter.selection.length)filter.selection=null;
     }
     const selected=new Set(filter.selection ?? values);
-    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':name==='creatorGroup'?'分类':'状态');
+    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':name==='creatorGroup' || name==='supplierGroup'?'分类':'状态');
     $(name+'Choices').replaceChildren();
     for(const value of values){
       const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
@@ -166,7 +167,7 @@
     controls();
   }
   function resetFilter(kind){
-    const names={orders:['order','creatorGroup','creator'],receipts:['receipt','warehouse'],warehouses:['warehouse']}[kind] || [];
+    const names={orders:['order','creatorGroup','creator','supplierGroup'],receipts:['receipt','warehouse','supplierGroup'],warehouses:['warehouse']}[kind] || [];
     for(const name of names){filters[name].selection=null;filterOptions(name);$(name+'Filter').open=false;}
   }
   async function parseFile(kind,bytes,filename) {

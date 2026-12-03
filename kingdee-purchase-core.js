@@ -17,6 +17,8 @@
   const PURCHASE_TYPES = new Set(['标准采购入库','委外入库单','工厂端内部交易采购入库单']);
   const DEFAULT_FULFILLMENT_CREATORS = Object.freeze(['操思敏','孙立柱','徐英','邢芳芳','李奇','陈燕','赵豪杰','胡婷婷','张忠博','陈晨','邱婷婷','耿梦杰','刘怡','罗亦周','邹迪','苏妮']);
   const norm = v => String(v ?? '').normalize('NFKC').replace(/\s+/g,'').toUpperCase();
+  const INTERNAL_SUPPLIERS = new Set(['MATESIDE GLOBAL US INC.','杭州奇邦医疗器械有限公司','浙江迈德斯特医疗器械科技有限公司','杭州欧德佳医疗器械有限公司'].map(norm));
+  const supplierGroup = row => !norm(row.supplier) ? '（空白）' : INTERNAL_SUPPLIERS.has(norm(row.supplier)) ? '内部交易供应商' : '非内部交易供应商';
   const filled = c => !!c && (c.f != null || c.v != null && String(c.v).trim() !== '');
   const key = values => JSON.stringify(values.map(norm));
   const totalLabel = v => /^(?:合计|总计|小计|总合计|数量合计|本页合计)$/.test(String(v ?? '').trim());
@@ -215,6 +217,7 @@
     const selectedReceiptStatuses = selectedNames(options,'receiptStatuses','入库单据状态','receiptStatus');
     const selectedOrderCreators = selectedNames(options,'orderCreators','创建人');
     const selectedOrderCreatorGroups = selectedNames(options,'orderCreatorGroups','采购履约分类');
+    const selectedSupplierGroups = selectedNames(options,'supplierGroups','供应商分类');
     const fulfillmentCreators = options.fulfillmentCreators === undefined ? DEFAULT_FULFILLMENT_CREATORS : options.fulfillmentCreators;
     if (!Array.isArray(fulfillmentCreators) || fulfillmentCreators.some(name=>typeof name !== 'string' || !name.trim())) throw Error('采购履约人员名单须为非空姓名数组');
     const fulfillmentNames = new Set(fulfillmentCreators.map(name=>name.trim()));
@@ -251,11 +254,12 @@
       orderStatuses:[...new Set(orders.map(r=>r.status || '（空白）'))],
       orderCreators:[...new Set(orders.filter(r=>selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))).map(r=>r.creator || '（空白）'))],
       orderCreatorGroups:['采购履约','非采购履约',...(orders.some(r=>!r.creator)?['（空白）']:[]),...([...receiptCreatorGroups.values()].includes('待核对')?['待核对']:[])],
+      supplierGroups:['内部交易供应商','非内部交易供应商',...([...orders,...receipts].some(r=>!norm(r.supplier))?['（空白）']:[])],
       receiptStatuses:[...new Set(receipts.map(r=>r.status || '（空白）'))],
       warehouseTypes:[...new Set(receipts.map(warehouseFor))]
     };
-    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))));
-    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(receiptCreatorGroups.get(r))));
+    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))));
+    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(receiptCreatorGroups.get(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))));
     const og = new Map(), rg = new Map(), deliveries = [];
     const totals = Object.fromEntries(['purchaseQty','deliveredQty','remainingQty','purchaseReceiptQty','internalReceiptQty','receiptQty'].map(k=>[k,accumulator()]));
     for (const o of selectedOrders) {
