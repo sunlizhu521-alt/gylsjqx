@@ -50,7 +50,7 @@ function harness(options={}){
   for(const m of html.matchAll(/\bid="([^"]+)"/g))nodes.set(m[1],new Element());
   const doc=Object.assign(new Element('document'),{getElementById:id=>{assert(nodes.has(id),id);return nodes.get(id);},createElement:tag=>new Element(tag),body:new Element('body')});
   const parentDoc=Object.assign(new Element('document'),{createElement:tag=>new Element(tag),body:new Element('body')});
-  for(const [name,field] of [['order','orderStatus'],['creatorGroup','orderCreatorGroup'],['creator','orderCreator'],['supplierGroup','supplierGroup'],['receipt','receiptStatus'],['warehouse','warehouseType']]){
+  for(const [name,field] of [['order','orderStatus'],['creatorGroup','orderCreatorGroup'],['creator','orderCreator'],['supplierGroup','supplierGroup'],['productGroup','productGroup'],['receipt','receiptStatus'],['warehouse','warehouseType']]){
     nodes.get(name+'Filter').append(nodes.get(name+'Summary'),nodes.get(field));
     nodes.get(field).append(nodes.get(name+'All'),nodes.get(name+'None'),nodes.get(name+'Choices'));
   }
@@ -66,7 +66,7 @@ function harness(options={}){
       const rows=sources.orders.rows.map(row=>['李奇','事业部','运营','采购组织甲','供应商甲','CGDD0001','2026-10-31','0001','SKU',row.name,row.quantity,0,row.quantity]);
       const warehouseTypes=['材料仓','配件仓','未匹配仓库'];
       const receiptRows=warehouseTypes.filter(type=>settings.warehouseTypes==null || settings.warehouseTypes.includes(type)).map(type=>['李奇','事业部','运营','采购组织甲','供应商甲','CGDD0001','CGRK0001','2026-11-19','0001','SKU',sources.receipts.rows[0].name,type,'仓库甲',3,1]);
-      return {month:settings.month,orders:{rows},receipts:{rows:receiptRows},deliveries:{rows:[]},errors:Object.values(sources).flatMap(s=>s.errors),warnings:Object.values(sources).flatMap(s=>s.warnings),stats:{orderCount:rows.length,receiptCount:receiptRows.length,purchaseQty:rows.reduce((n,r)=>n+r[10],0),deliveredQty:0,remainingQty:0,purchaseReceiptQty:receiptRows.length*3,internalReceiptQty:receiptRows.length,receiptQty:receiptRows.length*4},filters:{supplierGroups:['内部交易供应商','非内部交易供应商','（空白）'],orderCreatorGroups:['采购履约','非采购履约','（空白）','待核对'],orderCreators:['李奇','徐英','（空白）'],orderStatuses:['已审核','创建','（空白）'],receiptStatuses:['已审核','审核中'],warehouseTypes}};
+      return {month:settings.month,orders:{rows},receipts:{rows:receiptRows},deliveries:{rows:[]},errors:Object.values(sources).flatMap(s=>s.errors),warnings:Object.values(sources).flatMap(s=>s.warnings),stats:{orderCount:rows.length,receiptCount:receiptRows.length,purchaseQty:rows.reduce((n,r)=>n+r[10],0),deliveredQty:0,remainingQty:0,purchaseReceiptQty:receiptRows.length*3,internalReceiptQty:receiptRows.length,receiptQty:receiptRows.length*4},filters:{productGroups:sources.products?['成品','配件','待核对']:[],supplierGroups:['内部交易供应商','非内部交易供应商','（空白）'],orderCreatorGroups:['采购履约','非采购履约','（空白）','待核对'],orderCreators:['李奇','徐英','（空白）'],orderStatuses:['已审核','创建','（空白）'],receiptStatuses:['已审核','审核中'],warehouseTypes}};
     },...options.core
   };
   const db=options.db||database(),storage=options.storage||localStore();
@@ -78,7 +78,7 @@ function harness(options={}){
   const get=id=>nodes.get(id);
   const filterInputs=name=>get(name+'Choices').children.flatMap(label=>label.children.filter(child=>child.tagName==='INPUT'));
   const warehouseInputs=()=>filterInputs('warehouse');
-  const check=async(name,value,checked)=>{const input=filterInputs(name).find(node=>node.value===value);assert(input,'筛选选项不存在：'+value);input.checked=checked;await get({order:'orderStatus',creatorGroup:'orderCreatorGroup',creator:'orderCreator',supplierGroup:'supplierGroup',receipt:'receiptStatus',warehouse:'warehouseType'}[name]).dispatch('change',input);};
+  const check=async(name,value,checked)=>{const input=filterInputs(name).find(node=>node.value===value);assert(input,'筛选选项不存在：'+value);input.checked=checked;await get({order:'orderStatus',creatorGroup:'orderCreatorGroup',creator:'orderCreator',supplierGroup:'supplierGroup',productGroup:'productGroup',receipt:'receiptStatus',warehouse:'warehouseType'}[name]).dispatch('change',input);};
   const select=async(name,values)=>{await get(name+'None').click();for(const value of values)await check(name,value,true);};
   return {get,db,storage,downloads,exports,builds,reads,doc,parentDoc,warehouseInputs,filterInputs,check,select,
     checkWarehouse:(value,checked)=>check('warehouse',value,checked),
@@ -95,7 +95,7 @@ test('四槽齐备才生成三表，月份与状态筛选只重算，不重新�
  assert.equal(h.get('download').disabled,false);assert.equal(h.get('result').hidden,false);
  const count=h.reads.length;
  await h.change('reportMonth','2026-10');await h.select('order',['创建']);await h.select('receipt',['审核中']);await h.get('warehouseNone').click();await h.checkWarehouse('未匹配仓库',true);
- assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',fulfillmentCreators:[...require('../kingdee-purchase-core.js').DEFAULT_FULFILLMENT_CREATORS],internalSuppliers:[...require('../kingdee-purchase-core.js').DEFAULT_INTERNAL_SUPPLIERS],orderStatuses:['创建'],orderCreatorGroups:null,orderCreators:null,supplierGroups:null,receiptStatuses:['审核中'],warehouseTypes:['未匹配仓库']});
+ assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{month:'2026-10',fulfillmentCreators:[...require('../kingdee-purchase-core.js').DEFAULT_FULFILLMENT_CREATORS],internalSuppliers:[...require('../kingdee-purchase-core.js').DEFAULT_INTERNAL_SUPPLIERS],orderStatuses:['创建'],orderCreatorGroups:null,orderCreators:null,supplierGroups:null,productGroups:null,receiptStatuses:['审核中'],warehouseTypes:['未匹配仓库']});
  await h.get('download').click();assert.equal(h.downloads[0],'2026年10月金蝶采购订单和采购入库单.xlsx');assert.equal(h.exports[0].month,'2026-10');
  await h.change('reportMonth','2026-13');assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
 });
@@ -473,4 +473,23 @@ test('真实核心集成：供应商名单保存立即更新三表，保留分�
  for(const kind of ['orders','receipts','deliveries'])assert.equal(h.exports.at(-1)[kind].rows.length,0);
  await h.select('supplierGroup',['非内部交易供应商']);await h.get('download').click();
  for(const kind of ['orders','receipts','deliveries'])assert.deepEqual(h.exports.at(-1)[kind].rows.map(row=>row[4]),suppliers);
+});
+
+test('可选商品维度上传、分类多选和导出使用最新来源，移除与失败清除旧结果',async()=>{
+ const h=harness();await fill(h);assert.equal(h.get('productGroup').disabled,true);assert.equal(h.get('download').disabled,false);
+ await h.upload('products',file('商品维度.xlsx'));assert.equal(h.get('productGroup').disabled,false);
+ assert.deepEqual(h.filterInputs('productGroup').map(n=>n.value),['成品','配件','待核对']);
+ await h.select('productGroup',['配件']);assert.deepEqual(h.builds.at(-1).settings.productGroups,['配件']);
+ h.get('productGroupFilter').open=true;await h.doc.dispatch('click',h.get('status'));assert.equal(h.get('productGroupFilter').open,false);
+ await h.get('download').click();assert.equal(h.exports.length,1);
+ assert.equal(h.db.operations.some(o=>o.key==='products'),false);
+ await h.upload('products',file('新维度.xlsx',{name:'新'}));assert.equal(h.builds.at(-1).sources.products.filename,'新维度.xlsx');assert.equal(h.builds.at(-1).settings.productGroups,null);
+ const pending=deferred(),slow=h.upload('products',file('慢维度.xlsx',{}, {arrayBuffer:()=>pending.promise}));
+ assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
+ await h.upload('products',file('最新维度.xlsx'));pending.resolve(encode({name:'旧'}));await slow;
+ assert.equal(h.builds.at(-1).sources.products.filename,'最新维度.xlsx');
+ await h.upload('products',file('坏维度.xlsx',{bad:true}));assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
+ await h.get('clear-products').click();assert.equal(h.get('download').disabled,false);assert.equal(h.builds.at(-1).sources.products,undefined);assert.equal(h.get('productGroup').disabled,true);
+ await h.upload('products',file('有公式错误.xlsx',{errors:['销售产品线公式错误']}));assert.equal(h.get('download').disabled,true);
+ const reopened=harness({db:h.db});await flush();assert.equal(reopened.get('productsReference').textContent,'尚未上传');assert.equal(reopened.get('productGroup').disabled,true);
 });

@@ -875,3 +875,74 @@ test('汇总只取采购日期，创建日期字段不参与读取和分组，�
   const b=book('orders');valueCell(b,'orders','采购日期',2,{t:'n',f:'TODAY()'});
   assert.match(build(b).errors.join(' '),/采购日期.*公式/);
 });
+
+function productInputs(lines) {
+ const materials=['001','002','003','004','005','006','007','008'];
+ const records={
+  orders:materials.map((material,i)=>({'物料编码':material,'单据编号':'CG'+i,'采购数量':i+1,'累计入库数量':i+1,'剩余入库数量':0})),
+  receipts:materials.map((material,i)=>({'物料编码':material,'订单单号':'CG'+i,'单据编号':'RK'+i,'实收数量':i+1})),
+  division:materials.map(material=>({'正确物料编码':material,'SKU':'SKU'+material}))
+ };
+ const inputs=Object.fromEntries(Object.keys(headers).map(kind=>[kind,source(kind,records[kind]??[{}])]));
+ if(lines) inputs.products=C.readSource(book('products',lines,['销售产品线','物料编码']), 'products','商品维度.xlsx');
+ return inputs;
+}
+const productLines=()=>[
+ {'物料编码':'001','销售产品线':'健康办公'},{'物料编码':'002','销售产品线':'其他配件'},
+ {'物料编码':'003','销售产品线':'移位机'},{'物料编码':'004','销售产品线':''},
+ {'物料编码':'006','销售产品线':'健康办公'},{'物料编码':'006','销售产品线':'轮椅'},
+ {'物料编码':'007','销售产品线':'其他配件'},{'物料编码':'007','销售产品线':'健康办公'},
+ {'物料编码':'008','销售产品线':'轮椅'},{'物料编码':'008','销售产品线':'移位机'}
+];
+
+test('商品分类按物料编码与销售产品线，成品、配件、空白未匹配及冲突三表一致',()=>{
+ const inputs=productInputs(productLines()),snapshot=JSON.stringify(inputs),all=C.build(inputs,{month:'2026-11'});
+ assert.deepEqual(all.filters.productGroups,['成品','配件','待核对']);
+ assert.deepEqual([all.stats.orderCount,all.stats.receiptCount],[8,8]);
+ for(const [category,codes,total] of [['配件',['001','002','007'],10],['成品',['003','008'],11],['待核对',['004','005','006'],15]]){
+  const result=C.build(inputs,{month:'2026-11',productGroups:[category]});
+  assert.deepEqual(result.orders.rows.map(r=>r[7]),codes);
+  assert.deepEqual(result.receipts.rows.map(r=>r[8]),codes);
+  assert.deepEqual(result.deliveries.rows.map(r=>r[7]),codes);
+  assert.equal(result.stats.purchaseQty,total);assert.equal(result.stats.receiptQty,total);
+  assert.deepEqual(result.errors,[]);
+ }
+ assert.match(issues(all),/销售产品线为空/);assert.match(issues(all),/商品维度未匹配/);assert.match(issues(all),/不同分类/);assert.match(issues(all),/商品维度.xlsx.*第 7 行/);
+ const selected=C.build(inputs,{month:'2026-11',productGroups:['配件','成品'],warehouseTypes:[]});
+ assert.equal(selected.orders.rows.length,5);assert.equal(selected.receipts.rows.length,0);assert.equal(selected.deliveries.rows.length,0);
+ assert.equal(C.build(inputs,{month:'2026-11',productGroups:[]}).stats.purchaseQty,0);
+ assert.equal(C.build(inputs,{month:'2026-12',productGroups:['配件']}).orders.rows.length,0);
+ assert.equal(JSON.stringify(inputs),snapshot);
+});
+
+test('商品维度可选，未上传保持原范围；来源按表头读取并保留编号前导零',()=>{
+ const old=productInputs(),result=C.build(old,{month:'2026-11'});
+ assert.equal(result.stats.purchaseQty,36);assert.deepEqual(result.filters.productGroups,[]);assert.doesNotMatch(issues(result),/商品分类/);
+ assert.throws(()=>C.build(old,{month:'2026-11',productGroups:['成品']}),/上传商品维度/);
+ const b=book('products',[{'物料编码':'001','销售产品线':' 健康办公 '}],['无关','销售产品线','物料编码']);
+ b.Sheets.Sheet1.C2={t:'n',v:1,z:'000'};
+ const p=C.readSource(b,'products','维度.xlsx');assert.equal(p.rows[0].material,'001');assert.equal(p.rows[0].line,'健康办公');
+ old.products=p;
+ assert.deepEqual(C.build(old,{month:'2026-11',productGroups:['配件']}).orders.rows.map(r=>r[7]),['001']);
+ assert.throws(()=>C.readSource(book('products',[],['SKU','销售产品线']),'products'),/缺少列.*物料编码/);
+ X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['物料编码','销售产品线']]),'第二张');
+ assert.throws(()=>C.readSource(b,'products'),/多张工作表/);
+});
+
+test('商品维度公式错误或缺少缓存阻止导出，普通空白不阻止',async()=>{
+ const Export=require('../kingdee-purchase-export.js');
+ for(const bad of [{t:'s',f:'A2'}, {t:'e',f:'NA()',v:42}]){
+  const b=book('products',[{'物料编码':'001','销售产品线':'健康办公'}],['物料编码','销售产品线']);b.Sheets.Sheet1.B2=bad;
+  const input=productInputs();input.products=C.readSource(b,'products','公式维度.xlsx');
+  const result=C.build(input,{month:'2026-11'});assert.match(issues(result),/公式维度.xlsx.*B2/);assert(result.errors.length);await assert.rejects(Export(result));
+ }
+ const result=C.build(productInputs(productLines()),{month:'2026-11',productGroups:['配件']});
+ const bytes=await Export(result),b=X.read(bytes,{type:'array',cellNF:true});
+ assert.deepEqual(b.SheetNames,['采购订单汇总','采购入库汇总','交付情况']);
+ for(const [name,kind] of [['采购订单汇总','orders'],['采购入库汇总','receipts'],['交付情况','deliveries']]){
+  assert.deepEqual(X.utils.sheet_to_json(b.Sheets[name],{header:1})[0],C.HEADERS[kind]);
+  assert.equal(X.utils.decode_range(b.Sheets[name]['!ref']).e.r,3);
+ }
+ assert.equal(b.Sheets.采购订单汇总.K2.z,'0');assert.equal(b.Sheets.采购订单汇总.H2.v,'001');
+ assert.equal(b.Sheets.采购入库汇总.N4.v,7);assert.equal(b.Sheets.交付情况.P4.v,7);
+});

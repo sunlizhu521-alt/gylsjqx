@@ -12,7 +12,8 @@
     orders: {number:['单据编号','采购订单号'],date:['采购日期'],supplier:['供应商','供应商名称'],status:['单据状态'],closing:['关闭状态'],business:['业务关闭','业务关闭状态'],material:['物料编码'],name:['物料名称','名称'],department:['事业部'],operator:['运营'],creator:['创建人'],organization:['采购组织'],quantity:['采购数量'],delivered:['累计入库数量'],remaining:['剩余入库数量'],deadline:['交货日期'],sku:['SKU']},
     receipts: {type:['单据类型'],number:['单据编号','入库单号','采购入库号'],date:['入库日期'],supplier:['供应商','供应商名称'],status:['单据状态'],material:['物料编码'],name:['物料名称','名称'],quantity:['实收数量'],warehouse:['仓库','仓库名称'],order:['订单单号','采购订单号'],sku:['SKU']},
     division: {material:['正确物料编码','物料编码'],sku:['SKU']},
-    warehouses: {warehouse:['金蝶名称','仓库名称'],type:['仓库类型']}
+    warehouses: {warehouse:['金蝶名称','仓库名称'],type:['仓库类型']},
+    products: {material:['物料编码'],line:['销售产品线']}
   };
   const PURCHASE_TYPES = new Set(['标准采购入库','委外入库单','工厂端内部交易采购入库单']);
   const DEFAULT_FULFILLMENT_CREATORS = Object.freeze(['操思敏','孙立柱','徐英','邢芳芳','李奇','陈燕','赵豪杰','胡婷婷','张忠博','陈晨','邱婷婷','耿梦杰','刘怡','罗亦周','邹迪','苏妮']);
@@ -217,6 +218,8 @@
     const selectedOrderCreators = selectedNames(options,'orderCreators','创建人');
     const selectedOrderCreatorGroups = selectedNames(options,'orderCreatorGroups','采购履约分类');
     const selectedSupplierGroups = selectedNames(options,'supplierGroups','供应商分类');
+    const selectedProductGroups = selectedNames(options,'productGroups','商品分类');
+    if (selectedProductGroups !== null && !sources.products?.rows) throw Error('请上传商品维度表后再筛选成品或配件');
     const internalSuppliers = options.internalSuppliers === undefined ? DEFAULT_INTERNAL_SUPPLIERS : options.internalSuppliers;
     if (!Array.isArray(internalSuppliers) || internalSuppliers.some(name=>typeof name !== 'string' || !name.trim())) throw Error('内部交易供应商名单须为非空名称数组');
     const internalSupplierNames = new Set(internalSuppliers.map(norm));
@@ -227,8 +230,9 @@
     const creatorGroup = row => !row.creator ? '（空白）' : fulfillmentNames.has(row.creator) ? '采购履约' : '非采购履约';
     if (options.warehouseTypes != null && (!Array.isArray(options.warehouseTypes) || options.warehouseTypes.some(type=>typeof type !== 'string'))) throw Error('仓库类型筛选须为名称数组或全部');
     const selectedWarehouseTypes = options.warehouseTypes == null ? null : new Set(options.warehouseTypes);
-    const kinds = Object.keys(FIELDS);
-    for (const kind of kinds) if (!sources[kind]?.rows) throw Error('请上传全部四份文件');
+    const requiredKinds = ['division','orders','receipts','warehouses'];
+    for (const kind of requiredKinds) if (!sources[kind]?.rows) throw Error('请上传全部四份文件');
+    const kinds = [...requiredKinds,...(sources.products?.rows?['products']:[])];
     const orders = sources.orders.rows, receipts = sources.receipts.rows;
     const errors = kinds.flatMap(k=>sources[k].errors || []), warnings = kinds.flatMap(k=>sources[k].warnings || []);
     const warn = message => warnings.push(message);
@@ -240,6 +244,23 @@
     }));
     const di = index(sources.division.rows,r=>norm(r.material)), ri = index(receipts,r=>norm(r.material));
     const wi = index(sources.warehouses.rows,r=>norm(r.warehouse));
+    const pi = index(sources.products?.rows || [],r=>norm(r.material)), productMatches = new Map();
+    const productFor = row => {
+      const material = norm(row.material);
+      if (!productMatches.has(material)) {
+        const candidates = material ? pi.get(material) || [] : [];
+        const categories = new Set(candidates.map(r=>!norm(r.line)?'待核对':['健康办公','其他配件'].includes(norm(r.line))?'配件':'成品'));
+        const category = categories.size===1 ? [...categories][0] : '待核对';
+        const reason = !material?'物料编码为空':!candidates.length?'商品维度未匹配到物料编码':categories.has('待核对')?'销售产品线为空':categories.size>1?'同一物料编码的销售产品线对应不同分类':'';
+        productMatches.set(material,{category,reason,sources:candidates.map(r=>r.source)});
+      }
+      return productMatches.get(material);
+    };
+    const productWarnings = row => {
+      if (!sources.products) return;
+      const match=productFor(row);
+      if(match.category==='待核对')warn(row.source+'：物料编码“'+(row.material||'空白')+'”商品分类待核对，'+match.reason+'；请补齐或核实商品维度的物料编码、销售产品线。'+(match.sources.length?' 维度来源：'+match.sources.join('；'):''));
+    };
     const skuFor = (o) => {
       if (o.sku) return o.sku;
       const dim = (di.get(norm(o.material)) || []).filter(r=>r.sku);
@@ -258,20 +279,23 @@
       orderCreators:[...new Set(orders.filter(r=>selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))).map(r=>r.creator || '（空白）'))],
       orderCreatorGroups:['采购履约','非采购履约',...(orders.some(r=>!r.creator)?['（空白）']:[]),...([...receiptCreatorGroups.values()].includes('待核对')?['待核对']:[])],
       supplierGroups:['内部交易供应商','非内部交易供应商',...([...orders,...receipts].some(r=>!norm(r.supplier))?['（空白）']:[])],
+      productGroups:sources.products?['成品','配件',...([...orders,...receipts].some(r=>productFor(r).category==='待核对')?['待核对']:[])]:[],
       receiptStatuses:[...new Set(receipts.map(r=>r.status || '（空白）'))],
       warehouseTypes:[...new Set(receipts.map(warehouseFor))]
     };
-    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))));
-    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(receiptCreatorGroups.get(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))));
+    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))) && (selectedProductGroups == null || selectedProductGroups.has(productFor(r).category)));
+    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(receiptCreatorGroups.get(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))) && (selectedProductGroups == null || selectedProductGroups.has(productFor(r).category)));
     const og = new Map(), rg = new Map(), deliveries = [];
     const totals = Object.fromEntries(['purchaseQty','deliveredQty','remainingQty','purchaseReceiptQty','internalReceiptQty','receiptQty'].map(k=>[k,accumulator()]));
     for (const o of selectedOrders) {
+      productWarnings(o);
       const adjusted = o.closing==='已关闭' && o.business==='正常' ? o.delivered : o.quantity;
       const remaining = o.closing==='已关闭' ? 0 : o.remaining;
       group(og,[o.creator || '',o.department,o.operator,o.organization || '',o.supplier,o.number,o.date,o.material,skuFor(o),o.name],[adjusted,o.delivered,remaining]);
       add(totals.purchaseQty,adjusted); add(totals.deliveredQty,o.delivered); add(totals.remainingQty,remaining);
     }
     for (const r of selectedReceipts) {
+      productWarnings(r);
       const candidates = orderCandidates(r);
       const notes = [], creator = uniqueField(candidates,'creator') || '', department = uniqueField(candidates,'department'), operator = uniqueField(candidates,'operator'), organization = uniqueField(candidates,'organization') || '';
       const deadline = uniqueField(candidates,'deadline'), warehouseType = warehouseFor(r);

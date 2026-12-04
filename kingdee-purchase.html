@@ -10,7 +10,7 @@
     h2{font-size:1.15rem;margin:0 0 14px}p,small,li{line-height:1.7}label{display:block;font-weight:600;margin-bottom:8px}input,button,select{font:inherit;max-width:100%;box-sizing:border-box}
     input[type=file]{width:100%}input::file-selector-button,button,select,input[type=month]{padding:9px 12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text)}
     button,input::file-selector-button{cursor:pointer}button{background:#315b9d;color:#fff;border:0}button:disabled{opacity:.45;cursor:not-allowed}small,.muted{color:var(--muted)}small{display:block}
-    .uploads-scroll{overflow-x:auto}.uploads{display:grid;grid-template-columns:repeat(4,minmax(245px,1fr));gap:14px}.upload{padding:14px;border:1px solid var(--line);border-radius:10px;min-width:0}
+    .uploads-scroll{overflow-x:auto}.uploads{display:grid;grid-template-columns:repeat(5,minmax(245px,1fr));gap:14px}.upload{padding:14px;border:1px solid var(--line);border-radius:10px;min-width:0}
     .reference,#status{white-space:pre-wrap;overflow-wrap:anywhere}.reference{margin:12px 0;min-height:64px}.remove{padding:5px 0;background:transparent;color:var(--muted);font-size:.9rem;text-decoration:underline}
     .actions{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;margin-top:20px}.actions label{margin:0 0 6px}#status{margin:14px 0 0}
     .multi-filter{position:relative;min-width:200px;margin:0}.multi-filter summary{padding:9px 12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text);font-weight:400}.multi-filter fieldset{position:absolute;z-index:5;min-width:100%;box-sizing:border-box;margin:4px 0 0;padding:12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);box-shadow:0 6px 18px #0002}.multi-filter .choices{max-height:250px;overflow:auto;margin-top:10px}.multi-filter .choices label{display:flex;gap:8px;align-items:center;white-space:nowrap;font-weight:400;margin:8px 0}.multi-filter button{padding:5px 9px}.multi-filter input{accent-color:#315b9d}
@@ -30,6 +30,7 @@
       <div class="upload"><label for="ordersFile">金蝶采购订单</label><input id="ordersFile" type="file" accept=".xlsx,.xls" disabled><small>每次打开均需重新上传，不保存。</small><small class="reference" id="ordersReference">尚未上传</small><button class="remove" id="clear-orders" hidden>移除文件</button></div>
       <div class="upload"><label for="receiptsFile">金蝶采购入库单</label><input id="receiptsFile" type="file" accept=".xlsx,.xls" disabled><small>每次打开均需重新上传，不保存。</small><small class="reference" id="receiptsReference">尚未上传</small><button class="remove" id="clear-receipts" hidden>移除文件</button></div>
       <div class="upload"><label for="warehousesFile">仓库列表</label><input id="warehousesFile" type="file" accept=".xlsx,.xls" disabled><small>自动保存在当前浏览器，下次恢复。</small><small class="reference" id="warehousesReference">尚未上传</small><button class="remove" id="clear-warehouses" hidden>移除并清除缓存</button></div>
+      <div class="upload"><label for="productsFile">商品维度表（可选）</label><input id="productsFile" type="file" accept=".xlsx,.xls" disabled><small>读取物料编码与销售产品线；每次重新上传，不保存。</small><small class="reference" id="productsReference">尚未上传</small><button class="remove" id="clear-products" hidden>移除文件</button></div>
     </div></div>
     <div class="actions">
       <div><label for="reportMonth">汇总月份</label><input id="reportMonth" type="month" required></div>
@@ -37,6 +38,7 @@
       <div><label id="creatorGroupLabel">采购履约分类</label><details id="creatorGroupFilter" class="multi-filter"><summary id="creatorGroupSummary" aria-labelledby="creatorGroupLabel creatorGroupSummary">全部</summary><fieldset id="orderCreatorGroup" aria-labelledby="creatorGroupLabel"><button id="creatorGroupAll" type="button">全选</button> <button id="creatorGroupNone" type="button">清空</button><div id="creatorGroupChoices" class="choices"></div></fieldset></details></div>
       <div><label id="creatorLabel">创建人（仅采购）</label><details id="creatorFilter" class="multi-filter"><summary id="creatorSummary" aria-labelledby="creatorLabel creatorSummary">全部</summary><fieldset id="orderCreator" aria-labelledby="creatorLabel"><button id="creatorAll" type="button">全选</button> <button id="creatorNone" type="button">清空</button><div id="creatorChoices" class="choices"></div></fieldset></details></div>
       <div><label id="supplierGroupLabel">供应商分类</label><details id="supplierGroupFilter" class="multi-filter"><summary id="supplierGroupSummary" aria-labelledby="supplierGroupLabel supplierGroupSummary">全部</summary><fieldset id="supplierGroup" aria-labelledby="supplierGroupLabel"><button id="supplierGroupAll" type="button">全选</button> <button id="supplierGroupNone" type="button">清空</button><div id="supplierGroupChoices" class="choices"></div></fieldset></details></div>
+      <div><label id="productGroupLabel">商品分类（成品／配件）</label><details id="productGroupFilter" class="multi-filter"><summary id="productGroupSummary" aria-labelledby="productGroupLabel productGroupSummary">上传商品维度后筛选</summary><fieldset id="productGroup" aria-labelledby="productGroupLabel" disabled><button id="productGroupAll" type="button">全选</button> <button id="productGroupNone" type="button">清空</button><div id="productGroupChoices" class="choices"></div></fieldset></details></div>
       <div><label id="receiptLabel">入库单据状态</label><details id="receiptFilter" class="multi-filter"><summary id="receiptSummary" aria-labelledby="receiptLabel receiptSummary">全部</summary><fieldset id="receiptStatus" aria-labelledby="receiptLabel"><button id="receiptAll" type="button">全选</button> <button id="receiptNone" type="button">清空</button><div id="receiptChoices" class="choices"></div></fieldset></details></div>
       <div><label id="warehouseLabel">仓库类型（仅入库）</label><details id="warehouseFilter" class="multi-filter"><summary id="warehouseSummary" aria-labelledby="warehouseLabel warehouseSummary">全部</summary><fieldset id="warehouseType" aria-labelledby="warehouseLabel"><button id="warehouseAll" type="button">全选</button> <button id="warehouseNone" type="button">清空</button><div id="warehouseChoices" class="choices"></div></fieldset></details></div>
       <button id="download" disabled>下载汇总及交付情况</button>
@@ -58,6 +60,7 @@
       <li>默认上月；采购按采购日期、入库按入库日期筛选。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。采购单据状态、采购履约分类、创建人、入库单据状态和仓库类型默认全部，均可多选；点击选项外部自动收起。采购状态和创建人仅影响采购订单汇总；采购履约分类同时影响三张结果表；创建人取采购订单原表“创建人”列，可与月份及状态叠加筛选，入库状态和仓库类型影响入库汇总及交付情况。清空后不显示对应记录。</li>
       <li>采购履约分类按采购订单“创建人”与人员名单精确匹配；名单内为采购履约，其他有姓名的记录为非采购履约，缺少姓名的记录归为“（空白）”。创建人选项随所选分类联动，只显示对应人员；原选择全部失效时恢复为该分类的全部人员。入库与交付通过采购订单号、物料编码和供应商关联采购订单，沿用其创建人分类；未匹配或候选分类冲突时归为“待核对”。可展开“维护采购履约人员”新增或调整，保存后立即重新分类，并在当前浏览器保留。</li>
       <li>供应商分类默认全部，可多选，同时筛选采购订单汇总、采购入库汇总和交付情况。内部交易供应商默认包含 MATESIDE GLOBAL US INC.、杭州奇邦医疗器械有限公司、浙江迈德斯特医疗器械科技有限公司、杭州欧德佳医疗器械有限公司，可展开“维护内部交易供应商”新增、修改或删除；保存后立即重新分类，下次打开自动恢复。名单外有名称的供应商为非内部交易供应商，名称空白单独列出。按完整名称匹配，仅统一空格、全半角和英文字母大小写，不合并相近名称；原单据的入库类型分类不变。</li>
+      <li>商品维度表按物料编码精确匹配，销售产品线为“健康办公”或“其他配件”归为配件，其余非空值归为成品。未匹配、销售产品线空白或同一编码对应不同分类时归为待核对，并提示来源。商品分类默认全部、可多选，同时筛选三张结果表、数量统计和下载内容；未上传商品维度时不按商品分类过滤。商品维度文件不持久保存，替换或移除后重新计算。</li>
       <li>未关闭订单：采购数量取原采购数量，交付数量取累计入库，未交付取剩余入库。已关闭且正常：采购数量和交付数量均取累计入库，未交付为0。已关闭且业务关闭：保留原采购数量，交付取累计入库，未交付为0。</li>
       <li>采购订单汇总保留采购订单号；采购入库汇总保留采购订单号和采购入库号。不同单号分别汇总，同号且其他分组字段相同的明细累加；编号按文本保留，来源空白不自动补号。</li>
       <li>三张表第一列均为“创建人”：采购订单取原表创建人，入库及交付取关联采购订单的创建人；关联不到或创建人不一致时留空并提示核对。“供应商”前为“采购组织”，采购订单取原表采购组织，入库及交付取关联订单的采购组织；缺少来源列、无法关联或关联组织不一致时留空并提示核对，原单元格空白仍留空。采购日期取订单原表“采购日期”，入库日期保留原值。不同创建人、采购组织、供应商或日期分别汇总，日期显示为 yyyy-mm-dd。</li>
@@ -77,8 +80,8 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="kingdee-purchase-core.js?v=20261203-12"></script>
+<script src="kingdee-purchase-core.js?v=product-category-20261204"></script>
 <script src="kingdee-purchase-export.js?v=20261203-6"></script>
-<script src="kingdee-purchase-tool.js?v=20261203-10"></script>
+<script src="kingdee-purchase-tool.js?v=product-category-20261204"></script>
 </body>
 </html>

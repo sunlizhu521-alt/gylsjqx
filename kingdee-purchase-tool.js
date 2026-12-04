@@ -1,9 +1,9 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id), C = window.KingdeePurchaseCore;
-  const kinds = ['division','orders','receipts','warehouses'], tables = ['orders','receipts','deliveries'];
+  const requiredKinds = ['division','orders','receipts','warehouses'], kinds = [...requiredKinds,'products'], tables = ['orders','receipts','deliveries'];
   const cachedKinds = new Set(['division','warehouses']);
-  const labels = {division:'采购分工明细',orders:'金蝶采购订单',receipts:'金蝶采购入库单',warehouses:'仓库列表'};
+  const labels = {division:'采购分工明细',orders:'金蝶采购订单',receipts:'金蝶采购入库单',warehouses:'仓库列表',products:'商品维度表'};
   const slots = Object.fromEntries(kinds.map(kind => [kind,{version:0,state:'empty',parsed:null,reference:'尚未上传',error:'',notice:''}]));
   const pages = {orders:0,receipts:0,deliveries:0,issues:0}, pageSize = 100;
   const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -14,6 +14,7 @@
     creatorGroup:{field:'orderCreatorGroup',key:'orderCreatorGroups',selection:null,values:[]},
     creator:{field:'orderCreator',key:'orderCreators',selection:null,values:[]},
     supplierGroup:{field:'supplierGroup',key:'supplierGroups',selection:null,values:[]},
+    productGroup:{field:'productGroup',key:'productGroups',selection:null,values:[]},
     receipt:{field:'receiptStatus',key:'receiptStatuses',selection:null,values:[]},
     warehouse:{field:'warehouseType',key:'warehouseTypes',selection:null,values:[]}
   };
@@ -53,7 +54,8 @@
   showSupplierRoster();
   $('reportMonth').value=C.previousMonth();
   const validMonth = () => /^\d{4}-(0[1-9]|1[0-2])$/.test($('reportMonth').value) && Number($('reportMonth').value.slice(0,4))>0;
-  const canDownload = () => !!result && !result.errors.length && validMonth() && kinds.every(kind=>slots[kind].state==='ready');
+  const sourcesReady = () => requiredKinds.every(kind=>slots[kind].state==='ready') && ['empty','ready'].includes(slots.products.state);
+  const canDownload = () => !!result && !result.errors.length && validMonth() && sourcesReady();
 
   function cache(kind, operation, record, valid = () => true) {
     // Only the two reference tables may enter persistent storage.
@@ -106,6 +108,8 @@
       $('clear-'+kind).disabled=exporting;
     }
     for(const id of ['reportMonth','fulfillmentNames','saveFulfillmentNames','internalSupplierNames','saveInternalSuppliers',...Object.values(filters).map(filter=>filter.field)]) $(id).disabled=exporting;
+    $('productGroup').disabled=exporting || slots.products.state!=='ready';
+    if(slots.products.state!=='ready')$('productGroupSummary').textContent='上传商品维度后筛选';
     $('download').disabled=exporting || !canDownload();
   }
   function preview(kind) {
@@ -137,7 +141,7 @@
       if(name==='creator' && previous.length && !filter.selection.length)filter.selection=null;
     }
     const selected=new Set(filter.selection ?? values);
-    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':name==='creatorGroup' || name==='supplierGroup'?'分类':'状态');
+    $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':name.endsWith('Group')?'分类':'状态');
     $(name+'Choices').replaceChildren();
     for(const value of values){
       const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
@@ -156,9 +160,9 @@
       if(slot.notice)issues.push({error:false,text:labels[kind]+'：'+slot.notice});
     }
     const reading=kinds.some(kind=>slots[kind].state==='reading');
-    if(kinds.every(kind=>slots[kind].state==='ready') && validMonth()){
+    if(sourcesReady() && validMonth()){
       try {
-        const sources=Object.fromEntries(kinds.map(kind=>[kind,slots[kind].parsed]));
+        const sources=Object.fromEntries(kinds.filter(kind=>slots[kind].state==='ready').map(kind=>[kind,slots[kind].parsed]));
         result=C.build(sources,settings());
         let changed=false;
         for(const [name,filter] of Object.entries(filters)) changed=filterOptions(name,result.filters?.[filter.key]) || changed;
@@ -178,12 +182,12 @@
     if(reading)$('status').textContent='正在读取文件，请稍候…';
     else if(issues.some(item=>item.error))$('status').textContent='存在读取或数量错误，当前不能下载。请查看核对提示并重新上传修正后的文件。';
     else if(!validMonth())$('status').textContent='请选择有效的汇总月份。';
-    else if(!result)$('status').textContent='请上传四份文件；采购分工明细和仓库列表可自动恢复，订单和入库单每次重新上传。';
+    else if(!result)$('status').textContent='请上传四份必需文件；采购分工明细和仓库列表可自动恢复，订单和入库单每次重新上传。商品维度表可选，用于成品／配件筛选。';
     else $('status').textContent=`整理完成：${stats.orderCount} 条采购订单明细、${stats.receiptCount} 条入库明细。${issues.length?'请查看核对提示；可以下载。':'可以下载。'}`;
     controls();
   }
   function resetFilter(kind){
-    const names={orders:['order','creatorGroup','creator','supplierGroup'],receipts:['receipt','warehouse','supplierGroup'],warehouses:['warehouse']}[kind] || [];
+    const names={orders:['order','creatorGroup','creator','supplierGroup','productGroup'],receipts:['receipt','warehouse','supplierGroup','productGroup'],warehouses:['warehouse'],products:['productGroup']}[kind] || [];
     for(const name of names){filters[name].selection=null;filterOptions(name);$(name+'Filter').open=false;}
   }
   async function parseFile(kind,bytes,filename) {
