@@ -95,7 +95,7 @@ test('正常付款按调整后的申请周稳定排序，同周保持台账源�
  for(const [name,due] of [['同周25日','2026-10-25'],['同周20日','2026-10-20'],['更早一周','2026-10-18'],['次月','2026-11-02'],['日期待确认','']]){
   const row=base.slice();row[headers.indexOf('供应商名称')]=name;row[headers.indexOf('应付时间')]=due;X.utils.sheet_add_aoa(sheet,[row],{origin:-1});
  }
- const before=JSON.stringify(i),built=C.build(i),name=C.NORMAL_HEADERS.indexOf('供应商名称'),due=C.NORMAL_HEADERS.indexOf('应付时间');
+ const before=JSON.stringify(i),built=C.build(i),name=C.NORMAL_HEADERS.indexOf('供应商全称'),due=C.NORMAL_HEADERS.indexOf('应付时间');
  assert.deepEqual(built.normalRows.map(row=>row[name].v),['更早一周','月底先录入','同周25日','同周20日','次月','日期待确认']);
  assert.deepEqual(built.normalRows.map(row=>row.at(-1).v),['2026/10/05周','2026/10/12周','2026/10/12周','2026/10/12周','2026/10/26周','日期待确认']);
  assert.equal(display(built.normalRows[1][due]),'2026年10月25日');assert.equal(JSON.stringify(i),before);
@@ -104,7 +104,7 @@ test('正常付款日期互斥，应付优先，预估仅从本行表头读取�
  for(const [index,owner] of C.PEOPLE.entries())for(const header of ['预估时间','预估付款时间','预估付款月份']){
   const i=fixture({'应付时间':'2026-11-18',[header]:'2027-01-01'},owner,index%2===0),before=JSON.stringify(i),{built,row}=result(i);
   assert.equal(display(row.应付时间),'2026年11月18日');assert.equal(row.预估时间.v,'');assert.equal(built.stats.pending,0);assert.equal(JSON.stringify(i),before);
-  assert(!built.negotiated.managedColumns.includes(2));assert(!built.negotiated.managedColumns.includes(3));assert(!built.negotiated.updates.some(c=>/^C|^D/.test(c.address)));
+  assert(!built.negotiated.managedColumns.includes(2));assert(built.negotiated.managedColumns.includes(3),'账期是输出字段，但只保留原值');assert(!built.negotiated.updates.some(c=>/^C/.test(c.address)||(/^D/.test(c.address)&&c.address!=='D1')));
  }
  for(const header of ['预估时间','预估付款时间','预估付款月份']){
   const {row,built}=result(fixture({[header]:{t:'n',v:46344,f:'DATE(2026,11,18)',z:'yyyy-mm-dd'}}));
@@ -176,7 +176,7 @@ test('月份及具体预估与有效应付日期共同按申请周排序，同�
   const row=base.slice();for(const [header,value] of [['供应商名称',name],['应付时间',due],['预估时间',estimate]])row[headers.indexOf(header)]=value;
   X.utils.sheet_add_aoa(sheet,[row],{origin:-1});
  }
- const before=JSON.stringify(i),built=C.build(i),name=C.NORMAL_HEADERS.indexOf('供应商名称');
+ const before=JSON.stringify(i),built=C.build(i),name=C.NORMAL_HEADERS.indexOf('供应商全称');
  assert.deepEqual(built.normalRows.map(row=>row[name].v),['更早月份','具体预估','更早应付','十一月先录','同周应付','十一月后录','十二月','待确认先录','预估空白']);
  assert.deepEqual(built.normalRows.map(row=>row.at(-1).v),['2026/10/12周','2026/11/09周','2026/11/09周','2026/11/16周','2026/11/16周','2026/11/16周','2026/12/14周','日期待确认','日期待确认']);
  assert.equal(JSON.stringify(i),before);

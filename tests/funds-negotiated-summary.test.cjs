@@ -61,14 +61,14 @@ test('新汇总固定十一列，按明细日期金额展开，保留已结清�
  assert(!result.negotiated.managedColumns.includes(6),'只读分类列不能成为原表受管理列');
 });
 
-test('跟单员别名独立识别，重复列留空并提示，缺失不从创建人或OA申请人推断',()=>{
+test('跟单员别名按对接人优先级识别，缺失不从创建人或OA申请人推断',()=>{
  for(const name of ['创跟单员','采购跟单员','跟单员']){
   const headers=HEADERS.slice();headers[0]=name;
   assert.equal(C.build(sample([row()],headers)).negotiatedSummaryRows[0][1].v,'李奇');
  }
  const absent=sample();sheet(absent).A1.v='创建人';assert.equal(C.build(absent).negotiatedSummaryRows[0][1].v,'');
  const duplicate=sample();X.utils.sheet_add_aoa(sheet(duplicate),[['采购跟单员'],['徐英']],{origin:'N1'});
- const result=C.build(duplicate);assert.equal(result.negotiatedSummaryRows[0][1].v,'');assert(summaryIssues(result).some(i=>i.id.startsWith('summary-owner-header:')));
+ const result=C.build(duplicate);assert.equal(result.negotiatedSummaryRows[0][1].v,'徐英');assert(!summaryIssues(result).some(i=>i.id.startsWith('summary-owner-header:')));
 });
 
 test('分类空白、异常、公式错误和缺列不当正常付款；确认保留空白仍保留所有行',()=>{

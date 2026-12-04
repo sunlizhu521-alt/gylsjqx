@@ -364,3 +364,43 @@ test('forecast notes must be affirmative, while an explicit forecast category re
   const input=source({Sheet1:sheet([manualHeaders,...notes.map(note=>['正常付款-正常对账表','','甲','','','',100,'2026-12-01',note]),['正常付款-预估付款','','乙','','','',100,'2026-12-01','并非此款为预估']])});
   assert.deepEqual(Import.parse(input,'manualBudget').records.map(r=>r.isForecast),[false,false,false,false,true,true,true]);
 });
+
+const paymentPrefix=['对接人','供应商全称','付款主体','合同编号','本次申请付款金额','付款事由','应付时间','账期'];
+test('new normal payment prefix preserves OA, owner and summary without reading manual trailing aliases',()=>{
+  const h=[...paymentPrefix,'跟单员','合同编号','摘要','是否谈判付款','是否已付款'];
+  const rows=[h,
+    ['徐英','供应甲','采购主体','MDST-DGFK20261201001',100.25,'本次货款','2026-12-18','30天','人工尾列人员','采购合同A','人工尾列摘要','否','已付款'],
+    ['李奇','供应乙','采购主体','MDST-DGFK20261201002',0,'零值保留','2026-12-20','','原跟单员','采购合同B','原摘要','','未付款'],
+    ['孙立柱','谈判排除','采购主体','MDST-DGFK20261201003',999,'不进入正常预算','2026-12-20','','','','','是','']];
+  const input=source({正常付款:sheet(rows),谈判付款:sheet([negotiationHeaders,['甲','其他供应商','主体','其他OA','其他货款','12月25日-900',900]])}),before=JSON.stringify(input);
+  const parsed=Import.parse(input,'ledger');
+  assert.equal(parsed.errors.length,0);assert.equal(parsed.records.length,2);assert(parsed.sheets.find(s=>s.name==='谈判付款').skipped);
+  assert.deepEqual(parsed.records.map(r=>[r.owner,r.oa,r.summary,r.amount,r.cents,r.category,r.status,r.monthKey]),[
+    ['徐英','MDST-DGFK20261201001','本次货款',100.25,10025,'正常付款-正常对账表','已支付','2026-12'],
+    ['李奇','MDST-DGFK20261201002','零值保留',0,0,'正常付款-正常对账表','未支付','2026-12']]);
+  assert.match(parsed.records[0].notes,/账期：30天/);assert.equal(JSON.stringify(input),before);
+});
+
+test('new negotiated prefix fallback retains installment amounts and negotiated versus normal categories',()=>{
+  const h=[...paymentPrefix,'是否谈判分批','谈判明细','2026-11-25','2026-12-25','采购跟单员','合同编号','摘要'];
+  const input=source({谈判付款:sheet([h,
+    ['李奇','供应甲','采购主体','MDST-DGFK20261101001',300,'分批货款','2026-12-25','60天','是','11月25日-100\n12月25日-200',red(100),200,'尾列人员','采购合同A','尾列摘要'],
+    ['徐英','供应乙','采购主体','MDST-DGFK20261101002',80,'普通货款','2026-11-25','30天','否','11月25日-80',80,'','尾列人员','采购合同B','尾列摘要']])}),before=JSON.stringify(input);
+  const parsed=Import.parse(input,'negotiated');
+  assert.equal(parsed.errors.length,0);assert.equal(parsed.records.length,3);
+  assert.deepEqual(parsed.records.map(r=>[r.owner,r.oa,r.summary,r.cents,r.category,r.status,r.monthKey]),[
+    ['李奇','MDST-DGFK20261101001','分批货款',10000,'谈判付款-谈判付款表','已支付','2026-11'],
+    ['李奇','MDST-DGFK20261101001','分批货款',20000,'谈判付款-谈判付款表','未支付','2026-12'],
+    ['徐英','MDST-DGFK20261101002','普通货款',8000,'正常付款-谈判付款表','未支付','2026-11']]);
+  assert.equal(parsed.records.reduce((total,r)=>total+r.cents,0),38000);assert.equal(JSON.stringify(input),before);
+});
+
+test('manual contract columns are not OA aliases without the complete generated payment prefix',()=>{
+  const old=source({正常付款:sheet([['供应商全称','本次申请付款金额','合同编号','对接人','付款事由','应付时间'],['供应甲',100,'采购合同A','人员甲','人工说明','2026-12-18']])});
+  const legacy=Import.parse(old,'ledger').records[0];assert.equal(legacy.oa,'');assert.equal(legacy.owner,'');assert.equal(legacy.summary,'');assert.equal(legacy.cents,10000);
+  const incomplete=paymentPrefix.slice();incomplete[7]='其他字段';
+  const partial=Import.parse(source({正常付款:sheet([incomplete,['甲','供应甲','主体','采购合同B',50,'未确认前缀','2026-12-18','']])}),'ledger').records[0];
+  assert.equal(partial.oa,'');assert.equal(partial.owner,'');assert.equal(partial.summary,'');assert.equal(partial.cents,5000);
+  const retained=Import.parse(source({正常付款:sheet([['跟单员','供应商','付款主体','对公付款0A流程号','申请付款金额','摘要','应付时间','合同编号'],['原跟单员','供应甲','主体','MDST-DGFK20261201001',60,'原事由','2026-12-18','采购合同C']])}),'ledger').records[0];
+  assert.equal(retained.oa,'MDST-DGFK20261201001');assert.equal(retained.owner,'原跟单员');assert.equal(retained.summary,'原事由');assert.equal(retained.cents,6000);
+});

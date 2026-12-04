@@ -18,7 +18,7 @@ test('不向合并区外或其他字段填值，支持重复整理和锚点有�
  const {i,sheet,c}=merged('是');sheet[X.utils.encode_cell({r:1,c})].f='IF(1=1,"是","否")';
  const row=X.utils.sheet_to_json(sheet,{header:1})[3].slice();row[1]='非合并区正常款';row[c]='';X.utils.sheet_add_aoa(sheet,[row],{origin:-1});
  sheet['!merges'].push({s:{r:1,c:6},e:{r:3,c:6}});delete sheet.G3;delete sheet.G4;
- const before=JSON.stringify(i),first=C.build(i),second=C.build(i);assert.equal(first.normalRows.length,1);assert.equal(first.normalRows[0][2].v,'非合并区正常款');assert.deepEqual(second,first);assert.equal(JSON.stringify(i),before);
+ const before=JSON.stringify(i),first=C.build(i),second=C.build(i);assert.equal(first.normalRows.length,1);assert.equal(first.normalRows[0][C.NORMAL_HEADERS.indexOf('供应商全称')].v,'非合并区正常款');assert.deepEqual(second,first);assert.equal(JSON.stringify(i),before);
 });
 test('合并首格异常不按空白分类，跨列或从属隐藏冲突提示来源且不覆盖',()=>{
  for(const bad of [{t:'e',v:23,w:'#REF!'},{t:'n',f:'A2'}, {t:'s',v:'',f:'A2'}]){

@@ -36,7 +36,7 @@ test('单层源不新增月份表头，不移动或补金额',()=>{
  assert.deepEqual(n.headerBands,n.headerTopRow==null?[]:originalBands);
  assert.deepEqual(n.rows[0].slice(12,19).map(c=>c.v),[40,60,'','',100,0,0]);
  assert.equal(n.rows[0][5].f,'D2-E2');assert.equal(n.rows[0][8].c[0].t,'保留原批注');assert.equal(JSON.stringify(input),before);
- assert.deepEqual(n.columnOrder,n.headers.map((_,i)=>i));
+ assert.deepEqual(n.columnOrder.slice(0,8),n.leadingColumns);assert.deepEqual(n.columnOrder.slice(8),n.headers.map((_,i)=>i).filter(i=>!n.leadingColumns.includes(i)));
 });
 
 test('月份相同但日期列被其他字段隔开时不跨字段合并，非法日期不生成月份带',()=>{
@@ -56,7 +56,7 @@ test('没有月度支付列或没有完整日期计划列时不启用新表头',
 test('双层表头重上传按下方日期行识别，原金额、公式、批注与实际源行保留',()=>{
  const input=sample(),sheet=doubleHeader(input),before=JSON.stringify(input),result=C.build(input),n=result.negotiated;
  assert.equal(n.headerTopRow,0);assert.equal(n.headerRow,1);assert.equal(n.rows.length,1);assert.equal(result.stats.negotiatedRows,1);
- assert.equal(n.headers[0],'供应商名称');assert.equal(n.headers[16],'2026年11月支付');assert.equal(n.rows[0][3].v,100);assert.equal(n.rows[0][5].f,'D3-E3');
+ assert.equal(n.headers[0],'供应商全称');assert.equal(n.headers[16],'2026年11月支付');assert.equal(n.rows[0][3].v,100);assert.equal(n.rows[0][5].f,'D3-E3');
  assert.equal(n.rows[0][8].c[0].t,'保留原批注');assert.equal(result.totalValidation.rows[0][2].v,3);
  assert.deepEqual(n.batchPlans[0].cells.map(c=>c.address),['M3','N3']);assert.equal(result.normalRows.length,2);
  assert.equal(sheet.A2,undefined);assert.equal(sheet.Q2,undefined);assert.equal(JSON.stringify(input),before);

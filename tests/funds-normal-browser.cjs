@@ -14,7 +14,7 @@ function normalGrid(sheet) {
 }
 function normalRecords(sheet) { const [headers,...rows]=normalGrid(sheet);return rows.map(row=>Object.fromEntries(headers.map((header,c)=>[header,row[c]]))); }
 function normalCell(sheet,name,header) {
-  const grid=X.utils.sheet_to_json(sheet,{header:1,defval:'',raw:true}),r=grid.findIndex((row,index)=>index&&row[grid[0].indexOf('供应商名称')]===name);
+  const grid=X.utils.sheet_to_json(sheet,{header:1,defval:'',raw:true}),r=grid.findIndex((row,index)=>index&&row[grid[0].indexOf('供应商全称')]===name);
   assert(r>0,'应找到正常付款记录：'+name);return sheet[X.utils.encode_cell({r,c:grid[0].indexOf(header)})];
 }
 function assertNativeDate(sheet,name,header,iso,format) {
@@ -65,8 +65,8 @@ function fixture() {
     async function analyze() { await frame.locator('#analyze:not([disabled])').click();await frame.locator('#normalPreview').waitFor(); }
     async function download() { await frame.locator('#download:not([disabled])').waitFor({timeout:60000});const wait=page.waitForEvent('download');await frame.locator('#download').click();const file=await wait;assert.match(file.suggestedFilename(),/^付款节奏跟进-\d{4}-\d{2}-\d{2}-V\d+\.xlsx$/);return X.read(await fs.readFile(await file.path()),{cellStyles:true,cellNF:true}); }
     for(const role of ['ledger','applications','oa','negotiated'])await upload(role);
-    await analyze();const book=await download(),sheet=book.Sheets.正常付款,grid=normalGrid(sheet),headers=grid[0],rows=grid.slice(1),col=key=>headers.indexOf(key),find=name=>rows.find(row=>row[col('供应商名称')]===name);
-    assert.deepEqual(headers,C.NORMAL_HEADERS);assert.deepEqual(headers.slice(5,9),['本次申请付款金额','摘要','应付时间','预估时间']);assert.equal(rows.length,9);assert.deepEqual(sheet['!merges']||[],[],'正常付款逐行分类，输出不带源分类合并');
+    await analyze();const book=await download(),sheet=book.Sheets.正常付款,grid=normalGrid(sheet),headers=grid[0],rows=grid.slice(1),col=key=>headers.indexOf(key),find=name=>rows.find(row=>row[col('供应商全称')]===name);
+    assert.deepEqual(headers,C.NORMAL_HEADERS);assert.deepEqual(headers.slice(0,8),C.PAYMENT_HEADERS);assert.equal(rows.length,9);assert.deepEqual(sheet['!merges']||[],[],'正常付款逐行分类，输出不带源分类合并');
     assert(!find('谈判无OA排除'));assert(!find('谈判有OA排除'));
     const expectedDates={'空OA唯一候选':'2026年11月25日','空白分类多候选':'2026年11月21日','有OA已结清':'2026年11月22日','零额缺日期':'','台账否命中谈判表':'月底协商','台账空申请分类谈判':'2026年11月24日','别名表头本行日期':'2026年11月25日','月底先录入':'2026年10月25日','调整后同申请周':'2026年10月20日'};
     const originalAmounts=Object.fromEntries(Object.values(data.records).flat().map(record=>[record['供应商名称'],record['申请付款金额']]));
@@ -74,12 +74,12 @@ function fixture() {
     for(const [name,expected] of Object.entries(expectedDates)){
       const record=find(name);assert(record,name+'应纳入');assert.equal(record[col('应付时间')],expected,name+'应付时间取台账本行并将月底调整为25日');assert.equal(record[col('本次申请付款金额')],originalAmounts[name]);assert.equal(record[col('预估时间')],name==='零额缺日期'?'2027年1月1日':'');
       const excelRow=rows.indexOf(record)+2;
-      if(record[col('跟单员')]==='李奇')assert.equal(sheet[X.utils.encode_cell({r:excelRow-1,c:col('剩余金额')})].f,undefined,'李奇保留原余额值，不使用申请金额重算');
-      else assert.equal(sheet[X.utils.encode_cell({r:excelRow-1,c:col('剩余金额')})].f,`F${excelRow}-N${excelRow}`,'其他人余额公式跟随实际行');
-      if(blankNames.includes(name)){assert.equal(record[col('对公付款0A流程号')],'未提交OA');assert.equal(record[col('是否对账')],'未对账');for(const field of FLOW)assert.equal(record[col(field)],'',name+'不填'+field);}
+      if(record[col('对接人')]==='李奇')assert.equal(sheet[X.utils.encode_cell({r:excelRow-1,c:col('剩余金额')})].f,undefined,'李奇保留原余额值，不使用申请金额重算');
+      else assert.equal(sheet[X.utils.encode_cell({r:excelRow-1,c:col('剩余金额')})].f,`${X.utils.encode_col(col('本次申请付款金额'))}${excelRow}-${X.utils.encode_col(col('已付金额'))}${excelRow}`,'其他人余额公式跟随实际行');
+      if(blankNames.includes(name)){assert.equal(record[col('合同编号')],'未提交OA');assert.equal(record[col('是否对账')],'未对账');for(const field of FLOW)assert.equal(record[col(field)],'',name+'不填'+field);}
     }
     assert.deepEqual(['合同总金额','已付金额','剩余金额','是否结清'].map(h=>find('空OA唯一候选')[col(h)]),[1000,300,700,'否']);
-    assert.equal(find('有OA已结清')[col('对公付款0A流程号')],flowCode(102));assert.equal(find('有OA已结清')[col('流程编号')],flowCode(102));assert.equal(find('有OA已结清')[col('已付金额')],102);assert.equal(find('有OA已结清')[col('剩余金额')],0);
+    assert.equal(find('有OA已结清')[col('合同编号')],flowCode(102));assert.equal(find('有OA已结清')[col('流程编号')],flowCode(102));assert.equal(find('有OA已结清')[col('已付金额')],102);assert.equal(find('有OA已结清')[col('剩余金额')],0);
     assert.equal(find('零额缺日期')[col('本次申请付款金额')],0);assert.equal(find('零额缺日期')[col('是否结清')],'是');assert.equal(find('零额缺日期')[col('申请付款的日期')],'2026/12/21周');
     for(const [name,header,iso] of [['空OA唯一候选','应付时间','2026-11-25'],['零额缺日期','预估时间','2027-01-01'],['空OA唯一候选','开票时间','2026-11-01'],['空OA唯一候选','登记月份','2026-11-01'],['空OA唯一候选','申请日期','2026-10-10']])assertNativeDate(sheet,name,header,iso);
     assert.equal(find('空OA唯一候选')[col('登记月份')],'2026年11月');assert.equal(find('空OA唯一候选')[col('开票时间')],'2026年11月1日');assert.equal(find('空OA唯一候选')[col('申请日期')],'2026年10月10日');
@@ -88,17 +88,17 @@ function fixture() {
     assert.equal(find('空OA唯一候选')[col('是否提交付款申请单')],'已提交','纸质申请与OA号独立');
     assert.equal(find('台账空申请分类谈判')[col('是否提交付款申请单')],'未申请','申请分类不改变台账纳入，只影响申请归属');
     const expectedOrder=['月底先录入','调整后同申请周','空白分类多候选','有OA已结清','空OA唯一候选','台账空申请分类谈判','别名表头本行日期','零额缺日期','台账否命中谈判表'];
-    assert.deepEqual(rows.map(row=>row[col('供应商名称')]),expectedOrder,'按调整后的申请周排序，同周保持源序');
+    assert.deepEqual(rows.map(row=>row[col('供应商全称')]),expectedOrder,'按调整后的申请周排序，同周保持源序');
     for(const [name,week] of [['月底先录入','2026/10/12周'],['调整后同申请周','2026/10/12周'],['空OA唯一候选','2026/11/16周']]){
       const record=find(name);assert.equal(record[col('申请付款的日期')],week);assertNativeDate(sheet,name,'应付时间');assertNativeDate(sheet,name,'申请付款的日期',week.slice(0,-1).replaceAll('/','-'),'yyyy/mm/dd"周"');
     }
     const preview=await frame.locator('#normalPreview tbody tr').evaluateAll(nodes=>nodes.map(row=>[...row.cells].map(cell=>cell.textContent)));
-    assert.deepEqual(preview.map(row=>row[col('供应商名称')]),expectedOrder,'预览与导出排序一致');
-    for(const record of rows){const shown=preview.find(row=>row[col('供应商名称')]===record[col('供应商名称')]);for(const key of ['对公付款0A流程号','摘要',...DATE_HEADERS,...FLOW])assert.equal(shown[col(key)],String(record[col(key)]));}
-    for(const [r,record] of rows.entries())assert.equal(preview.find(row=>row[col('供应商名称')]===record[col('供应商名称')])[col('本次申请付款金额')],X.utils.format_cell(sheet['F'+(r+2)]),'金额列预览和导出格式一致');
+    assert.deepEqual(preview.map(row=>row[col('供应商全称')]),expectedOrder,'预览与导出排序一致');
+    for(const record of rows){const shown=preview.find(row=>row[col('供应商全称')]===record[col('供应商全称')]);for(const key of ['合同编号','付款事由',...DATE_HEADERS,...FLOW])assert.equal(shown[col(key)],String(record[col(key)]));}
+    for(const [r,record] of rows.entries())assert.equal(preview.find(row=>row[col('供应商全称')]===record[col('供应商全称')])[col('本次申请付款金额')],X.utils.format_cell(sheet[X.utils.encode_cell({r:r+1,c:col('本次申请付款金额')})]),'金额列预览和导出格式一致');
     const redRow=rows.indexOf(find('空OA唯一候选'))+2;
     assert(/^FF0000$/.test(sheet['A'+redRow].s.fgColor.rgb),'已匹配纸质申请行标红，排序后跟随记录');
-    assert.equal(book.Sheets.谈判付款.I2.v,'2026-12-31','谈判原应付日期保留');
+    assert.equal(book.Sheets.谈判付款.G2.v,'2026-12-31','谈判原应付日期保留');
     const progress=X.utils.sheet_to_json(book.Sheets.付款进度整理,{defval:''});assert.equal(progress.find(row=>row.供应商名称==='空OA唯一候选').应付时间,'','付款进度的台账匹配规则不变，原OA号空白时不借用正常付款的日期');
     assert.equal(data.ledger.Sheets['对账明细-李奇'].I2.v,'2026-11-30');assert.equal(data.ledger.Sheets['对账明细-李奇'].I6.v,'2026-10-31','上传源台账不改写');
     assert.equal(await frame.locator('#pendingCount').innerText(),'0');
@@ -111,7 +111,7 @@ function fixture() {
     await upload('ledger',bad);await analyze();
     await frame.locator('[data-issue-id^="classification:"]').first().waitFor();
     assert(await frame.locator('#download').isDisabled());
-    const badNames=await frame.locator('#normalPreview tbody tr td:nth-child(3)').allTextContents();
+    const badNames=await frame.locator('#normalPreview tbody tr td:nth-child('+(col('供应商全称')+1)+')').allTextContents();
     for(const name of ['空OA唯一候选','空白分类多候选','别名表头本行日期'])assert(!badNames.includes(name),'异常/缺列不能按空白纳入');
     assert.equal(await frame.locator('[data-issue-id^="classification-header:"]').count(),1);
     const corrected=X.read(encode(data.ledger),{cellNF:true});
@@ -123,19 +123,19 @@ function fixture() {
     await dateInput.fill('2026-12-15');assert(await frame.locator('#download').isDisabled(),'填写但未确认不能下载');
     await dateIssue.getByRole('button',{name:'确认付款日期'}).click();
     const refreshed=await download(),latest=normalRecords(refreshed.Sheets.正常付款);
-    assert.equal(latest.length,9);assert.equal(latest.find(row=>row.供应商名称==='空OA唯一候选').应付时间,'2026年12月1日','替换台账采用最新本行日期');
-    assert.equal(latest.find(row=>row.供应商名称==='零额缺日期').预估时间,'2026年12月15日','没有预估列也必须手工填写，不能按账期自动放行');
-    assert.equal(latest.find(row=>row.供应商名称==='零额缺日期')['申请付款的日期'],'2026/12/07周','人工日期同步生成申请周');
+    assert.equal(latest.length,9);assert.equal(latest.find(row=>row.供应商全称==='空OA唯一候选').应付时间,'2026年12月1日','替换台账采用最新本行日期');
+    assert.equal(latest.find(row=>row.供应商全称==='零额缺日期').预估时间,'2026年12月15日','没有预估列也必须手工填写，不能按账期自动放行');
+    assert.equal(latest.find(row=>row.供应商全称==='零额缺日期')['申请付款的日期'],'2026/12/07周','人工日期同步生成申请周');
     await frame.locator('#onlyPending').uncheck();await dateInput.fill('');
     assert(await frame.locator('#download').isDisabled());assert.equal(await frame.locator('#pendingCount').innerText(),'1');
     await dateIssue.getByRole('button',{name:'确认付款日期'}).click();assert(await frame.locator('#download').isDisabled());
     await dateInput.fill('2026-12-28');await dateIssue.getByRole('button',{name:'确认付款日期'}).click();
-    const amended=normalRecords((await download()).Sheets.正常付款).find(row=>row.供应商名称==='零额缺日期');
+    const amended=normalRecords((await download()).Sheets.正常付款).find(row=>row.供应商全称==='零额缺日期');
     assert.equal(amended.预估时间,'2026年12月28日');assert.equal(amended['申请付款的日期'],'2026/12/14周');
     await upload('ledger',corrected);await analyze();assert(await frame.locator('#download').isDisabled());assert.equal(await dateInput.inputValue(),'','重复上传不能套用上次人工日期');
     assert.match(await dateIssue.innerText(),/上次确认的付款日期：2026-12-28；确认时间：\d{4}-\d{2}-\d{2}/);
     await dateIssue.getByRole('button',{name:'沿用上次付款日期'}).click();
-    assert.equal(normalRecords((await download()).Sheets.正常付款).find(row=>row.供应商名称==='零额缺日期').预估时间,'2026年12月28日');
+    assert.equal(normalRecords((await download()).Sheets.正常付款).find(row=>row.供应商全称==='零额缺日期').预估时间,'2026年12月28日');
     await page.reload({waitUntil:'networkidle'});
     for(const role of ['ledger','applications','oa','negotiated'])await upload(role,role==='ledger'?corrected:data[role]);
     await analyze();assert(await frame.locator('#download').isDisabled());
@@ -165,33 +165,33 @@ function fixture() {
     li.W6={t:'n',v:46371,f:'DATE(2026,12,15)',z:'yyyy"年"m"月"'};
     await upload('ledger',months);await analyze();
     const monthly=await download(),monthlySheet=monthly.Sheets.正常付款,monthlyRows=normalRecords(monthlySheet);
-    assert.deepEqual(monthlyRows.map(row=>row.供应商名称),['空白分类多候选','有OA已结清','空OA唯一候选','调整后同申请周','台账空申请分类谈判','别名表头本行日期','月底先录入','零额缺日期','台账否命中谈判表'],'按预估月份25日计算出的申请日期参与稳定排序');
+    assert.deepEqual(monthlyRows.map(row=>row.供应商全称),['空白分类多候选','有OA已结清','空OA唯一候选','调整后同申请周','台账空申请分类谈判','别名表头本行日期','月底先录入','零额缺日期','台账否命中谈判表'],'按预估月份25日计算出的申请日期参与稳定排序');
     for(const [name,month,week] of [['空OA唯一候选','2026年11月','2026/11/16周'],['调整后同申请周','2026年11月','2026/11/16周'],['月底先录入','2026年12月','2026/12/14周']]){
-      const record=monthlyRows.find(row=>row.供应商名称===name);
+      const record=monthlyRows.find(row=>row.供应商全称===name);
       assert.equal(record.应付时间,'');assert.equal(record.预估时间,month);assert.equal(record['申请付款的日期'],week);
       assertNativeDate(monthlySheet,name,'预估时间',undefined,'yyyy"年"m"月"');
       assertNativeDate(monthlySheet,name,'申请付款的日期',week.slice(0,-1).replaceAll('/','-'),'yyyy/mm/dd"周"');
     }
     const monthPreview=await frame.locator('#normalPreview tbody tr').evaluateAll(nodes=>nodes.map(row=>[...row.cells].map(cell=>cell.textContent)));
-    assert.deepEqual(monthPreview.map(row=>row[col('供应商名称')]),monthlyRows.map(row=>row.供应商名称));
-    for(const record of monthlyRows){const shown=monthPreview.find(row=>row[col('供应商名称')]===record.供应商名称);for(const key of ['应付时间','预估时间','申请付款的日期'])assert.equal(shown[col(key)],record[key]);}
+    assert.deepEqual(monthPreview.map(row=>row[col('供应商全称')]),monthlyRows.map(row=>row.供应商全称));
+    for(const record of monthlyRows){const shown=monthPreview.find(row=>row[col('供应商全称')]===record.供应商全称);for(const key of ['应付时间','预估时间','申请付款的日期'])assert.equal(shown[col(key)],record[key]);}
     assert.equal(await frame.locator('#pendingCount').innerText(),'0');
     const concrete=X.read(encode(months),{cellNF:true}),concreteLi=concrete.Sheets['对账明细-李奇'];
     concreteLi.W2={t:'s',v:'2026-11-30'};concreteLi.W7={t:'s',v:'2026-11-18'};concreteLi.W6={t:'s',v:'2026-12-31'};
     await upload('ledger',concrete);await analyze();
     const dated=await download(),datedSheet=dated.Sheets.正常付款,datedRows=normalRecords(datedSheet);
-    assert.deepEqual(datedRows.map(row=>row.供应商名称),['空白分类多候选','调整后同申请周','有OA已结清','空OA唯一候选','台账空申请分类谈判','别名表头本行日期','月底先录入','零额缺日期','台账否命中谈判表']);
+    assert.deepEqual(datedRows.map(row=>row.供应商全称),['空白分类多候选','调整后同申请周','有OA已结清','空OA唯一候选','台账空申请分类谈判','别名表头本行日期','月底先录入','零额缺日期','台账否命中谈判表']);
     for(const [name,estimate,week] of [['空OA唯一候选','2026年11月30日','2026/11/16周'],['调整后同申请周','2026年11月18日','2026/11/09周'],['月底先录入','2026年12月31日','2026/12/14周'],['零额缺日期','2027年1月1日','2026/12/21周']]){
-      const record=datedRows.find(row=>row.供应商名称===name);assert.equal(record.应付时间,'');assert.equal(record.预估时间,estimate);assert.equal(record['申请付款的日期'],week);
+      const record=datedRows.find(row=>row.供应商全称===name);assert.equal(record.应付时间,'');assert.equal(record.预估时间,estimate);assert.equal(record['申请付款的日期'],week);
     }
     const datedPreview=await frame.locator('#normalPreview tbody tr').evaluateAll(nodes=>nodes.map(row=>[...row.cells].map(cell=>cell.textContent)));
-    assert.deepEqual(datedPreview.map(row=>row[col('供应商名称')]),datedRows.map(row=>row.供应商名称));
+    assert.deepEqual(datedPreview.map(row=>row[col('供应商全称')]),datedRows.map(row=>row.供应商全称));
     for(const [r,record] of datedRows.entries()){
       const excelRow=r+2;
       for(const key of ['应付时间','预估时间','申请付款的日期'])assert.equal(datedPreview[r][col(key)],record[key]);
-      assert.equal(record['本次申请付款金额'],originalAmounts[record.供应商名称]);
-      assert.equal(datedSheet['P'+excelRow].f,record.跟单员==='李奇'?undefined:`F${excelRow}-N${excelRow}`);
-      if(record.供应商名称==='空OA唯一候选')assert.equal(datedSheet['A'+excelRow].s.fgColor.rgb,'FF0000','预估日期排序后标红跟随原记录');
+      assert.equal(record['本次申请付款金额'],originalAmounts[record.供应商全称]);
+      assert.equal(datedSheet[X.utils.encode_cell({r:excelRow-1,c:col('剩余金额')})].f,record.对接人==='李奇'?undefined:`${X.utils.encode_col(col('本次申请付款金额'))}${excelRow}-${X.utils.encode_col(col('已付金额'))}${excelRow}`);
+      if(record.供应商全称==='空OA唯一候选')assert.equal(datedSheet['A'+excelRow].s.fgColor.rgb,'FF0000','预估日期排序后标红跟随原记录');
     }
     assert.equal(concreteLi.W2.v,'2026-11-30','原预估日期不改写');assert.equal(await frame.locator('#pendingCount').innerText(),'0');
 
@@ -199,7 +199,7 @@ function fixture() {
     const repeated=X.utils.sheet_to_json(multipleApplications.Sheets.付款申请汇总,{header:1,raw:true})[1].slice();repeated[0]='2026-10-15';
     X.utils.sheet_add_aoa(multipleApplications.Sheets.付款申请汇总,[repeated],{origin:-1});
     await upload('ledger',data.ledger);await upload('applications',multipleApplications);await analyze();
-    const multi=await download(),multiSheet=multi.Sheets.正常付款,multiGrid=normalGrid(multiSheet),multiRecord=normalRecords(multiSheet).find(row=>row.供应商名称==='空OA唯一候选');
+    const multi=await download(),multiSheet=multi.Sheets.正常付款,multiGrid=normalGrid(multiSheet),multiRecord=normalRecords(multiSheet).find(row=>row.供应商全称==='空OA唯一候选');
     assert.equal(multiRecord.申请日期,'2026年10月10日；2026年10月15日');
     assert.equal(multiRecord.提交时间汇总,'2026-10-10-100.00\n2026-10-15-100.00');
     for(const key of ['申请日期','提交时间汇总'])assert.equal(normalCell(multiSheet,'空OA唯一候选',key).t,'s','多日期摘要保留文本，不能转成单个日期');
@@ -208,7 +208,7 @@ function fixture() {
     for(const name of expectedOrder)for(const key of ['本次申请付款金额','开票金额','合同总金额','已付金额','剩余金额'])assert.equal(normalCell(multiSheet,name,key).t,'n','金额字段保留数值');
     for(const key of headers)assert.equal(normalCell(multiSheet,'空OA唯一候选',key).s.fgColor.rgb,'FF0000','整行标红包括日期字段');
     const multiPreview=await frame.locator('#normalPreview tbody tr').evaluateAll(nodes=>nodes.map(row=>[...row.cells].map(cell=>cell.textContent)));
-    const shownMulti=multiPreview.find(row=>row[col('供应商名称')]==='空OA唯一候选');
+    const shownMulti=multiPreview.find(row=>row[col('供应商全称')]==='空OA唯一候选');
     for(const key of ['申请日期','提交时间汇总'])assert.equal(shownMulti[col(key)],multiRecord[key]);
     assert.deepEqual(errors,[]);
     console.log(JSON.stringify({status:'PASS',base,normalRows:9,nativeExcelDates:true,multipleDateText:true,manualDateRequired:true,clearingBlocksDownload:true,reuploadClearsManualDate:true,classification:'merged 是 applies to every source row before filtering; 否/blank included',emptyOA:'fixed 未提交OA and five blank flow fields even with candidates',due:'normal due day capped at 25; month-only, exact and manually confirmed estimates use day 25 cap for previous-week application date and stable sort; native Excel dates retain preview display; source/negotiated/progress due unchanged',financial:'李奇合同口径原值保留/no false overpayment; others zero/settled/formulas/highlights',invalidClassification:'error/value/missing column excluded with review'}));

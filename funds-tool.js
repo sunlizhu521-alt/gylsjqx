@@ -77,11 +77,15 @@
   }
   function preview(id, headers, rows, date1904=false, exported=false) {
     const table = document.createElement('table'), head = table.createTHead().insertRow(), body = table.createTBody();
-    const bands=id==='negotiatedPreview'?(result?.negotiated.headerBands||[]):[],lowerHead=bands.length?table.tHead.insertRow():null;
+    const bands=id==='negotiatedPreview'?(result?.negotiated.headerBands||[]).flatMap(band=>{
+      const columns=result.negotiated.columnOrder.flatMap((source,c)=>source>=band.startCol&&source<=band.endCol?[c]:[]),parts=[];
+      for(const c of columns){const last=parts.at(-1);if(last&&c===last.endCol+1)last.endCol=c;else parts.push({...band,startCol:c,endCol:c});}
+      return parts;
+    }):[],lowerHead=bands.length?table.tHead.insertRow():null;
     if(lowerHead)table.classList.add('month-header-preview');
     const appliedRows = new Set(result?.highlights?.normalRows || []), appliedCells = new Set(result?.highlights?.negotiatedCells || []), paidCells = new Set(result?.highlights?.negotiatedPaidCells || []);
     const manualBatchCells = new Set(result?.manualBatchCells || []);
-    const singleLineHeaders=['流程编号','付款自然周','申请付款的日期',...(id==='progressPreview'?['对公付款OA号','申请日期','应付时间']:[]),...(id==='normalPreview'?['对公付款0A流程号','应付时间','预估时间','开票时间','OA合同编号']:[]),...(id==='negotiatedSummaryPreview'?['对公付款0A流程号']:[])];
+    const singleLineHeaders=['流程编号','付款自然周','申请付款的日期','合同编号',...(id==='progressPreview'?['对公付款OA号','申请日期','应付时间']:[]),...(id==='normalPreview'?['对公付款0A流程号','应付时间','预估时间','开票时间','OA合同编号']:[]),...(id==='negotiatedSummaryPreview'?['对公付款0A流程号']:[])];
     const hiddenColumns=headers.map(title=>id==='normalPreview'&&FundsCore.NORMAL_HIDDEN_HEADERS.includes(title));
     const flowColumn=headers.map(title=>singleLineHeaders.includes(String(title).normalize('NFKC').replace(/\s+/g,'')));
     for (const [i,title] of headers.entries()) {

@@ -72,25 +72,29 @@ function addOriginalBands(input,headerRow){
 }
 function verify(bytes,input,headerRow,double){
  const saved=read(bytes),sheet=saved.Sheets.谈判付款,source=input.negotiated.book.Sheets[sourceName],first=headerRow+2;
+ const result=C.build(input),order=result.negotiated.columnOrder,move=a=>{const p=X.utils.decode_cell(a);return X.utils.encode_cell({r:p.r,c:order.indexOf(p.c)});};
+ const moveFormula=f=>f?.split(/("(?:[^"]|"")*")/g).map((part,i)=>i%2?part:part.replace(/(\$?)([A-Z]+)(\$?\d+)/g,(_,absolute,col,row)=>absolute+X.utils.encode_col(order.indexOf(X.utils.decode_col(col)))+row)).join('');
  assert.equal(X.utils.decode_range(sheet['!ref']).e.r,X.utils.decode_range(source['!ref']).e.r);
- assert.deepEqual(sheet['!merges'],source['!merges'],'原合并范围保留');
+ assert.deepEqual(sheet['!merges'],source['!merges'].map(m=>({s:X.utils.decode_cell(move(X.utils.encode_cell(m.s))),e:X.utils.decode_cell(move(X.utils.encode_cell(m.e)))})),'原合并关系随列迁移');
  for(const [a,c]of Object.entries(source))if(/^[A-Z]+[1-9]\d*$/.test(a)){
-  const p=X.utils.decode_cell(a),actual=sheet[a];
+  const p=X.utils.decode_cell(a),actual=sheet[move(a)];
   if(p.r<=headerRow){
    if(c.v==null)continue;
-   const expected=typeof c.v==='number'&&c.z&&X.SSF.is_date(c.z)?X.SSF.format(c.z,c.v):c.v;
+   const renamed=result.negotiated.leadingColumns.includes(p.c)&&p.r>=headerRow-Number(double);
+   const expected=renamed?result.negotiated.headers[p.c]:typeof c.v==='number'&&c.z&&X.SSF.is_date(c.z)?X.SSF.format(c.z,c.v):c.v;
    assert.equal(actual?.v,expected,a+' 原表头保留');
   }else if(!['E','F','G'].includes(X.utils.encode_col(p.c))){
-   assert.equal(actual?.f,c.f,a+' 原公式保留');
+   assert.equal(actual?.f,moveFormula(c.f),a+' 原公式引用随列迁移');
    if(c.z&&X.SSF.is_date(c.z))continue;
    assert.equal(actual?.v,c.v,a+' 原金额及文字保留');
   }
  }
- assert.match(sheet['Q'+first].c[0].t,/金额批注跟随原记录/);
- assert.equal(sheet['N'+first].c[0].t,'合并备注批注');
- assert.equal(saved.Sheets.辅助引用.B2.f,"'谈判付款'!$D$"+first+'+A2');
+ assert.match(sheet[move('Q'+first)].c[0].t,/金额批注跟随原记录/);
+ assert.equal(sheet[move('N'+first)].c[0].t,'合并备注批注');
+ const amountCol=X.utils.encode_col(order.indexOf(3));
+ assert.equal(saved.Sheets.辅助引用.B2.f,"'谈判付款'!$"+amountCol+'$'+first+'+A2');
  assert.equal(saved.Sheets.辅助引用.B3.f,input.negotiated.book.Sheets.辅助引用.B3.f);
- assert.equal(saved.Workbook.Names.find(n=>n.Name==='谈判金额范围').Ref,"'谈判付款'!$D$"+first+':$D$'+(first+2));
+ assert.equal(saved.Workbook.Names.find(n=>n.Name==='谈判金额范围').Ref,"'谈判付款'!$"+amountCol+'$'+first+':$'+amountCol+'$'+(first+2));
  assert.equal(X.utils.decode_range(sheet['!autofilter'].ref).s.r,headerRow);
  assert.equal(C.build({...input,negotiated:{book:saved,name:'重传.xlsx',sheetName:'谈判付款'}}).negotiated.headerRow,headerRow);
  return saved;
@@ -108,7 +112,7 @@ function verify(bytes,input,headerRow,double){
    const headerRow=offset+Number(double),before=JSON.stringify(input);
    for(const role of roles)await frame.locator('#'+role+'File:not([disabled])').setInputFiles({name:'合成-'+role+'.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:write(input[role].book)});
    for(let round=0;round<2;round++){
-    await frame.locator('#analyze:not([disabled])').click();await frame.locator('#download:not([disabled])').waitFor({timeout:30000});
+    await frame.locator('#analyze:not([disabled])').click();await frame.locator('#download:not([disabled])').waitFor({timeout:30000}).catch(async error=>{throw Error(`offset=${offset}, double=${double}, round=${round}: ${await frame.locator('#status').innerText()}; ${error.message}`);});
     assert.equal(await frame.locator('#pendingCount').innerText(),'0');
     assert.equal(await frame.locator('#negotiatedPreview thead tr').count(),double?2:1);
     assert.equal(await frame.locator('#negotiatedPreview tbody tr').count(),3);

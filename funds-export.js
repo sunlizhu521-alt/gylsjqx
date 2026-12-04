@@ -33,7 +33,22 @@ window.FundsExport = async function(sourceBytes, result) {
   if(!sheetData)throw Error('谈判付款表缺少单元格数据');
   const originalRange=result.negotiated.sourceRange||XLSX.utils.decode_range(first(sheet,'dimension')?.getAttribute('ref')||'A1');
   const managedColumns=result.negotiated.managedColumns?new Set(result.negotiated.managedColumns):null;
-  if(managedColumns&&result.negotiated.columnOrder?.some((c,i)=>c!==i))throw Error('谈判付款原列顺序不能变更，未生成移动保留列的文件');
+  const leadingHeaders=['对接人','供应商全称','付款主体','合同编号','本次申请付款金额','付款事由','应付时间','账期'];
+  const leading=result.negotiated.leadingColumns,requestedOrder=result.negotiated.columnOrder;
+  const allowedOrder=Array.isArray(leading)&&leading.length===leadingHeaders.length&&new Set(leading).size===leading.length&&
+    leading.every((c,i)=>Number.isInteger(c)&&c>=0&&c<result.negotiated.headers.length&&result.negotiated.headers[c]===leadingHeaders[i])&&
+    JSON.stringify(requestedOrder)===JSON.stringify([...leading,...result.negotiated.headers.map((_,c)=>c).filter(c=>!leading.includes(c))]);
+  if(leading&&!allowedOrder)throw Error('谈判付款前八列顺序无效，未改动原工作表');
+  if(managedColumns&&requestedOrder?.some((c,i)=>c!==i)&&!allowedOrder)throw Error('谈判付款原列顺序不能变更，未生成移动保留列的文件');
+  if(allowedOrder&&zip.file(relPath(sheetPath))){
+    const relations=await parse(zip,relPath(sheetPath));
+    for(const relation of elements(relations,'Relationship').filter(r=>r.getAttribute('Type')===R+'/table')){
+      const table=first(await parse(zip,resolve(sheetPath,relation.getAttribute('Target'))),'table');
+      if(!table)continue;
+      const start=XLSX.utils.decode_range(table.getAttribute('ref')).s.c;
+      if(elements(table,'tableColumn').some((column,i)=>requestedOrder.indexOf(start+i)!==start+i||column.getAttribute('name')!==result.negotiated.headers[start+i]))throw Error('谈判付款含受列顺序或表头调整影响的结构化表，无法安全保留结构化公式；请先将该表转换为普通区域后重新上传');
+    }
+  }
   const managedColumn=c=>!managedColumns||managedColumns.has(c);
   const managedAddress=address=>managedColumn(XLSX.utils.decode_cell(address).c);
   const manualAddresses=result.manualBatchCells??[];
@@ -232,14 +247,15 @@ window.FundsExport = async function(sourceBytes, result) {
   };
   const fitSheet=(doc,end,headerRow=0,review=false,progress=false,multiline=false)=>{
     const scoped=c=>doc!==sheet||managedColumn(result.negotiated.columnOrder?.[c]??c);
-    const batch=doc===sheet&&result.negotiated.batchLayout,detailColumn=batch?result.negotiated.headers.findIndex(h=>String(h).trim()==='谈判明细'):-1;
+    const batch=doc===sheet&&result.negotiated.batchLayout,sourceDetailColumn=batch?result.negotiated.headers.findIndex(h=>String(h).trim()==='谈判明细'):-1;
+    const detailColumn=sourceDetailColumn<0?-1:result.negotiated.columnOrder?.indexOf(sourceDetailColumn)??sourceDetailColumn;
     const data=first(doc,'sheetData');let cols=first(doc,'cols');
     if(!cols){cols=create(doc,'cols');doc.documentElement.insertBefore(cols,data);}
     const oldCols=[...cols.children],widths=Array(end.c+1).fill(12),merges=elements(doc,'mergeCell').map(m=>XLSX.utils.decode_range(m.getAttribute('ref'))),merged=new Map(merges.map(range=>[XLSX.utils.encode_cell(range.s),range.e.c-range.s.c+1]));
     const rows=new Map(elements(data,'row').map(row=>[Number(row.getAttribute('r'))-1,row])),cells=new Map(elements(data,'c').map(c=>[c.getAttribute('r'),c]));
     const ensureCell=(r,c)=>{const address=XLSX.utils.encode_cell({r,c});if(cells.has(address))return cells.get(address);let row=rows.get(r);if(!row){row=create(doc,'row',{r:r+1});data.insertBefore(row,[...data.children].find(e=>Number(e.getAttribute('r'))>r+1)||null);rows.set(r,row);}const cell=create(doc,'c',{r:address});row.insertBefore(cell,[...row.children].find(e=>XLSX.utils.decode_cell(e.getAttribute('r')).c>c)||null);cells.set(address,cell);return cell;};
     const styleId=c=>{const point=XLSX.utils.decode_cell(c.getAttribute('r')),column=oldCols.find(e=>Number(e.getAttribute('min'))<=point.c+1&&Number(e.getAttribute('max'))>=point.c+1);return Number(c.getAttribute('s')??c.parentElement.getAttribute('s')??column?.getAttribute('style')??0);};
-    const flowColumns=new Set();for(let c=0;c<=end.c;c++)if(scoped(c)&&['流程编号','付款自然周','申请付款的日期'].includes(cellText(ensureCell(headerRow,c)).normalize('NFKC').replace(/\s+/g,'')))flowColumns.add(c);
+    const flowColumns=new Set();for(let c=0;c<=end.c;c++)if(scoped(c)&&['流程编号','合同编号','付款自然周','申请付款的日期'].includes(cellText(ensureCell(headerRow,c)).normalize('NFKC').replace(/\s+/g,'')))flowColumns.add(c);
     const singleLineColumns=new Set(flowColumns),dateColumns=new Set();
     if(doc!==sheet)for(let c=0;c<=end.c;c++){const title=cellText(ensureCell(headerRow,c));if(['对公付款0A流程号','对公付款OA流程号','应付时间','预估时间','开票时间','OA合同编号',...(progress?['对公付款OA号','申请日期','应付时间']:[])].includes(title))singleLineColumns.add(c);if(['开票时间','应付时间','预估时间'].includes(title)||progress&&['申请日期','应付时间'].includes(title))dateColumns.add(c);}
     const populatedColumns=new Set(),populatedRows=new Set();
@@ -497,14 +513,45 @@ window.FundsExport = async function(sourceBytes, result) {
       return groups(a.c,b.c).map(([start,end])=>format(start,a)+':'+format(end,b));
     };
     const singleRange=ref=>{const parts=ranges(ref);if(parts.length!==1)throw Error('日期列调整会拆分原合并或表格范围 '+ref+'，已停止导出以保留原结构');return parts[0];};
-    const formula=(text,local=true)=>text.split(/("(?:[^"]|"")*")/g).map((part,index)=>index%2?part:part.replace(/(^|[^A-Z0-9_.\]'])((?:'(?:[^']|'')+'|[A-Z_\u4e00-\u9fff][A-Z0-9_.\u4e00-\u9fff]*)!)?(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})(?![A-Z0-9_(])/gi,(match,prefix,token,ref)=>{
-      const name=token?.slice(0,-1).replace(/^'|'$/g,'').replace(/''/g,"'");if(name?name!=='谈判付款':!local)return match;
-      const parts=ranges(ref).map(range=>(token||'')+range);return prefix+(parts.length>1?'('+parts.join(',')+')':parts[0]);
-    })).join('');
+    const fullFilterRange=XLSX.utils.encode_range({s:{r:result.negotiated.headerRow||0,c:0},e:{r:maxRow,c:maxColumn}});
+    const layoutRange=(doc,el,value)=>{
+      if(doc!==sheet)return null;
+      if(el.localName==='dimension')return XLSX.utils.encode_range({s:{r:originalRange.s.r,c:0},e:{r:maxRow,c:maxColumn}});
+      if(el.localName==='autoFilter')return fullFilterRange;
+      if(el.localName==='sortState'){
+        const range=XLSX.utils.decode_range(value);
+        if(el.parentElement?.localName==='autoFilter'||range.s.c<=originalRange.s.c&&range.e.c>=originalRange.e.c)return XLSX.utils.encode_range({s:{r:range.s.r,c:0},e:{r:range.e.r,c:maxColumn}});
+      }
+      return null;
+    };
+    const reshaped=ref=>{const [left,right]=ref.split(':');if(!right)return false;const a=reference(left),b=reference(right);for(let c=a.c;c<=b.c;c++)if(column(c)!==column(a.c)+c-a.c)return true;return false;};
+    const positionFunctions=/\b(?:INDIRECT|OFFSET|COLUMN|COLUMNS|ADDRESS)\s*\(/i;
+    const orderedFunctions=/\b(?:INDEX|(?:X|V|H)?LOOKUP|X?MATCH|CHOOSECOLS|CHOOSEROWS|SUMPRODUCT|MMULT|TRANSPOSE|FILTER|SORT|SORTBY|UNIQUE|SUMIFS?|COUNTIFS?|AVERAGEIFS?|MINIFS|MAXIFS)\s*\(/i;
+    const changedNames=new Set();
+    const formula=(text,local=true,check=true)=>{
+      // These functions depend on physical positions, not just A1 references. Do not
+      // silently keep their old column numbers after moving the authorized fields.
+      const code=text.replace(/"(?:[^"]|"")*"/g,'""');
+      const mentionsChangedName=[...changedNames].some(name=>code.split(/[^A-Z0-9_.\u4e00-\u9fff]+/i).some(token=>token.toLowerCase()===name));
+      const mentionsSheet=[oldName,'谈判付款'].some(name=>text.includes(name+'!')||text.includes(quote(name)+'!'));
+      if(check&&positionFunctions.test(code)&&(local||mentionsSheet||mentionsChangedName))throw Error('谈判付款列调整涉及列位置敏感公式 '+text+'，请先在原表核实并调整该公式后重新上传');
+      if(check&&orderedFunctions.test(code)&&mentionsChangedName)throw Error('谈判付款列调整涉及已重排的命名区域公式 '+text+'，请先在原表核实后重新上传');
+      return text.split(/("(?:[^"]|"")*")/g).map((part,index)=>index%2?part:part.replace(/(^|[^A-Z0-9_.\]'])((?:'(?:[^']|'')+'|[A-Z_\u4e00-\u9fff][A-Z0-9_.\u4e00-\u9fff]*)!)?(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})(?![A-Z0-9_(])/gi,(match,prefix,token,ref)=>{
+        const name=token?.slice(0,-1).replace(/^'|'$/g,'').replace(/''/g,"'");if(name?name!=='谈判付款':!local)return match;
+        if(check&&reshaped(ref)&&orderedFunctions.test(code))throw Error('谈判付款列调整会改变公式区域 '+ref+' 的列位置：'+text+'，请先在原表核实后重新上传');
+        const parts=ranges(ref).map(range=>(token||'')+range);return prefix+(parts.length>1?'('+parts.join(',')+')':parts[0]);
+      })).join('');
+    };
+    for(const name of elements(workbook,'definedName')){
+      const local=name.getAttribute('localSheetId')==='0';
+      if(formula(name.textContent,local,false)!==name.textContent)changedNames.add(name.getAttribute('name').toLowerCase());
+    }
     const relocateDocument=doc=>{
       for(const el of doc.getElementsByTagName('*')){
         for(const attr of ['ref','sqref','activeCell','topLeftCell'])if(el.hasAttribute(attr)){
           const value=el.getAttribute(attr);if(!/^\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?(?:\s+\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?)*$/.test(value))continue;
+          const layout=attr==='ref'&&layoutRange(doc,el,value);if(layout){el.setAttribute(attr,layout);continue;}
+          if((el.localName==='mergeCell'||el.localName==='f'&&el.getAttribute('t')==='array')&&reshaped(value))throw Error('谈判付款列调整会改变原合并或数组公式范围 '+value+' 的内部列序，已停止导出以保留原结构');
           el.setAttribute(attr,attr==='sqref'?value.split(/\s+/).flatMap(ranges).join(' '):singleRange(value));
         }
         if(['f','formula','formula1','formula2','calculatedColumnFormula','totalsRowFormula'].includes(el.localName))el.textContent=formula(el.textContent);
@@ -521,7 +568,7 @@ window.FundsExport = async function(sourceBytes, result) {
       c.setAttribute('r',singleRange(address));
     }
     const remapFilters=doc=>{for(const filter of elements(doc,'autoFilter')){
-      const start=XLSX.utils.decode_range(filter.getAttribute('ref')).s.c,nextStart=XLSX.utils.decode_range(singleRange(filter.getAttribute('ref'))).s.c;
+      const original=filter.getAttribute('ref'),start=XLSX.utils.decode_range(original).s.c,nextStart=XLSX.utils.decode_range(layoutRange(doc,filter,original)||singleRange(original)).s.c;
       for(const f of elements(filter,'filterColumn'))f.setAttribute('colId',column(start+Number(f.getAttribute('colId')))-nextStart);
     }};
     remapFilters(sheet);relocateDocument(sheet);
@@ -530,7 +577,10 @@ window.FundsExport = async function(sourceBytes, result) {
       for(const c of children)row.insertBefore(c,first(row,'extLst')||null);row.removeAttribute('spans');
     }
     const cols=first(sheet,'cols');if(cols){const moved=[];for(const col of [...cols.children])for(const [start,end] of groups(Number(col.getAttribute('min'))-1,Number(col.getAttribute('max'))-1)){const next=col.cloneNode(true);next.setAttribute('min',start+1);next.setAttribute('max',end+1);moved.push(next);}cols.replaceChildren(...moved.sort((a,b)=>Number(a.getAttribute('min'))-Number(b.getAttribute('min'))));}
-    for(const name of elements(workbook,'definedName'))name.textContent=formula(name.textContent,name.getAttribute('localSheetId')==='0');
+    for(const name of elements(workbook,'definedName')){
+      if(name.getAttribute('localSheetId')==='0'&&name.getAttribute('name')==='_xlnm._FilterDatabase')name.textContent=quote('谈判付款')+'!'+fullFilterRange.replace(/([A-Z]+)(\d+)/g,'$$$1$$$2');
+      else name.textContent=formula(name.textContent,name.getAttribute('localSheetId')==='0');
+    }
     relocateExternalFormula=text=>formula(text,false);
     const visited=new Set();
     const relocateRelated=async path=>{

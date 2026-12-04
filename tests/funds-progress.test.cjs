@@ -162,7 +162,7 @@ test('旧合同号兼容；新流程编码列存在且为空时不回退；不�
 });
 test('原三表金额、提交标红及公式与上一版一致，进度核对不增加下载阻断',()=>{
  const i=fixture(),first=C.build(i),again=C.build(i);assert.deepEqual(again,first);
- assert.deepEqual(first.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('供应商名称')].v),['合成供应商2','合成供应商3']);
+ assert.deepEqual(first.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('供应商全称')].v),['合成供应商2','合成供应商3']);
  assert.equal(first.normalRows[0][C.NORMAL_HEADERS.indexOf('申请付款的日期')].v,'2026/11/02周');
  assert.equal(first.applicationComments.M2,'申请日期（付款节奏跟进）：2026年11月1日；2026年11月3日');
  set(i,'oa','流程状态',2,'未归档');set(i,'oa','流程状态',6,'未归档');assert.equal(records(C.build(i))[0]['是否已付款'].v,'待核对','谈判付款缺少申请汇总付款列时不由出纳支付记录补判');
@@ -175,7 +175,7 @@ test('没有申请时仍输出固定13列表头与空进度表',()=>{
 
 test('申请分类不被台账谈判标记覆盖，保留旧文件无分类列的兼容',()=>{
  const i=fixture();set(i,'applications','付款分类',2,'正常付款');const r=C.build(i),p=records(r)[0];
- assert.equal(p.付款来源.v,'资金台账');assert.equal(display(p['应付时间']),'2026年11月3日');assert.equal(r.normalRows.some(row=>row[2].v==='合成供应商1'),false);assert(!review(r).some(row=>row[8].v===2&&/付款分类/.test(row[5].v)));
+ assert.equal(p.付款来源.v,'资金台账');assert.equal(display(p['应付时间']),'2026年11月3日');assert.equal(r.normalRows.some(row=>row[C.NORMAL_HEADERS.indexOf('供应商全称')].v==='合成供应商1'),false);assert(!review(r).some(row=>row[8].v===2&&/付款分类/.test(row[5].v)));
  const j=fixture();delete j.applications.book.Sheets.付款申请汇总.F1;assert.equal(display(records(C.build(j))[0]['应付时间']),'2026年11月6日');
 });
 test('多OA换行文本统一显示，最新上传OA状态变化不沿用旧状态',()=>{

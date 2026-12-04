@@ -48,7 +48,7 @@ test('孙立柱以对账时间替代开票时间时忽略缺列表头，输出�
   const i=fixture(),ledger=i.ledger.book,source=ledger.Sheets['对账明细-李奇'],rows=X.utils.sheet_to_json(source,{header:1}),name='对账明细-孙立柱'+suffix;
   const sheet=X.utils.aoa_to_sheet([LH,rows[2]]);sheet.E1.v='对账时间';sheet.E2={t:'s',v:'2026-11-01'};
   delete ledger.Sheets['对账明细-孙立柱'];ledger.Sheets[name]=sheet;ledger.SheetNames=ledger.SheetNames.map(n=>n==='对账明细-孙立柱'?name:n);
-  const before=JSON.stringify(i),r=C.build(i),row=r.normalRows.find(row=>row[1].v==='孙立柱');
+  const before=JSON.stringify(i),r=C.build(i),row=r.normalRows.find(row=>row[C.NORMAL_HEADERS.indexOf('对接人')].v==='孙立柱');
   assert.equal(r.issues.some(q=>q.id==='headers:'+name),false);assert.equal(row[C.NORMAL_HEADERS.indexOf('开票时间')].v,'');assert.equal(row[C.NORMAL_HEADERS.indexOf('本次申请付款金额')].v,100);assert.equal(JSON.stringify(i),before);
  }
 });
@@ -64,7 +64,7 @@ function set(input,role,header,row,value,sheet){const b=input[role].book,s=b.She
 const update=(r,address)=>r.negotiated.updates.find(u=>u.address===address)?.cell;
 const paidReviews=r=>legacyReviews(r).filter(row=>row[5].v.startsWith('已付金额同步核对：'));
 const financial=r=>r.negotiated.rows.map(row=>['已付金额','剩余付款金额','是否结清'].map(h=>row[r.negotiated.headers.indexOf(h)]?.v));
-test('谈判表兼容供应商及OA-申请付款金额，保留源表名称、数值和公式',()=>{
+test('谈判表兼容供应商及OA-申请付款金额，统一输出表头并保留数值和公式',()=>{
  for(const amount of [100,0,'',100.01]){
   const input=fixture(),sheet=input.negotiated.book.Sheets[input.negotiated.book.SheetNames[0]];
   sheet.A1.v='供应商名称';sheet.G2={t:typeof amount==='number'?'n':'s',v:amount};
@@ -74,7 +74,7 @@ test('谈判表兼容供应商及OA-申请付款金额，保留源表名称、�
   assert.deepEqual(actual.negotiated.rows,original.negotiated.rows);
   assert.deepEqual(actual.negotiated.updates,original.negotiated.updates);
   for(const key of ['normalRows','reviewRows','progressRows','highlights','stats'])assert.deepEqual(actual[key],original[key],key);
-  assert.equal(actual.negotiated.headers[0],'供应商');assert.equal(actual.negotiated.headers[6],'OA-申请付款金额');
+  assert.equal(actual.negotiated.headers[0],'供应商全称');assert.equal(actual.negotiated.headers[6],'本次申请付款金额');
   assert.equal(actual.negotiated.rows[0][12].f,'G2');
   assert.equal(JSON.stringify(input),source,'不修改上传源表');
  }
@@ -86,11 +86,11 @@ test('新旧申请金额表头同时出现仍提示重复字段，禁止静默�
  sheet.N1={t:'s',v:'OA-申请付款金额'};sheet.N2={t:'n',v:200};sheet['!ref']='A1:N2';
  assert.throws(()=>C.build(input),/字段“申请付款金额”重复/);
 });
-test('正常付款七个常用字段相邻，改名后金额日期与公式仍取同一来源',()=>{
- const i=fixture(),r=C.build(i),expected=['跟单员','供应商名称','付款主体','对公付款0A流程号','本次申请付款金额','摘要','应付时间'];
- assert.deepEqual(r.normalHeaders.slice(1,8),expected);assert.equal(r.normalHeaders.length,27);assert(!r.normalHeaders.includes('单据号【财务应付单】'));assert(r.negotiated.headers.includes('单据号【财务应付单】'),'原谈判表已有的财务单列保留');assert.equal(r.normalHeaders[0],'登记月份');assert.deepEqual(r.normalHeaders.slice(8,11),['预估时间','开票时间','开票金额']);
+test('正常付款八个常用字段在首列相邻，改名后金额日期与公式仍取同一来源',()=>{
+ const i=fixture(),r=C.build(i),expected=['对接人','供应商全称','付款主体','合同编号','本次申请付款金额','付款事由','应付时间','账期'];
+ assert.deepEqual(r.normalHeaders.slice(0,8),expected);assert.equal(r.normalHeaders.length,28);assert(!r.normalHeaders.includes('单据号【财务应付单】'));assert(r.negotiated.headers.includes('单据号【财务应付单】'),'原谈判表已有的财务单列保留');assert.equal(r.normalHeaders[8],'登记月份');assert.deepEqual(r.normalHeaders.slice(9,12),['预估时间','开票时间','开票金额']);
  const row=Object.fromEntries(r.normalHeaders.map((h,c)=>[h,r.normalRows[0][c]]));
- assert.equal(row['摘要'].v,'九月货款');assert.equal(row['本次申请付款金额'].v,100);assert.equal(row['本次申请付款金额'].t,'n');assert.equal(row['本次申请付款金额'].z,'0.00');
+ assert.equal(row['付款事由'].v,'九月货款');assert.equal(row['本次申请付款金额'].v,100);assert.equal(row['本次申请付款金额'].t,'n');assert.equal(row['本次申请付款金额'].z,'0.00');
  assert.equal(row['应付时间'].t,'n');assert.equal(X.SSF.format(row['应付时间'].z,row['应付时间'].v),'2026年10月25日');assert.equal(row['剩余金额'].f,undefined);assert.equal(row['剩余金额'].v,row['本次申请付款金额'].v-row['已付金额'].v);
  const progress=r.progressRows.find(row=>row[C.PROGRESS_HEADERS.indexOf('供应商名称')].v==='测试供应商乙');assert.equal(X.SSF.format(C.DATE_FORMAT,progress[C.PROGRESS_HEADERS.indexOf('应付时间')].v),'2026年10月31日','付款进度整理使用申请汇总应付日期，不做25日调整');
  const s=i.ledger.book.Sheets['对账明细-李奇'];s[X.utils.encode_cell({r:0,c:LH.indexOf('申请付款金额')})].v='本次申请付款金额';s[X.utils.encode_cell({r:0,c:LH.indexOf('应付款时间')})].v='应付时间';
@@ -233,8 +233,8 @@ test('正常付款使用荣杰别名匹配OA和申请，同号别名OA重复行�
  const i=rongjieFixture();
  i.negotiated.book=book('10月谈判付款主表',NH,[]);set(i,'ledger','是否谈判付款',2,'否');set(i,'applications','付款分类',2,'正常付款');
  const oa=i.oa.book.Sheets.Sheet0,row=X.utils.sheet_to_json(oa,{header:1})[1].slice();row[5]=RONGJIE_NAMES[0];X.utils.sheet_add_aoa(oa,[row],{origin:-1});
- const before=JSON.stringify(i),r=C.build(i),actual=r.normalRows.find(row=>row[4].v==='MDST-DGFK20261021013');
- assert(actual);assert.equal(actual[2].v,RONGJIE_NAMES[1]);assert.equal(actual[C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(actual[r.normalHeaders.indexOf('流程编号')].v,actual[4].v);
+ const before=JSON.stringify(i),r=C.build(i),actual=r.normalRows.find(row=>row[C.NORMAL_HEADERS.indexOf('合同编号')].v==='MDST-DGFK20261021013');
+ assert(actual);assert.equal(actual[C.NORMAL_HEADERS.indexOf('供应商全称')].v,RONGJIE_NAMES[1]);assert.equal(actual[C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(actual[r.normalHeaders.indexOf('流程编号')].v,actual[C.NORMAL_HEADERS.indexOf('合同编号')].v);
  assert.equal(r.normalRows.length,2);assert.equal(r.reviewRows.length,0);assert.equal(r.stats.pending,0);assert.equal(JSON.stringify(i),before);
 });
 test('五个人员不同列位置及已付字段别名均可同步，来源公式只取有效数值',()=>{
@@ -337,7 +337,7 @@ test('正常付款汇总保留零元及日期空白或异常提示，1904日期�
  }
 });
 test('五张台账、谈判付款从台账同步、正常付款字段顺序、OA状态与不修改源表',()=>{
- const input=fixture(),before=JSON.stringify(input),r=C.build(input);assert.equal(r.stats.pending,0);assert.equal(r.stats.normalRows,1);assert.equal(r.stats.negotiatedRows,1);assert.deepEqual(r.normalHeaders,C.NORMAL_HEADERS);assert.equal(r.negotiated.rows[0][4].v,20);assert.equal(r.negotiated.rows[0][10].v,80);assert(!r.negotiated.updates.some(u=>['L2','M2'].includes(u.address)));assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('剩余金额')].f,undefined);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('剩余金额')].v,0);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否结清')].v,'是');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('申请人')].v,'李奇');assert.equal(r.normalRows[0][0].t,'n');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('开票时间')].z,C.DATE_FORMAT);assert.equal(JSON.stringify(input),before);assert.equal(r.negotiated.rows[0][12].f,'G2');
+ const input=fixture(),before=JSON.stringify(input),r=C.build(input);assert.equal(r.stats.pending,0);assert.equal(r.stats.normalRows,1);assert.equal(r.stats.negotiatedRows,1);assert.deepEqual(r.normalHeaders,C.NORMAL_HEADERS);assert.equal(r.negotiated.rows[0][4].v,20);assert.equal(r.negotiated.rows[0][10].v,80);assert(!r.negotiated.updates.some(u=>['L2','M2'].includes(u.address)));assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('剩余金额')].f,undefined);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('剩余金额')].v,0);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否结清')].v,'是');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('申请人')].v,'李奇');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('登记月份')].t,'n');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('开票时间')].z,C.DATE_FORMAT);assert.equal(JSON.stringify(input),before);assert.equal(r.negotiated.rows[0][12].f,'G2');
 });
 test('谈判工作表名称包含匹配：零、一、多张及选择合法性',()=>{
  const i=fixture();assert.deepEqual(C.negotiatedSheets(i.negotiated.book),['10月谈判付款主表']);X.utils.book_append_sheet(i.negotiated.book,X.utils.aoa_to_sheet([NH]),'谈判付款-反馈');assert.throws(()=>C.build(i),/请选择/);i.negotiated.sheetName='10月谈判付款主表';assert.doesNotThrow(()=>C.build(i));i.negotiated.sheetName='不存在';assert.throws(()=>C.build(i),/请选择/);i.negotiated.book=book('普通表',NH,[]);assert.throws(()=>C.build(i),/未找到名称/);
@@ -409,18 +409,18 @@ test('正常付款公式仅使用有效缓存，缺缓存保留错误并阻止�
  const i=fixture();set(i,'ledger','已付款金额',3,{t:'n',f:'10+10',v:20});set(i,'ledger','是否结清',3,'');let r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,20);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].f,undefined);set(i,'ledger','已付款金额',3,{t:'n',f:'10+10'});r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,'公式结果不可用');assert(r.stats.pending>0);set(i,'ledger','OA合同编号',3,{t:'e',v:23,w:'#REF!'});r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('OA合同编号')].v,'#REF!');assert(r.issues.some(x=>x.kind==='formula'));
 });
 test('已有追加字段不重复新增，源表空行和非授权字段保持完整',()=>{
- const i=fixture(),s=i.negotiated.book.Sheets[i.negotiated.book.SheetNames[0]];X.utils.sheet_add_aoa(s,[['提交付款申请单日期','是否提交付款申请单','当前节点','未操作者','流程状态','申请人','流程编号']],{origin:'N1'});s['!ref']='A1:T4';s.L4={t:'s',v:'尾注'};const r=C.build(i);assert.equal(r.negotiated.headers.length,21);assert.equal(r.negotiated.headers[20],'应付款时间');assert(!r.negotiated.headers.includes('提交时间汇总'));assert(!r.negotiated.headers.includes('付款自然周'));assert.equal(r.negotiated.rows.length,3);assert.equal(r.negotiated.headers.filter(h=>h==='流程编号').length,1);assert.equal(r.negotiated.rows[2][11].v,'尾注');assert(!r.negotiated.updates.some(u=>u.address==='L4'));
+ const i=fixture(),s=i.negotiated.book.Sheets[i.negotiated.book.SheetNames[0]];X.utils.sheet_add_aoa(s,[['提交付款申请单日期','是否提交付款申请单','当前节点','未操作者','流程状态','申请人','流程编号']],{origin:'N1'});s['!ref']='A1:T4';s.L4={t:'s',v:'尾注'};const r=C.build(i);assert.equal(r.negotiated.headers.length,23);assert.equal(r.negotiated.headers[20],'应付时间');assert(!r.negotiated.headers.includes('提交时间汇总'));assert(!r.negotiated.headers.includes('付款自然周'));assert.equal(r.negotiated.rows.length,3);assert.equal(r.negotiated.headers.filter(h=>h==='流程编号').length,1);assert.equal(r.negotiated.rows[2][11].v,'尾注');assert(!r.negotiated.updates.some(u=>u.address==='L4'));
 });
 test('1904来源日期转换为1900体系，原表不变',()=>{
  const i=fixture();i.ledger.book.Workbook={WBProps:{date1904:true}};set(i,'ledger','开票时间',3,{t:'n',v:44834,z:'yyyy-mm-dd'});const r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('开票时间')].v,44834+1462);assert.equal(i.ledger.book.Sheets['对账明细-李奇'].E3.v,44834);
 });
 test('登记月份和应付款时间无法识别保留原文，双空记录要求补付款日期',()=>{
  for(const [month,due] of [['10月登记',' 月底前付款\n以通知为准 '],['2026-13','2026-02-30'],['/','待定'],['','']]){
-  const i=fixture();set(i,'ledger','月份',3,month);set(i,'ledger','应付款时间',3,due);const before=JSON.stringify(i),r=C.build(i);assert.equal(r.normalRows[0][0].v,month);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('应付时间')].v,due);assert.equal(r.normalRows[0][0].t,'s');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('应付时间')].t,'s');assert.equal(r.issues.some(x=>x.kind==='payment-date'),due==='');assert.equal(r.stats.pending,due===''?1:0);assert.equal(JSON.stringify(i),before);
+  const i=fixture();set(i,'ledger','月份',3,month);set(i,'ledger','应付款时间',3,due);const before=JSON.stringify(i),r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('登记月份')].v,month);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('应付时间')].v,due);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('登记月份')].t,'s');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('应付时间')].t,'s');assert.equal(r.issues.some(x=>x.kind==='payment-date'),due==='');assert.equal(r.stats.pending,due===''?1:0);assert.equal(JSON.stringify(i),before);
  }
 });
 test('登记月份和应付款时间有效时仍导出真实Excel日期及相应格式',()=>{
- const i=fixture();set(i,'ledger','月份',3,'2026-10');set(i,'ledger','应付款时间',3,'2026年10月31日');const r=C.build(i),month=r.normalRows[0][0],due=r.normalRows[0][C.NORMAL_HEADERS.indexOf('应付时间')];assert.equal(month.t,'n');assert.equal(X.SSF.format('yyyy-mm-dd',month.v),'2026-10-01');assert.equal(month.z,'yyyy"年"m"月"');assert.equal(due.t,'n');assert.equal(X.SSF.format('yyyy-mm-dd',due.v),'2026-10-25');assert.equal(due.z,C.DATE_FORMAT);assert.equal(r.stats.pending,0);
+ const i=fixture();set(i,'ledger','月份',3,'2026-10');set(i,'ledger','应付款时间',3,'2026年10月31日');const r=C.build(i),month=r.normalRows[0][C.NORMAL_HEADERS.indexOf('登记月份')],due=r.normalRows[0][C.NORMAL_HEADERS.indexOf('应付时间')];assert.equal(month.t,'n');assert.equal(X.SSF.format('yyyy-mm-dd',month.v),'2026-10-01');assert.equal(month.z,'yyyy"年"m"月"');assert.equal(due.t,'n');assert.equal(X.SSF.format('yyyy-mm-dd',due.v),'2026-10-25');assert.equal(due.z,C.DATE_FORMAT);assert.equal(r.stats.pending,0);
 });
 test('开票时间无法识别仍保留原文并要求日期核对',()=>{
  const i=fixture();set(i,'ledger','月份',3,'10月登记');set(i,'ledger','应付款时间',3,'月末付款');set(i,'ledger','开票时间',3,'开票待确认');const r=C.build(i),issues=r.issues.filter(x=>x.kind==='date');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('开票时间')].v,'开票待确认');assert.equal(issues.length,1);assert.equal(issues[0].id,'date:对账明细-李奇!3:开票时间');assert.equal(issues[0].resolved,false);assert.equal(r.stats.pending,1);
@@ -449,13 +449,13 @@ test('资金台账与谈判表财务单号冲突不能补空，申请状态不�
  const j=withoutMatchingOA(fixture());set(j,'applications','备注',2,'AP999999');assert.equal(C.build(j).issues.some(x=>x.kind==='application'),false);assert.equal(C.build(j).negotiated.rows[0][C.build(j).negotiated.headers.indexOf('是否提交付款申请单')].v,'已经提交全部');
 });
 test('供应商或主体为空直接保留原值，不产生身份核对',()=>{
- for(const field of ['供应商名称','付款主体']){const i=fixture();set(i,'ledger',field,3,'');const r=C.build(i);assert.equal(r.issues.some(x=>x.kind==='classification'||x.kind==='identity'),false);assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][r.normalHeaders.indexOf(field)].v,'');}
+ for(const field of ['供应商名称','付款主体']){const i=fixture();set(i,'ledger',field,3,'');const r=C.build(i);assert.equal(r.issues.some(x=>x.kind==='classification'||x.kind==='identity'),false);assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][r.normalHeaders.indexOf(field==='供应商名称'?'供应商全称':field)].v,'');}
  const i=fixture();set(i,'negotiated','供应商',2,'');set(i,'negotiated','付款主体',2,'');const r=C.build(i);assert.equal(r.issues.some(x=>x.kind==='identity'),false);assert.equal(r.negotiated.rows[0][0].v,'');assert.equal(r.negotiated.rows[0][1].v,'');
 });
 test('台账否或空白即使名称金额命中谈判表也纳入正常付款，谈判原记录保留',()=>{
  for(const flag of ['否','']){
   const i=fixture();set(i,'ledger','是否谈判付款',2,flag);const before=JSON.stringify(i),r=C.build(i);
-  assert.deepEqual(r.normalRows.map(row=>row[2].v),['测试供应商甲','测试供应商乙']);assert.equal(r.stats.negotiatedLedgerRows,0);assert.equal(r.stats.unclassifiedLedgerRows,0);assert.equal(r.negotiated.rows.length,1);assert.equal(update(r,'E2').v,20);assert.equal(JSON.stringify(i),before);
+  assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('供应商全称')].v),['测试供应商甲','测试供应商乙']);assert.equal(r.stats.negotiatedLedgerRows,0);assert.equal(r.stats.unclassifiedLedgerRows,0);assert.equal(r.negotiated.rows.length,1);assert.equal(update(r,'E2').v,20);assert.equal(JSON.stringify(i),before);
  }
 });
 
@@ -485,21 +485,21 @@ test('正常付款原OA空白纳入且固定未提交OA，原异常OA排除并�
  for(const [oa,included,missing] of cases){
   const i=fixture();set(i,'ledger','对公付款0A流程号',3,oa);X.utils.sheet_add_aoa(i.ledger.book.Sheets['对账明细-李奇'],[['是否对账'],['已对账'],['已对账']],{origin:'R1'});const before=JSON.stringify(i),r=C.build(i);
   assert.equal(r.normalRows.length,included?1:0);assert.equal(r.stats.excludedNormalRows,included?0:1);assert.equal(r.stats.unclassifiedLedgerRows,0);
-  if(included){assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否对账')].v,missing?'未对账':'已对账');assert.equal(r.normalRows[0][4].v,missing?'未提交OA':'MDST-DGFK20261001002');if(missing)for(const h of ['当前节点','未操作者','流程状态','申请人','流程编号'])assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf(h)].v,'');}
+  if(included){assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否对账')].v,missing?'未对账':'已对账');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,missing?'未提交OA':'MDST-DGFK20261001002');if(missing)for(const h of ['当前节点','未操作者','流程状态','申请人','流程编号'])assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf(h)].v,'');}
   else assert(r.issues.some(q=>q.message.includes('OA')),'无效OA必须提示核对');
   assert.equal(r.normalHeaders.filter(h=>h==='是否对账').length,1);assert.equal(r.negotiated.headers.includes('是否对账'),false);assert.equal(JSON.stringify(i),before);
  }
- const i=fixture();delete i.ledger.book.Sheets['对账明细-李奇'].D3;assert.equal(C.build(i).normalRows[0][4].v,'未提交OA');delete i.ledger.book.Sheets['对账明细-李奇'].D1;const r=C.build(i);assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][4].v,'未提交OA');assert.equal(r.stats.negotiatedRows,1);assert(r.issues.some(q=>q.kind==='missing-header'&&q.message.includes('对公付款0A流程号')));
+ const i=fixture();delete i.ledger.book.Sheets['对账明细-李奇'].D3;assert.equal(C.build(i).normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');delete i.ledger.book.Sheets['对账明细-李奇'].D1;const r=C.build(i);assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');assert.equal(r.stats.negotiatedRows,1);assert(r.issues.some(q=>q.kind==='missing-header'&&q.message.includes('对公付款0A流程号')));
 });
 
 test('空OA正常记录仍核对金额日期，新增行后公式对应正确原行',()=>{
  const i=fixture(),s=i.ledger.book.Sheets['对账明细-李奇'],row=X.utils.sheet_to_json(s,{header:1})[2];X.utils.sheet_add_aoa(s,[row,row],{origin:-1});set(i,'ledger','供应商名称',4,'保留供应商丙');set(i,'ledger','供应商名称',5,'保留供应商丁');set(i,'ledger','对公付款0A流程号',4,'MDST-DGFK20261001901');set(i,'ledger','对公付款0A流程号',5,'MDST-DGFK20261001902');X.utils.sheet_add_aoa(i.oa.book.Sheets.Sheet0,[['MDST-DGFK20261001901','财务审核','测试人员','未归档','李奇','保留供应商丙',100],['MDST-DGFK20261001902','财务审核','测试人员','未归档','李奇','保留供应商丁',100]],{origin:-1});set(i,'ledger','对公付款0A流程号',3,'');set(i,'ledger','申请付款金额',3,'异常金额');set(i,'ledger','开票时间',3,'异常日期');i.applications.book=book('付款申请汇总',AH,[]);const before=JSON.stringify(i),r=C.build(i);
- assert.deepEqual(r.normalRows.map(row=>row[2].v),['测试供应商乙','保留供应商丙','保留供应商丁']);assert.equal(r.normalRows[0][4].v,'未提交OA');assert.deepEqual(r.normalRows.slice(1).map(row=>row[C.NORMAL_HEADERS.indexOf('剩余金额')].f),[undefined,undefined]);assert.equal(r.stats.excludedNormalRows,0);assert(r.issues.some(q=>q.kind==='amount'));assert(r.issues.some(q=>q.kind==='date'));assert.equal(JSON.stringify(i),before);
+ assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('供应商全称')].v),['测试供应商乙','保留供应商丙','保留供应商丁']);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');assert.deepEqual(r.normalRows.slice(1).map(row=>row[C.NORMAL_HEADERS.indexOf('剩余金额')].f),[undefined,undefined]);assert.equal(r.stats.excludedNormalRows,0);assert(r.issues.some(q=>q.kind==='amount'));assert(r.issues.some(q=>q.kind==='date'));assert.equal(JSON.stringify(i),before);
 });
 
 test('空OA正常记录不因谈判表不完整而遗漏，明确是与谈判原表仍保留各自范围',()=>{
  const i=fixture(),s=i.negotiated.book.Sheets[i.negotiated.book.SheetNames[0]],row=X.utils.sheet_to_json(s,{header:1})[1];row[6]='';X.utils.sheet_add_aoa(s,[row],{origin:-1});set(i,'ledger','供应商名称',3,'测试供应商甲');set(i,'ledger','申请付款金额',3,101);for(const r of [2,3])set(i,'ledger','对公付款0A流程号',r,'');set(i,'negotiated','对公付款0A流程号',2,'');const before=JSON.stringify(i),r=C.build(i);
- assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][4].v,'未提交OA');assert.equal(r.stats.excludedNormalRows,0);assert.equal(r.stats.negotiatedLedgerRows,1);assert.equal(r.stats.negotiatedRows,2);assert.equal(r.negotiated.rows.length,2);assert.equal(r.stats.unclassifiedLedgerRows,0);assert.equal(r.issues.some(q=>q.kind==='classification'),false);assert.equal(JSON.stringify(i),before);
+ assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');assert.equal(r.stats.excludedNormalRows,0);assert.equal(r.stats.negotiatedLedgerRows,1);assert.equal(r.stats.negotiatedRows,2);assert.equal(r.negotiated.rows.length,2);assert.equal(r.stats.unclassifiedLedgerRows,0);assert.equal(r.issues.some(q=>q.kind==='classification'),false);assert.equal(JSON.stringify(i),before);
 });
 
 test('谈判表缺少金额不改变台账否的正常分类，旧人工分类决定失效',()=>{
@@ -509,7 +509,7 @@ test('谈判表缺少金额不改变台账否的正常分类，旧人工分类�
 
 test('重复正常明细保持原顺序，不被谈判反馈表覆盖；缺分类表头须核对且不纳入',()=>{
  const i=fixture(),s=i.ledger.book.Sheets['对账明细-李奇'],row=X.utils.sheet_to_json(s,{header:1})[2];X.utils.sheet_add_aoa(s,[row],{origin:-1});
- const feedback=book('谈判付款-反馈',NH,[{'供应商':'测试供应商乙','申请付款金额':100}]);X.utils.book_append_sheet(i.negotiated.book,feedback.Sheets['谈判付款-反馈'],'谈判付款-反馈');i.negotiated.sheetName='10月谈判付款主表';let r=C.build(i);assert.deepEqual(r.normalRows.map(row=>row[2].v),['测试供应商乙','测试供应商乙']);assert.equal(r.stats.negotiatedRows,1);
+ const feedback=book('谈判付款-反馈',NH,[{'供应商':'测试供应商乙','申请付款金额':100}]);X.utils.book_append_sheet(i.negotiated.book,feedback.Sheets['谈判付款-反馈'],'谈判付款-反馈');i.negotiated.sheetName='10月谈判付款主表';let r=C.build(i);assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('供应商全称')].v),['测试供应商乙','测试供应商乙']);assert.equal(r.stats.negotiatedRows,1);
  delete s.P1;r=C.build(i);assert.equal(r.normalRows.length,0);assert.equal(r.stats.unclassifiedLedgerRows,3);assert(r.issues.some(x=>x.message.includes('是否谈判付款')));assert.equal(r.stats.negotiatedRows,1);
 });
 
@@ -548,7 +548,7 @@ test('历史提交日期公式缺缓存时原样保留且不核对，匹配仍�
 test('正常付款原OA有值但填写错误时按供应商金额自动匹配，纠正原OA并保留是否对账',()=>{
  for(const old of ['待核对', 'MDST-DGFK20990101001']){
   const i=fixture();set(i,'ledger','对公付款0A流程号',3,old);const before=JSON.stringify(i),r=C.build(i,{'oa:对账明细-李奇!3':['keep']});assert.equal(r.issues.some(x=>x.id==='oa:对账明细-李奇!3'),false);
-  assert.equal(r.normalRows[0][4].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,100);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'财务审核');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('未操作者')].v,'测试人员');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'未归档');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('申请人')].v,'李奇');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否对账')].v,old?'已对账':'未对账');assert.equal(applicationAndOAReviews(r).length,1);assert.match(legacyReviews(r)[0][5].v,/OA号复核.*已更新/);assert.equal(r.stats.pending,0);assert.equal(JSON.stringify(i),before);
+  assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,100);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'财务审核');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('未操作者')].v,'测试人员');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'未归档');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('申请人')].v,'李奇');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否对账')].v,old?'已对账':'未对账');assert.equal(applicationAndOAReviews(r).length,1);assert.match(legacyReviews(r)[0][5].v,/OA号复核.*已更新/);assert.equal(r.stats.pending,0);assert.equal(JSON.stringify(i),before);
  }
 });
 test('谈判原OA空白错误时按唯一供应商金额补齐OA及流程信息',()=>{
@@ -566,18 +566,18 @@ test('无精确OA匹配时两类付款原流程编号及全部进度信息自动
  for(const values of [[' 原节点\n复核中 ','原未操作者','原流程状态','原申请人','原流程编号'],['','','','','']]){
   const i=fixture();set(i,'oa','流程编号',2,'MDST-DGFK20990101999');set(i,'oa','付款金额',2,99);set(i,'oa','付款金额',3,999);X.utils.sheet_add_aoa(i.ledger.book.Sheets['对账明细-李奇'],[headers,[],values],{origin:'R1'});X.utils.sheet_add_aoa(i.negotiated.book.Sheets['10月谈判付款主表'],[headers,values],{origin:'N1'});const before=JSON.stringify(i);
   for(const answer of [[],['keep'],['match:Sheet0!2','match:Sheet0!3']]){
-   const r=C.build(i,{'oa:对账明细-李奇!3':answer,'oa:10月谈判付款主表!2':answer});assert.deepEqual(r.normalRows[0].slice(C.NORMAL_HEADERS.indexOf('当前节点'),C.NORMAL_HEADERS.indexOf('流程编号')+1).map(c=>c.v),values);assert.deepEqual(headers.map(h=>negotiatedValue(r,h)),values);assert.equal(r.issues.some(q=>q.kind==='oa'),false);assert.equal(r.stats.pending,0);assert.equal(r.stats.oaMatched,0);assert.equal(r.normalRows[0][4].v,'MDST-DGFK20261001002');assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20261001001');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,100);assert.equal(negotiatedValue(r,'已付金额'),20);assert.equal(JSON.stringify(i),before);
+   const r=C.build(i,{'oa:对账明细-李奇!3':answer,'oa:10月谈判付款主表!2':answer});assert.deepEqual(r.normalRows[0].slice(C.NORMAL_HEADERS.indexOf('当前节点'),C.NORMAL_HEADERS.indexOf('流程编号')+1).map(c=>c.v),values);assert.deepEqual(headers.map(h=>negotiatedValue(r,h)),values);assert.equal(r.issues.some(q=>q.kind==='oa'),false);assert.equal(r.stats.pending,0);assert.equal(r.stats.oaMatched,0);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'MDST-DGFK20261001002');assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20261001001');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,100);assert.equal(negotiatedValue(r,'已付金额'),20);assert.equal(JSON.stringify(i),before);
   }
  }
 });
 test('名称金额不可用时正常付款保留原流程，谈判付款仍按原OA匹配',()=>{
  for(const [role,field,value] of [['ledger','供应商名称',''],['ledger','供应商名称',{t:'e',v:23,w:'#REF!'}],['ledger','申请付款金额',''],['ledger','申请付款金额','金额待确认'],['negotiated','供应商',''],['negotiated','申请付款金额','']]){
-  const i=fixture(),headers=['当前节点','未操作者','流程状态','申请人','流程编号'],values=['原节点','原未操作者','原状态','原申请人','原流程'];X.utils.sheet_add_aoa(i.ledger.book.Sheets['对账明细-李奇'],[headers,[],values],{origin:'R1'});X.utils.sheet_add_aoa(i.negotiated.book.Sheets['10月谈判付款主表'],[headers,values],{origin:'N1'});set(i,role,field,role==='ledger'?3:2,value);const before=JSON.stringify(i),r=C.build(i),targetId=role==='ledger'?'对账明细-李奇!3':'10月谈判付款主表!2';assert.equal(r.issues.some(q=>q.id==='oa:'+targetId),false);if(role==='ledger')assert.deepEqual(r.normalRows.find(row=>row[4].v==='MDST-DGFK20261001002').slice(C.NORMAL_HEADERS.indexOf('当前节点'),C.NORMAL_HEADERS.indexOf('流程编号')+1).map(c=>c.v),values);else assert.deepEqual(headers.map(h=>negotiatedValue(r,h)),['财务审核','测试人员','未归档','李奇','MDST-DGFK20261001001']);assert.equal(JSON.stringify(i),before);
+  const i=fixture(),headers=['当前节点','未操作者','流程状态','申请人','流程编号'],values=['原节点','原未操作者','原状态','原申请人','原流程'];X.utils.sheet_add_aoa(i.ledger.book.Sheets['对账明细-李奇'],[headers,[],values],{origin:'R1'});X.utils.sheet_add_aoa(i.negotiated.book.Sheets['10月谈判付款主表'],[headers,values],{origin:'N1'});set(i,role,field,role==='ledger'?3:2,value);const before=JSON.stringify(i),r=C.build(i),targetId=role==='ledger'?'对账明细-李奇!3':'10月谈判付款主表!2';assert.equal(r.issues.some(q=>q.id==='oa:'+targetId),false);if(role==='ledger')assert.deepEqual(r.normalRows.find(row=>row[C.NORMAL_HEADERS.indexOf('合同编号')].v==='MDST-DGFK20261001002').slice(C.NORMAL_HEADERS.indexOf('当前节点'),C.NORMAL_HEADERS.indexOf('流程编号')+1).map(c=>c.v),values);else assert.deepEqual(headers.map(h=>negotiatedValue(r,h)),['财务审核','测试人员','未归档','李奇','MDST-DGFK20261001001']);assert.equal(JSON.stringify(i),before);
  }
 });
 test('正常付款本行OA优先匹配，同额其他OA不混入；无编号对应时保留候选规则',()=>{
  for(const old of ['MDST-DGFK20990101999', 'MDST-DGFK20261001002']){
-  const i=fixture(),s=i.oa.book.Sheets.Sheet0,row=['MDST-DGFK20261001003','出纳','人员乙','归档','徐英','测试供应商乙',100];set(i,'ledger','对公付款0A流程号',3,old);X.utils.sheet_add_aoa(s,[row,row],{origin:-1});const before=JSON.stringify(i),r=C.build(i);assert.equal(r.issues.some(x=>x.id==='oa:对账明细-李奇!3'),false);if(old==='MDST-DGFK20261001002'){assert.deepEqual(['流程编号','当前节点','未操作者','流程状态','申请人'].map(h=>r.normalRows[0][C.NORMAL_HEADERS.indexOf(h)].v),['MDST-DGFK20261001002','财务审核','测试人员','未归档','李奇']);assert.equal(JSON.stringify(i),before);continue;}assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002\nMDST-DGFK20261001003');assert.equal(r.normalRows[0][4].v,old);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'MDST-DGFK20261001002：财务审核\nMDST-DGFK20261001003：出纳');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('未操作者')].v,'MDST-DGFK20261001002：测试人员\nMDST-DGFK20261001003：人员乙');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'MDST-DGFK20261001002：未归档\nMDST-DGFK20261001003：归档');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('申请人')].v,'MDST-DGFK20261001002：李奇\nMDST-DGFK20261001003：徐英');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,100);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否对账')].v,old?'已对账':'未对账');assert.equal(r.stats.pending,0);assert.equal(JSON.stringify(i),before);
+  const i=fixture(),s=i.oa.book.Sheets.Sheet0,row=['MDST-DGFK20261001003','出纳','人员乙','归档','徐英','测试供应商乙',100];set(i,'ledger','对公付款0A流程号',3,old);X.utils.sheet_add_aoa(s,[row,row],{origin:-1});const before=JSON.stringify(i),r=C.build(i);assert.equal(r.issues.some(x=>x.id==='oa:对账明细-李奇!3'),false);if(old==='MDST-DGFK20261001002'){assert.deepEqual(['流程编号','当前节点','未操作者','流程状态','申请人'].map(h=>r.normalRows[0][C.NORMAL_HEADERS.indexOf(h)].v),['MDST-DGFK20261001002','财务审核','测试人员','未归档','李奇']);assert.equal(JSON.stringify(i),before);continue;}assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002\nMDST-DGFK20261001003');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,old);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'MDST-DGFK20261001002：财务审核\nMDST-DGFK20261001003：出纳');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('未操作者')].v,'MDST-DGFK20261001002：测试人员\nMDST-DGFK20261001003：人员乙');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'MDST-DGFK20261001002：未归档\nMDST-DGFK20261001003：归档');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('申请人')].v,'MDST-DGFK20261001002：李奇\nMDST-DGFK20261001003：徐英');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,100);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否对账')].v,old?'已对账':'未对账');assert.equal(r.stats.pending,0);assert.equal(JSON.stringify(i),before);
  }
 });
 test('正常付款同流程号的收款单位或付款金额冲突仍须核对',()=>{
@@ -600,7 +600,7 @@ test('同一流程进度冲突不能同时选两版本，选择保留时原流�
 test('选择冲突流程版本后仍完整写入其他唯一匹配流程，不能选唯一流程绕过冲突',()=>{
  const i=fixture(),s=i.oa.book.Sheets.Sheet0;set(i,'ledger','对公付款0A流程号',3,'MDST-DGFK20261001002、MDST-DGFK20261001003');X.utils.sheet_add_aoa(s,[['MDST-DGFK20261001003','出纳','人员乙','归档','徐英','测试供应商乙',100],['MDST-DGFK20261001003','复核','人员丙','未归档','徐英','测试供应商乙',100]],{origin:-1});const before=JSON.stringify(i);let r=C.build(i),q=r.issues.find(x=>x.id==='oa:对账明细-李奇!3');assert(q);
  r=C.build(i,{[q.id]:['match:Sheet0!3']});assert.equal(r.issues.find(x=>x.id===q.id).resolved,false);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'');
- const selected=q.choices.find(c=>c.label.includes('MDST-DGFK20261001003')&&c.label.includes('出纳'));assert(selected);r=C.build(i,{[q.id]:[selected.value]});assert.equal(r.issues.find(x=>x.id===q.id).resolved,true);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002\nMDST-DGFK20261001003');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'MDST-DGFK20261001002：财务审核\nMDST-DGFK20261001003：出纳');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('未操作者')].v,'MDST-DGFK20261001002：测试人员\nMDST-DGFK20261001003：人员乙');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'MDST-DGFK20261001002：未归档\nMDST-DGFK20261001003：归档');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('申请人')].v,'MDST-DGFK20261001002：李奇\nMDST-DGFK20261001003：徐英');assert.equal(r.normalRows[0][4].v,'MDST-DGFK20261001002、MDST-DGFK20261001003');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,100);assert.equal(JSON.stringify(i),before);
+ const selected=q.choices.find(c=>c.label.includes('MDST-DGFK20261001003')&&c.label.includes('出纳'));assert(selected);r=C.build(i,{[q.id]:[selected.value]});assert.equal(r.issues.find(x=>x.id===q.id).resolved,true);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002\nMDST-DGFK20261001003');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'MDST-DGFK20261001002：财务审核\nMDST-DGFK20261001003：出纳');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('未操作者')].v,'MDST-DGFK20261001002：测试人员\nMDST-DGFK20261001003：人员乙');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'MDST-DGFK20261001002：未归档\nMDST-DGFK20261001003：归档');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('申请人')].v,'MDST-DGFK20261001002：李奇\nMDST-DGFK20261001003：徐英');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'MDST-DGFK20261001002、MDST-DGFK20261001003');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('已付金额')].v,100);assert.equal(JSON.stringify(i),before);
 });
 test('有多个冲突流程时每个流程均需选择一个版本，部分选择不能完成核对',()=>{
  const i=fixture(),s=i.oa.book.Sheets.Sheet0;set(i,'ledger','对公付款0A流程号',3,'MDST-DGFK20261001002、MDST-DGFK20261001003');X.utils.sheet_add_aoa(s,[['MDST-DGFK20261001002','出纳','人员乙','归档','李奇','测试供应商乙',100],['MDST-DGFK20261001003','复核','人员丙','未归档','徐英','测试供应商乙',100],['MDST-DGFK20261001003','审批','人员丁','未归档','徐英','测试供应商乙',100]],{origin:-1});let r=C.build(i),q=r.issues.find(x=>x.id==='oa:对账明细-李奇!3');assert(q);const chosen2=q.choices.find(c=>c.label.includes('MDST-DGFK20261001002')&&c.label.includes('出纳')),chosen3=q.choices.find(c=>c.label.includes('MDST-DGFK20261001003')&&c.label.includes('复核'));assert(chosen2&&chosen3);
@@ -617,10 +617,10 @@ test('OA匹配不累加多个流程金额，缺少匹配字段明确提示且不
  const j=fixture();j.oa.book=book('Sheet0',OH.slice(0,5),[{'流程编号':'MDST-DGFK20261001002','当前节点':'出纳'}]);r=C.build(j);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'');assert(r.issues.some(x=>x.kind==='missing-header'&&x.message.includes('收款单位、付款金额')));
 });
 test('原OA中的多余编号不能混入名称金额精确匹配结果',()=>{
- const i=fixture(),old='MDST-DGFK20261001002、MDST-DGFK20990101999';set(i,'ledger','对公付款0A流程号',3,old);const r=C.build(i);assert.equal(r.normalRows[0][4].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'财务审核');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'未归档');assert.equal(r.issues.some(x=>x.id==='oa:对账明细-李奇!3'),false);
+ const i=fixture(),old='MDST-DGFK20261001002、MDST-DGFK20990101999';set(i,'ledger','对公付款0A流程号',3,old);const r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'财务审核');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'未归档');assert.equal(r.issues.some(x=>x.id==='oa:对账明细-李奇!3'),false);
 });
 test('旧OA不在源表时仍按名称金额匹配并更新流程信息，纠正原OA',()=>{
- const i=fixture();set(i,'ledger','对公付款0A流程号',3,'MDST-DGFK20260723032');X.utils.sheet_add_aoa(i.ledger.book.Sheets['对账明细-李奇'],[['当前节点','流程状态'],[],['原节点','原状态']],{origin:'R1'});const r=C.build(i);assert.equal(r.normalRows[0][4].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'财务审核');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'未归档');
+ const i=fixture();set(i,'ledger','对公付款0A流程号',3,'MDST-DGFK20260723032');X.utils.sheet_add_aoa(i.ledger.book.Sheets['对账明细-李奇'],[['当前节点','流程状态'],[],['原节点','原状态']],{origin:'R1'});const r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('当前节点')].v,'财务审核');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程状态')].v,'未归档');
 });
 test('原OA为Excel错误或公式无缓存时排除正常付款，已匹配流程不能使其入选',()=>{
  for(const bad of [{t:'e',v:23,w:'#REF!'},{t:'s',f:'A99'}]){const i=fixture();set(i,'ledger','对公付款0A流程号',3,bad);const r=C.build(i);assert.equal(r.normalRows.length,0);assert.equal(r.stats.excludedNormalRows,1);assert.equal(r.stats.oaMatched,1);assert.equal(r.issues.some(x=>x.id==='oa:对账明细-李奇!3'),false);}
@@ -651,7 +651,7 @@ test('台账已付为空时谈判原付款情况与公式全部保留',()=>{
  }
 });
 test('谈判补充身份列但不新增财务应付单列，原列顺序和付款情况保留',()=>{
- const i=fixture(),removed=['付款主体','对公付款0A流程号','单据号【财务应付单】'],oldSheet=i.negotiated.book.Sheets['10月谈判付款主表'],values=X.utils.sheet_to_json(oldSheet,{header:1})[1],headers=NH.filter(h=>!removed.includes(h));i.negotiated.book=book('10月谈判付款主表',headers,[Object.fromEntries(NH.map((h,c)=>[h,values[c]]))]);const r=C.build(i);assert.deepEqual(r.negotiated.headers.slice(0,headers.length),headers);assert(!r.negotiated.headers.includes('单据号【财务应付单】'));for(const [h,v] of [['付款主体','迈德斯特'],['对公付款0A流程号','MDST-DGFK20261001001']]){assert.equal(r.negotiated.headers.filter(x=>x===h).length,1);assert.equal(r.negotiated.rows[0][r.negotiated.headers.indexOf(h)].v,v);}assert.equal(r.negotiated.rows[0][r.negotiated.headers.indexOf('已付金额')].v,20);
+ const i=fixture(),removed=['付款主体','对公付款0A流程号','单据号【财务应付单】'],oldSheet=i.negotiated.book.Sheets['10月谈判付款主表'],values=X.utils.sheet_to_json(oldSheet,{header:1})[1],headers=NH.filter(h=>!removed.includes(h));i.negotiated.book=book('10月谈判付款主表',headers,[Object.fromEntries(NH.map((h,c)=>[h,values[c]]))]);const r=C.build(i);assert.deepEqual(r.negotiated.headers.slice(0,headers.length),headers.map(h=>({供应商:'供应商全称',摘要:'付款事由',申请付款金额:'本次申请付款金额'})[h]||h));assert(!r.negotiated.headers.includes('单据号【财务应付单】'));for(const [h,v] of [['付款主体','迈德斯特'],['合同编号','MDST-DGFK20261001001']]){assert.equal(r.negotiated.headers.filter(x=>x===h).length,1);assert.equal(r.negotiated.rows[0][r.negotiated.headers.indexOf(h)].v,v);}assert.equal(r.negotiated.rows[0][r.negotiated.headers.indexOf('已付金额')].v,20);
 });
 test('谈判补空不得忽略明确合同号冲突，也不得使用异常来源单元格',()=>{
  const i=withoutMatchingOA(fixture());set(i,'negotiated','付款主体',2,'');X.utils.sheet_add_aoa(i.negotiated.book.Sheets['10月谈判付款主表'],[['OA合同编号'],['MDST-HT20990101']],{origin:'N1'});assert.equal(update(C.build(i),'B2'),undefined);
@@ -687,9 +687,9 @@ test('谈判按OA号归集，缺编号按名称金额补判，错误或冲突编
  for(const name of ['其他供应商','',{t:'e',v:23,w:'#REF!'}]){const i=installmentFixture([{'供应商全称':name,'本次申请付款金额':40},{'供应商全称':'不同名称','本次申请付款金额':60}]),r=C.build(i);assert.equal(negotiatedValue(r,'是否提交付款申请单'),'已经提交全部');assert(!r.negotiated.headers.includes('提交时间汇总'));assert.equal(applicationAndOAReviews(r).length,0);}
  for(const id of ['', 'MDST-DGFK20990101999',{t:'s',f:'A99'},{t:'e',v:23,w:'#REF!'}]){const i=fixture();set(i,'applications','合同号',2,id);const r=C.build(i);const missing=id===''||id?.f;assert.equal(negotiatedValue(r,'是否提交付款申请单'),missing?'已经提交全部':'未提交');assert(!r.negotiated.headers.includes('提交时间汇总'));assert.equal((missing?applicationAndOAReviews(r):legacyReviews(r)).length,0);}
 });
-test('谈判原列位置保留，缺少跟踪字段仅追加，不移动备注公式和计划列',()=>{
+test('谈判前八列指定顺序，其他原列保持相对顺序及源坐标内容',()=>{
  for(const existing of [[],['提交时间汇总'],['提交付款申请单日期'],['提交付款申请单日期','人工备注','提交时间汇总']]){
-  const i=fixture();if(existing.length)X.utils.sheet_add_aoa(i.negotiated.book.Sheets['10月谈判付款主表'],[existing,existing.map(h=>h==='人工备注'?'必须保留':'')],{origin:'N1'});const before=JSON.stringify(i),r=C.build(i),h=r.negotiated.columnOrder.map(c=>r.negotiated.headers[c]);assert.deepEqual(r.negotiated.columnOrder,r.negotiated.headers.map((_,c)=>c));assert.deepEqual(h.slice(0,NH.length+existing.length),[...NH,...existing]);assert.equal(h.filter(x=>x==='提交时间汇总').length,Number(existing.includes('提交时间汇总')));assert.equal(h.filter(x=>x==='提交付款申请单日期').length,Number(existing.includes('提交付款申请单日期')));assert.equal(JSON.stringify(i),before);if(existing.includes('人工备注'))assert.equal(r.negotiated.rows[0][r.negotiated.headers.indexOf('人工备注')].v,'必须保留');
+  const i=fixture();if(existing.length)X.utils.sheet_add_aoa(i.negotiated.book.Sheets['10月谈判付款主表'],[existing,existing.map(h=>h==='人工备注'?'必须保留':'')],{origin:'N1'});const before=JSON.stringify(i),r=C.build(i),h=r.negotiated.columnOrder.map(c=>r.negotiated.headers[c]);assert.deepEqual(h.slice(0,8),C.PAYMENT_HEADERS);assert.deepEqual(r.negotiated.columnOrder.slice(8),r.negotiated.headers.map((_,c)=>c).filter(c=>!r.negotiated.leadingColumns.includes(c)));assert.deepEqual(r.negotiated.headers.slice(0,NH.length+existing.length),[...NH,...existing].map(h=>({供应商:'供应商全称',对公付款0A流程号:'合同编号',摘要:'付款事由',申请付款金额:'本次申请付款金额'})[h]||h));assert.equal(h.filter(x=>x==='提交时间汇总').length,Number(existing.includes('提交时间汇总')));assert.equal(h.filter(x=>x==='提交付款申请单日期').length,Number(existing.includes('提交付款申请单日期')));assert.equal(JSON.stringify(i),before);if(existing.includes('人工备注'))assert.equal(r.negotiated.rows[0][r.negotiated.headers.indexOf('人工备注')].v,'必须保留');
  }
 });
 test('受管列仅包含已识别业务字段和分批日期，手工及空表头列保持原样',()=>{
@@ -699,7 +699,7 @@ test('受管列仅包含已识别业务字段和分批日期，手工及空表�
  sheet.P1.z=C.DATE_FORMAT;
  sheet.O2={t:'n',v:25,f:'E2+25',s:{fill:{fgColor:{rgb:'FFFF00'}}},c:[{a:'人工',t:'这列不改'}]};
  const before=JSON.stringify(input),result=C.build(input),n=result.negotiated,managed=new Set(n.managedColumns);
- assert.deepEqual(n.columnOrder,n.headers.map((_,c)=>c));
+ assert.deepEqual(n.columnOrder.slice(0,8),n.leadingColumns);assert.deepEqual(n.columnOrder.slice(8),n.headers.map((_,c)=>c).filter(c=>!n.leadingColumns.includes(c)));
  for(const c of [0,6,12,15,16])assert(managed.has(c),'识别别名、付款计划及分批日期 '+c);
  for(const c of [11,13,14,17])assert(!managed.has(c),'未知或空表头列不能受管 '+c);
  assert.deepEqual(n.rows[0][14],sheet.O2);assert.equal(n.rows[0][13].v,'保留\n人工记录');assert.equal(n.rows[0][17].v,'月底再确认');
@@ -754,7 +754,7 @@ test('当前申请日期列缺失仍提示核对且按OA号标记提交状态，
  const i=fixture();i.applications.book=book('付款申请汇总',['供应商全称','本次申请付款金额','合同号'],[{'供应商全称':'测试供应商甲','本次申请付款金额':100,'合同号':'MDST-DGFK20261001001'},{'供应商全称':'测试供应商乙','本次申请付款金额':100,'合同号':'MDST-DGFK20261001002'}]);const r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(r.negotiated.rows[0][r.negotiated.headers.indexOf('是否提交付款申请单')].v,'已经提交全部');assert.equal(applicationAndOAReviews(r).length,1);assert.match(applicationAndOAReviews(r)[0][5].v,/申请日期为空\/异常/);assert(!r.negotiated.headers.includes('提交付款申请单日期'));assert.equal(r.stats.pending,0);
 });
 
-const negotiatedValue=(r,key,row=0)=>r.negotiated.rows[row][r.negotiated.headers.indexOf(key)].v;
+const negotiatedValue=(r,key,row=0)=>r.negotiated.rows[row][r.negotiated.headers.indexOf(({供应商:'供应商全称',供应商名称:'供应商全称',对公付款0A流程号:'合同编号',摘要:'付款事由',申请付款金额:'本次申请付款金额',应付款时间:'应付时间'})[key]||key)].v;
 function installmentFixture(entries){
  const i=fixture(),existing=X.utils.sheet_to_json(i.applications.book.Sheets.付款申请汇总);i.applications.book=book('付款申请汇总',AH,[...entries.map(e=>({...existing[0],'合同号':'MDST-DGFK20261001001',...e})),existing[1]]);return i;
 }
@@ -852,7 +852,7 @@ test('申请汇总标谈判付款不能覆盖台账否，台账是仍排除且�
   X.utils.sheet_add_aoa(s,[['流程编码','付款分类'],['MDST-DGFK20261001001','正常付款'],['MDST-DGFK20261001002','谈判付款']],{origin:'J1'});
   set(i,'applications','供应商全称',3,'不同供应商');set(i,'applications','本次申请付款金额',3,amount);
   const before=JSON.stringify(i),r=C.build(i);
-  assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][2].v,'测试供应商乙');assert.equal(r.stats.negotiatedLedgerRows,1);assert.equal(r.negotiated.rows.length,1);assert.equal(legacyReviews(r).length,0);
+  assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('供应商全称')].v,'测试供应商乙');assert.equal(r.stats.negotiatedLedgerRows,1);assert.equal(r.negotiated.rows.length,1);assert.equal(legacyReviews(r).length,0);
   assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'未申请');assert.equal(r.negotiated.rows[0][0].v,'测试供应商甲');assert.equal(r.negotiated.rows[0][12].f,'G2');assert.equal(JSON.stringify(i),before);
  }
 });
@@ -886,7 +886,7 @@ test('谈判应付日期仅使用谈判表，台账同键匹配、冲突或空�
  }
 });
 test('谈判空白或缺少应付时间不从台账补齐，合并单元格和日期体系保留',()=>{
- const missing=fixture(),r=C.build(missing),index=r.negotiated.headers.indexOf('应付款时间');assert.equal(r.negotiated.rows[0][index].v,'');
+ const missing=fixture(),r=C.build(missing),index=r.negotiated.headers.indexOf('应付时间');assert.equal(r.negotiated.rows[0][index].v,'');
  for(const date1904 of [false,true]){
   const i=fixture(),n=i.negotiated.book.Sheets['10月谈判付款主表'];i.negotiated.book.Workbook={WBProps:{date1904}};
   X.utils.sheet_add_aoa(n,[['应付款时间'],[{t:'n',v:46387-(date1904?1462:0),z:C.DATE_FORMAT}]],{origin:'N1'});n['!merges']=[{s:{r:1,c:13},e:{r:2,c:13}}];
@@ -1064,7 +1064,7 @@ test('OA补齐同时覆盖两类已有输出记录，按分匹配、保留原财
   const source=i.negotiated.book.Sheets['10月谈判付款主表'];source.K2={t:'n',v:100,f:'G2-E2'};
   const before=JSON.stringify(i),r=C.build(i),reviews=legacyReviews(r).filter(row=>row[5].v.startsWith('OA号复核：'));
   assert.equal(reviews.length,2);assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20261001001');assert.equal(negotiatedValue(r,'是否提交付款申请单'),'已经提交全部');
-  assert.equal(r.normalRows[0][4].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,r.normalRows[0][4].v);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');
+  assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('流程编号')].v,r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');
   assert.match(reviews[0][5].v,/原对公付款0A流程号.*已更新为“MDST-DGFK20261001001”/);assert.match(reviews[0][5].v,/OA 来源：OA.xlsx\/Sheet0!2/);
   assert.equal(reviews[0][8].v,2);assert.equal(r.stats.pending,0);assert.equal(r.negotiated.rows[0][10].f,source.K2.f);assert.equal(r.negotiated.rows[0][10].v,80);assert.equal(negotiatedValue(r,'已付金额'),20);assert.equal(negotiatedValue(r,'是否结清'),'否');assert.equal(JSON.stringify(i),before);
  }
@@ -1072,7 +1072,7 @@ test('OA补齐同时覆盖两类已有输出记录，按分匹配、保留原财
 });
 test('OA补齐不把流程记录当作付款申请，空OA正常记录纳入且不补编号',()=>{
  const i=classifiedFixture();set(i,'negotiated','对公付款0A流程号',2,'未提交OA');set(i,'ledger','对公付款0A流程号',3,'');set(i,'applications','付款分类',2,'正常付款');
- const r=C.build(i);assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][4].v,'未提交OA');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(r.stats.excludedNormalRows,0);assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20261001001');assert.equal(negotiatedValue(r,'是否提交付款申请单'),'未提交');assert.equal(legacyReviews(r).length,1);assert.equal(legacyReviews(r)[0][4].v,'未提交');
+ const r=C.build(i);assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(r.stats.excludedNormalRows,0);assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20261001001');assert.equal(negotiatedValue(r,'是否提交付款申请单'),'未提交');assert.equal(legacyReviews(r).length,1);assert.equal(legacyReviews(r)[0][4].v,'未提交');
 });
 
 test('多个OA候选或同编号身份冲突只列复核，不覆盖OA，重复导出行可唯一匹配',()=>{
@@ -1123,7 +1123,7 @@ test('未提交OA的同名同额多笔付款仅取消普通OA复核，保留原�
  X.utils.sheet_add_aoa(ledger,[X.utils.sheet_to_json(ledger,{header:1})[2]],{origin:-1});
  set(normal,'ledger','对公付款0A流程号',3,'未提交OA');
  const r=C.build(normal);
- assert.equal(r.normalRows.length,2);assert.equal(r.normalRows[0][4].v,'未提交OA');
+ assert.equal(r.normalRows.length,2);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');
  assert(!legacyReviews(r).some(row=>row[0].v==='正常付款'&&row[5].v.startsWith('OA号复核：')));
  assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('已付金额')].v),[100,100]);
 });
@@ -1170,14 +1170,14 @@ test('名称差异复核不能只凭同金额或近似名称，需要资金台�
 test('非空OA继续核对名称差异，原空OA正常记录保留且不自动查找编号',()=>{
  const i=classifiedFixture(),s=i.ledger.book.Sheets['对账明细-李奇'],reference=X.utils.sheet_to_json(s,{header:1})[2].slice();
  set(i,'ledger','对公付款0A流程号',3,'未提交OA');X.utils.sheet_add_aoa(s,[reference],{origin:-1});set(i,'oa','收款单位',3,'测试供应商乙器械公司');const r=C.build(i),reviews=legacyReviews(r).filter(row=>row[5].v.startsWith('OA名称差异待核对'));
- assert.equal(reviews.length,1);assert.equal(reviews[0][0].v,'正常付款');assert.equal(reviews[0][8].v,3);assert.match(reviews[0][5].v,/MDST-DGFK20261001002/);assert.equal(r.normalRows[0][4].v,'未提交OA');assert.equal(r.normalRows[1][4].v,'MDST-DGFK20261001002');
- set(i,'ledger','对公付款0A流程号',3,'');const included=C.build(i);assert.equal(included.normalRows.length,2);assert.equal(included.normalRows[0][4].v,'未提交OA');assert(!legacyReviews(included).some(row=>row[5].v.startsWith('OA名称差异待核对')));
+ assert.equal(reviews.length,1);assert.equal(reviews[0][0].v,'正常付款');assert.equal(reviews[0][8].v,3);assert.match(reviews[0][5].v,/MDST-DGFK20261001002/);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');assert.equal(r.normalRows[1][C.NORMAL_HEADERS.indexOf('合同编号')].v,'MDST-DGFK20261001002');
+ set(i,'ledger','对公付款0A流程号',3,'');const included=C.build(i);assert.equal(included.normalRows.length,2);assert.equal(included.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');assert(!legacyReviews(included).some(row=>row[5].v.startsWith('OA名称差异待核对')));
 });
 
 test('通用OA复核覆盖两类付款和各种未提交写法，不限定供应商或流程号',()=>{
  for(const role of ['negotiated','ledger'])for(const old of ['未提交','未提交OA','未提交OAD','未申请OA','未交OA','MDST-DGFK20991231999']){
   const i=classifiedFixture(),row=role==='ledger'?3:2,id=role==='ledger'?'MDST-DGFK20261001002':'MDST-DGFK20261001001';set(i,role,'对公付款0A流程号',row,old);
-  const before=JSON.stringify(i),r=C.build(i),review=legacyReviews(r).find(line=>line[5].v.startsWith('OA号复核'));assert(review);assert(review[5].v.includes('“'+old+'”'));assert(review[5].v.includes(id));assert.equal(review[0].v,role==='ledger'?'正常付款':'谈判付款');assert.equal(role==='ledger'?r.normalRows[0][4].v:negotiatedValue(r,'对公付款0A流程号'),id);assert.equal(JSON.stringify(i),before);
+  const before=JSON.stringify(i),r=C.build(i),review=legacyReviews(r).find(line=>line[5].v.startsWith('OA号复核'));assert(review);assert(review[5].v.includes('“'+old+'”'));assert(review[5].v.includes(id));assert.equal(review[0].v,role==='ledger'?'正常付款':'谈判付款');assert.equal(role==='ledger'?r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v:negotiatedValue(r,'对公付款0A流程号'),id);assert.equal(JSON.stringify(i),before);
  }
 });
 
@@ -1187,7 +1187,7 @@ test('两类付款已有OA号未出现在上传流程表时列核对，保留状
  const s=i.negotiated.book.Sheets['10月谈判付款主表'];s.K2={t:'n',v:100,f:'G2-E2'};const before=JSON.stringify(i),r=C.build(i),reviews=missingFlowReviews(r);
  assert.equal(reviews.length,2);assert.deepEqual(new Set(reviews.map(row=>row[0].v)),new Set(['谈判付款','正常付款']));
  for(const row of reviews){assert.match(row[5].v,/核对范围：OA.xlsx \/ Sheet0（流程编号列）/);assert(row[5].v.endsWith('需要核对：'+row[0].v+'sheet的对公付款OA号是否正确'));assert(!/原对公付款OA号|当前对公付款OA号|OA 来源：/.test(row[5].v));assert.equal(C.formatReviewText(row[5].v).split('\n').length,3);assert(row[6].v);assert(row[7].v);assert(row[8].v);}
- assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20261001001');assert.equal(negotiatedValue(r,'是否提交付款申请单'),'已经提交全部');assert.equal(r.normalRows[0][4].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(r.negotiated.rows[0][10].f,'G2-E2');assert.equal(r.stats.pending,0);assert.equal(JSON.stringify(i),before);
+ assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20261001001');assert.equal(negotiatedValue(r,'是否提交付款申请单'),'已经提交全部');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,'MDST-DGFK20261001002');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(r.negotiated.rows[0][10].f,'G2-E2');assert.equal(r.stats.pending,0);assert.equal(JSON.stringify(i),before);
 });
 test('OA覆盖逐号核对，大小写空格标准化，已存在但金额不同不报编号缺失',()=>{
  const i=classifiedFixture();set(i,'negotiated','对公付款0A流程号',2,' mdst-dgfk20261001001 、 MDST-DGFK20990101999、MDST-DGFK20990101999');set(i,'oa','付款金额',2,99);
@@ -1217,7 +1217,7 @@ test('正常付款跟单员取五个人的台账sheet，兼容日期后缀且不
   b.Sheets['对账明细-李奇']=X.utils.aoa_to_sheet(rows.slice(0,2));X.utils.sheet_add_aoa(b.Sheets[name],[rows[2]],{origin:-1});
   const renamed=name+(index%2?'1026':'20261026');b.Sheets[renamed]=b.Sheets[name];delete b.Sheets[name];b.SheetNames[b.SheetNames.indexOf(name)]=renamed;
   X.utils.sheet_add_aoa(b.Sheets[renamed],[['跟单员'],['手填其他人'],['手填其他人']],{origin:'R1'});set(i,'oa','申请人',3,'OA申请人');
-  const before=JSON.stringify(i),r=C.build(i);assert.equal(r.normalHeaders[1],'跟单员');assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][1].v,person);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('本次申请付款金额')].v,100);assert.equal(JSON.stringify(i),before);
+  const before=JSON.stringify(i),r=C.build(i);assert.equal(r.normalHeaders[0],'对接人');assert.equal(r.normalRows.length,1);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('对接人')].v,person);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('本次申请付款金额')].v,100);assert.equal(JSON.stringify(i),before);
  }
 });
 test('核对跟单员覆盖OA缺失和付款申请核对，保留来源列及谈判表原结构',()=>{
@@ -1241,7 +1241,7 @@ test('台账是/否/空白与有号/空OA交叉，其他表谈判标识不得改
   const i=classifiedFixture();set(i,'ledger','是否谈判付款',3,flag);set(i,'ledger','对公付款0A流程号',3,oa);set(i,'applications','付款分类',3,'谈判付款');
   const s=i.negotiated.book.Sheets['10月谈判付款主表'],row=X.utils.sheet_to_json(s,{header:1})[1].slice();row[0]='测试供应商乙';row[2]='MDST-DGFK20261001002';X.utils.sheet_add_aoa(s,[row],{origin:-1});
   const before=JSON.stringify(i),r=C.build(i);assert.equal(r.normalRows.length,flag==='是'?0:1);assert.equal(r.stats.negotiatedLedgerRows,flag==='是'?2:1);assert.equal(r.negotiated.rows.length,2);assert.equal(r.stats.unclassifiedLedgerRows,0);
-  if(flag!=='是'){assert.equal(r.normalRows[0][4].v,oa||'未提交OA');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'未申请','谈判类别的纸质申请不得计入正常付款提交');if(!oa)for(const h of [...C.FLOW_FIELDS,'流程编号'])assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf(h)].v,'');}
+  if(flag!=='是'){assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('合同编号')].v,oa||'未提交OA');assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'未申请','谈判类别的纸质申请不得计入正常付款提交');if(!oa)for(const h of [...C.FLOW_FIELDS,'流程编号'])assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf(h)].v,'');}
   assert.equal(JSON.stringify(i),before);
  }
 });
@@ -1251,18 +1251,18 @@ test('原空OA不会因候选数量或旧流程内容而补号，零金额已结
   const i=fixture();set(i,'ledger','对公付款0A流程号',3,'');set(i,'ledger','申请付款金额',3,0);set(i,'ledger','已付款金额',3,0);set(i,'applications','本次申请付款金额',3,0);set(i,'oa','付款金额',3,candidates?0:9);
   X.utils.sheet_add_aoa(i.ledger.book.Sheets['对账明细-李奇'],[[...C.FLOW_FIELDS,'流程编号'],[],['旧节点','旧审批人','归档','旧申请人','MDST-DGFK20990101999']],{origin:'R1'});
   if(candidates===2)X.utils.sheet_add_aoa(i.oa.book.Sheets.Sheet0,[['MDST-DGFK20261001999','出纳','候选人','归档','申请人','测试供应商乙',0]],{origin:-1});
-  const before=JSON.stringify(i),r=C.build(i),row=r.normalRows[0];assert.equal(row[4].v,'未提交OA');assert.equal(row[C.NORMAL_HEADERS.indexOf('本次申请付款金额')].v,0);assert.equal(row[C.NORMAL_HEADERS.indexOf('是否结清')].v,'是');assert.equal(row[C.NORMAL_HEADERS.indexOf('剩余金额')].v,0);assert.equal(row[C.NORMAL_HEADERS.indexOf('剩余金额')].f,undefined);assert.equal(row[C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(row[C.NORMAL_HEADERS.indexOf('是否对账')].v,'未对账');assert(r.highlights.normalRows.includes(2));
+  const before=JSON.stringify(i),r=C.build(i),row=r.normalRows[0];assert.equal(row[C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');assert.equal(row[C.NORMAL_HEADERS.indexOf('本次申请付款金额')].v,0);assert.equal(row[C.NORMAL_HEADERS.indexOf('是否结清')].v,'是');assert.equal(row[C.NORMAL_HEADERS.indexOf('剩余金额')].v,0);assert.equal(row[C.NORMAL_HEADERS.indexOf('剩余金额')].f,undefined);assert.equal(row[C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v,'已提交');assert.equal(row[C.NORMAL_HEADERS.indexOf('是否对账')].v,'未对账');assert(r.highlights.normalRows.includes(2));
   for(const h of [...C.FLOW_FIELDS,'流程编号'])assert.equal(row[C.NORMAL_HEADERS.indexOf(h)].v,'');
   assert(!r.issues.some(q=>q.id==='oa:对账明细-李奇!3'));assert(!r.reviewRows.some(row=>row[0].v==='正常付款'&&/OA号复核|OA名称差异/.test(row[5].v)));assert.equal(JSON.stringify(i),before);
  }
  const i=fixture();set(i,'ledger','对公付款0A流程号',3,'未提交OA');X.utils.sheet_add_aoa(i.oa.book.Sheets.Sheet0,[['MDST-DGFK20261001999','出纳','候选人','归档','申请人','测试供应商乙',100]],{origin:-1});const r=C.build(i),row=r.normalRows[0];
- assert.equal(row[4].v,'未提交OA');for(const h of [...C.FLOW_FIELDS,'流程编号'])assert.equal(row[C.NORMAL_HEADERS.indexOf(h)].v,'','最终仍为未提交OA时流程字段不能遗留');
+ assert.equal(row[C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');for(const h of [...C.FLOW_FIELDS,'流程编号'])assert.equal(row[C.NORMAL_HEADERS.indexOf(h)].v,'','最终仍为未提交OA时流程字段不能遗留');
 });
 
 test('同名同额空OA明细不共享纸质申请，排序后各行日期和余额公式不串行',()=>{
  const i=fixture(),s=i.ledger.book.Sheets['对账明细-李奇'];set(i,'ledger','对公付款0A流程号',3,'');const row=X.utils.sheet_to_json(s,{header:1})[2].slice();row[8]='2026-10-20';X.utils.sheet_add_aoa(s,[row],{origin:-1});
- const before=JSON.stringify(i),r=C.build(i);assert.equal(r.normalRows.length,2);assert.deepEqual(r.normalRows.map(row=>row[4].v),['未提交OA','未提交OA']);assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v),['未申请','未申请']);assert.deepEqual(r.highlights.normalRows,[]);
- assert.deepEqual(r.normalRows.map(row=>X.SSF.format('yyyy-mm-dd',row[7].v)),['2026-10-25','2026-10-20']);assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('剩余金额')].f),[undefined,undefined]);assert(r.reviewRows.some(row=>row[5].v.startsWith('付款申请归属核对')));assert.equal(JSON.stringify(i),before);
+ const before=JSON.stringify(i),r=C.build(i);assert.equal(r.normalRows.length,2);assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('合同编号')].v),['未提交OA','未提交OA']);assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('是否提交付款申请单')].v),['未申请','未申请']);assert.deepEqual(r.highlights.normalRows,[]);
+ assert.deepEqual(r.normalRows.map(row=>X.SSF.format('yyyy-mm-dd',row[C.NORMAL_HEADERS.indexOf('应付时间')].v)),['2026-10-25','2026-10-20']);assert.deepEqual(r.normalRows.map(row=>row[C.NORMAL_HEADERS.indexOf('剩余金额')].f),[undefined,undefined]);assert(r.reviewRows.some(row=>row[5].v.startsWith('付款申请归属核对')));assert.equal(JSON.stringify(i),before);
 });
 
 test('空OA正常付款仅取本行应付时间，兼容OA别名且不借谈判或申请日期',()=>{
@@ -1270,7 +1270,7 @@ test('空OA正常付款仅取本行应付时间，兼容OA别名且不借谈判�
   const i=fixture();set(i,'ledger','对公付款0A流程号',3,'');set(i,'ledger','应付款时间',3,raw);set(i,'negotiated','供应商',2,'测试供应商乙');
   X.utils.sheet_add_aoa(i.negotiated.book.Sheets['10月谈判付款主表'],[['应付时间'],['2027年1月20日']],{origin:'N1'});
   const source=i.ledger.book.Sheets['对账明细-李奇'];source.D1.v='对公付款OA流程号';source.I1.v='应付时间';const before=JSON.stringify(i),r=C.build(i),row=r.normalRows[0];
-  assert.equal(row[4].v,'未提交OA');assert.equal(row[7].v,expected);if(raw==='')assert.equal(row.at(-1).v,'日期待确认');assert.equal(JSON.stringify(i),before);
+  assert.equal(row[C.NORMAL_HEADERS.indexOf('合同编号')].v,'未提交OA');assert.equal(row[C.NORMAL_HEADERS.indexOf('应付时间')].v,expected);if(raw==='')assert.equal(row.at(-1).v,'日期待确认');assert.equal(JSON.stringify(i),before);
  }
 });
 
@@ -1289,7 +1289,7 @@ test('李奇合同口径保留原付款情况，不按申请金额判断结清�
   const name='对账明细-李奇'+suffix;
   if(suffix){b.Sheets[name]=source;delete b.Sheets['对账明细-李奇'];b.SheetNames=b.SheetNames.map(n=>n==='对账明细-李奇'?name:n);}
   const before=JSON.stringify(i),r=C.build(i,{['settlement:'+name+'!3']:['recalculate']}),row=r.normalRows[0];
-  assert.equal(row[1].v,'李奇');assert.equal(row[C.NORMAL_HEADERS.indexOf('本次申请付款金额')].v,100);assert.equal(row[C.NORMAL_HEADERS.indexOf('合同总金额')].v,1000);
+  assert.equal(row[C.NORMAL_HEADERS.indexOf('对接人')].v,'李奇');assert.equal(row[C.NORMAL_HEADERS.indexOf('本次申请付款金额')].v,100);assert.equal(row[C.NORMAL_HEADERS.indexOf('合同总金额')].v,1000);
   assert.deepEqual(row.slice(C.NORMAL_HEADERS.indexOf('已付金额'),C.NORMAL_HEADERS.indexOf('剩余金额')+1).map(c=>c.v),[300,'否',700]);
   assert(row.slice(C.NORMAL_HEADERS.indexOf('已付金额'),C.NORMAL_HEADERS.indexOf('剩余金额')+1).every(c=>!c.f),'源公式只取有效结果，不能把源坐标搬到输出');
   assert(!r.issues.some(q=>['amount','settlement'].includes(q.kind)));
@@ -1314,7 +1314,7 @@ test('其他四人仍按申请金额核对超付和结清，李奇例外不外�
   const b=i.ledger.book,rows=X.utils.sheet_to_json(b.Sheets['对账明细-李奇'],{header:1});
   b.Sheets['对账明细-李奇']=X.utils.aoa_to_sheet(rows.slice(0,2));
   X.utils.sheet_add_aoa(b.Sheets['对账明细-'+owner],[rows[2]],{origin:-1});
-  const r=C.build(i);assert.equal(r.normalRows[0][1].v,owner);
+  const r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('对接人')].v,owner);
   assert(r.issues.some(q=>q.kind===(paid===150?'amount':'settlement')));
  }
 });

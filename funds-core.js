@@ -1,7 +1,8 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./funds-total-validation.js'));else root.FundsCore=factory(root.XLSX,root.FundsTotalValidation);})(typeof globalThis!=='undefined'?globalThis:this,function(X,FundsTotalValidation){
 'use strict';
 const PEOPLE=['李奇','徐英','邢芳芳','操思敏','孙立柱'];
-const NORMAL_HEADERS=['登记月份','跟单员','供应商名称','付款主体','对公付款0A流程号','本次申请付款金额','摘要','应付时间','预估时间','开票时间','开票金额','OA合同编号','合同总金额','已付金额','是否结清','剩余金额','是否谈判付款','是否提交付款申请单','申请日期','提交时间汇总','当前节点','未操作者','流程状态','申请人','流程编号','是否对账','申请付款的日期'];
+const PAYMENT_HEADERS=['对接人','供应商全称','付款主体','合同编号','本次申请付款金额','付款事由','应付时间','账期'];
+const NORMAL_HEADERS=[...PAYMENT_HEADERS,'登记月份','预估时间','开票时间','开票金额','OA合同编号','合同总金额','已付金额','是否结清','剩余金额','是否谈判付款','是否提交付款申请单','申请日期','提交时间汇总','当前节点','未操作者','流程状态','申请人','流程编号','是否对账','申请付款的日期'];
 const ADDED_HEADERS=['是否提交付款申请单','当前节点','未操作者','流程状态','申请人','流程编号'];
 const SUPPLEMENT_HEADERS=['对公付款0A流程号','付款主体','单据号【财务应付单】'];
 const NORMAL_HIDDEN_HEADERS=['OA合同编号','合同总金额','是否对账'];
@@ -46,12 +47,14 @@ const str=v=>String(v??'').trim();
 const empty=()=>({t:'s',v:''});
 const cell=v=>({t:typeof v==='number'?'n':'s',v:v??''});
 const clone=c=>c?{...c}:empty();
-const aliases={月份:'登记月份',所属月份:'登记月份',供应商:'供应商名称',供应商全称:'供应商名称',对公付款OA流程号:'对公付款0A流程号',付款OA号:'对公付款0A流程号',应付时间:'应付款时间',已付款金额:'已付金额',剩余付款金额:'剩余金额',合同号:'OA合同编号',合同金额:'合同总金额',本次申请付款金额:'申请付款金额','OA-申请付款金额':'申请付款金额',付款事由:'摘要'};
+const aliases={月份:'登记月份',所属月份:'登记月份',供应商:'供应商名称',供应商全称:'供应商名称',对公付款OA流程号:'对公付款0A流程号',付款OA号:'对公付款0A流程号',合同编号:'对公付款0A流程号',应付时间:'应付款时间',已付款金额:'已付金额',剩余付款金额:'剩余金额',合同号:'OA合同编号',合同金额:'合同总金额',本次申请付款金额:'申请付款金额','OA-申请付款金额':'申请付款金额',付款事由:'摘要'};
 const canonical=v=>aliases[norm(v)]||norm(v);
+const normalKey=h=>h==='对接人'?'跟单员':canonical(h);
+const OWNER_HEADERS=['对接人','跟单员','采购跟单员','创跟单员'];
 const BATCH_HEADERS=['谈判明细','分批总金额','核对'];
 const NORMAL_ESTIMATE_HEADERS=['预估时间','预估付款时间','预估付款月份'];
 // These inputs belong only to ledger dates; keep negotiated manual columns unmanaged.
-const relevant=new Set([...NORMAL_HEADERS.filter(h=>h!=='预估时间').map(canonical),...ADDED_HEADERS,...BATCH_HEADERS,'单据号【财务应付单】','付款分类','申请日期','备注','对接人','创建人','流程编号','流程编码','核对说明']);
+const relevant=new Set([...NORMAL_HEADERS.filter(h=>h!=='预估时间').map(canonical),...OWNER_HEADERS,...ADDED_HEADERS,...BATCH_HEADERS,'单据号【财务应付单】','付款分类','申请日期','备注','创建人','流程编号','流程编码','核对说明']);
 const entity=v=>({'浙江迈德斯特医疗器械科技有限公司':'迈德斯特','杭州国源养老科技有限公司':'国源'}[norm(v)]||norm(v));
 function money(c){
  if(c?.t==='e'||(c?.f&&(c.v==null||c.v==='')))return {invalid:true};
@@ -201,7 +204,7 @@ function batchCommentPayment(source,amount){
  }
  return {paid:paid.length>0&&!conflicts.length,conflict:conflicts.length>0,text:[...new Set([...paid,...conflicts])].join('；'),applicationDates,manualConfirmed};
 }
-function table(input,sheetName,required,ignoredHeaders=[],optionalHeaders=[],monthHeaderLayout=false){
+function table(input,sheetName,required,ignoredHeaders=[],optionalHeaders=[],monthHeaderLayout=false,paymentHeaders=false){
  let sheet=input.book.Sheets[sheetName];if(!sheet)throw Error(input.name+'：缺少工作表 '+sheetName);
  // WPS can extend !ref to XFD solely because of formatting. Keep all real values/formulas.
  const points=Object.keys(sheet).filter(a=>/^[A-Z]+[1-9]\d*$/.test(a)&&(sheet[a]?.f||sheet[a]?.v!==null&&sheet[a]?.v!==undefined&&sheet[a]?.v!=='')).map(a=>X.utils.decode_cell(a));
@@ -227,7 +230,15 @@ function table(input,sheetName,required,ignoredHeaders=[],optionalHeaders=[],mon
   if(banded){if(conflicts.length)throw Error(sheetName+'：双层表头合并范围内 '+conflicts.join('、')+' 含不同内容或公式，请核实后重新上传');sheet=copied;headerTopRow=r;break;}
  }
  for(let r=headerTopRow===null?range.s.r:headerTopRow+1;r<=Math.min(range.e.r,range.s.r+29);r++){
-  const h={},hs=[];for(let c=0;c<=range.e.c;c++){const cc=sheet[X.utils.encode_cell({r,c})],key=canonical(cc?.v);hs.push(str(cc?.w??cc?.v));if(!ignoredHeaders.includes(key)&&(required.includes('流程编号')?OA_FIELDS.includes(key)||OA_PROGRESS_FIELDS.includes(key):relevant.has(key)||optionalHeaders.includes(key)))(h[key]??=[]).push(c);}
+  const cells=Array.from({length:range.e.c+1},(_,c)=>sheet[X.utils.encode_cell({r,c})]);
+  const explicitOA=cells.some(cc=>norm(cc?.v)!=='合同编号'&&canonical(cc?.v)==='对公付款0A流程号');
+  const standardPayment=paymentHeaders&&PAYMENT_HEADERS.every((h,c)=>norm(cells[c]?.v)===h);
+  const h={},hs=[];for(let c=0;c<cells.length;c++){
+   const cc=cells[c],name=norm(cc?.v);
+   // Old manual contract columns are not payment OA fields. In our output only D is the renamed OA field.
+   const key=name==='合同编号'&&(!paymentHeaders||explicitOA||standardPayment&&c!==3)?name:canonical(cc?.v);
+   hs.push(str(cc?.w??cc?.v));if(!ignoredHeaders.includes(key)&&(required.includes('流程编号')?OA_FIELDS.includes(key)||OA_PROGRESS_FIELDS.includes(key):relevant.has(key)||optionalHeaders.includes(key)))(h[key]??=[]).push(c);
+  }
   if(required.every(k=>h[k])){headerRow=r;map=h;headers=hs;break;}
  }
  if(headerRow<0)throw Error(input.name+' / '+sheetName+'：找不到表头，必须包含 '+required.join('、'));
@@ -338,13 +349,13 @@ function build(inputs,decisions={}){
  for(const role of ['ledger','applications','negotiated','oa'])if(!inputs[role]?.book)throw Error('请上传全部四份文件');
  const candidates=negotiatedSheets(inputs.negotiated.book),selected=inputs.negotiated.sheetName||(candidates.length===1?candidates[0]:'');
  if(!selected||!candidates.includes(selected))throw Error(candidates.length?'请选择包含“谈判付款”的工作表':'未找到名称包含“谈判付款”的工作表');
- const negotiated=table(inputs.negotiated,selected,['供应商名称','申请付款金额'],['提交付款申请单日期','提交时间汇总','付款自然周'],[],true);
+ const negotiated=table(inputs.negotiated,selected,['供应商名称','申请付款金额'],['提交付款申请单日期','提交时间汇总','付款自然周'],[],true,true);
  const applications=oneTable(inputs.applications,['供应商名称','申请付款金额'],['是否OA备注','是否已付款']);
  const flow=oneTable(inputs.oa,['流程编号']);
  const ledgerTables=PEOPLE.map(person=>{
   const names=inputs.ledger.book.SheetNames.filter(n=>new RegExp('^对账明细[-－—]?'+person+'(?:\\d{4}|\\d{8})?$').test(norm(n)));
   if(names.length!==1)throw Error('资金台账中'+person+'的对账明细'+(names.length?'存在多个版本':'缺失'));
-  const parsed=unmergeLedgerClassification(table(inputs.ledger,names[0],['供应商名称','申请付款金额'],[],NORMAL_ESTIMATE_HEADERS));for(const record of parsed.records)record.owner=person;return parsed;
+  const parsed=unmergeLedgerClassification(table(inputs.ledger,names[0],['供应商名称','申请付款金额'],[],NORMAL_ESTIMATE_HEADERS,false,true));for(const record of parsed.records)record.owner=person;return parsed;
  });
  const ledger=ledgerTables.flatMap(t=>t.records),issues=[],updateMap=new Map(),reviewRows=[],highlightReviews=[],highlightedNegotiated=new Set(),highlightedPaid=new Set(),highlightedNormal=new Set(),applicationComments={},batchComments={},applicationBatchMatches={},sourceRedApplications=new Set(),sourceBatchComments=new Map();
  function issue(id,kind,message,rec,choices=[{value:'keep',label:'保留原值'}],multiple=false){
@@ -356,7 +367,7 @@ function build(inputs,decisions={}){
  const headerRecord=t=>({source:{file:t.name,sheet:t.sheetName,row:t.headerRow+1},values:{}});
  for(const t of ledgerTables){
   const usesReconciliationDate=norm(t.sheetName).includes('孙立柱')&&t.headers.some(h=>norm(h)==='对账时间');
-  const absent=NORMAL_HEADERS.slice(0,NORMAL_HEADERS.indexOf('是否提交付款申请单')+1).map(canonical).filter(k=>!['跟单员','是否谈判付款','预估时间','应付款时间'].includes(k)&&t.map[k]===undefined&&!(usesReconciliationDate&&k==='开票时间'));
+  const absent=NORMAL_HEADERS.slice(0,NORMAL_HEADERS.indexOf('是否提交付款申请单')+1).map(normalKey).filter(k=>!['跟单员','账期','是否谈判付款','预估时间','应付款时间'].includes(k)&&t.map[k]===undefined&&!(usesReconciliationDate&&k==='开票时间'));
   if(absent.length)issue('headers:'+t.sheetName,'missing-header','缺少字段，输出保留空白：'+absent.join('、'),headerRecord(t));
   if(t.map['是否谈判付款']===undefined)issue('classification-header:'+t.sheetName,'missing-header','缺少“是否谈判付款”列，无法确认正常付款分类；本表暂不纳入正常付款，请补齐台账后重新上传。',headerRecord(t),[{value:'keep',label:'本表暂不纳入正常付款，保留原文件'}]);
  }
@@ -365,6 +376,19 @@ function build(inputs,decisions={}){
  const targetCols={...negotiated.map},negHeaders=[...negotiated.headers];
  const batchLayout=BATCH_HEADERS.every(h=>targetCols[h]!==undefined);
  for(const h of [...SUPPLEMENT_HEADERS.filter(h=>h!=='单据号【财务应付单】'),'应付款时间',...ADDED_HEADERS])if(targetCols[h]===undefined){targetCols[h]=negHeaders.length;negHeaders.push(h);updateMap.set(X.utils.encode_cell({r:negotiated.headerRow,c:targetCols[h]}),cell(h));}
+ const negotiatedOwnerKey=OWNER_HEADERS.find(h=>targetCols[h]!==undefined)||'对接人';
+ // Relocate the authorized fields, retaining every other source column in its relative order.
+ const leadingColumns=PAYMENT_HEADERS.map(h=>{
+  const key=h==='对接人'?negotiatedOwnerKey:canonical(h);
+  if(targetCols[key]===undefined){targetCols[key]=negHeaders.length;negHeaders.push(h);}
+  const c=targetCols[key];negHeaders[c]=h;
+  updateMap.set(X.utils.encode_cell({r:negotiated.headerRow,c}),cell(h));
+  if(negotiated.headerTopRow!==null){
+   const merge=(negotiated.sheet['!merges']||[]).find(m=>m.s.c===c&&m.e.c===c&&m.s.r===negotiated.headerTopRow&&m.e.r===negotiated.headerRow);
+   if(merge)updateMap.set(X.utils.encode_cell(merge.s),cell(h));
+  }
+  return c;
+ });
  const classification=r=>{
   const supplier=r.values['供应商名称'],amount=money(r.values['申请付款金额']);
   const name=supplier?.t==='e'||(supplier?.f&&(supplier.v==null||supplier.v===''))?'':supplierKey(supplier?.v);
@@ -420,7 +444,7 @@ function build(inputs,decisions={}){
   const matches=ledger.filter(r=>classification(r).key===key&&!identifiersConflict(ids,oas(r))&&compatible(record,r,'付款主体'));
   const owners=[...new Set(matches.map(r=>r.owner))];return owners.length===1?owners[0]:'';
  }
- function reviewOwner(target){return target.normal?target.record.owner:usable(target.values['跟单员'])?str(target.values['跟单员'].v):ledgerOwner(target.record);}
+ function reviewOwner(target){return target.normal?target.record.owner:usable(target.values[negotiatedOwnerKey])?str(target.values[negotiatedOwnerKey].v):ledgerOwner(target.record);}
  const normalDates=new Map(normal.map(record=>{
   const estimate=normalEstimate({record});
   let applicationDate=normalDueDate(record.values['应付款时间'],record.date1904);
@@ -1021,12 +1045,11 @@ function build(inputs,decisions={}){
   }
   return {t:typeof original.v==='number'?'n':'s',v:original.v??'',...(original.z?{z:original.z}:{})};
  }
- const normalRows=normalObjects.map(t=>NORMAL_HEADERS.map(h=>h==='是否谈判付款'?cell('否'):normalCell(t,canonical(h))));
+ const normalRows=normalObjects.map(t=>NORMAL_HEADERS.map(h=>h==='是否谈判付款'?cell('否'):normalCell(t,normalKey(h))));
  const rows=[];for(let r=negotiated.headerRow+1;r<=negotiated.range.e.r;r++)rows.push(negHeaders.map((_,c)=>clone(updateMap.get(X.utils.encode_cell({r,c}))||negotiated.sheet[X.utils.encode_cell({r,c})])));
  const updates=[...updateMap].map(([address,c])=>({address,cell:c}));
- // Keep every original column in place; missing tracking fields are appended only.
- const columnOrder=negHeaders.map((_,i)=>i);
- const managedColumns=[...new Set([...Object.values(targetCols),...scheduleColumns])].sort((a,b)=>a-b);
+ const columnOrder=[...leadingColumns,...negHeaders.map((_,i)=>i).filter(c=>!leadingColumns.includes(c))];
+ const managedColumns=[...new Set([...Object.entries(targetCols).filter(([key])=>!OWNER_HEADERS.includes(key)||key===negotiatedOwnerKey).map(([,c])=>c),...scheduleColumns])].sort((a,b)=>a-b);
  reviewRows.push(...highlightReviews);
  // Progress is application-grained: never deduplicate it or infer paid amounts from workflow status.
  const progressFlows=new Map();
@@ -1154,11 +1177,10 @@ function build(inputs,decisions={}){
  });
  // Summary-only fields stay outside the managed source columns.
  const summaryColumns=names=>negotiated.headers.flatMap((h,c)=>names.includes(norm(h))?[c]:[]);
- const classificationColumns=summaryColumns(['是否谈判分批']),ownerColumns=summaryColumns(['创跟单员','跟单员','采购跟单员']);
+ const classificationColumns=summaryColumns(['是否谈判分批']),ownerColumn=negotiated.map[negotiatedOwnerKey];
  const summaryInvalid=c=>c?.t==='e'||c?.f&&(c.t==='z'||c.v==null||c.v==='');
  const summaryTargets=negotiatedObjects.filter(target=>!explicitNonpayment(target.sourceOA));
  if(summaryTargets.length&&classificationColumns.length!==1)issue('summary-classification-header:'+selected,'missing-header',(classificationColumns.length?'存在多个':'缺少')+'“是否谈判分批”列，新汇总表分类留空；请核实来源分类后重新上传，或确认保留空白。',headerRecord(negotiated),[{value:'keep',label:'新汇总表分类留空，保留全部记录'}]);
- if(summaryTargets.length&&ownerColumns.length>1)issue('summary-owner-header:'+selected,'duplicate-header','跟单员存在多个别名列，新汇总表“创跟单员”留空，请核实唯一来源。',headerRecord(negotiated));
  const summaryYears=new Map();
  for(let c=0;c<negotiated.headers.length;c++){
   const header=negotiated.sheet[X.utils.encode_cell({r:negotiated.headerRow,c})],parts=FundsTotalValidation.monthHeader(header)||FundsTotalValidation.headerDate(header,negotiated.date1904);
@@ -1221,7 +1243,7 @@ function build(inputs,decisions={}){
   if(classificationColumns.length===1&&!['是','否'].includes(kind))issue('summary-classification:'+target.record.id,'classification','“是否谈判分批”为空或异常，新汇总表分类留空；请核实本行，不能自动判为正常付款。',target.record,[{value:'keep',label:'新汇总表分类留空，保留本条记录'}]);
   const fields=['跟单员','供应商名称','付款主体','对公付款0A流程号','摘要'];
   const values=fields.map(key=>{
-   const original=key==='跟单员'?(ownerColumns.length===1?read(ownerColumns[0]):null):target.values[key];
+   const original=key==='跟单员'?(ownerColumn!==undefined?read(ownerColumn):null):target.values[key];
    if(summaryInvalid(original)){
     issue('summary-value:'+target.record.id+':'+key,'summary-value','“'+key+'”公式结果不可用，新汇总表保留错误提示；请重新计算并保存来源文件。',target.record);
     return cell(original?.t==='e'?original.w||'源单元格错误':'公式结果不可用');
@@ -1234,7 +1256,7 @@ function build(inputs,decisions={}){
    return [...prefix,group.amountValid?amountCell(group.cents):empty(),dateListCell(group.stamp?[group.stamp]:[]),dateListCell([...new Set(group.batches.map(b=>b.stamp))]),cell(status(0)),cell(status(1))];
   });
  });
- return {negotiatedSummaryHeaders:[...NEGOTIATED_SUMMARY_HEADERS],negotiatedSummaryRows,totalValidation:FundsTotalValidation.build(negotiated,money),progressHeaders:[...PROGRESS_HEADERS],progressRows,progressEvidence,normalHeaders:[...NORMAL_HEADERS],normalRows,reviewHeaders:[...REVIEW_HEADERS],reviewRows,applicationComments,batchComments,applicationBatchMatches,manualBatchCells:[...manualBatchCells],highlights:{negotiatedCells:[...highlightedNegotiated],negotiatedPaidCells:[...highlightedPaid],normalRows:[...highlightedNormal]},negotiated:{sheetName:selected,headerRow:negotiated.headerRow,headerTopRow:negotiated.headerTopRow,headerBands,sourceRange:negotiated.range,batchLayout,batchPlans,batchYearAdjustments,headers:negHeaders,rows,updates,columnOrder,managedColumns},issues,stats:{normalRows:normalRows.length,negotiatedRows:negotiated.records.length,ledgerRows:ledger.length,negotiatedLedgerRows,excludedNormalRows,unclassifiedLedgerRows:ledger.length-negotiatedLedgerRows-normalRows.length-excludedNormalRows,applications:applications.records.length,oaFlows:flows.size,oaConsistent,oaMatched,pending:issues.filter(i=>!i.resolved).length}};
+ return {negotiatedSummaryHeaders:[...NEGOTIATED_SUMMARY_HEADERS],negotiatedSummaryRows,totalValidation:FundsTotalValidation.build(negotiated,money),progressHeaders:[...PROGRESS_HEADERS],progressRows,progressEvidence,normalHeaders:[...NORMAL_HEADERS],normalRows,reviewHeaders:[...REVIEW_HEADERS],reviewRows,applicationComments,batchComments,applicationBatchMatches,manualBatchCells:[...manualBatchCells],highlights:{negotiatedCells:[...highlightedNegotiated],negotiatedPaidCells:[...highlightedPaid],normalRows:[...highlightedNormal]},negotiated:{sheetName:selected,headerRow:negotiated.headerRow,headerTopRow:negotiated.headerTopRow,headerBands,sourceRange:negotiated.range,batchLayout,batchPlans,batchYearAdjustments,headers:negHeaders,rows,updates,columnOrder,leadingColumns,managedColumns},issues,stats:{normalRows:normalRows.length,negotiatedRows:negotiated.records.length,ledgerRows:ledger.length,negotiatedLedgerRows,excludedNormalRows,unclassifiedLedgerRows:ledger.length-negotiatedLedgerRows-normalRows.length-excludedNormalRows,applications:applications.records.length,oaFlows:flows.size,oaConsistent,oaMatched,pending:issues.filter(i=>!i.resolved).length}};
 }
-return {PEOPLE,PROGRESS_HEADERS,NEGOTIATED_SUMMARY_HEADERS,OUTPUT_SHEETS,TOTAL_VALIDATION_HEADERS,outputSheetPlan,NORMAL_HEADERS,NORMAL_HIDDEN_HEADERS,ADDED_HEADERS,FLOW_FIELDS,DATE_FORMAT,negotiatedSheets,build,money,formatReviewText,applicationClass,parsePaymentDate};
+return {PEOPLE,PROGRESS_HEADERS,NEGOTIATED_SUMMARY_HEADERS,OUTPUT_SHEETS,TOTAL_VALIDATION_HEADERS,outputSheetPlan,PAYMENT_HEADERS,NORMAL_HEADERS,NORMAL_HIDDEN_HEADERS,ADDED_HEADERS,FLOW_FIELDS,DATE_FORMAT,negotiatedSheets,build,money,formatReviewText,applicationClass,parsePaymentDate};
 });

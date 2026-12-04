@@ -17,6 +17,7 @@
     negotiated: ['是否谈判付款'], batching: ['是否谈判分批']
   };
   const people = ['李奇', '徐英', '邢芳芳', '操思敏', '孙立柱'];
+  const paymentHeaders = ['对接人', '供应商全称', '付款主体', '合同编号', '本次申请付款金额', '付款事由', '应付时间', '账期'];
   const summarySheet = '谈判付款付款表付款节奏';
   const forecastCategory = '正常付款-预估付款';
   const noteHeaders = /备注|账期|付款条件|应付款?时间|当前节点|未操作者|流程状态|需要提交付款审单的日期|是否提交纸质付款审单/;
@@ -140,6 +141,10 @@
       for (const [col, entry] of rows.get(row)) {
         const label = norm(raw(entry.cell));
         for (const field of Object.keys(aliases)) if (aliases[field].some(a => norm(a) === label) && fields[field] == null) fields[field] = col;
+      }
+      // The generated payment prefix identifies its renamed OA field; manual contract columns stay unrelated.
+      if (paymentHeaders.every((header, col) => norm(raw(rows.get(row).get(col)?.cell)) === norm(header))) {
+        fields.owner = 0; fields.oa = 3; fields.summary = 5;
       }
       if (fields.supplier != null && (fields.amount != null || fields.detail != null)) return { rows, orderedRows, fields, headerRow: row, headerCells: rows.get(row) };
     }
