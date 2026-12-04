@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>供应商往来款分析｜供应链工具箱</title><link rel="stylesheet" href="styles-merge14.css">
+<style>
+main{margin:24px auto;padding:20px;min-width:0}section{margin:18px 0;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);min-width:0}h2{font-size:1.15rem}p,small,li{line-height:1.7}label{display:block;font-weight:600;margin-bottom:8px}input,button{font:inherit;box-sizing:border-box}input,button{padding:9px 12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text)}button{cursor:pointer;background:#315b9d;color:#fff}button:disabled{opacity:.45;cursor:not-allowed}input[type=file]{width:100%}.uploads-scroll{overflow:auto}.uploads{display:grid;grid-template-columns:repeat(2,minmax(290px,1fr));gap:16px}.upload{padding:14px;border:1px solid var(--line);border-radius:10px}.reference,#status{white-space:pre-line;overflow-wrap:anywhere}.reference{min-height:64px;display:block;margin:10px 0;color:var(--muted)}.remove{padding:3px 0;color:var(--muted);background:transparent;border:0;text-decoration:underline}.actions{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}#version{width:90px}summary{cursor:pointer;color:var(--accent);font-weight:600}.muted{color:var(--muted)}.preview{max-height:550px;overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:13px}th,td{padding:9px 12px;border:1px solid #667085;text-align:center;vertical-align:middle;white-space:pre-line;min-width:80px}th{position:sticky;top:0;background:#315b9d;color:#fff;white-space:nowrap}td{background:white;color:#172033;max-width:620px;overflow-wrap:anywhere}.pager{display:flex;gap:12px;align-items:center;justify-content:flex-end;margin-top:12px}.error{color:#b42318}[hidden]{display:none!important}@media(max-width:700px){main{padding:10px}section{padding:14px}}
+</style></head><body><main>
+<a href="index.html">← 返回工具箱</a><h1>供应商往来款分析</h1><p>汇总采购应付金额与入库数量，按金额分档，并列出需要复核的来源。</p>
+<section><div class="uploads-scroll"><div class="uploads">
+<div class="upload"><label for="financeFile">往来款表</label><input id="financeFile" type="file" accept=".xlsx"><small class="reference" id="financeReference">尚未上传</small><button class="remove" id="clear-finance" hidden>移除文件</button></div>
+<div class="upload"><label for="purchasesFile">全部采购表</label><input id="purchasesFile" type="file" accept=".xlsx"><small class="reference" id="purchasesReference">尚未上传</small><button class="remove" id="clear-purchases" hidden>移除文件</button></div>
+</div></div><div class="actions"><div><label for="start">统计开始日期</label><input id="start" type="date"></div><div><label for="end">统计截止日期</label><input id="end" type="date"></div><button id="generate" disabled>整理并预览</button></div>
+<p id="periodNote" class="muted">上传往来款表后，默认使用表头时间范围。</p>
+<label id="manualCoverage" hidden><input type="checkbox" id="coverageConfirmed">已核对往来款表完整覆盖上方手填期间</label>
+<p id="status" role="status" aria-live="polite">请上传两份文件。</p>
+<details><summary>查看整理规则</summary><ul>
+<li>按采购日期、入库日期取期间内供应商并集，保留每条有效明细。只统一全半角及空白，不模糊匹配。</li>
+<li>金额只取往来主表的“应付款发生额＋标准应付单＋财务应付＋人民币”，保留红字。按原始金额分档，数量不参与分档。</li>
+<li>A档≥1000万元；B档≥100万元且＜1000万元；C档＞0且＜100万元。确认0单列，未知及负数待分档。</li>
+<li>剔除杭州南得、杭州国源、德州友邦三家指定供应商。采购组织不作剔除依据。</li>
+<li>瑞朗德集团和迈德斯特（宁波）读取往来款表内“内部交易应付单”补充页。按供应商＋单号取最新导出快照，再取已审核标准应付单人民币抬头金额。缺页允许下载，但金额留空待分档。</li>
+<li>补充页字段：供应商名称、单据编号、单据类型、单据状态、业务日期、币别、单据抬头价税合计（元）、导出日期、来源文件、来源列；结算组织可选。</li>
+<li>2026年1月1日至11月30日，苏州市恒升机械有限公司按已确认金额0处理；其他期间不沿用此确认。</li>
+<li>所有文件仅在浏览器处理；切换工具保留本次内容，刷新需重新上传。替换文件会清除旧结果。</li>
+</ul></details></section>
+<section><div class="actions"><button id="chooseFolder" hidden>选择保存文件夹（自动续版）</button><div><label for="version">下载版本</label><input id="version" type="number" min="1" step="1" value="1"></div><button id="download" disabled>下载分析表</button></div><p id="saveNote" class="muted">未选择保存文件夹时，按当前浏览器版本递增，也可修改版本号。浏览器普通下载无法读取目标目录已有文件。</p></section>
+<div id="results" hidden></div>
+</main><script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="supplier-balances-core.js"></script><script src="supplier-balances-export.js"></script><script src="supplier-balances-tool.js"></script></body></html>
