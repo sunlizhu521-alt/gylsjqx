@@ -304,9 +304,10 @@
       productWarnings(r);
       const candidates = orderCandidates(r);
       const notes = [], creator = uniqueField(candidates,'creator') || '', department = uniqueField(candidates,'department'), operator = uniqueField(candidates,'operator'), organization = uniqueField(candidates,'organization') || '';
-      const deadline = uniqueField(candidates,'deadline'), warehouseType = warehouseFor(r);
+      const warehouseType = warehouseFor(r);
       const purchaseDates = [...new Set(candidates.map(o=>o.date).filter(Boolean))].sort().join('\n');
-      const deadlines = [...new Set(candidates.map(o=>o.deadline).filter(Boolean))].sort().join('\n');
+      const deadlineDates = [...new Set(candidates.map(o=>o.deadline).filter(Boolean))].sort();
+      const deadlines = deadlineDates.join('\n'), deadline = candidates.every(o=>o.deadline) ? deadlineDates.at(-1) : '';
       if (!candidates.length) notes.push('未找到采购订单号、物料编码、供应商一致的订单；请核实编号或补充采购订单文件');
       else {
         if (new Set(candidates.map(o=>o.creator || '')).size>1) notes.push('关联采购订单创建人不一致，已留空；请核实对应订单行的创建人');
@@ -314,7 +315,7 @@
         if (receiptCreatorGroups.get(r)==='待核对') notes.push('关联采购订单创建人的采购履约分类不一致，分类待核对；请核实对应订单行或维护采购履约人员名单');
         if (new Set(candidates.map(o=>norm(o.department))).size>1) notes.push('采购订单事业部不一致，已留空；请核实对应订单行');
         if (new Set(candidates.map(o=>norm(o.operator))).size>1) notes.push('采购订单运营不一致，已留空；请核实对应订单行');
-        if (!deadline) notes.push('采购订单交货日期缺失或存在多个交期，交付判断待核对；请核实本笔入库对应的订单行');
+        if (!deadline) notes.push('采购订单交货日期缺失或无法识别，交付判断待核对；请补充对应订单行的完整交货日期');
       }
       if (warehouseType==='未匹配仓库' || warehouseType==='仓库类型待核对') notes.push(warehouseType+'“'+r.warehouse+'”；请补充或修正仓库列表');
       if (r.quantity != null && r.quantity<0) notes.push('入库数量为负，保留数量，实际交付时间待核对');

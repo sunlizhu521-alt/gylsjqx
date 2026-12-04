@@ -72,6 +72,7 @@ const inputs={
   const next=[...orderRows[1]];next[0]='CG-next';next[1]='2027-01-01';next[13]='2027-01-20';orderRows.push(next);
   const gap=[...orderRows[1]];gap[0]='CG-gap';gap[1]='2026-12-01';orderRows.push(gap);
   const receiptRows=X.utils.sheet_to_json(X.read(inputs.receipts).Sheets.Sheet1,{header:1});
+  receiptRows[1][2]='2026-11-20';receiptRows[2][2]='2026-11-21';
   const nextReceipt=[...receiptRows[1]];nextReceipt[1]='RK-next';nextReceipt[2]='2027-01-10';nextReceipt[9]='CG-next';receiptRows.push(nextReceipt);
   const gapReceipt=[...receiptRows[1]];gapReceipt[1]='RK-gap';gapReceipt[2]='2026-12-10';gapReceipt[9]='CG-gap';receiptRows.push(gapReceipt);
   await upload('orders',pack(orderRows));await upload('receipts',pack(receiptRows));
@@ -82,15 +83,19 @@ const inputs={
   const dates=frame.locator('#deliveriesPreview tbody tr').first().locator('td.date-list');
   assert.deepEqual(await dates.allTextContents(),['2026-10-15\n2026-11-01','2026-11-15\n2026-11-20']);
   assert.equal(await dates.first().evaluate(e=>getComputedStyle(e).whiteSpace),'pre-line');
+  const previewRows=frame.locator('#deliveriesPreview tbody tr');
+  assert.equal(await previewRows.nth(0).locator('td').nth(18).textContent(),'按期');
+  assert.equal(await previewRows.nth(1).locator('td').nth(17).textContent(),'1.00');
+  assert.equal(await previewRows.nth(1).locator('td').nth(18).textContent(),'逾期');
   const multiplePending=page.waitForEvent('download');await frame.locator('#download').click();const multipleDownload=await multiplePending;
   assert.equal(multipleDownload.suggestedFilename(),'2026年11月-2027年01月（2个月）金蝶采购订单和采购入库单.xlsx');
   const multiBook=X.read(await fs.readFile(await multipleDownload.path()),{type:'buffer',cellNF:true});
   for(const name of multiBook.SheetNames)assert.equal(X.utils.sheet_to_json(multiBook.Sheets[name]).length,5);
   const delivery=multiBook.Sheets.交付情况;
   assert.equal(delivery.N1.v,'采购日期');assert.equal(delivery.N2.v,'2026-10-15\n2026-11-01');assert.equal(delivery.O2.z,'yyyy-mm-dd');assert.equal(delivery.P2.v,'2026-11-15\n2026-11-20');
-  assert.equal(delivery.Q2.v,1);assert.equal(delivery.S2.v,'待核对');assert.equal(delivery['!autofilter'].ref,'A1:T6');
+  assert.equal(delivery.Q2.v,1);assert.equal(delivery.R2.v,0);assert.equal(delivery.S2.v,'按期');assert.equal(delivery.R3.v,1);assert.equal(delivery.S3.v,'逾期');assert.equal(delivery['!autofilter'].ref,'A1:T6');
   await frame.locator('#monthFilter').evaluate(e=>e.open=true);await frame.locator('#monthAll').click();assert.equal(await frame.locator('#receiptsCount').textContent(),'（6 条）');assert.deepEqual(errors,[]);
-  console.log('PASS: 金蝶商品分类、采购日期与多交期、月份多选、预览下载及缓存。');
+  console.log('PASS: 金蝶商品分类、采购日期与多交期、最晚交期判断、月份多选、预览下载及缓存。');
   await context.close();
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

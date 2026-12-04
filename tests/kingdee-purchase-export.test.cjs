@@ -148,11 +148,11 @@ test('错误结果、非法数量、非法日期和错误列数拒绝导出',asy
 });
 
 test('多个采购日期与约定交期完整分行导出并自适应高度，单日期仍为日期且筛选20列',async()=>{
- const data=fixture();data.deliveries.rows[0][13]='2026-10-31\n2026-11-01';data.deliveries.rows[0][15]='2026-11-15\n2026-11-20\n2026-11-28';data.deliveries.rows[0][17]='';data.deliveries.rows[0][18]='待核对';
+ const data=fixture();data.deliveries.rows[0][13]='2026-10-31\n2026-11-01';data.deliveries.rows[0][15]='2026-11-15\n2026-11-20\n2026-11-28';
  const {book,zip}=await unpack(data),s=book.Sheets.交付情况,xml=await zip.file('xl/worksheets/sheet3.xml').async('string');
  assert.equal(s.N1.v,'采购日期');assert.equal(s.O1.v,'入库日期');assert.equal(s.P1.v,'约定交货日期');
  assert.equal(s.N2.v,data.deliveries.rows[0][13]);assert.equal(s.N2.t,'s');assert.equal(s.P2.v,data.deliveries.rows[0][15]);assert.equal(s.P2.t,'s');
- assert.equal(s.O2.t,'n');assert.equal(s.O2.z,'yyyy-mm-dd');assert.equal(s.Q2.v,1234.56789);assert.equal(s.Q2.z,'0');assert.equal(s.R2.v,'');assert.equal(s.S2.v,'待核对');
+ assert.equal(s.O2.t,'n');assert.equal(s.O2.z,'yyyy-mm-dd');assert.equal(s.Q2.v,1234.56789);assert.equal(s.Q2.z,'0');assert.equal(s.R2.v,2);assert.equal(s.S2.v,'逾期');
  assert.equal(s['!autofilter'].ref,'A1:T3');assert.match(xml,/<c\b[^>]*r="P2"[^>]*s="4"/);assert(Number(xml.match(/<row\b[^>]*r="2"[^>]*\bht="([^"]+)"/)[1])>=53);
  for(const index of [13,15])for(const value of ['2026-11-01\n2026-02-30','2026-11-01\n','2026-11-01\n未知']){
   const invalid=fixture();invalid.deliveries.rows[0][index]=value;await assert.rejects(Export(invalid),/日期异常/);

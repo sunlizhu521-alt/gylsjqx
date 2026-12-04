@@ -569,7 +569,7 @@ test('按订单号加物料加供应商关联，逐次入库分别判断交期�
   assert.equal(result.stats.receiptQty,160);
 });
 
-test('相同订单重复行信息一致只读取一次，日期冲突待核对而归属一致仍保留', () => {
+test('相同订单重复行不重复入库，多交期按最晚日期判断且归属一致仍保留', () => {
   const same = run({orders:[{},{}]});
   assert.equal(same.stats.purchaseQty,200);
   assert.equal(same.stats.receiptQty,40);
@@ -580,8 +580,30 @@ test('相同订单重复行信息一致只读取一次，日期冲突待核对�
   assert.equal(conflict.deliveries.rows[0][1],'海外事业一部');
   assert.equal(conflict.deliveries.rows[0][2],'运营甲');
   assert.equal(conflict.deliveries.rows[0][15],'2026-11-15\n2026-11-20');
-  assert.equal(conflict.deliveries.rows[0][18],'待核对');
-  assert.match(conflict.deliveries.rows[0][19],/交货|交期/);
+  assert.equal(conflict.deliveries.rows[0][17],0);
+  assert.equal(conflict.deliveries.rows[0][18],'按期');
+  assert.equal(conflict.deliveries.rows[0][19],'');
+});
+
+test('多交期取最晚日期判断按期及逾期天数，含当天、跨年、缺失和异常边界',async()=>{
+ const orders=[{'交货日期':'2027-01-02'},{'交货日期':'2026-12-25'},{'交货日期':'2027-01-02'}];
+ const receipts=['2026-12-24','2026-12-31','2027-01-02','2027-01-03'].map((date,i)=>({'单据编号':'RK'+i,'入库日期':date}));
+ const result=run({orders,receipts},{months:['2026-12','2027-01']});
+ assert.deepEqual(result.deliveries.rows.map(row=>row.slice(17,19)),[[0,'按期'],[0,'按期'],[0,'按期'],[1,'逾期']]);
+ assert(result.deliveries.rows.every(row=>row[15]==='2026-12-25\n2027-01-02' && row[19]===''));
+ assert.equal(result.stats.receiptQty,160);assert.equal(result.deliveries.rows.length,4);
+ for(const deadline of ['', '无法识别', '2027-02-30']){
+  const incomplete=run({orders:[{}, {'交货日期':deadline}]});
+  assert.equal(incomplete.deliveries.rows[0][17],'');assert.equal(incomplete.deliveries.rows[0][18],'待核对');
+  assert.match(incomplete.deliveries.rows[0][19],/交货日期缺失或无法识别/);
+ }
+ const negative=run({orders:[{}, {'交货日期':'2026-11-20'}],receipts:[{'实收数量':-1}]}).deliveries.rows[0];
+ assert.equal(negative[16],-1);assert.equal(negative[17],'');assert.equal(negative[18],'待核对');
+ const zero=run({orders:[{}, {'交货日期':'2026-11-20'}],receipts:[{'实收数量':0,'入库日期':'2026-11-21'}]}).deliveries.rows[0];
+ assert.deepEqual(zero.slice(16,19),[0,1,'逾期']);
+ const exported=X.read(await require('../kingdee-purchase-export.js')(result),{type:'array'}).Sheets['交付情况'];
+ assert.equal(exported.P4.v,'2026-12-25\n2027-01-02');assert.equal(exported.R4.v,0);assert.equal(exported.S4.v,'按期');
+ assert.equal(exported.R5.v,1);assert.equal(exported.S5.v,'逾期');
 });
 
 test('三表首列创建人保留唯一源值，不同创建人的采购不能合并，入库歧义不任取', () => {
@@ -968,7 +990,7 @@ test('交付情况采购日期及多个约定交期去重升序展示，跨月�
  assert.equal(result.deliveries.rows.length,1);const row=result.deliveries.rows[0];
  assert.deepEqual(C.HEADERS.deliveries.slice(12),['入库分类','采购日期','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']);
  assert.equal(row[13],'2026-10-31\n2026-11-01');assert.equal(row[14],'2026-11-10');assert.equal(row[15],'2026-11-15\n2026-11-20');
- assert.equal(row[16],40);assert.equal(row[17],'');assert.equal(row[18],'待核对');assert.match(row[19],/第 2 行[\s\S]*第 3 行[\s\S]*第 4 行/);
+ assert.equal(row[16],40);assert.equal(row[17],0);assert.equal(row[18],'按期');assert.equal(row[19],'');
  assert.equal(result.stats.receiptQty,40);
  const missing=run({orders:[{'交货日期':''},{}]}).deliveries.rows[0];
  assert.equal(missing[15],'2026-11-15');assert.equal(missing[18],'待核对');
