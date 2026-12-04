@@ -49,7 +49,7 @@ function normalize(input,core=defaultCore){
     if(quantity.invalid||(quantity.v!==''&&(quantity.t!=='n'||!Number.isFinite(quantity.v)||Math.abs(quantity.v)>Number.MAX_SAFE_INTEGER))){
      issues.push({sheet:name,cell:address,field:'单元格格式',message:`${field}：${quantity.invalid||'不是可精确核验的有效数值'}`});continue;
     }
-    value=quantity.v;type=value===''?'s':'n';format='0.00';
+    value=quantity.v;type=value===''?'s':'n';format='0';
    }else if(field==='下单月份'||field==='下单日期'){
     const candidate=field==='下单月份'&&norm(source.v)==='/'?{v:'2026-04-01'}:dateInput(source);
     const date=core.dateCell(candidate,date1904);format=field==='下单月份'?MONTH_FORMAT:DAY_FORMAT;

@@ -15,7 +15,7 @@ test('四个人员按各自表头转换，月份和日期为真实日期，其�
  for(const name of book.SheetNames){
   assert.equal(get(output.book,name,'下单月份').z,'yyyy"年"m"月"');assert.equal(X.SSF.format('yyyy-mm-dd',get(output.book,name,'下单月份').v),'2025-11-01');
   assert.equal(get(output.book,name,'下单日期').z,C.DATE_FORMAT);assert.equal(X.SSF.format('yyyy-mm-dd',get(output.book,name,'下单日期').v),'2026-10-27');
-  for(const [field,value,z]of [['未交付数量',1245,'0.00'],['已下单未备料未生产',2.5,'0.00'],['已备料未生产',0,'0.00'],['生产中产品',1e-7,'0.00'],['完工未发产品','','0.00']]){const cell=get(output.book,name,field);assert.equal(cell.v,value);assert.equal(cell.z,z);assert.equal(cell.t,value===''?'s':'n');}
+  for(const [field,value,z]of [['未交付数量',1245,'0'],['已下单未备料未生产',2.5,'0'],['已备料未生产',0,'0'],['生产中产品',1e-7,'0'],['完工未发产品','','0']]){const cell=get(output.book,name,field);assert.equal(cell.v,value);assert.equal(cell.z,z);assert.equal(cell.t,value===''?'s':'n');}
   assert.equal(get(output.book,name,'物料编码').v,'000123');assert.equal(get(output.book,name,'SKU').v,'0012');assert.equal(get(output.book,name,'OA备货单号').v,'00004');
   assert.equal(get(output.book,name,'说明').v,'1000000000000000000000');assert.equal(get(output.book,name,'合同约定交期').v,'2026年10月27日');
   for(const field of ['物料编码','SKU','OA备货单号','合同约定交期','说明']){assert.equal(get(output.book,name,field).t,'s');assert.equal(get(output.book,name,field).z,'@');}

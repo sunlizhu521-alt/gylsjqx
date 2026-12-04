@@ -90,7 +90,7 @@ test('操思敏 AI159/AJ159 失效辅助公式转显示值，不阻止六项数�
  assert.equal(check.passed,true,JSON.stringify(check.issues));assert.equal(merged.rows.length,4);assert.equal(merged.rows[1][C.COLUMNS.indexOf('未交付数量')].v,1245);
  assert.equal(JSON.stringify(source),before);const reopened=X.read(X.write(normalized.book,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellNF:true});
  for(const sheet of Object.values(reopened.Sheets))for(const cell of Object.values(sheet))if(cell&&typeof cell==='object')assert.equal(cell.f,undefined);
- assert.equal(reopened.Sheets.操思敏.AI159.v,'#REF!');assert.equal(reopened.Sheets.操思敏.K159.t,'n');assert.equal(reopened.Sheets.操思敏.K159.z,'0.00');
+ assert.equal(reopened.Sheets.操思敏.AI159.v,'#REF!');assert.equal(reopened.Sheets.操思敏.K159.t,'n');assert.equal(reopened.Sheets.操思敏.K159.z,'0');
 });
 test('辅助列保留空白、零、文本显示结果；四人名称后带日期也适用',()=>{
  const source=brokenAuxiliaryFixture(),sheet=source.Sheets.操思敏;

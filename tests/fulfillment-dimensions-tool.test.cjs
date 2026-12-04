@@ -41,3 +41,16 @@ test('先上传维度后传履约、重复上传、处理中禁用下载、错�
  let release;const pending=h.upload('roster',{...roster,arrayBuffer:()=>new Promise(resolve=>release=resolve)});assert.equal(h.get('download').disabled,true);assert.equal(h.get('channels-file').disabled,true);release(roster.bytes);await pending;assert.equal(h.get('download').disabled,false);
  database.records.set('dimension-channels',{name:'损坏.xlsx',bytes:new ArrayBuffer(0)});const restored=harness(database);await flush();assert.match(restored.get('channels-reference').textContent,/缓存恢复失败/);assert.equal(restored.get('channels-clear').hidden,false);await restored.get('channels-clear').onclick();assert.equal(database.records.has('dimension-channels'),false);
 });
+
+test('系列对比随采购和入库上传隐藏已对应行，移除来源恢复，汇总与固定历史保持完整',async()=>{
+ const database=db(),h=harness(database);await flush();await h.uploadCurrent(10);await h.uploadCurrent(12);
+ const history=structuredClone(database.records.get('history'));
+ const purchase=qty=>file('采购订单.xlsx',['采购日期','单据编号','供应商','物料编码','采购数量','事业部'],[['2026-11-15','CGDD001','甲供应商','001',qty,'旧部门']]);
+ const receipt=qty=>file('采购入库单.xlsx',['入库日期','订单单号','供应商','物料编码','实收数量'],[['2026-11-15','CGDD001','甲供应商','001',qty]]);
+ const rowCount=()=>[...h.get('series-preview').innerHTML.matchAll(/<tbody>(.*?)<\/tbody>/gs)].flatMap(m=>[...m[1].matchAll(/<tr>/g)]).length;
+ assert.equal(rowCount(),1);await h.upload('purchase',purchase(2));assert.equal(rowCount(),0);assert.match(h.get('series-filter-status').textContent,/已隐藏 1 条/);assert.match(h.get('preview').innerHTML,/<td>12<\/td>/);assert.deepEqual(structuredClone(database.records.get('history')),history);
+ await h.get('purchase-clear').onclick();assert.equal(rowCount(),1);await h.upload('purchase',purchase(2.1));assert.equal(rowCount(),1,'显示2，原数2.1，仍保留');
+ await h.uploadCurrent(8);await h.upload('receipt',receipt(2));assert.equal(rowCount(),0);assert.match(h.get('preview').innerHTML,/<td>8<\/td>/);
+ await h.get('receipt-clear').onclick();assert.equal(rowCount(),1);await h.upload('receipt',file('错误入库.xlsx',['错误表头'],[[2]]));assert.equal(rowCount(),1);
+ assert.equal(database.records.get('history').previous.result.rows[0][10].v,10);assert.equal(h.get('download').disabled,false);
+});

@@ -97,7 +97,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     assert(full.book.Sheets.合并核对['!cols'][8].wch >= 36, '建议渠道按内容加宽');
     const totals = audit.findIndex(row => row[0] === '数量合计') + 1;
     assert.equal(full.book.Sheets.合并核对['J' + totals].t, 'n');
-    assert.equal(full.book.Sheets.合并核对['J' + totals].z, '0.00'); // 1.25 + 1.25 = 2.5
+    assert.equal(full.book.Sheets.合并核对['J' + totals].z, '0'); // 1.25 + 1.25 = 2.5
     const preview = await tool().locator('#review-preview tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
     assert.deepEqual(preview, audit.slice(1).map(row => row.map(String)), '预览和完整汇总中的核对工作表一致');
     assert(!preview.some(row => row.some(value => /下单月份：\s*-/.test(value))), '页面核对不展示占位月份');

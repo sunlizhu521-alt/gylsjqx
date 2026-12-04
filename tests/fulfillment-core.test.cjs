@@ -179,11 +179,11 @@ test('四人月份按各自表头读取，汇总日期和其他非数量列为�
  assert.ok(C.workbook(result).Sheets.汇总表['!cols'][4].wch>=14);
 });
 
-test('汇总数量用真实数值格式显示整数、负数和实际小数位，空白仍为空白',()=>{
+test('汇总数量显示整数，保留负数和原始精度，空白仍为空白',()=>{
  const result=snapshot([['MAT',0],['EMPTY','']]),values=[0,-7,1.25,1e-7,-0.0000012,10];
  values.forEach((v,i)=>result.rows[0][10+i]={t:typeof v==='number'?'n':'s',v,z:'General'});
  const original=structuredClone(result),preview=C.summaryRows(result.rows,result.sources)[0],sheet=X.read(X.write(C.workbook(result),{type:'buffer',bookType:'xlsx'}),{cellNF:true,sheetStubs:true}).Sheets.汇总表;
- const formats=Array(6).fill('0.00'),display=['0','-7','1.25','0.0000001','-0.0000012','10'];
+ const formats=Array(6).fill('0'),display=['0','-7','1','0','0','10'];
  for(let i=0;i<6;i++){const cell=sheet[X.utils.encode_cell({r:1,c:13+i})];assert.equal(cell.t,'n');assert.equal(cell.v,values[i]);assert.equal(cell.z,formats[i]);assert.equal(C.formatCell(cell),display[i]);assert.equal(preview[13+i].z,cell.z);assert.equal(C.formatCell(preview[13+i]),display[i]);}
  const empty=C.summaryRows(result.rows,result.sources)[1][13];assert.equal(empty.v,'');assert.notEqual(empty.t,'n');assert.ok(sheet.N3==null||sheet.N3.v==='');assert.deepEqual(result,original);
 });
@@ -289,7 +289,7 @@ test('数量合计和单元格异常写入同一核对表，导出重读数字�
  const issue=objects.find(row=>row.核对类型==='数量／转换异常');assert.equal(issue.来源工作表,'徐英');assert.equal(issue.来源位置,'K2');assert.match(issue.需要处理,/修正后重新上传/);
  const output=X.read(X.write(C.workbook(result),{type:'buffer',bookType:'xlsx'}),{cellNF:true});assert.deepEqual(output.SheetNames,['汇总表','合并核对']);
  const sheet=output.Sheets.合并核对;assert.deepEqual(X.utils.sheet_to_json(sheet,{header:1})[0],C.REVIEW_COLUMNS);assert.equal(sheet['!autofilter'].ref,'A1:N'+(result.review.length+1));
- const index=objects.findIndex(row=>row.原表合计===1.25&&row.差额===7.75)+2;assert.equal(sheet['J'+index].t,'n');assert.equal(sheet['J'+index].z,'0.00');assert.equal(sheet['L'+index].v,7.75);
+ const index=objects.findIndex(row=>row.原表合计===1.25&&row.差额===7.75)+2;assert.equal(sheet['J'+index].t,'n');assert.equal(sheet['J'+index].z,'0');assert.equal(sheet['L'+index].v,7.75);
  assert.deepEqual(X.utils.sheet_to_json(sheet,{header:1,defval:''}).slice(1),result.review.map(row=>row.map(cell=>cell.v)));
 });
 test('销售分渠道部别名不能将失效公式当作无关辅助列丢弃，重名表头仍拦截',()=>{

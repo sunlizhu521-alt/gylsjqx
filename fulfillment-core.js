@@ -8,6 +8,7 @@ const DATE_FORMAT='yyyy"年"m"月"d"日"';
 const MONTH_FORMAT='yyyy"年"m"月"';
 const quantityText=value=>value.toLocaleString('en-US',{useGrouping:false,maximumSignificantDigits:21});
 function formatCell(cell){
+ if(cell?.t==='n'&&cell.z==='0'){const display=cell.v.toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:0});return display==='-0'?'0':display;}
  // The bundled formatter misrenders tiny decimals such as 1e-7 with fixed decimal formats.
  if(cell?.t==='n'&&/^0(?:\.0+)?$/.test(cell.z||''))return quantityText(cell.v);
  return cell?.z?X.SSF.format(cell.z,cell.v):String(cell?.v??'');
@@ -18,7 +19,7 @@ function summaryRows(rows,sources=[]){return rows.map((row,index)=>SUMMARY_COLUM
  const cell=defaultCell(sourceKey,row[COLUMNS.indexOf(sourceKey)]);
  if(sourceKey==='下单月份'){const date=dateCell(cell);return {t:'s',v:date.invalid?formatCell(cell):date.t==='n'?X.SSF.format(MONTH_FORMAT,date.v):String(date.v??''),z:'@'};}
  if(QUANTITY_FIELDS.includes(sourceKey)&&cell.t==='n'&&Number.isFinite(cell.v)){
-  return {t:'n',v:cell.v,z:'0.00'};
+  return {t:'n',v:cell.v,z:'0'};
  }
  return {t:'s',v:formatCell(cell),z:'@'};
 }));}
@@ -200,7 +201,7 @@ function seriesComparison(previous,current){
   let units=group?.units||0n,scale=group?.scale||0;
   while(scale&&units%10n===0n){units/=10n;scale--;}
   if(units>BigInt(Number.MAX_SAFE_INTEGER)||units< -BigInt(Number.MAX_SAFE_INTEGER))throw Error('系列对比数量超出精确计算范围，未更新历史数据');
-  return {t:'n',v:Number(units.toString()+'e-'+scale),z:'0.00'};
+  return {t:'n',v:Number(units.toString()+'e-'+scale),z:'0'};
  };
  const before=collect(previous),after=collect(current);
  const comparisons=[...new Set([...after.keys(),...before.keys()])].flatMap(key=>{
@@ -247,7 +248,7 @@ function difference(previous,current){
   const number=Number(delta)/10**scale;
   if(!Number.isFinite(number)||Math.abs(Number(delta))>Number.MAX_SAFE_INTEGER)throw Error(`物料 ${code}：数量超出精确计算范围，未更新历史数据`);
   const values=(b||a).values.map(v=>({t:'s',v:[...v].join(' / ')}));
-  rows.push([...values,{t:'n',v:number}]);
+  rows.push([...values,{t:'n',v:number,z:'0'}]);
  }
  return rows;
 }
@@ -318,7 +319,7 @@ function reviewRows(result,validation){
  }
  if(!validation)records.push({'核对类型':'数量／转换异常','来源工作表':'汇总表','核对字段':'来源文件','结果':'待核验','需要处理':'缺少原文件，无法核验数量；请重新上传原始履约文件。'});
  return records.map(record=>REVIEW_COLUMNS.map(key=>{
-  const value=record[key]??'';if(typeof value==='number'&&Number.isFinite(value)){return {t:'n',v:value,z:'0.00'};}
+  const value=record[key]??'';if(typeof value==='number'&&Number.isFinite(value)){return {t:'n',v:value,z:'0'};}
   return {t:'s',v:String(value),z:'@'};
  }));
 }

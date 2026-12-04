@@ -151,7 +151,13 @@ function add(totals,key,value){
 function numeric(value){
  let {units=0n,scale=0}=value||{};while(scale&&units%10n===0n){units/=10n;scale--;}
  if(units>BigInt(Number.MAX_SAFE_INTEGER))throw Error('数量合计超出精确计算范围');
- return {t:'n',v:Number(units.toString()+'e-'+scale),z:'0.00'};
+ return {t:'n',v:Number(units.toString()+'e-'+scale),z:'0'};
 }
-return {dateRange,parse,enrich};
+function explainedDifference(difference,purchase,receipt){
+ const numeric=cell=>cell?.t==='n'&&typeof cell.v==='number'&&Number.isFinite(cell.v);
+ if(!numeric(difference)||difference.v===0)return false;
+ const quantity=difference.v>0?purchase:receipt;
+ return numeric(quantity)&&quantity.v===Math.abs(difference.v);
+}
+return {dateRange,parse,enrich,explainedDifference};
 });

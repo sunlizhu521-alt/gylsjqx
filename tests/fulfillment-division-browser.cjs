@@ -33,7 +33,7 @@ function fixture(departments){
    assert(rows.slice(1).every(r=>r[1]===d && r[0]==='徐英'));assert.equal(w.Sheets.汇总表.E2.t,'s');assert.equal(w.Sheets.汇总表.E2.z,'@');assert.equal(w.Sheets.汇总表.E2.v,'2026年10月');
    for(let r=1;r<rows.length;r++)for(const [c,field]of C.SUMMARY_COLUMNS.entries()){
     const cell=w.Sheets.汇总表[X.utils.encode_cell({r,c})];
-    if(C.QUANTITY_FIELDS.includes(field)){if(cell?.v!==''){assert.equal(cell.t,'n');assert.equal(cell.z,'0.00');}}
+    if(C.QUANTITY_FIELDS.includes(field)){if(cell?.v!==''){assert.equal(cell.t,'n');assert.equal(cell.z,'0');}}
     else{assert.equal(cell.t,'s');assert.equal(cell.z,'@');}
    }
    const delivery=w.Sheets.汇总表.T2;assert.equal(delivery.v,'2026年10月31日');assert.equal(delivery.t,'s');assert.equal(delivery.z,'@');

@@ -17,6 +17,25 @@ function enrich({items=[{}],records=[order()],filename=FILENAME,comparison,previ
 const rowFor=(result,labels)=>result.rows.find(row=>labels.every((value,index)=>value===undefined||row[index].v===value));
 const note=result=>JSON.stringify(result.issues);
 
+test('仅隐藏正差异等于新增采购或负差异绝对值等于入库的记录，按精确数值而非显示取整',()=>{
+ const n=v=>({t:'n',v,z:'0'}),s=v=>({t:'s',v});
+ for(const qty of [1,100,0.4,1e-7,Number.MAX_SAFE_INTEGER]){
+  assert.equal(P.explainedDifference(n(qty),n(qty),n(999)),true);
+  assert.equal(P.explainedDifference(n(-qty),n(999),n(qty)),true);
+ }
+ assert.equal(P.explainedDifference(n(10),n(9),n(10)),false,'正数不能用入库抵消');
+ assert.equal(P.explainedDifference(n(-10),n(10),n(9)),false,'负数不能用采购抵消');
+ assert.equal(P.explainedDifference(n(-10),n(0),n(-10)),false,'负入库不是有效对应数量');
+ for(const missing of [undefined,null,s(''),s('待核对'),s('未上传采购订单'),s('未上传采购入库单'),s('10'),n(NaN),n(Infinity),n('10'),{t:'e',v:10}]){
+  assert.equal(P.explainedDifference(n(10),missing,n(10)),false);assert.equal(P.explainedDifference(n(-10),n(10),missing),false);
+  assert.equal(P.explainedDifference(missing,n(10),n(10)),false);
+ }
+ assert.equal(P.explainedDifference(n(0),n(0),n(0)),false);
+ assert.equal(P.explainedDifference(n(10.1),n(10.2),n(0)),false,'显示都为10也不能隐藏');
+ assert.equal(P.explainedDifference(n(-10.1),n(0),n(10.2)),false);
+ assert.equal(P.explainedDifference(s(''),n(0),n(0)),false,'首次没有上期不得当作零');
+});
+
 test('相同履约数据换下一周日期仍更新当前标题期间，固定上期和重复同期间不推进',()=>{
  const result=current(),period={start:'2026-11-13',end:'2026-11-19'},source={filename:FILENAME,result,comparisonPeriod:period};
  const old={version:1,previous:null,current:source};

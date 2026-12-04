@@ -37,13 +37,13 @@ test('可先上传任一槽位；无维度时沿用原行为；清除或替换�
  const output=D.apply(input,{roster:roster([['员工甲','海外事业一部']])});assert.equal(val(output,'销售分渠道'),'原渠道');assert.match(output.dimensionReview[0].需要处理,/请上传/);
  assert.equal(val(D.apply(input,{roster:roster([['员工甲','全球招商部']]),channels:c}),'销售分渠道'),'全球招商部');assert.equal(val(D.apply(input),'销售分渠道'),'原渠道');
 });
-test('两期统一映射不会产生纯归属变更差异；下载包含更新依据且数值仍为0.00',()=>{
+test('两期统一映射不会产生纯归属变更差异；下载包含更新依据且数值为整数格式且保留精度',()=>{
  const previous=source('倪芷涵',{'事业部':'旧部门','未交付数量':10}),current=source('倪芷涵',{'事业部':'另一旧部门','未交付数量':12});
  const maps={roster:roster([['倪芷涵','海外事业一部']]),channels:channels([['倪芷涵','新渠道']])};
  const output=D.apply(current,maps),prior=D.apply(previous,maps);output.seriesComparison=C.seriesComparison(prior,output);assert.equal(output.seriesComparison.length,1);assert.equal(output.seriesComparison[0][7].v,2);
  output.review=C.reviewRows(output,{checks:[],issues:[]});assert.equal(output.review.filter(row=>row[12].v==='需核对').length,0,'不再应用旧硬编码渠道');
  const exported=X.read(X.write(C.workbook(output),{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellNF:true});
- assert.equal(exported.Sheets.汇总表.B2.v,'海外事业一部');assert.equal(exported.Sheets.汇总表.C2.v,'新渠道');assert.equal(exported.Sheets.汇总表.N2.v,12);assert.equal(exported.Sheets.汇总表.N2.z,'0.00');assert.equal(exported.Sheets.系列对比.H2.v,2);assert.equal(exported.Sheets.合并核对.M2.v,'已更新');
+ assert.equal(exported.Sheets.汇总表.B2.v,'海外事业一部');assert.equal(exported.Sheets.汇总表.C2.v,'新渠道');assert.equal(exported.Sheets.汇总表.N2.v,12);assert.equal(exported.Sheets.汇总表.N2.z,'0');assert.equal(exported.Sheets.系列对比.H2.v,2);assert.equal(exported.Sheets.合并核对.M2.v,'已更新');
 });
 test('表头缺失、重复、公式错误和空文件显式报错；公式保存结果和超大空白范围可正常读取',()=>{
  assert.throws(()=>D.parse(book(['姓名'],[['员工甲']]),'roster'),/表头/);

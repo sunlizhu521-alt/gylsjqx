@@ -56,7 +56,7 @@ test('供应商目录用于全称与简称对应，不从创建人推断采购�
 });
 
 test('重复入库明细逐行累加，零与小数保留数值格式，不按单据编号去重',()=>{
- const result=enrich({records:[receipt({'实收数量':0.1}),receipt({'实收数量':0.2}),receipt({'实收数量':0.1}),receipt({'实收数量':0})]});assert.equal(result.rows[0][8].v,0.4);assert.equal(result.rows[0][8].z,'0.00');assert.equal(result.stats.matchedRows,4);
+ const result=enrich({records:[receipt({'实收数量':0.1}),receipt({'实收数量':0.2}),receipt({'实收数量':0.1}),receipt({'实收数量':0})]});assert.equal(result.rows[0][8].v,0.4);assert.equal(result.rows[0][8].z,'0');assert.equal(result.stats.matchedRows,4);
 });
 
 test('缺失错误负数及精度异常的实收数量须核对，不能取应收或计价数量替代',()=>{
