@@ -14,23 +14,24 @@ function run(current,replacement,previous){return new Promise((resolve,reject)=>
   tx.onabort=tx.onerror=()=>{db.close();reject(error||tx.error||Error('历史保存失败，请检查浏览器存储空间'));};
  };
 });}
-function supplierDivision(action,value){return new Promise((resolve,reject)=>{
+function referenceFile(key,action,value){return new Promise((resolve,reject)=>{
  const request=indexedDB.open('gylsjqx-fulfillment-history',1);
  request.onupgradeneeded=()=>request.result.createObjectStore('snapshots');
  request.onerror=()=>reject(request.error);
- request.onblocked=()=>reject(Error('分工文件缓存被其他窗口占用，请关闭其他窗口后重试'));
+ request.onblocked=()=>reject(Error('参考文件缓存被其他窗口占用，请关闭其他窗口后重试'));
  request.onsuccess=()=>{
   const db=request.result;db.onversionchange=()=>db.close();
   try{
    const tx=db.transaction('snapshots',action==='get'?'readonly':'readwrite'),store=tx.objectStore('snapshots');
    // Keep the uploaded file separate from the fixed fulfillment comparison baseline.
-   const operation=action==='get'?store.get('supplier-division'):action==='put'?store.put(value,'supplier-division'):store.delete('supplier-division');
+   const operation=action==='get'?store.get(key):action==='put'?store.put(value,key):store.delete(key);
    let result;operation.onsuccess=()=>{result=operation.result;};
    tx.oncomplete=()=>{db.close();resolve(result);};
-   tx.onerror=tx.onabort=()=>{db.close();reject(tx.error||Error('分工文件缓存失败，请检查浏览器存储空间'));};
+   tx.onerror=tx.onabort=()=>{db.close();reject(tx.error||Error('参考文件缓存失败，请检查浏览器存储空间'));};
   }catch(e){db.close();reject(e);}
  };
 });}
 window.FulfillmentCache={get:()=>run(),save:current=>run(current),replace:history=>run(null,history),replacePrevious:previous=>run(null,null,previous),
- getSupplierDivision:()=>supplierDivision('get'),saveSupplierDivision:file=>supplierDivision('put',file),removeSupplierDivision:()=>supplierDivision('delete')};
+ getSupplierDivision:()=>referenceFile('supplier-division','get'),saveSupplierDivision:file=>referenceFile('supplier-division','put',file),removeSupplierDivision:()=>referenceFile('supplier-division','delete'),
+ getDimension:kind=>referenceFile('dimension-'+kind,'get'),saveDimension:(kind,file)=>referenceFile('dimension-'+kind,'put',file),removeDimension:kind=>referenceFile('dimension-'+kind,'delete')};
 })();

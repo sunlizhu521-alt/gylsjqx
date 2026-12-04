@@ -1,0 +1,43 @@
+const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const X=require('../vendor/xlsx.full.min.js'),C=require('../fulfillment-core.js'),D=require('../fulfillment-dimensions.js'),V=require('../fulfillment-validation.js'),P=require('../fulfillment-purchase.js');
+const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmediate(resolve));};
+function db(){
+ const records=new Map();let failure=false;
+ return {records,setFailure:v=>failure=v,open(){const req={};setImmediate(()=>{
+  if(failure){req.error=Error('缓存故障');req.onerror();return;}
+  req.result={close(){},transaction(){const tx={};tx.objectStore=()=>Object.fromEntries(['get','put','delete'].map(action=>[action,(a,b)=>{const op={};setImmediate(()=>{const key=action==='put'?b:a;if(action==='put')records.set(key,a);if(action==='delete')records.delete(key);op.result=action==='get'?records.get(key):undefined;op.onsuccess?.();setImmediate(()=>tx.oncomplete?.());});return op;}]));return tx;}};req.onsuccess();
+ });return req;}};
+}
+function file(name,headers,rows){const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([headers,...rows]),'维度');const bytes=X.write(book,{type:'array',bookType:'xlsx'});return {name,bytes,size:bytes.byteLength,lastModified:1,arrayBuffer:async()=>bytes};}
+function fulfillment(qty){const book=X.utils.book_new(),record={'运营':'员工甲','事业部':'旧部门','销售分渠道':'旧渠道','下单月份':'2026年11月','物料编码':'001','供应商简称':'甲供应商','系列':'A','未交付数量':qty};for(const name of C.SHEETS)X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([C.COLUMNS,...(name==='徐英'?[C.COLUMNS.map(key=>record[key]??(C.QUANTITY_FIELDS.includes(key)?0:''))]:[])]),name);return book;}
+function harness(database){
+ const elements=new Map(),document={getElementById(id){if(!elements.has(id))elements.set(id,{disabled:false,hidden:false,value:'',files:[],textContent:'',innerHTML:'',click(){return this.onclick?.();}});return elements.get(id);},querySelectorAll(){return [];}};
+ const window={},context=vm.createContext({window,document,indexedDB:database,FulfillmentCore:C,FulfillmentDimensions:D,FulfillmentValidation:V,FulfillmentPurchase:P,XLSX:X,ArrayBuffer,Uint8Array,console,setTimeout,clearTimeout,
+  FulfillmentValues:{prepare:async bytes=>({bytes,book:X.read(bytes,{type:'array'}),issues:[],formulaCount:0,correctedCount:0})},localStorage:{getItem:()=>null,setItem(){}}});
+ vm.runInContext(fs.readFileSync(require.resolve('../fulfillment-cache.js'),'utf8'),context);context.FulfillmentCache=window.FulfillmentCache;
+ vm.runInContext(fs.readFileSync(require.resolve('../fulfillment-tool.js'),'utf8'),context);
+ const get=id=>document.getElementById(id);
+ return {get,cache:window.FulfillmentCache,upload:async(kind,f)=>{get(kind+'-file').files=[f];await get(kind+'-file').onchange();},uploadCurrent:async qty=>{const bytes=X.write(fulfillment(qty),{type:'array',bookType:'xlsx'});get('file').files=[{name:'履约2026.11.13-11.19.xlsx',size:bytes.byteLength,arrayBuffer:async()=>bytes}];await get('file').onchange();}};
+}
+
+test('上传维度重算预览与分组，恢复缓存、移除、失败替换均不推进固定历史',async()=>{
+ const database=db(),h=harness(database);await flush();await h.uploadCurrent(10);await h.uploadCurrent(12);
+ const before=structuredClone(database.records.get('history'));
+ await h.upload('roster',file('花名册.xlsx',['姓名','一级部门'],[['员工甲','海外事业一部']]));
+ assert.match(h.get('preview').innerHTML,/海外事业一部/);assert.equal(h.get('download').disabled,false);
+ await h.upload('channels',file('渠道.xlsx',['运营','销售分渠道','事业部'],[['员工甲','渠道A','海外事业一部']]));
+ assert.match(h.get('preview').innerHTML,/渠道A/);assert.doesNotMatch(h.get('preview').innerHTML,/旧渠道/);assert.match(h.get('review-preview').innerHTML,/已更新/);assert.deepEqual(structuredClone(database.records.get('history')),before);
+ const restored=harness(database);await flush();assert.match(restored.get('roster-reference').textContent,/缓存恢复/);assert.match(restored.get('channels-reference').textContent,/缓存恢复/);assert.match(restored.get('preview').innerHTML,/渠道A/);assert.equal(restored.get('download').disabled,false);
+ await restored.upload('channels',file('错表.xlsx',['姓名'],[['员工甲']]));assert.match(restored.get('channels-reference').textContent,/新文件未保存/);assert.match(restored.get('preview').innerHTML,/渠道A/);
+ database.setFailure(true);await restored.upload('roster',file('替换.xlsx',['姓名','一级部门'],[['员工甲','国内事业部']]));assert.match(restored.get('roster-reference').textContent,/缓存故障/);assert.match(restored.get('preview').innerHTML,/海外事业一部/);
+ await restored.get('roster-clear').onclick();assert.match(restored.get('roster-reference').textContent,/清除失败/);assert.match(restored.get('preview').innerHTML,/海外事业一部/);
+ database.setFailure(false);await restored.get('channels-clear').onclick();assert.match(restored.get('preview').innerHTML,/旧渠道/);assert.equal(database.records.has('dimension-channels'),false);
+ await restored.get('roster-clear').onclick();assert.match(restored.get('preview').innerHTML,/旧部门/);assert.deepEqual(structuredClone(database.records.get('history')),before);
+});
+test('先上传维度后传履约、重复上传、处理中禁用下载、错误缓存可清除',async()=>{
+ const database=db(),h=harness(database);await flush();const roster=file('花名册.xlsx',['姓名','一级部门'],[['员工甲','国内事业部']]);
+ await h.upload('roster',roster);assert.equal(h.get('download').disabled,true);await h.uploadCurrent(10);assert.match(h.get('preview').innerHTML,/国内事业部/);
+ const before=structuredClone(database.records.get('history'));await h.uploadCurrent(10);assert.deepEqual(structuredClone(database.records.get('history')),before);
+ let release;const pending=h.upload('roster',{...roster,arrayBuffer:()=>new Promise(resolve=>release=resolve)});assert.equal(h.get('download').disabled,true);assert.equal(h.get('channels-file').disabled,true);release(roster.bytes);await pending;assert.equal(h.get('download').disabled,false);
+ database.records.set('dimension-channels',{name:'损坏.xlsx',bytes:new ArrayBuffer(0)});const restored=harness(database);await flush();assert.match(restored.get('channels-reference').textContent,/缓存恢复失败/);assert.equal(restored.get('channels-clear').hidden,false);await restored.get('channels-clear').onclick();assert.equal(database.records.has('dimension-channels'),false);
+});

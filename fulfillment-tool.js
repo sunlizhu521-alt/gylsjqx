@@ -6,7 +6,7 @@ function showFileReference(name,message,savedAt){
 }
 $('choose-file').onclick=()=>{if(!$('file').disabled&&!busy)$('file').click();};
 const purchaseInput=$('purchase-file'),purchaseReference=$('purchase-reference'),purchaseClear=$('purchase-clear');
-let purchaseData=null,purchaseBusy=false,seriesBase=[],seriesPrevious=null;
+let purchaseData=null,purchaseBusy=false,seriesBase=[],seriesPrevious=null,rawCurrent=null,rawPrevious=null;
 purchaseInput.disabled=false;
 purchaseInput.onchange=async()=>{
  const file=purchaseInput.files[0];if(!file)return;
@@ -82,6 +82,41 @@ FulfillmentCache.getSupplierDivision().then(file=>{
 }).catch(e=>{
  divisionInput.value='';divisionReference.textContent='分工明细缓存恢复失败：'+e.message+'。请重新上传或清除缓存。';divisionClear.hidden=!divisionCachePresent;supplierDivision=null;
 }).finally(()=>{divisionBusy=false;if(result)render();updateDownloads();});
+const dimensionSlots=['roster','channels'].map(kind=>({kind,input:$(kind+'-file'),reference:$(kind+'-reference'),clear:$(kind+'-clear'),file:null,data:null,cached:false,busy:true}));
+function parseDimension(file,kind){
+ checkDivisionFile(file);
+ return FulfillmentDimensions.parse(XLSX.read(file.bytes,{type:'array',cellFormula:true}),kind,file.name);
+}
+function showDimension(slot,note=''){
+ slot.input.value='';
+ if(slot.file){
+  try{const transfer=new DataTransfer();transfer.items.add(new File([slot.file.bytes],slot.file.name,{lastModified:slot.file.lastModified}));slot.input.files=transfer.files;}catch(_){}
+  slot.reference.textContent='当前引用：'+slot.file.name+'\n已读取 '+slot.data.records.length+' 条对应关系。\n引用时间：'+new Date(slot.file.savedAt).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',hour12:false})+'\n'+(note||'已自动缓存，刷新后恢复。');
+ }else slot.reference.textContent=note||'尚未选择文件；当前保留履约表原值。';
+ slot.clear.hidden=!slot.cached;
+}
+for(const slot of dimensionSlots){
+ slot.input.onchange=async()=>{
+  const file=slot.input.files[0];if(!file)return;
+  slot.busy=true;updateDownloads();slot.reference.textContent='正在读取并缓存：'+file.name;
+  try{
+   if(file.size>60*1024*1024)throw Error('文件超过60MB，请缩小后重试');
+   const next={name:file.name,bytes:await file.arrayBuffer(),lastModified:file.lastModified,savedAt:new Date().toISOString()},data=parseDimension(next,slot.kind);
+   await FulfillmentCache.saveDimension(slot.kind,next);slot.file=next;slot.data=data;slot.cached=true;showDimension(slot);
+  }catch(e){showDimension(slot,'新文件未保存：'+file.name+'；'+e.message+(slot.file?'。继续保留上次成功上传的文件。':''));}
+  finally{slot.busy=false;if(result)render();updateDownloads();}
+ };
+ slot.clear.onclick=async()=>{
+  slot.busy=true;updateDownloads();
+  try{await FulfillmentCache.removeDimension(slot.kind);slot.file=null;slot.data=null;slot.cached=false;showDimension(slot,'已移除文件并清除缓存，按其余已上传文件重新计算。');}
+  catch(e){showDimension(slot,'缓存清除失败：'+e.message+'。原文件仍保留，请重试。');}
+  finally{slot.busy=false;if(result)render();updateDownloads();}
+ };
+ slot.reference.textContent='正在恢复缓存…';
+ FulfillmentCache.getDimension(slot.kind).then(file=>{
+  if(file){slot.cached=true;const data=parseDimension(file,slot.kind);slot.file=file;slot.data=data;}showDimension(slot,file?'已从浏览器缓存恢复。':'');
+ }).catch(e=>showDimension(slot,'缓存恢复失败：'+e.message+'。请重新上传或清除缓存。')).finally(()=>{slot.busy=false;if(result)render();updateDownloads();});
+}
 const versionKey='gylsjqx-fulfillment-export-versions',memoryVersions=Object.create(null);
 function savedVersions(){
  const raw=localStorage.getItem(versionKey);
@@ -102,11 +137,12 @@ function rememberDownload({base,version}){
 }
 const divisionResult=division=>{const rows=[],sources=[];for(const [i,row]of(result?.rows||[]).entries())if(String(row[C.COLUMNS.indexOf('事业部')]?.v??'').trim()===division){rows.push(row);sources.push(result.sources?.[i]);}return {rows,sources};};
 function updateDownloads(){
- const loading=busy||$('file').disabled||purchaseBusy||receiptBusy||divisionBusy,blocked=loading||!validation?.passed;
+ const loading=busy||$('file').disabled||purchaseBusy||receiptBusy||divisionBusy||dimensionSlots.some(slot=>slot.busy),blocked=loading||!validation?.passed;
  $('choose-file').disabled=loading;
  purchaseInput.disabled=loading;purchaseClear.disabled=loading;
  receiptInput.disabled=loading;receiptClear.disabled=loading;
  divisionInput.disabled=loading;divisionClear.disabled=loading;
+ for(const slot of dimensionSlots){slot.input.disabled=loading;slot.clear.disabled=loading;}
  $('download').disabled=blocked||!result||!sourceBytes;
  $('replace-previous').disabled=blocked||!result||!sourceBytes;
  $('previous-file').disabled=$('replace-previous').disabled;
@@ -114,8 +150,15 @@ function updateDownloads(){
 }
 const conversionInfo=p=>({formulaCount:p.formulaCount,correctedCount:p.correctedCount,preservedAuxiliaryCount:p.preservedAuxiliaryCount||0,imageCount:p.imageCount,converted:p.converted,clearedFilterCount:p.clearedFilterCount||0,normalizedSheetCount:p.normalizedSheetCount||0,failed:p.issues.length>0});
 function checkPrepared(prepared,merged){const check=V.validate(prepared.book,merged,C);if(prepared.issues.length){check.passed=false;check.issues.unshift(...prepared.issues);}return check;}
-function resetCurrent(){result=null;sourceBytes=null;validation=null;formulaInfo=null;seriesBase=[];seriesPrevious=null;$('seriesComparisonSection').hidden=true;$('result').hidden=true;$('quantityValidation').hidden=true;$('mergeReview').hidden=true;$('warnings').textContent='';updateDownloads();}
+function resetCurrent(){result=null;rawCurrent=null;rawPrevious=null;sourceBytes=null;validation=null;formulaInfo=null;seriesBase=[];seriesPrevious=null;$('seriesComparisonSection').hidden=true;$('result').hidden=true;$('quantityValidation').hidden=true;$('mergeReview').hidden=true;$('warnings').textContent='';updateDownloads();}
 function render(){
+ const dimensions=Object.fromEntries(dimensionSlots.map(slot=>[slot.kind,slot.data]));
+ // Reclassify both comparison views consistently without changing either stored source snapshot.
+ result={...FulfillmentDimensions.apply(rawCurrent,dimensions)};
+ seriesPrevious=FulfillmentDimensions.apply(rawPrevious,dimensions);
+ seriesBase=validation?.passed?C.seriesComparison(seriesPrevious,result):[];
+ result.differences=validation?.passed?C.difference(seriesPrevious,result):[];
+ result.seriesComparison=seriesBase;
  result.review=C.reviewRows(result,validation);
  const directory=supplierDivision&&(purchaseData||receiptData)?{filename:supplierDivision.name,book:XLSX.read(supplierDivision.bytes,{type:'array',cellNF:true,cellFormula:true})}:null;
  const purchase=validation?.passed?FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:purchaseData,directory}):null;
@@ -153,7 +196,7 @@ function render(){
   $('receipt-issues-details').hidden=!receiptReview.length;
  }
  $('preview').innerHTML=table(C.SUMMARY_COLUMNS,C.summaryRows(result.rows,result.sources));$('diff-preview').innerHTML=validation?.passed?table(C.DIFF_COLUMNS,result.differences):'<p>本次数量未通过校验，未更新历史和差异。</p>';
- $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)).length} 项；原值未修改。核对表包含全部数量校验结果，页面预览前 100 条。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
+ $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)&&row[12].v==='需核对').length} 项；${result.dimensionReview?'已按上传维度表更新可确定的归属，离职人员及归属不唯一的记录保留原值。':'原值未修改。'}核对表包含更新依据和全部数量校验结果，页面预览前 100 条。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
  $('result').hidden=false;updateDownloads();
 }
 async function show(history,restored=false){
@@ -169,8 +212,8 @@ async function show(history,restored=false){
    if(validation.passed)await FulfillmentCache.replace(history);
   }
  }else validation=null;
- seriesPrevious=history.previous?.result||null;seriesBase=validation?.passed?C.seriesComparison(seriesPrevious,history.current.result):[];
- result={...history.current.result,differences:validation?.passed?C.difference(seriesPrevious,history.current.result):[],seriesComparison:seriesBase};
+ rawPrevious=history.previous?.result||null;rawCurrent=history.current.result;
+ result={...rawCurrent,differences:validation?.passed?C.difference(rawPrevious,rawCurrent):[]};
  const describe=s=>`${s.filename}（${new Date(s.savedAt).toLocaleString('zh-CN')}）`;
  $('history').textContent=`本次：${describe(history.current)}\n上次：${history.previous?describe(history.previous)+'【已固定】':'尚无，可点击“替换上一版”选择上周文件；或继续上传本次文件，将当前版本设为固定基准'}\n${validation?.passed?`差异：${result.differences.length} 个物料；数量为本次减上次。`:'缓存数据需通过数量校验后才能继续使用。'}`;
  $('status').textContent=result.counts.map(x=>`${x.sheet}：${x.count} 条`).join('　');
@@ -191,7 +234,7 @@ $('file').onchange=async()=>{
   formulaInfo=conversionInfo(prepared);
   if(!merged.rows.length)throw Error('没有可合并的数据，未更新历史');
   validation=checkPrepared(prepared,merged);
-  if(!validation.passed){sourceBytes=prepared.bytes;result={...merged,differences:[]};$('status').textContent='数量校验未通过，请查看下方差异。';showFileReference(filename,'数量校验未通过，暂不能下载。请查看下方核对明细；已保存的历史保持不变。');$('history').textContent='本次文件未保存为历史基准，上次和本次已保存的历史保持不变。';render();return;}
+  if(!validation.passed){sourceBytes=prepared.bytes;rawCurrent=merged;result={...merged,differences:[]};$('status').textContent='数量校验未通过，请查看下方差异。';showFileReference(filename,'数量校验未通过，暂不能下载。请查看下方核对明细；已保存的历史保持不变。');$('history').textContent='本次文件未保存为历史基准，上次和本次已保存的历史保持不变。';render();return;}
   const range=FulfillmentPurchase.dateRange(file.name),comparisonPeriod=range?{start:range.start,end:range.end}:null;
   const history=await FulfillmentCache.save({filename:file.name,savedAt:new Date().toISOString(),result:merged,sourceBytes:prepared.bytes,formulaInfo,comparisonPeriod});
   await show(history);

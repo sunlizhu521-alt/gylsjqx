@@ -282,7 +282,7 @@ const OPERATOR_CHANNELS=Object.fromEntries([
 ].flatMap(([names,channel])=>names.split(' ').map(name=>[name,channel])));
 const OVERSEAS_CHANNELS=new Set(Object.values(OPERATOR_CHANNELS).filter(channel=>channel.startsWith('海外事业一部*')));
 function reviewRows(result,validation){
- const records=[],contexts=new Map(),cutoff=dateCell({v:'2026-10-01'}).v;
+ const records=[...(result.dimensionReview||[])],contexts=new Map(),cutoff=dateCell({v:'2026-10-01'}).v;
  const text=(row,key)=>formatCell(row[COLUMNS.indexOf(key)]);
  for(const [index,row] of result.rows.entries()){
   const source=result.sources?.[index]||{},date=row[COLUMNS.indexOf('下单日期')],month=defaultCell('下单月份',row[COLUMNS.indexOf('下单月份')]);
@@ -299,7 +299,7 @@ function reviewRows(result,validation){
   if(dateProblems.length)records.push({...context,'核对类型':'日期范围','核对字段':'下单日期／下单月份','原值':time,'结果':'需核对','需要处理':dateProblems.join('；')+'。请核实并填写正确的下单时间，再重新上传；本行暂不判断运营归属。'});
   const eligible=!dateProblems.length&&(hasDate?parsedDate:parsedMonth)?.v>=cutoff;
   const operator=norm(text(row,'运营')),channel=eligible&&Object.hasOwn(OPERATOR_CHANNELS,operator)?OPERATOR_CHANNELS[operator]:null;
-  for(const field of ['事业部','销售分渠道']){
+  for(const field of result.dimensionReview?[]:['事业部','销售分渠道']){
    const value=text(row,field),suggestion=channel?(field==='事业部'?channel.split('*')[0]:channel):'',problems=[];
    if(!norm(value))problems.push(field+'为空');
    if(suggestion&&norm(value)!==suggestion)problems.push('与运营对应关系不一致');
