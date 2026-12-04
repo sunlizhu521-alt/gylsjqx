@@ -249,7 +249,7 @@
       const material = norm(row.material);
       if (!productMatches.has(material)) {
         const candidates = material ? pi.get(material) || [] : [];
-        const categories = new Set(candidates.map(r=>!norm(r.line)?'待核对':['健康办公','其他配件'].includes(norm(r.line))?'配件':'成品'));
+        const categories = new Set(candidates.map(r=>!norm(r.line)?'待核对':['健康办公','其他配件','其他/配件','售后配件'].includes(norm(r.line))?'配件':'成品'));
         const category = categories.size===1 ? [...categories][0] : '待核对';
         const reason = !material?'物料编码为空':!candidates.length?'商品维度未匹配到物料编码':categories.has('待核对')?'销售产品线为空':categories.size>1?'同一物料编码的销售产品线对应不同分类':'';
         productMatches.set(material,{category,reason,sources:candidates.map(r=>r.source)});

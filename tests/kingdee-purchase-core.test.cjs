@@ -946,3 +946,19 @@ test('商品维度公式错误或缺少缓存阻止导出，普通空白不阻�
  assert.equal(b.Sheets.采购订单汇总.K2.z,'0');assert.equal(b.Sheets.采购订单汇总.H2.v,'001');
  assert.equal(b.Sheets.采购入库汇总.N4.v,7);assert.equal(b.Sheets.交付情况.P4.v,7);
 });
+
+test('销售产品线其他配件含斜杠写法和售后配件均不进入成品，三表筛选及导出一致',async()=>{
+ const Export=require('../kingdee-purchase-export.js');
+ const lines=['健康办公','其他配件','其他/配件','其他／配件',' 其他 / 配件 ','售后配件','其他/成品','电动轮椅'];
+ const records=lines.map((line,i)=>({'物料编码':String(i+1).padStart(3,'0'),'销售产品线':line}));
+ const inputs=productInputs(records),finished=C.build(inputs,{month:'2026-11',productGroups:['成品']}),parts=C.build(inputs,{month:'2026-11',productGroups:['配件']});
+ for(const [kind,col] of [['orders',7],['receipts',8],['deliveries',7]]){
+  assert.deepEqual(finished[kind].rows.map(r=>r[col]),['007','008']);
+  assert.deepEqual(parts[kind].rows.map(r=>r[col]),['001','002','003','004','005','006']);
+ }
+ assert.equal(finished.stats.purchaseQty,15);assert.equal(finished.stats.receiptQty,15);assert.equal(parts.stats.purchaseQty,21);
+ const book=X.read(await Export(finished),{type:'array'});
+ for(const [name,col] of [['采购订单汇总',7],['采购入库汇总',8],['交付情况',7]]){
+  assert.deepEqual(X.utils.sheet_to_json(book.Sheets[name],{header:1}).slice(1).map(r=>r[col]),['007','008']);
+ }
+});

@@ -3,7 +3,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const X=require('../vendor/xlsx.full.min.js');
 const base=process.env.QA_URL||'http://127.0.0.1:8899/',mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const pack=rows=>{const b=X.utils.book_new();X.utils.book_append_sheet(b,X.utils.aoa_to_sheet(rows),'Sheet1');return Buffer.from(X.write(b,{type:'buffer',bookType:'xlsx'}));};
-const products=line=>pack([['物料编码','销售产品线'],['001',line||'健康办公'],['002','其他配件'],['003','轮椅']]);
+const products=line=>pack([['物料编码','销售产品线'],['001',line||'健康办公'],['002','其他/配件'],['003','其他/成品']]);
 const inputs={
  division:pack([['正确物料编码','SKU'],...['001','002','003','004'].map(code=>[code,'SKU'+code])]),
  warehouses:pack([['金蝶名称','仓库类型'],['仓库甲','材料仓']]),
@@ -41,7 +41,12 @@ const inputs={
   }
   assert.equal(book.Sheets.采购订单汇总.K2.z,'0');assert.equal(book.Sheets.采购订单汇总.K2.w,'10');
   assert.equal(book.Sheets.采购入库汇总.N3.v,2);assert.equal(book.Sheets.交付情况.P3.v,2);
-  await select('成品');await counts(1);await select('待核对');await counts(1);
+  await select('成品');await counts(1);
+  const finishedPending=page.waitForEvent('download');await frame.locator('#download').click();const finishedDownload=await finishedPending;
+  const finishedBook=X.read(await fs.readFile(await finishedDownload.path()),{type:'buffer'});
+  for(const [name,col] of [['采购订单汇总',7],['采购入库汇总',8],['交付情况',7]])assert.deepEqual(X.utils.sheet_to_json(finishedBook.Sheets[name],{header:1}).slice(1).map(r=>r[col]),['003']);
+  await upload('products',products('售后配件'));await select('成品');await counts(1);await select('配件');await counts(2);
+  await select('待核对');await counts(1);
   await select(null);await counts(0);await frame.locator('#productGroupAll').click();await counts(4);
   await upload('products',products('轮椅'),'新版商品维度.xlsx');await select('配件');await counts(1);
   await upload('products',pack([['错误列'],['无表头']]),'错误文件.xlsx');assert(await frame.locator('#download').isDisabled());assert(await frame.locator('#result').isHidden());
