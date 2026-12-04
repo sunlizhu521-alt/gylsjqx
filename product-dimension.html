@@ -6,7 +6,7 @@
   <title>维护商品维度表｜供应链数据清洗</title>
   <link rel="stylesheet" href="styles-merge14.css?v=product-dimension-20261114">
   <style>
-    main{max-width:1600px;margin:28px auto;padding:20px;min-width:0}section{margin:18px 0;padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--surface);min-width:0}h2{font-size:1.15rem;margin:0 0 14px}p,li{line-height:1.7}.slots{display:grid;grid-template-columns:1fr 1fr;gap:24px}.slot{min-width:0}label{display:block;font-weight:600;margin-bottom:12px}input,button{font:inherit;max-width:100%}input[type=file]{width:100%}input::file-selector-button{padding:10px 14px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text);cursor:pointer}button{border:0;border-radius:8px;background:#315b9d;color:white;padding:11px 20px;cursor:pointer}button:disabled,input:disabled{opacity:.5;cursor:not-allowed}.secondary{background:var(--surface-solid);border:1px solid var(--line-strong);color:var(--text)}.actions{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:20px}.muted{color:var(--muted)}.reference,#status,#issues{white-space:pre-wrap;overflow-wrap:anywhere}.reference{font-size:.9rem}#status{margin:0}.preview{overflow:auto;max-height:600px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid #d6dee8;text-align:center;vertical-align:middle;padding:10px 14px;white-space:nowrap}th{position:sticky;top:0;background:#315b9d;color:white}td{background:white;color:#172033}details{margin-top:18px}summary{cursor:pointer;font-weight:600}[hidden]{display:none!important}a,button,input,summary{outline-offset:3px}@media(max-width:650px){main{padding:12px}section{padding:14px}.slots{grid-template-columns:1fr}.actions{align-items:stretch;flex-direction:column}}
+    main{max-width:none;margin:20px auto;padding:20px;min-width:0}section{margin:18px 0;padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--surface);min-width:0}h2{font-size:1.15rem;margin:0 0 14px}p,li{line-height:1.7}.slots{display:grid;grid-template-columns:1fr 1fr;gap:24px}.slot{min-width:0}label{display:block;font-weight:600;margin-bottom:12px}input,button{font:inherit;max-width:100%}input[type=file]{width:100%}input::file-selector-button{padding:10px 14px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text);cursor:pointer}button{border:0;border-radius:8px;background:#315b9d;color:white;padding:11px 20px;cursor:pointer}button:disabled,input:disabled{opacity:.5;cursor:not-allowed}.secondary{background:var(--surface-solid);border:1px solid var(--line-strong);color:var(--text)}.actions{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:20px}.muted{color:var(--muted)}.reference,#status,#issues{white-space:pre-wrap;overflow-wrap:anywhere}.reference{font-size:.9rem}#status{margin:0}#reviews{overflow:auto;height:80vh;height:80dvh;min-height:720px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid #d6dee8;text-align:center;vertical-align:middle;padding:10px 14px;white-space:nowrap}th{position:sticky;top:0;background:#315b9d;color:white}td{background:white;color:#172033}details{margin-top:18px}summary{cursor:pointer;font-weight:600}[hidden]{display:none!important}a,button,input,summary{outline-offset:3px}@media(max-width:650px){main{padding:12px}section{padding:14px}.slots{grid-template-columns:1fr}.actions{align-items:stretch;flex-direction:column}}
   </style>
   <style>
     #reviews table{width:max-content;min-width:100%}#reviews th,#reviews td{min-width:150px;max-width:280px;white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}#reviews th{z-index:2;white-space:nowrap}#reviews th:first-child,#reviews td:first-child{position:sticky;left:0;min-width:130px;z-index:1}#reviews th:first-child{z-index:3}#reviews .pending-field{background:#fff7e6}.editor-field{width:210px;text-align:left}.editor-field input,select{font:inherit;padding:8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface-solid);color:var(--text);box-sizing:border-box}.editor-field input{width:100%}.editor-field input[readonly]{background:var(--surface);color:var(--muted)}.editor-field input[aria-invalid=true]{border:2px solid #b94725}.editor-field details{margin-top:6px;font-size:12px}.editor-field small{display:block;margin-top:7px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}.required-note{color:#a33e20}.review-toolbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.review-toolbar label{margin:0}.review-actions{width:240px;text-align:left}.review-actions p{margin:0 0 8px}.review-actions .actions{margin:0 0 8px}.review-actions small{display:block;line-height:1.6}#pending-counts{white-space:pre-wrap}#enrichment-counts{line-height:1.7}@media(max-width:650px){.review-toolbar{align-items:stretch;flex-direction:column}}
@@ -24,17 +24,18 @@
     <div class="actions"><button id="download" disabled>下载商品维度表</button><button id="clear" class="secondary" disabled>清除文件</button><p id="status" role="status" aria-live="polite">正在加载工具…</p></div>
     <details id="issue-panel" hidden><summary id="issue-title">需要核对</summary><ul id="issues"></ul></details>
   </section>
-  <section id="result" hidden><h2>维护结果</h2><p id="counts"></p><p id="enrichment-counts"></p><h3>全部商品预览</h3><div class="review-toolbar"><label for="preview-search">搜索编码、SKU或名称</label><input id="preview-search" type="search" placeholder="输入关键词"><button id="preview-prev" class="secondary">上一页</button><span id="preview-page" role="status"></span><button id="preview-next" class="secondary">下一页</button></div><p id="preview-note" class="muted"></p><div id="preview" class="preview"></div></section>
   <section id="review-panel" hidden>
     <h2>未确定字段确认</h2><p id="pending-counts" role="status" aria-live="polite"></p>
-    <p class="muted">每个商品一行，列顺序与全部商品预览一致。直接在单元格输入框填写，移开焦点后自动更新预览；浅黄色为未确定字段，可展开查看原因和候选值。也可在行末点击“确认本行”保留其余空白／原值。三级分类、国家、销售区域可留空，明确为其他配件的型号也可留空，无需确认；其他待确认行处理完成后才可下载。来源表已有非空内容不覆盖。</p>
+    <details id="result" hidden><summary>维护结果与填写说明</summary><p id="counts"></p><p id="enrichment-counts"></p>
+    <p class="muted">每个商品一行，直接在单元格输入框填写，移开焦点后自动保存本次填写；浅黄色为未确定字段，可展开查看原因和候选值。也可在行末点击“确认本行”保留其余空白／原值。明确售后配件按分类规律自动补全，无需逐行确认；型号可留空。三级分类、国家、销售区域可留空；其他待确认行处理完成后才可下载。来源表已有非空内容不覆盖。</p></details>
     <div class="review-toolbar"><label for="review-filter">查看商品</label><select id="review-filter"><option value="pending">待确认商品</option><option value="reviewed">已确认商品</option><option value="all">全部商品</option></select><label for="review-search">搜索编码、SKU或名称</label><input id="review-search" type="search" placeholder="查找待确认物料"><button id="review-prev" class="secondary">上一页</button><span id="review-page" role="status"></span><button id="review-next" class="secondary">下一页</button></div>
-    <div id="reviews" class="preview" tabindex="0" aria-label="未确定字段确认表格，可横向滚动"></div>
+    <div id="reviews" tabindex="0" aria-label="未确定字段确认表格，可横向滚动"></div>
   </section>
   <section><details><summary>查看整理规则</summary><ul>
     <li>按完整物料编码匹配，保留前导零；读取全部数据行，包括被筛选隐藏的行。</li>
     <li>单独上传商品维度表即可整理。物料表为可选，只追加维度表没有的编码，提供编码、领星SKU、SKU、名称、创建日期和物料分组。</li>
     <li>G、H、I、M、N、O、P、Q的真空白自动填充。以原行已填分类为约束，结合SKU、物料分组、名称、型号和历史分类关系选择唯一可信结果；不按多数票选择，不以“其他”作默认值。</li>
+    <li>售后配件优先依据原有产品线／系列／产品分类识别，也识别物料分组中的售后包、配件销售、子零件、涂装部件、产品辅材、标准件，或名称中明确的售后配件／售后包；已有成品产品线或系列时不改判。空分类按“其他/配件、售后配件、其他/配件、其他”填写，品类按物料分组及名称区分护理床、轮椅、助行器、升降椅／移位机、气床垫、代步车配件；无法细分的明确配件填“售后配件”。原非空值保留，型号允许空白；分类补齐后无需确认。异常日期及无效人工填写仍提示核对。</li>
     <li>一级品类、二级分类结合物料分组、销售产品线、系列及已有品类，采用唯一的历史对应值；不会因为新旧商品状态或三级分类不同而漏填。有多个结果时保留空白供确认，不按多数选择。</li>
     <li>销售产品分类结合金蝶名称中的二手、全新换包装等标记和已有场景，使用本次表中的历史分类名称。型号候选唯一时直接填入候选原文，不额外加RE／K1前缀；多个候选仍需确认。</li>
     <li>保留已有非空内容、零值及人工填写。全新换包装、二手和普通商品分别学习，型号保留颜色、PRO/LITE等历史差异。本轮推算内容不作为其他商品的学习样本。</li>
@@ -47,9 +48,9 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="product-dimension-enrichment.js?v=dimension-category-20261204"></script>
-<script src="product-dimension-core.js?v=dimension-category-20261204"></script>
-<script src="product-dimension-export.js?v=dimension-category-20261204"></script>
-<script src="product-dimension-tool.js?v=dimension-review-table-20261204"></script>
+<script src="product-dimension-enrichment.js?v=dimension-after-sales-20261204"></script>
+<script src="product-dimension-core.js?v=dimension-after-sales-20261204"></script>
+<script src="product-dimension-export.js?v=dimension-after-sales-20261204"></script>
+<script src="product-dimension-tool.js?v=dimension-after-sales-space-20261204"></script>
 </body>
 </html>

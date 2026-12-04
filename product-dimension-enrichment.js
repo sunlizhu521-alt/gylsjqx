@@ -21,7 +21,28 @@
   const sku = v => missing(v) || text(v) === '0' ? '' : text(v);
   const key = values => JSON.stringify(values);
   const unique = values => [...new Set(values)];
-  const modelMayBeBlank = (values,headers) => CLASS_FIELDS.some(field => ['其他/配件','其他配件','售后配件'].includes(text(values[headers.indexOf(field)])));
+  const accessoryLabels=['其他/配件','其他配件','售后配件'];
+  function afterSalesPart(values,headers) {
+    const get=h=>text(values[headers.indexOf(h)]),line=get('销售产品线'),series=get('销售系列');
+    // A tertiary accessory label or a product bundled with accessories does not reclassify a finished product.
+    if((!missing(line)&&!accessoryLabels.includes(line))||(!missing(series)&&!accessoryLabels.includes(series)))return false;
+    if(['销售产品线','销售系列','销售产品分类'].some(h=>accessoryLabels.includes(get(h))))return true;
+    const group=get('物料分组'),name=get('金蝶名称');
+    if(/(?:售后包|配件销售|子零件|涂装部件|产品辅材|标准件)/.test(group))return true;
+    return !/(?:非|不是|不含|无需)售后(?:配件|包)/.test(name)&&/售后(?:配件|包)/.test(name);
+  }
+  const modelMayBeBlank = (values,headers) => afterSalesPart(values,headers)||CLASS_FIELDS.some(field => accessoryLabels.includes(text(values[headers.indexOf(field)])));
+  function afterSalesValue(analysis,values,field) {
+    if(!CLASS_FIELDS.includes(field)||!afterSalesPart(values,analysis.headers))return null;
+    const get=h=>text(values[analysis.headers.indexOf(h)]);
+    const families=[[/护理床/,'护理床配件'],[/轮椅/,'轮椅车配件'],[/助行器|助步器/,'助行器配件'],[/升降椅|移位机/,'升降椅/移位机配件'],[/防褥疮|气床垫/,'防褥疮气床垫配件'],[/代步车/,'电动代步车配件']];
+    const groupMatches=families.filter(([pattern])=>pattern.test(get('物料分组')));
+    const matches=groupMatches.length?groupMatches:families.filter(([pattern])=>pattern.test(get('金蝶名称')));
+    const category=matches.length===1?matches[0][1]:'售后配件';
+    const defaults={'销售产品线':'其他/配件','销售系列':'售后配件','销售产品分类':'其他/配件','场景分组':'其他','一级品类':category==='售后配件'?'售后配件':'配件','二级分类':category,'三级分类':category};
+    return {value:defaults[field],field:detail('after-sales-rule',`明确售后配件；按物料分组及名称填写${field}为“${defaults[field]}”，无需逐行确认`)};
+  }
+
   const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10);
   const dateLabel = d => `${String(d.y).padStart(4,'0')}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}`;
   function dateValue(value, date1904) {
@@ -243,6 +264,7 @@
   }
   function automatic(analysis,values,field,manual) {
     const headers=analysis.headers,name=text(values[headers.indexOf('金蝶名称')]);
+    const accessory=afterSalesValue(analysis,values,field);if(accessory)return accessory;
     if(['销售产品分类','三级分类','型号','是否正常备货'].includes(field)&&states(values,headers)==='conflict')return {value:'待确认',conflict:true,field:detail('pending','名称与SKU的退回状态冲突')};
     if(field==='销售产品分类') {const named=namedClassification(analysis,values);if(named)return named;}
     if(field==='品牌') {
@@ -392,5 +414,5 @@
     for(const problem of analysis.issues.filter(i=>i.severity==='error'))push('','',problem.message);
     return errors;
   }
-  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,rowKey,modelMayBeBlank};
+  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,rowKey,modelMayBeBlank,afterSalesPart};
 });

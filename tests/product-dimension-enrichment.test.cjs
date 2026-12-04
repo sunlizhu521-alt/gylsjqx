@@ -8,6 +8,42 @@ const material=(code,sku,name='新商品',group='测试组',date='2026/01/15')=>
 const analyze=(history,incoming,opts={})=>C.analyze(book(H,history),book(M,incoming),{asOfDate:'2026-11-14',...opts});
 const get=(r,h)=>r.values[H.indexOf(h)];
 const unchangedExceptDates=(actual,source)=>H.forEach((h,c)=>{if(!['当前日期','上架时间（月）','生命周期'].includes(h))assert.deepEqual(actual[c],source[c],h);});
+test('explicit after-sales parts fill classifications without confirmation for existing and new rows',()=>{
+ const families=[['护理床子零件','护理床配件'],['产品/售后包/轮椅售后包','轮椅车配件'],['助行器配件销售','助行器配件'],['产品/售后包/升降椅 移位机售后包','升降椅/移位机配件'],['防褥疮气床垫子零件','防褥疮气床垫配件'],['代步车涂装部件','电动代步车配件'],['标准件/垫片','售后配件']];
+ for(const [group,category]of families){
+  const source=old('旧配件','PART',{物料分组:group,销售产品线:'其他/配件',销售系列:'售后配件',销售产品分类:'其他/配件',场景分组:'',一级品类:'',二级分类:'',三级分类:'',型号:''});
+  const a=analyze([source],[material('新增配件','','配件',group)]),r=C.resolve(a);
+  assert.equal(r.canExport,true,group);assert.equal(r.pendingRows,0);assert.deepEqual(r.confirmations,{});
+  for(const row of r.rows){
+   assert.equal(C.afterSalesPart(row.values,H),true);assert.equal(get(row,'销售产品线'),'其他/配件');assert.equal(get(row,'销售系列'),'售后配件');assert.equal(get(row,'销售产品分类'),'其他/配件');
+   assert.equal(get(row,'场景分组'),'其他');assert.equal(get(row,'一级品类'),category==='售后配件'?'售后配件':'配件');assert.equal(get(row,'二级分类'),category);assert.equal(get(row,'三级分类'),category);assert.equal(get(row,'型号'),'');
+   assert.equal(row.fields.二级分类.method,'after-sales-rule');
+  }
+  assert.deepEqual(C.validateResult(a,r),[]);
+ }
+});
+test('parts use explicit group before name and generic parts when the family cannot be determined',()=>{
+ const records=[material('按名称','','轮椅售后配件','其他'),material('按分组','','护理床坐垫','轮椅子零件'),material('多用途','','护理床轮椅售后配件','其他')];
+ const r=C.resolve(analyze([old('参考','REF')],records));
+ assert.deepEqual(r.rows.slice(1).map(row=>get(row,'二级分类')),['轮椅车配件','轮椅车配件','售后配件']);assert.equal(r.canExport,true);
+});
+test('finished products and negative accessory names are not reclassified as after-sales parts',()=>{
+ for(const extra of [{金蝶名称:'带配件的成品'},{三级分类:'售后配件',物料分组:'轮椅售后包'},{销售系列:'U31',销售产品线:'',销售产品分类:'其他/配件'}]){
+  const source=old('成品','SKU',extra),r=C.resolve(C.analyze(book(H,[source]),null,{asOfDate:'2026-11-14'}));
+  assert.equal(C.afterSalesPart(r.rows[0].values,H),false);for(const h of ['销售产品线','销售系列','销售产品分类'])if(source[H.indexOf(h)])assert.equal(get(r.rows[0],h),source[H.indexOf(h)]);
+ }
+ for(const name of ['带配件的成品','不含售后配件','非售后配件','无需售后包']){
+  const r=C.resolve(analyze([old('参考','REF')],[material('待确认','',name,'未知组')]));assert.equal(C.afterSalesPart(r.rows.at(-1).values,H),false);assert.equal(r.canExport,false);
+ }
+});
+test('after-sales automation preserves source categories and manual edits and still checks invalid input',()=>{
+ const source=old('原配件','PART',{销售产品线:'其他/配件',销售系列:'售后配件',销售产品分类:'其他/配件',物料分组:'轮椅子零件',一级品类:'人工品类',二级分类:'人工分类',三级分类:'',型号:''});
+ const a=analyze([source],[material('新配件','','售后配件','未知组')]),r=C.resolve(a),key=C.rowKey(r.rows[0]);
+ assert.equal(get(r.rows[0],'一级品类'),'人工品类');assert.equal(get(r.rows[0],'二级分类'),'人工分类');
+ const edited=C.resolve(a,{[key]:{三级分类:'人工细类',型号:'保留型号'}});assert.equal(edited.canExport,true);assert.equal(get(edited.rows[0],'三级分类'),'人工细类');assert.equal(get(edited.rows[0],'型号'),'保留型号');
+ for(const value of ['123','待确认','']){const changed=C.resolve(a,{'新配件':{二级分类:value}});assert.equal(changed.canExport,false);assert.equal(get(changed.rows.at(-1),'二级分类'),value);}
+ const invalidDate=C.resolve(analyze([source],[material('新配件','','售后配件','未知组','2026-02-30')]));assert.equal(invalidDate.canExport,false);assert(invalidDate.pendingFields.some(field=>field.code==='新配件'&&field.field==='金蝶创建时间'));
+});
 test('exact SKU fills only new fields, does not copy old prices, records evidence and preserves old values',()=>{
  const source=old('旧编码','S-1',{品牌:'迈德斯特',是否正常备货:'正常备货',当前日期:1,生命周期:'原状态'}),a=analyze([source],[material('新增','S-1')]),r=C.resolve(a);
  assert.equal(r.canExport,true);assert.equal(r.pendingRows,0);unchangedExceptDates(r.rows[0].values,source);

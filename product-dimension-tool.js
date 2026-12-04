@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id), C = window.ProductDimensionCore;
   const sources = {dimension:null,material:null};
   let analysis = null, result = null, busy = false, overrides = Object.create(null), confirmations = Object.create(null);
-  let previewPage = 0, reviewPage = 0, pendingByRow = new Map(), invalidByRow = new Map(), originalByRow = new Map();
+  let reviewPage = 0, pendingByRow = new Map(), invalidByRow = new Map(), originalByRow = new Map();
   const pageSize = 50;
   const rowKey = row => C.rowKey(row);
   function controls() {
@@ -11,24 +11,17 @@
     $('clear').disabled = busy || !sources.dimension && !sources.material;
     $('download').disabled = busy || !result?.canExport;
     $('review-filter').disabled=busy;
-    $('preview-search').disabled=busy;
     $('review-search').disabled=busy;
     $('remove-material').disabled=busy || !sources.material;
     $('reviews').querySelectorAll('input,button').forEach(input=>{input.disabled=busy || input.dataset.blocked==='true';});
   }
   function invalidate() {
     analysis=result=null;overrides=Object.create(null);confirmations=Object.create(null);
-    previewPage=reviewPage=0;pendingByRow=new Map();invalidByRow=new Map();originalByRow=new Map();$('preview-search').value='';$('review-search').value='';
+    reviewPage=0;pendingByRow=new Map();invalidByRow=new Map();originalByRow=new Map();$('review-search').value='';
     for(const id of ['result','issue-panel','review-panel']) $(id).hidden=true;
-    for(const id of ['preview','issues','reviews']) $(id).replaceChildren();
+    for(const id of ['issues','reviews']) $(id).replaceChildren();
     $('review-filter').value='pending';
     controls();
-  }
-  function table(headers,rows,container) {
-    const t=document.createElement('table'), h=t.createTHead().insertRow(), b=t.createTBody();
-    for(const text of headers) { const th=document.createElement('th');th.scope='col';th.textContent=text;h.append(th); }
-    for(const values of rows) {const row=b.insertRow();for(const value of values) row.insertCell().textContent=value ?? '';}
-    container.append(t);
   }
   function showIssues() {
     $('issues').replaceChildren();
@@ -52,14 +45,6 @@
     $(prev).disabled=busy||current===0;$(next).disabled=busy||current===total-1;
     $(label).textContent=`第 ${current+1} / ${total} 页，共 ${rows.length} 条`;
     return {page:current,rows:rows.slice(current*pageSize,(current+1)*pageSize)};
-  }
-  function showPreview() {
-    const query=$('preview-search').value.trim().toLowerCase();
-    const columns=['物料编码','SKU','领星SKU','金蝶名称'].map(h=>analysis.headers.indexOf(h));
-    const rows=query?result.rows.filter(row=>columns.some(c=>String(row.values[c]??'').toLowerCase().includes(query))):result.rows;
-    const page=paginate(rows,previewPage,'preview-prev','preview-next','preview-page');previewPage=page.page;
-    $('preview').replaceChildren();table(analysis.headers,page.rows.map(row=>analysis.headers.map(header=>displayValue(row,header))),$('preview'));
-    $('preview-note').textContent='显示自动整理后的全部商品；下载包含所有原记录及新增商品。';
   }
   function showReviews() {
     const scrollLeft=$('reviews').scrollLeft,scrollTop=$('reviews').scrollTop;
@@ -126,7 +111,7 @@
         details.append(summary,note);wrap.append(input,suggestions,details);cell.append(wrap);
       }
       const actionCell=card.insertCell();actionCell.className='review-actions';
-      const state=document.createElement('p');state.textContent=missing.length?`${unconfirmed.has(key)?'待确认':'已确认保留'} ${missing.length} 项`:'已补全';actionCell.append(state);
+      const state=document.createElement('p');state.textContent=missing.length?`${unconfirmed.has(key)?'待确认':'已确认保留'} ${missing.length} 项`:C.afterSalesPart(row.values,analysis.headers)?'售后配件，自动处理，无需确认':'已补全';actionCell.append(state);
       const provenance=document.createElement('small');provenance.className='muted';
       provenance.textContent=row.isNew?`${sources.material.filename} / ${analysis.materialSheet} 第${row.sourceRow}行`:`${sources.dimension.filename} / ${analysis.dimensionSheet} 第${row.sourceRow}行`;
       if(missing.length) {
@@ -174,16 +159,14 @@
       if(meta.method==='manual')manual++;
       else if((row.updatedColumns||[]).includes(analysis.headers.indexOf(field))&&!computedFields.includes(field)&&field!=='金蝶创建时间'&&value!=='')auto++;
     }
-    $('enrichment-counts').textContent=`自动补全 ${auto} 个字段；U/V/W公式更新 ${result.rows.length} 行${manual?`；本次填写 ${manual} 项`:''}。未能可靠确定的字段保留空白。`;
-    showPreview();
+    const accessories=result.rows.filter(row=>C.afterSalesPart(row.values,analysis.headers)&&!pendingByRow.has(rowKey(row))).length;
+    $('enrichment-counts').textContent=`售后配件自动处理 ${accessories} 行，无需确认；自动补全 ${auto} 个字段；U/V/W公式更新 ${result.rows.length} 行${manual?`；本次填写 ${manual} 项`:''}。未能可靠确定的字段保留空白。`;
     showReviews();
     $('status').textContent=result.canExport?'整理与确认已完成，可以下载。':result.unresolved?.length?`还有 ${new Set(result.unresolved.map(rowKey)).size} 行未确认，请在下方核对后下载。`:'存在异常内容，请核对下方标记字段。';
     controls();
   }
   $('review-filter').addEventListener('change',()=>{reviewPage=0;if(result)showReviews();});
   $('review-search').addEventListener('input',()=>{reviewPage=0;if(result)showReviews();});
-  $('preview-search').addEventListener('input',()=>{previewPage=0;if(result)showPreview();});
-  for(const [id,change] of [['preview-prev',-1],['preview-next',1]])$(id).addEventListener('click',()=>{if(!busy&&result){previewPage+=change;showPreview();}});
   for(const [id,change] of [['review-prev',-1],['review-next',1]])$(id).addEventListener('click',()=>{if(!busy&&result){reviewPage+=change;showReviews();}});
   async function readBook(bytes,zip) {
     const book=XLSX.read(bytes,{type:'array',cellFormula:true,cellNF:true,cellStyles:true,sheetStubs:true});
@@ -226,7 +209,7 @@
         analysis=C.analyze(sources.dimension.book,sources.material?.book);calculate();
       } else $('status').textContent='请继续上传商品维度表。';
     } catch(error) {sources[kind]=null;invalidate();$('status').textContent='读取失败：'+error.message;}
-    finally {busy=false;controls();if(result?.rows.length){showPreview();showReviews();}}
+    finally {busy=false;controls();if(result?.rows.length){showReviews();}}
   }
   for(const kind of ['dimension','material'])$(kind+'File').addEventListener('change',()=>upload(kind));
   $('remove-material').addEventListener('click',()=>{if(!busy){$('materialFile').value='';upload('material');}});
@@ -263,7 +246,7 @@
       const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
       $('status').textContent=`已生成：${name}`;
     }catch(error){$('status').textContent='导出失败：'+error.message;}
-    finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);busy=false;controls();if(result?.rows.length){showPreview();showReviews();}}
+    finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);busy=false;controls();if(result?.rows.length){showReviews();}}
   });
   if(!C || !window.ProductDimensionExport || !window.XLSX || !window.JSZip){$('status').textContent='工具加载失败，请刷新页面重试。';return;}
   controls();$('status').textContent='请上传商品维度表，物料表可选。';

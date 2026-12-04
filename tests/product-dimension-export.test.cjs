@@ -41,6 +41,16 @@ async function patch(source,path,fn) {
 }
 function xmlCell(xml,address) {return xml.match(new RegExp('<c\\b[^>]*\\br="'+address+'"[^>]*(?:/>|>[\\s\\S]*?</c>)'))?.[0];}
 
+test('auto-classified after-sales parts export without row confirmations and keep original content',async()=>{
+ const original={物料编码:'原配件',金蝶名称:'轮椅坐垫',金蝶创建时间:'2026-10-01',物料分组:'轮椅售后包',销售产品线:'其他/配件',销售系列:'售后配件',销售产品分类:'其他/配件',财务加权平均价:0};
+ const book=makeBook(D,[D.map(h=>original[h]??'')]);book.Sheets.维度原表.N2={t:'s',v:'',c:[{a:'人工',t:'空白格原批注'}]};
+ const source=X.write(book,{type:'buffer',bookType:'xlsx'}),materials=makeBook(M,[['新配件','','','护理床售后配件','2026-10-02','护理床子零件']]);
+ const analysis=Core.analyze(book,materials,{asOfDate:'2026-11-14'}),result=Core.resolve(analysis);assert.equal(result.canExport,true);assert.deepEqual(result.confirmations,{});
+ const output=X.read(await Export(source,analysis,result),{cellNF:true}).Sheets.维度原表;
+ assert.equal(output.G2.v,'其他/配件');assert.equal(output.H2.v,'售后配件');assert.equal(output.N2.v,'配件');assert.equal(output.O2.v,'轮椅车配件');assert.equal(output.N2.c[0].t,'空白格原批注');assert.equal(output.J2.v,0);assert.equal(output.E2.v,'2026-10-01');
+ assert.equal(output.H3.v,'售后配件');assert.equal(output.O3.v,'护理床配件');assert.equal(output.Q3?.v??'','');assert.equal(output.U3.f,'TODAY()');
+});
+
 test('preserves all original records, values, notes and workbook parts while replacing date formulas',async()=>{
   const {source,analysis,result}=await fixture(),bytes=await Export(source,analysis,result);
   const before=await Zip.loadAsync(source),after=await Zip.loadAsync(bytes),book=X.read(bytes,{cellNF:true,cellStyles:true}),sheet=book.Sheets.维度原表,xml=await after.file(MAIN).async('string');
