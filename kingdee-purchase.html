@@ -15,7 +15,7 @@
     .actions{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;margin-top:20px}.actions label{margin:0 0 6px}#status{margin:14px 0 0}
     .multi-filter{position:relative;min-width:200px;margin:0}.multi-filter summary{padding:9px 12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);color:var(--text);font-weight:400}.multi-filter fieldset{position:absolute;z-index:5;min-width:100%;box-sizing:border-box;margin:4px 0 0;padding:12px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-solid);box-shadow:0 6px 18px #0002}.multi-filter .choices{max-height:250px;overflow:auto;margin-top:10px}.multi-filter .choices label{display:flex;gap:8px;align-items:center;white-space:nowrap;font-weight:400;margin:8px 0}.multi-filter button{padding:5px 9px}.multi-filter input{accent-color:#315b9d}
     details{margin-top:14px}summary{cursor:pointer;color:var(--accent);font-weight:600}details li{margin:6px 0}#issues{max-height:350px;overflow:auto;padding-left:24px}.error{color:#b42318}
-    .preview{max-height:520px;overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:13px}th,td{border:1px solid #667085;text-align:center;vertical-align:middle;padding:8px 12px;white-space:nowrap;min-width:80px}th{position:sticky;top:0;background:#315b9d;color:#fff}td{background:#fff;color:#172033}
+    .preview{max-height:520px;overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:13px}th,td{border:1px solid #667085;text-align:center;vertical-align:middle;padding:8px 12px;white-space:nowrap;min-width:80px}th{position:sticky;top:0;background:#315b9d;color:#fff}td{background:#fff;color:#172033}td.date-list{white-space:pre-line}
     .count{font-size:.95rem;font-weight:400;color:var(--muted)}.pager{display:flex;gap:12px;align-items:center;justify-content:flex-end;margin-top:12px}[hidden]{display:none!important}
     @media(max-width:700px){main{padding:10px}section{padding:14px}.actions{gap:12px}.actions>div{flex:1 1 150px}}
   </style>
@@ -33,7 +33,7 @@
       <div class="upload"><label for="productsFile">商品维度表（可选）</label><input id="productsFile" type="file" accept=".xlsx,.xls" disabled><small>读取物料编码与销售产品线；自动保存在当前浏览器，下次恢复。</small><small class="reference" id="productsReference">尚未上传</small><button class="remove" id="clear-products" hidden>移除并清除缓存</button></div>
     </div></div>
     <div class="actions">
-      <div><label for="reportMonth">汇总月份</label><input id="reportMonth" type="month" required></div>
+      <div><label id="monthLabel">汇总月份（可多选）</label><details id="monthFilter" class="multi-filter"><summary id="monthSummary" aria-labelledby="monthLabel monthSummary">默认上月</summary><fieldset id="reportMonth" aria-labelledby="monthLabel"><button id="monthAll" type="button">全选</button> <button id="monthNone" type="button">清空</button><div id="monthChoices" class="choices"></div></fieldset></details></div>
       <div><label id="orderLabel">采购单据状态</label><details id="orderFilter" class="multi-filter"><summary id="orderSummary" aria-labelledby="orderLabel orderSummary">全部</summary><fieldset id="orderStatus" aria-labelledby="orderLabel"><button id="orderAll" type="button">全选</button> <button id="orderNone" type="button">清空</button><div id="orderChoices" class="choices"></div></fieldset></details></div>
       <div><label id="creatorGroupLabel">采购履约分类</label><details id="creatorGroupFilter" class="multi-filter"><summary id="creatorGroupSummary" aria-labelledby="creatorGroupLabel creatorGroupSummary">全部</summary><fieldset id="orderCreatorGroup" aria-labelledby="creatorGroupLabel"><button id="creatorGroupAll" type="button">全选</button> <button id="creatorGroupNone" type="button">清空</button><div id="creatorGroupChoices" class="choices"></div></fieldset></details></div>
       <div><label id="creatorLabel">创建人（仅采购）</label><details id="creatorFilter" class="multi-filter"><summary id="creatorSummary" aria-labelledby="creatorLabel creatorSummary">全部</summary><fieldset id="orderCreator" aria-labelledby="creatorLabel"><button id="creatorAll" type="button">全选</button> <button id="creatorNone" type="button">清空</button><div id="creatorChoices" class="choices"></div></fieldset></details></div>
@@ -57,7 +57,7 @@
     </details>
     <p id="status" role="status" aria-live="polite">正在加载工具…</p>
     <details><summary>查看整理规则</summary><ul>
-      <li>默认上月；采购按采购日期、入库按入库日期筛选。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。采购单据状态、采购履约分类、创建人、入库单据状态和仓库类型默认全部，均可多选；点击选项外部自动收起。采购状态和创建人仅影响采购订单汇总；采购履约分类同时影响三张结果表；创建人取采购订单原表“创建人”列，可与月份及状态叠加筛选，入库状态和仓库类型影响入库汇总及交付情况。清空后不显示对应记录。</li>
+      <li>默认选中上月；月份可多选、全选或清空，选项来自上传订单及入库日期。采购按采购日期、入库按入库日期筛选；仅统计选中的月份，清空月份后须重新选择才能下载。关联时使用全部上传订单，不漏掉往月下单、本月入库的记录。采购单据状态、采购履约分类、创建人、入库单据状态和仓库类型默认全部，均可多选；点击选项外部自动收起。采购状态和创建人仅影响采购订单汇总；采购履约分类同时影响三张结果表；创建人取采购订单原表“创建人”列，可与月份及状态叠加筛选，入库状态和仓库类型影响入库汇总及交付情况。清空后不显示对应记录。</li>
       <li>采购履约分类按采购订单“创建人”与人员名单精确匹配；名单内为采购履约，其他有姓名的记录为非采购履约，缺少姓名的记录归为“（空白）”。创建人选项随所选分类联动，只显示对应人员；原选择全部失效时恢复为该分类的全部人员。入库与交付通过采购订单号、物料编码和供应商关联采购订单，沿用其创建人分类；未匹配或候选分类冲突时归为“待核对”。可展开“维护采购履约人员”新增或调整，保存后立即重新分类，并在当前浏览器保留。</li>
       <li>供应商分类默认全部，可多选，同时筛选采购订单汇总、采购入库汇总和交付情况。内部交易供应商默认包含 MATESIDE GLOBAL US INC.、杭州奇邦医疗器械有限公司、浙江迈德斯特医疗器械科技有限公司、杭州欧德佳医疗器械有限公司，可展开“维护内部交易供应商”新增、修改或删除；保存后立即重新分类，下次打开自动恢复。名单外有名称的供应商为非内部交易供应商，名称空白单独列出。按完整名称匹配，仅统一空格、全半角和英文字母大小写，不合并相近名称；原单据的入库类型分类不变。</li>
       <li>商品维度表按物料编码精确匹配，销售产品线为“健康办公”“其他配件”“其他/配件”或“售后配件”归为配件，其余非空值归为成品。未匹配、销售产品线空白或同一编码对应不同分类时归为待核对，并提示来源。商品分类默认全部、可多选，同时筛选三张结果表、数量统计和下载内容；未上传商品维度时不按商品分类过滤。商品维度文件自动保存在当前浏览器，下次恢复文件名和原引用时间；替换后使用最新文件，移除时清除缓存。</li>
@@ -66,7 +66,7 @@
       <li>三张表第一列均为“创建人”：采购订单取原表创建人，入库及交付取关联采购订单的创建人；关联不到或创建人不一致时留空并提示核对。“供应商”前为“采购组织”，采购订单取原表采购组织，入库及交付取关联订单的采购组织；缺少来源列、无法关联或关联组织不一致时留空并提示核对，原单元格空白仍留空。采购日期取订单原表“采购日期”，入库日期保留原值。不同创建人、采购组织、供应商或日期分别汇总，日期显示为 yyyy-mm-dd。</li>
       <li>累计入库数量、剩余入库数量的空白按0处理；公式错误或必要数量异常仍需修正，不用0掩盖错误。源表合计行不重复统计。</li>
       <li>标准采购入库、委外入库单、工厂端内部交易采购入库单归为采购入库；其他有效类型归为内部交易入库。采购入库汇总仅展示采购入库数量、内部交易入库数量两列数量。仓库类型按仓库列表的金蝶名称匹配，入库汇总按仓库名称分别汇总；入库汇总和交付情况均保留来源仓库名称。</li>
-      <li>按采购订单号、物料编码、供应商关联；入库日期不晚于订单交货日期为按期，否则为逾期。交期不同或无法唯一关联时标为待核对，数量保留且不重复分配。</li>
+      <li>按采购订单号、物料编码、供应商关联；入库日期不晚于订单交货日期为按期，否则为逾期。交期不同或无法唯一关联时标为待核对，数量保留且不重复分配。交付情况在入库日期前展示关联订单的采购日期；采购日期和约定交货日期有多个时，去重后按日期升序在同一格分行展示。多交期仍为待核对，单个日期按日期格式导出。</li>
       <li>订单交付数量是该月下单订单的累计入库，不是该月实际入库。运营取采购订单原值；SKU按采购分工明细补充，未匹配或冲突会提示。</li>
       <li>下载三张表：采购订单汇总、采购入库汇总、交付情况。数量和天数显示为整数，原数值精度保留。全部文件在浏览器本地处理，原文件不修改。分工明细、仓库列表和商品维度表持久保存；切换工具保留本次上传，刷新后订单和入库单须重新上传。</li>
     </ul></details>
@@ -80,8 +80,8 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="kingdee-purchase-core.js?v=product-line-alias-20261204"></script>
-<script src="kingdee-purchase-export.js?v=20261203-6"></script>
-<script src="kingdee-purchase-tool.js?v=product-cache-20261204"></script>
+<script src="kingdee-purchase-core.js?v=delivery-months-20261204"></script>
+<script src="kingdee-purchase-export.js?v=delivery-months-20261204"></script>
+<script src="kingdee-purchase-tool.js?v=delivery-months-20261204"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
   const definitions = [
     {key:'orders', name:'采购订单汇总', numbers:[10,11,12], dates:[6]},
     {key:'receipts', name:'采购入库汇总', numbers:[13,14], dates:[7]},
-    {key:'deliveries', name:'交付情况', numbers:[15,16], dates:[13,14]}
+    {key:'deliveries', name:'交付情况', numbers:[16,17], dates:[13,14,15], multiDates:[13,15]}
   ];
   const width = value => [...String(value)].reduce((n, ch) => n + (ch.codePointAt(0) > 255 ? 2 : 1), 0);
   const lines = value => String(value).split(/\r\n?|\n/);
@@ -29,7 +29,14 @@
     return row.map((value, column) => {
       if (value == null || value === '') return {t:'s', v:'', z:'@'};
       const location = `${name}!${X.utils.encode_col(column)}${index + 2}`;
-      if (dates.includes(column)) return {t:'n', v:dateSerial(value,location), z:'yyyy-mm-dd'};
+      if (dates.includes(column)) {
+        const values = lines(value);
+        if (definition.multiDates?.includes(column) && values.length>1) {
+          values.forEach(date=>dateSerial(date,location));
+          return {t:'s', v:values.join('\n'), z:'@'};
+        }
+        return {t:'n', v:dateSerial(value,location), z:'yyyy-mm-dd'};
+      }
       if (numbers.includes(column)) {
         if (typeof value !== 'number' || !Number.isFinite(value)) throw Error(location + ' 数量异常，不能导出');
         return {t:'n', v:value, z:'0'};

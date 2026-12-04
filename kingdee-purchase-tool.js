@@ -10,6 +10,7 @@
   const display = v => typeof v === 'number' ? v.toFixed(2) : String(v ?? '');
   let result = null, exporting = false, issues = [], cacheQueue = Promise.resolve();
   const filters = {
+    month:{field:'reportMonth',key:'months',selection:[],values:[]},
     order:{field:'orderStatus',key:'orderStatuses',selection:null,values:[]},
     creatorGroup:{field:'orderCreatorGroup',key:'orderCreatorGroups',selection:null,values:[]},
     creator:{field:'orderCreator',key:'orderCreators',selection:null,values:[]},
@@ -52,8 +53,9 @@
     $('supplierRosterSummary').textContent='维护内部交易供应商（'+internalSuppliers.length+' 家）';
   }
   showSupplierRoster();
-  $('reportMonth').value=C.previousMonth();
-  const validMonth = () => /^\d{4}-(0[1-9]|1[0-2])$/.test($('reportMonth').value) && Number($('reportMonth').value.slice(0,4))>0;
+  filters.month.selection=[C.previousMonth()];
+  const selectedMonths = () => filters.month.selection ?? filters.month.values;
+  const validMonth = () => selectedMonths().length>0 && selectedMonths().every(month=>/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month));
   const sourcesReady = () => requiredKinds.every(kind=>slots[kind].state==='ready') && ['empty','ready'].includes(slots.products.state);
   const canDownload = () => !!result && !result.errors.length && validMonth() && sourcesReady();
 
@@ -107,7 +109,7 @@
       $('clear-'+kind).hidden=slots[kind].state==='empty';
       $('clear-'+kind).disabled=exporting;
     }
-    for(const id of ['reportMonth','fulfillmentNames','saveFulfillmentNames','internalSupplierNames','saveInternalSuppliers',...Object.values(filters).map(filter=>filter.field)]) $(id).disabled=exporting;
+    for(const id of ['fulfillmentNames','saveFulfillmentNames','internalSupplierNames','saveInternalSuppliers',...Object.values(filters).map(filter=>filter.field)]) $(id).disabled=exporting;
     $('productGroup').disabled=exporting || slots.products.state!=='ready';
     if(slots.products.state!=='ready')$('productGroupSummary').textContent='上传商品维度后筛选';
     $('download').disabled=exporting || !canDownload();
@@ -117,7 +119,7 @@
     pages[kind]=Math.min(pages[kind],count-1);
     const slice=rows.slice(pages[kind]*pageSize,(pages[kind]+1)*pageSize);
     $(kind+'Count').textContent=`（${rows.length} 条）`;
-    $(kind+'Preview').innerHTML='<table><thead><tr>'+C.HEADERS[kind].map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+slice.map(row=>'<tr>'+row.map(v=>'<td>'+esc(display(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(rows.length?'':'<p class="muted">暂无记录，下载仍保留表头。</p>');
+    $(kind+'Preview').innerHTML='<table><thead><tr>'+C.HEADERS[kind].map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+slice.map(row=>'<tr>'+row.map((v,c)=>'<td'+(kind==='deliveries' && ['采购日期','约定交货日期'].includes(C.HEADERS[kind][c])?' class="date-list"':'')+'>'+esc(display(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(rows.length?'':'<p class="muted">暂无记录，下载仍保留表头。</p>');
     $(kind+'Page').textContent=`第 ${pages[kind]+1} / ${count} 页`;
     $(kind+'Prev').disabled=pages[kind]===0;$(kind+'Next').disabled=pages[kind]+1>=count;
   }
@@ -142,18 +144,21 @@
     }
     const selected=new Set(filter.selection ?? values);
     $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':name.endsWith('Group')?'分类':'状态');
+    if(name==='month')$(name+'Summary').textContent=filter.selection===null?'全部':selected.size===1?[...selected][0].replace('-','年')+'月':selected.size?'已选 '+selected.size+' 个月':'未选月份';
     $(name+'Choices').replaceChildren();
     for(const value of values){
       const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
-      input.type='checkbox';input.value=value;input.checked=selected.has(value);text.textContent=value;
+      input.type='checkbox';input.value=value;input.checked=selected.has(value);text.textContent=name==='month'?value.replace('-','年')+'月':value;
       label.append(input,text);$(name+'Choices').append(label);
     }
     return JSON.stringify(previous)!==JSON.stringify(filter.selection);
   }
-  function settings(){return {month:$('reportMonth').value,fulfillmentCreators,internalSuppliers,...Object.fromEntries(Object.values(filters).map(filter=>[filter.key,filter.selection]))};}
+  function settings(){return {fulfillmentCreators,internalSuppliers,...Object.fromEntries(Object.values(filters).map(filter=>[filter.key,filter.key==='months'?selectedMonths():filter.selection]))};}
   function refresh(resetPages=false) {
     if(resetPages)for(const key of Object.keys(pages))pages[key]=0;
     result=null;issues=[];
+    const monthValues=[...new Set([C.previousMonth(),...(filters.month.selection || []),...['orders','receipts'].flatMap(kind=>(slots[kind].parsed?.rows || []).map(row=>row.date?.slice(0,7)).filter(month=>/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month || '')))])].sort();
+    filterOptions('month',monthValues);
     for(const kind of kinds){
       const slot=slots[kind];$(kind+'Reference').textContent=slot.reference;
       if(slot.error)issues.push({error:true,text:labels[kind]+'：'+slot.error});
@@ -165,7 +170,7 @@
         const sources=Object.fromEntries(kinds.filter(kind=>slots[kind].state==='ready').map(kind=>[kind,slots[kind].parsed]));
         result=C.build(sources,settings());
         let changed=false;
-        for(const [name,filter] of Object.entries(filters)) changed=filterOptions(name,result.filters?.[filter.key]) || changed;
+        for(const [name,filter] of Object.entries(filters))if(name!=='month')changed=filterOptions(name,result.filters?.[filter.key]) || changed;
         if(changed)result=C.build(sources,settings());
         issues.push(...result.errors.map(text=>({error:true,text})),...result.warnings.map(text=>({error:false,text})));
       } catch(error) { result=null;issues.push({error:true,text:'整理失败：'+error.message}); }
@@ -181,7 +186,7 @@
     $('receiptsStats').textContent=stats?`来源入库 ${stats.receiptCount} 条；采购入库 ${display(stats.purchaseReceiptQty)}；内部交易入库 ${display(stats.internalReceiptQty)}；入库合计 ${display(stats.receiptQty)}`:'';
     if(reading)$('status').textContent='正在读取文件，请稍候…';
     else if(issues.some(item=>item.error))$('status').textContent='存在读取或数量错误，当前不能下载。请查看核对提示并重新上传修正后的文件。';
-    else if(!validMonth())$('status').textContent='请选择有效的汇总月份。';
+    else if(!validMonth())$('status').textContent='请至少选择一个有效的汇总月份。';
     else if(!result)$('status').textContent='请上传四份必需文件；采购分工明细、仓库列表和商品维度表可自动恢复，订单和入库单每次重新上传。商品维度表可选，用于成品／配件筛选。';
     else $('status').textContent=`整理完成：${stats.orderCount} 条采购订单明细、${stats.receiptCount} 条入库明细。${issues.length?'请查看核对提示；可以下载。':'可以下载。'}`;
     controls();
@@ -240,7 +245,6 @@
     }catch(_error){$('fulfillmentRosterStatus').textContent='本次名单已生效，但浏览器未能保存；下次打开需重新填写。';}
     refresh(true);
   });
-  $('reportMonth').addEventListener('change',()=>refresh(true));
   $('saveInternalSuppliers').addEventListener('click',()=>{
     if(exporting)return;
     // Company names may contain commas; use one complete supplier name per line.
@@ -279,7 +283,7 @@
     if(exporting || !canDownload())return;
     exporting=true;controls();$('status').textContent='正在生成 Excel…';let url;
     try{
-      const filename=C.filename($('reportMonth').value),bytes=await window.KingdeePurchaseExport(result);
+      const filename=C.filename(selectedMonths()),bytes=await window.KingdeePurchaseExport(result);
       url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
       // 同源首页内嵌时由主文档触发下载，兼容不接收子框架下载的浏览器。
       let downloadDocument=document;

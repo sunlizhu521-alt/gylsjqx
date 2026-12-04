@@ -6,7 +6,7 @@
   const HEADERS = {
     orders: ['创建人','事业部','运营','采购组织','供应商','采购订单号','采购日期','物料编码','SKU','名称','采购数量','交付数量','未交付数量'],
     receipts: ['创建人','事业部','运营','采购组织','供应商','采购订单号','采购入库号','入库日期','物料编码','SKU','名称','仓库类型','仓库名称','采购入库数量','内部交易入库数量'],
-    deliveries: ['创建人','事业部','运营','采购组织','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']
+    deliveries: ['创建人','事业部','运营','采购组织','供应商','采购订单号','入库单号','物料编码','SKU','名称','仓库类型','仓库名称','入库分类','采购日期','入库日期','约定交货日期','入库数量','逾期天数','交付判断','核对说明']
   };
   const FIELDS = {
     orders: {number:['单据编号','采购订单号'],date:['采购日期'],supplier:['供应商','供应商名称'],status:['单据状态'],closing:['关闭状态'],business:['业务关闭','业务关闭状态'],material:['物料编码'],name:['物料名称','名称'],department:['事业部'],operator:['运营'],creator:['创建人'],organization:['采购组织'],quantity:['采购数量'],delivered:['累计入库数量'],remaining:['剩余入库数量'],deadline:['交货日期'],sku:['SKU']},
@@ -202,9 +202,15 @@
     const y = Number(parts.find(p=>p.type==='year').value), m = Number(parts.find(p=>p.type==='month').value);
     return `${m===1?y-1:y}-${String(m===1?12:m-1).padStart(2,'0')}`;
   }
-  function filename(month) {
-    if (!/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(month || '')) throw Error('请选择有效月份');
-    return month.slice(0,4)+'年'+month.slice(5)+'月金蝶采购订单和采购入库单.xlsx';
+  function selectedMonths(value) {
+    const months = Array.isArray(value) ? value : [value];
+    if (!months.length || months.some(month=>typeof month!=='string' || !/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(month))) throw Error('请选择有效月份');
+    return [...new Set(months)].sort();
+  }
+  function filename(value) {
+    const months=selectedMonths(value),label=month=>month.slice(0,4)+'年'+month.slice(5)+'月';
+    const period=months.length===1?label(months[0]):label(months[0])+'-'+label(months[months.length-1])+'（'+months.length+'个月）';
+    return period+'金蝶采购订单和采购入库单.xlsx';
   }
   function selectedNames(options, key, label, legacyKey) {
     const values = Object.prototype.hasOwnProperty.call(options,key) ? options[key] : legacyKey && options[legacyKey] ? [options[legacyKey]] : null;
@@ -212,7 +218,7 @@
     return values == null ? null : new Set(values);
   }
   function build(sources, options = {}) {
-    const month = options.month || previousMonth(); filename(month);
+    const months = selectedMonths(options.months ?? (options.month || previousMonth())), month = months[0], monthSet = new Set(months);
     const selectedOrderStatuses = selectedNames(options,'orderStatuses','采购单据状态','orderStatus');
     const selectedReceiptStatuses = selectedNames(options,'receiptStatuses','入库单据状态','receiptStatus');
     const selectedOrderCreators = selectedNames(options,'orderCreators','创建人');
@@ -283,8 +289,8 @@
       receiptStatuses:[...new Set(receipts.map(r=>r.status || '（空白）'))],
       warehouseTypes:[...new Set(receipts.map(warehouseFor))]
     };
-    const selectedOrders = orders.filter(r=>r.date.startsWith(month+'-') && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))) && (selectedProductGroups == null || selectedProductGroups.has(productFor(r).category)));
-    const selectedReceipts = receipts.filter(r=>r.date.startsWith(month+'-') && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(receiptCreatorGroups.get(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))) && (selectedProductGroups == null || selectedProductGroups.has(productFor(r).category)));
+    const selectedOrders = orders.filter(r=>monthSet.has(r.date.slice(0,7)) && (selectedOrderStatuses == null || selectedOrderStatuses.has(r.status || '（空白）')) && (selectedOrderCreators == null || selectedOrderCreators.has(r.creator || '（空白）')) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(creatorGroup(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))) && (selectedProductGroups == null || selectedProductGroups.has(productFor(r).category)));
+    const selectedReceipts = receipts.filter(r=>monthSet.has(r.date.slice(0,7)) && (selectedReceiptStatuses == null || selectedReceiptStatuses.has(r.status || '（空白）')) && (selectedWarehouseTypes == null || selectedWarehouseTypes.has(warehouseFor(r))) && (selectedOrderCreatorGroups == null || selectedOrderCreatorGroups.has(receiptCreatorGroups.get(r))) && (selectedSupplierGroups == null || selectedSupplierGroups.has(supplierGroup(r))) && (selectedProductGroups == null || selectedProductGroups.has(productFor(r).category)));
     const og = new Map(), rg = new Map(), deliveries = [];
     const totals = Object.fromEntries(['purchaseQty','deliveredQty','remainingQty','purchaseReceiptQty','internalReceiptQty','receiptQty'].map(k=>[k,accumulator()]));
     for (const o of selectedOrders) {
@@ -299,6 +305,8 @@
       const candidates = orderCandidates(r);
       const notes = [], creator = uniqueField(candidates,'creator') || '', department = uniqueField(candidates,'department'), operator = uniqueField(candidates,'operator'), organization = uniqueField(candidates,'organization') || '';
       const deadline = uniqueField(candidates,'deadline'), warehouseType = warehouseFor(r);
+      const purchaseDates = [...new Set(candidates.map(o=>o.date).filter(Boolean))].sort().join('\n');
+      const deadlines = [...new Set(candidates.map(o=>o.deadline).filter(Boolean))].sort().join('\n');
       if (!candidates.length) notes.push('未找到采购订单号、物料编码、供应商一致的订单；请核实编号或补充采购订单文件');
       else {
         if (new Set(candidates.map(o=>o.creator || '')).size>1) notes.push('关联采购订单创建人不一致，已留空；请核实对应订单行的创建人');
@@ -327,11 +335,11 @@
         if (candidates.length) note += '\n订单来源：'+candidates.map(o=>o.source).join('；');
         warn(note);
       }
-      deliveries.push([creator,department,operator,organization,r.supplier,r.order,r.number,r.material,sku,r.name,warehouseType,r.warehouse,type,r.date,deadline,r.quantity,late,judgement,note]);
+      deliveries.push([creator,department,operator,organization,r.supplier,r.order,r.number,r.material,sku,r.name,warehouseType,r.warehouse,type,purchaseDates,r.date,deadlines,r.quantity,late,judgement,note]);
     }
     const orderRows = groupedRows(og,errors,'采购订单汇总'), receiptRows = groupedRows(rg,errors,'采购入库汇总');
     const stats = {orderCount:selectedOrders.length,receiptCount:selectedReceipts.length,...Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,number(v,errors,k)]))};
-    return {month,orders:{rows:orderRows},receipts:{rows:receiptRows},deliveries:{rows:deliveries},errors:[...new Set(errors)],warnings:[...new Set(warnings)],filters,stats};
+    return {month,months,orders:{rows:orderRows},receipts:{rows:receiptRows},deliveries:{rows:deliveries},errors:[...new Set(errors)],warnings:[...new Set(warnings)],filters,stats};
   }
   return {HEADERS,DEFAULT_FULFILLMENT_CREATORS,DEFAULT_INTERNAL_SUPPLIERS,readBook,readSource,build,previousMonth,filename};
 });

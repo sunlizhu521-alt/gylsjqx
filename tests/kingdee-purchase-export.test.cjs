@@ -1,11 +1,11 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const X = require('../vendor/xlsx.full.min.js'), Zip = require('../vendor/jszip.min.js');
 const Core = require('../kingdee-purchase-core.js'), Export = require('../kingdee-purchase-export.js');
-const definitions = [['orders','采购订单汇总',13],['receipts','采购入库汇总',15],['deliveries','交付情况',19]];
+const definitions = [['orders','采购订单汇总',13],['receipts','采购入库汇总',15],['deliveries','交付情况',20]];
 const fixture = () => ({month:'2026-11',errors:[],warnings:[],
   orders:{rows:[['李奇','海外事业一部','运营甲','采购组织甲','供应商甲','000012','2026-10-31','001234','000-SKU','=名称文本',1234.56789,0,1234.56789],['','国内事业部','','','','','','000000','','名称',0,0,0]]},
   receipts:{rows:[['李奇','海外事业一部','运营甲','采购组织甲','供应商甲','000012','000013','2026-11-30','001234','000-SKU','名称','采购&交易入库仓','仓库甲',1234.56789,0]]},
-  deliveries:{rows:[['李奇','海外事业一部','运营甲','采购组织甲','供应商甲','000012','000013','001234','000-SKU','名称','采购&交易入库仓','仓库甲','采购入库','2026-11-30','2026-11-28',1234.56789,2,'逾期',''],['','','','','供应商乙','','000014','000000','','名称','','','内部交易入库','2026-11-29','',0,'','待核对','订单未匹配，保留入库数量。']]}
+  deliveries:{rows:[['李奇','海外事业一部','运营甲','采购组织甲','供应商甲','000012','000013','001234','000-SKU','名称','采购&交易入库仓','仓库甲','采购入库','2026-11-01','2026-11-30','2026-11-28',1234.56789,2,'逾期',''],['','','','','供应商乙','','000014','000000','','名称','','','内部交易入库','','2026-11-29','',0,'','待核对','订单未匹配，保留入库数量。']]}
 });
 async function unpack(result) {
   const bytes=await Export(result);assert(bytes instanceof Uint8Array);
@@ -30,28 +30,28 @@ test('三表整数显示、仓库名称和列序正确，编号前导零及数�
   assert.equal(o.H2.t,'s');assert.equal(o.H2.v,'001234');assert.equal(o.H2.z,'@');
   assert.equal(o.I2.v,'000-SKU');assert.equal(o.J2.v,'=名称文本');assert.equal(o.J2.f,undefined);
   assert.equal(r.O1.v,'内部交易入库数量');assert.equal(r.P1,undefined);assert.equal(r.P2,undefined);
-  assert.equal(d.P1.v,'入库数量');
-  for(const cell of [o.K2,o.M2,r.N2,d.P2]){
+  assert.equal(d.Q1.v,'入库数量');
+  for(const cell of [o.K2,o.M2,r.N2,d.Q2]){
     assert.equal(cell.t,'n');assert.equal(cell.v,1234.56789);assert.equal(cell.z,'0');assert.equal(cell.w,'1235');
   }
-  for(const cell of [o.L2,o.K3,r.O2,d.P3]){assert.equal(cell.v,0);assert.equal(cell.w,'0');assert.equal(cell.z,'0');}
+  for(const cell of [o.L2,o.K3,r.O2,d.Q3]){assert.equal(cell.v,0);assert.equal(cell.w,'0');assert.equal(cell.z,'0');}
   assert.equal(r.M2.v,'仓库甲');assert.equal(r.M2.t,'s');assert.equal(d.L2.v,'仓库甲');assert.equal(d.L3.v,'');
-  assert.equal(d.F2.v,'000012');assert.equal(d.G2.v,'000013');assert.equal(d.Q2.v,2);assert.equal(d.Q2.z,'0');assert.equal(d.Q2.w,'2');
-  assert.equal(d.Q3.v,'');assert.equal(d.O3.v,'');assert.equal(JSON.stringify(data),snapshot);
+  assert.equal(d.F2.v,'000012');assert.equal(d.G2.v,'000013');assert.equal(d.R2.v,2);assert.equal(d.R2.z,'0');assert.equal(d.R2.w,'2');
+  assert.equal(d.R3.v,'');assert.equal(d.P3.v,'');assert.equal(JSON.stringify(data),snapshot);
   assert.equal(o.A3.v,'');assert.equal(o.A3.t,'s');assert.equal(d.A3.v,'');assert.equal(d.A3.t,'s');
   assert(!Object.keys(zip.files).some(p=>p.startsWith('xl/tables/')));
 });
 
 test('交付日期保存为真实Excel日期，显示yyyy-mm-dd，空白日期不变成零',async()=>{
   const {book,bytes}=await unpack(fixture()),s=book.Sheets.交付情况;
-  for(const [address,value] of [['N2','2026-11-30'],['O2','2026-11-28'],['N3','2026-11-29']]){
+  for(const [address,value] of [['N2','2026-11-01'],['O2','2026-11-30'],['P2','2026-11-28'],['O3','2026-11-29']]){
     assert.equal(s[address].t,'n');assert.equal(s[address].z,'yyyy-mm-dd');assert.equal(s[address].w,value);
   }
   const dates=X.read(bytes,{type:'array',cellDates:true,cellNF:true}).Sheets.交付情况;
-  assert.equal(dates.N2.t,'d');assert.equal(dates.N2.v.toISOString().slice(0,10),'2026-11-30');
-  assert.equal(s.O3.t,'s');assert.equal(s.O3.v,'');
-  const leap=fixture();leap.deliveries.rows[0][13]='2028-02-29';
-  assert.equal((await unpack(leap)).book.Sheets.交付情况.N2.w,'2028-02-29');
+  assert.equal(dates.O2.t,'d');assert.equal(dates.O2.v.toISOString().slice(0,10),'2026-11-30');
+  assert.equal(s.P3.t,'s');assert.equal(s.P3.v,'');
+  const leap=fixture();leap.deliveries.rows[0][14]='2028-02-29';
+  assert.equal((await unpack(leap)).book.Sheets.交付情况.O2.w,'2028-02-29');
 });
 
 test('汇总采购日期和入库日期为真实日期，空白保留且非法日期不能导出',async()=>{
@@ -125,12 +125,12 @@ test('采购组织位于供应商前，以文本保留名称和空白且不挤�
 
 test('列宽随内容调整，过长核对说明换行并增加行高，保留完整文字',async()=>{
   const data=fixture(),long='需要核实来源订单与交期。'.repeat(40);
-  data.deliveries.rows[0][18]=long;data.deliveries.rows[1][18]='第一项\n第二项';
+  data.deliveries.rows[0][19]=long;data.deliveries.rows[1][19]='第一项\n第二项';
   const {book,zip}=await unpack(data),s=book.Sheets.交付情况,xml=await zip.file('xl/worksheets/sheet3.xml').async('string');
-  assert.equal(s.S2.v,long);assert.equal(s.S3.v,'第一项\n第二项');assert(s['!cols'][18].wch>=240);assert(s['!cols'][18].width<=255);
-  assert(s['!cols'][5].wch>12);assert(s['!cols'][14].wch>=16);
+  assert.equal(s.T2.v,long);assert.equal(s.T3.v,'第一项\n第二项');assert(s['!cols'][19].wch>=240);assert(s['!cols'][19].width<=255);
+  assert(s['!cols'][5].wch>12);assert(s['!cols'][15].wch>=16);
   for(const row of [2,3]){
-    assert.match(xml,new RegExp(`<c\\b[^>]*r="S${row}"[^>]*s="4"`));
+    assert.match(xml,new RegExp(`<c\\b[^>]*r="T${row}"[^>]*s="4"`));
     assert(Number(xml.match(new RegExp(`<row\\b[^>]*r="${row}"[^>]*\\bht="([^"]+)"`))[1])>26);
   }
 });
@@ -141,8 +141,20 @@ test('错误结果、非法数量、非法日期和错误列数拒绝导出',asy
     const data=fixture();data.orders.rows[0][10]=value;await assert.rejects(Export(data),/采购订单汇总!K2 数量异常/);
   }
   for(const value of ['2026-02-29','2026-13-01','2026-11-31','2026/11/01',12345]){
-    const data=fixture();data.deliveries.rows[0][13]=value;await assert.rejects(Export(data),/交付情况!N2 日期异常/);
+    const data=fixture();data.deliveries.rows[0][14]=value;await assert.rejects(Export(data),/交付情况!O2 日期异常/);
   }
   const data=fixture();data.receipts.rows[0].push('额外列');await assert.rejects(Export(data),/必须为 15 列/);
-  const invalid=fixture();invalid.deliveries.rows[0][18]={f:'1+1'};await assert.rejects(Export(invalid),/文本字段异常/);
+  const invalid=fixture();invalid.deliveries.rows[0][19]={f:'1+1'};await assert.rejects(Export(invalid),/文本字段异常/);
+});
+
+test('多个采购日期与约定交期完整分行导出并自适应高度，单日期仍为日期且筛选20列',async()=>{
+ const data=fixture();data.deliveries.rows[0][13]='2026-10-31\n2026-11-01';data.deliveries.rows[0][15]='2026-11-15\n2026-11-20\n2026-11-28';data.deliveries.rows[0][17]='';data.deliveries.rows[0][18]='待核对';
+ const {book,zip}=await unpack(data),s=book.Sheets.交付情况,xml=await zip.file('xl/worksheets/sheet3.xml').async('string');
+ assert.equal(s.N1.v,'采购日期');assert.equal(s.O1.v,'入库日期');assert.equal(s.P1.v,'约定交货日期');
+ assert.equal(s.N2.v,data.deliveries.rows[0][13]);assert.equal(s.N2.t,'s');assert.equal(s.P2.v,data.deliveries.rows[0][15]);assert.equal(s.P2.t,'s');
+ assert.equal(s.O2.t,'n');assert.equal(s.O2.z,'yyyy-mm-dd');assert.equal(s.Q2.v,1234.56789);assert.equal(s.Q2.z,'0');assert.equal(s.R2.v,'');assert.equal(s.S2.v,'待核对');
+ assert.equal(s['!autofilter'].ref,'A1:T3');assert.match(xml,/<c\b[^>]*r="P2"[^>]*s="4"/);assert(Number(xml.match(/<row\b[^>]*r="2"[^>]*\bht="([^"]+)"/)[1])>=53);
+ for(const index of [13,15])for(const value of ['2026-11-01\n2026-02-30','2026-11-01\n','2026-11-01\n未知']){
+  const invalid=fixture();invalid.deliveries.rows[0][index]=value;await assert.rejects(Export(invalid),/日期异常/);
+ }
 });

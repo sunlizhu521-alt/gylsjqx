@@ -24,7 +24,7 @@ const inputs={
   };
   const counts=async n=>{for(const kind of ['orders','receipts','deliveries'])assert.equal(await frame.locator('#'+kind+'Count').textContent(),'（'+n+' 条）');};
   const select=async category=>{await frame.locator('#productGroupFilter').evaluate(e=>e.open=true);await frame.locator('#productGroupNone').click();if(category)await frame.locator('#productGroupChoices input').evaluateAll((es,value)=>es.find(e=>e.value===value).click(),category);};
-  await ready();await frame.locator('#reportMonth').fill('2026-11');
+  await ready();
   for(const [kind,buffer] of Object.entries(inputs))await upload(kind,buffer);
   await counts(4);assert(await frame.locator('#productGroup').evaluate(e=>e.disabled));
   await upload('products',products());await counts(4);assert.equal(await frame.locator('#productGroup').evaluate(e=>e.disabled),false);
@@ -40,7 +40,7 @@ const inputs={
    assert.equal(sheet['!autofilter'].ref,sheet['!ref']);
   }
   assert.equal(book.Sheets.采购订单汇总.K2.z,'0');assert.equal(book.Sheets.采购订单汇总.K2.w,'10');
-  assert.equal(book.Sheets.采购入库汇总.N3.v,2);assert.equal(book.Sheets.交付情况.P3.v,2);
+  assert.equal(book.Sheets.采购入库汇总.N3.v,2);assert.equal(book.Sheets.交付情况.Q3.v,2);
   await select('成品');await counts(1);
   const finishedPending=page.waitForEvent('download');await frame.locator('#download').click();const finishedDownload=await finishedPending;
   const finishedBook=X.read(await fs.readFile(await finishedDownload.path()),{type:'buffer'});
@@ -67,7 +67,30 @@ const inputs={
   await page.reload();await page.locator('button[data-tool="kingdee-purchase"]').click();
   frame=await(await page.locator('iframe[data-tool="kingdee-purchase"]').elementHandle()).contentFrame();await ready();
   assert.equal(await frame.locator('#productsReference').textContent(),'尚未上传');assert(await frame.locator('#productGroup').evaluate(e=>e.disabled));assert.deepEqual(errors,[]);
-  console.log('PASS: 商品维度上传、三表筛选与下载、替换失败恢复、切换保留、窄屏、商品维度自动恢复及清除缓存。');
+  const orderRows=X.utils.sheet_to_json(X.read(inputs.orders).Sheets.Sheet1,{header:1});
+  const early=[...orderRows[1]];early[1]='2026-10-15';early[13]='2026-11-15';orderRows.push(early,[...early]);
+  const next=[...orderRows[1]];next[0]='CG-next';next[1]='2027-01-01';next[13]='2027-01-20';orderRows.push(next);
+  const gap=[...orderRows[1]];gap[0]='CG-gap';gap[1]='2026-12-01';orderRows.push(gap);
+  const receiptRows=X.utils.sheet_to_json(X.read(inputs.receipts).Sheets.Sheet1,{header:1});
+  const nextReceipt=[...receiptRows[1]];nextReceipt[1]='RK-next';nextReceipt[2]='2027-01-10';nextReceipt[9]='CG-next';receiptRows.push(nextReceipt);
+  const gapReceipt=[...receiptRows[1]];gapReceipt[1]='RK-gap';gapReceipt[2]='2026-12-10';gapReceipt[9]='CG-gap';receiptRows.push(gapReceipt);
+  await upload('orders',pack(orderRows));await upload('receipts',pack(receiptRows));
+  await frame.locator('#monthFilter').evaluate(e=>e.open=true);await frame.locator('#monthNone').click();assert(await frame.locator('#download').isDisabled());
+  for(const month of ['2026-11','2027-01'])await frame.locator('#monthChoices input').evaluateAll((es,value)=>es.find(e=>e.value===value).click(),month);
+  await counts(5);assert.equal(await frame.locator('#monthSummary').textContent(),'已选 2 个月');
+  await page.locator('h1').first().click();assert.equal(await frame.locator('#monthFilter').getAttribute('open'),null);
+  const dates=frame.locator('#deliveriesPreview tbody tr').first().locator('td.date-list');
+  assert.deepEqual(await dates.allTextContents(),['2026-10-15\n2026-11-01','2026-11-15\n2026-11-20']);
+  assert.equal(await dates.first().evaluate(e=>getComputedStyle(e).whiteSpace),'pre-line');
+  const multiplePending=page.waitForEvent('download');await frame.locator('#download').click();const multipleDownload=await multiplePending;
+  assert.equal(multipleDownload.suggestedFilename(),'2026年11月-2027年01月（2个月）金蝶采购订单和采购入库单.xlsx');
+  const multiBook=X.read(await fs.readFile(await multipleDownload.path()),{type:'buffer',cellNF:true});
+  for(const name of multiBook.SheetNames)assert.equal(X.utils.sheet_to_json(multiBook.Sheets[name]).length,5);
+  const delivery=multiBook.Sheets.交付情况;
+  assert.equal(delivery.N1.v,'采购日期');assert.equal(delivery.N2.v,'2026-10-15\n2026-11-01');assert.equal(delivery.O2.z,'yyyy-mm-dd');assert.equal(delivery.P2.v,'2026-11-15\n2026-11-20');
+  assert.equal(delivery.Q2.v,1);assert.equal(delivery.S2.v,'待核对');assert.equal(delivery['!autofilter'].ref,'A1:T6');
+  await frame.locator('#monthFilter').evaluate(e=>e.open=true);await frame.locator('#monthAll').click();assert.equal(await frame.locator('#receiptsCount').textContent(),'（6 条）');assert.deepEqual(errors,[]);
+  console.log('PASS: 金蝶商品分类、采购日期与多交期、月份多选、预览下载及缓存。');
   await context.close();
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
