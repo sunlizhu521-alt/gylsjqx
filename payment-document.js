@@ -7,7 +7,9 @@
   const PAGE = { width: 841.9, height: 595.3 };
   const PRINT_MARGIN = 22.68; // 8 mm: keep table strokes inside the printable area.
   const BORDER_WIDTH = .75;
-  const SINGLE_LINE_COLUMNS = new Set([1, 3, 6, 9]);
+  const EXTENDED_TEMPLATE_FIELDS = [...C.fields.slice(0, 6), '应付日期', '账期', ...C.fields.slice(6)];
+  const NEW_TEMPLATE_FIELDS = ['供应商全称', '开户银行及账号', '合同编号', '本次申请付款金额', '应付日期', '账期', '合同金额', '票据状态', '付款事由', '备注'];
+  const SINGLE_LINE_FIELDS = new Set(['供应商全称', '合同编号', '本次申请付款金额', '应付日期', '备注']);
   const children = (e, name) => [...e.children].filter(c => c.namespaceURI === W && c.localName === name);
   const all = (e, name) => [...e.getElementsByTagNameNS(W, name)];
   const attr = (e, name) => e?.getAttributeNS(W, name);
@@ -66,15 +68,19 @@
     const paragraphs = children(body, 'p').filter(p => paragraphText(p).trim());
     const tableRows = tables.map(t => children(t, 'tr'));
     const counts = tableRows.map(rs => rs.length);
+    const headings = tableRows[1]?.[0] ? children(tableRows[1][0], 'tc').map(cell => cellText(cell).replace(/\s/g, '')) : [];
+    const fields = headings.join('|') === ['序号', ...C.fields].join('|') ? C.fields.slice()
+      : headings.join('|') === ['序号', ...EXTENDED_TEMPLATE_FIELDS].join('|') ? EXTENDED_TEMPLATE_FIELDS.slice()
+      : headings.join('|') === ['序号', ...NEW_TEMPLATE_FIELDS].join('|') ? NEW_TEMPLATE_FIELDS.map(field => field === '合同金额' ? '合同总金额' : field) : null;
+    const columns = (fields?.length || 0) + 1;
     const labels = ['申请部门', '经办人', '付款类型', '汇总付款总金额', '计划付款日期'];
-    if (tables.length !== 4 || paragraphs.length !== 5 || counts[0] !== 3 || counts[1] < 3 || counts[2] !== 3 || counts[3] !== 2 ||
+    if (!fields || tables.length !== 4 || paragraphs.length !== 5 || counts[0] !== 3 || counts[1] < 3 || counts[2] !== 3 || counts[3] !== 2 ||
         !paragraphText(paragraphs[0]).includes('付款申请单') || !paragraphText(paragraphs[1]).includes('申请日期') ||
         !paragraphText(paragraphs[2]).includes('付款明细') || !paragraphText(paragraphs[3]).includes('审批意见') || !paragraphText(paragraphs[4]).includes('财务办结记录') ||
         !labels.every(s => tables[0].textContent.includes(s)) ||
-        children(tableRows[1][0], 'tc').map(cellText).join('|') !== ['序号', ...C.fields].join('|') ||
         children(tableRows[0][0], 'tc').length !== 4 || children(tableRows[0][1], 'tc').length !== 2 || children(tableRows[0][2], 'tc').length !== 4 ||
-        !tableRows[1].slice(1, -1).every(r => children(r, 'tc').length === 10) ||
-        children(tableRows[1].at(-1), 'tc').length !== 8 || !cellText(children(tableRows[1].at(-1), 'tc')[0]).includes('合计') ||
+        !tableRows[1].slice(1, -1).every(r => children(r, 'tc').length === columns) ||
+        children(tableRows[1].at(-1), 'tc').length !== columns - 2 || !cellText(children(tableRows[1].at(-1), 'tc')[0]).includes('合计') ||
         ![...tableRows[2], ...tableRows[3]].every(r => children(r, 'tc').length === 2)) {
       throw new Error('模板结构不兼容：请使用与付款申请模板相同的四张表、明细列及章节结构');
     }
@@ -91,13 +97,15 @@
     for (const t of tables) {
       const grid = children(children(t, 'tblGrid')[0] || t, 'gridCol');
       if (!grid.length || grid.some(e => !(Number(attr(e, 'w')) > 0))) throw new Error('模板表格列宽无效');
+      if (t === tables[1] && grid.length !== columns) throw new Error('模板明细列宽与表头数量不一致');
       for (const r of children(t, 'tr')) {
         if (children(r, 'tc').reduce((n, c) => n + Number(attr(children(c, 'tcPr')[0]?.getElementsByTagNameNS(W, 'gridSpan')[0], 'val') || 1), 0) !== grid.length) throw new Error('模板合并单元格结构不兼容');
       }
     }
-    return { bytes, xml };
+    return { bytes, xml, fields };
   }
   function fill(template, group, rowOffset = 0) {
+    const fields = template.fields || C.fields;
     const doc = parseXml(template.xml), body = all(doc, 'body')[0];
     for (const p of children(body, 'p')) if (!paragraphText(p).trim()) p.remove();
     const ps = children(body, 'p'), ts = children(body, 'tbl');
@@ -114,17 +122,19 @@
     const rows = children(ts[1], 'tr'), proto = rows[1].cloneNode(true), total = rows.at(-1);
     // Compact these two headings before reducing detail type or adding a page.
     const headings = children(rows[0], 'tc');
-    putText(headings[4], '合同\n总金额');
-    putText(headings[5], '已付\n金额');
+    for (const [field, heading] of [['合同总金额', '合同\n总金额'], ['已付金额', '已付\n金额']]) {
+      const col = fields.indexOf(field) + 1;
+      if (col && cellText(headings[col]).replace(/\s/g, '') === field) putText(headings[col], heading);
+    }
     rows.slice(1, -1).forEach(r => r.remove());
     group.rows.forEach((r, i) => {
       const tr = proto.cloneNode(true);
-      const values = [String(rowOffset + i + 1), ...C.fields.map(f => f === '本次申请付款金额' ? C.money(r._cents) : f === '开户银行及账号' ? C.bankSummary(r._resolvedBank ?? r[f], r['供应商全称']).value : C.text(r[f]))];
-      children(tr, 'tc').forEach((cell, j) => putText(cell, SINGLE_LINE_COLUMNS.has(j) ? values[j].replace(/\r\n|[\r\n]/g, ' ') : values[j]));
+      const values = [String(rowOffset + i + 1), ...fields.map(f => f === '本次申请付款金额' ? C.money(r._cents) : f === '开户银行及账号' ? C.bankSummary(r._resolvedBank ?? r[f], r['供应商全称']).value : C.text(r[f]))];
+      children(tr, 'tc').forEach((cell, j) => putText(cell, SINGLE_LINE_FIELDS.has(fields[j - 1]) ? values[j].replace(/\r\n|[\r\n]/g, ' ') : values[j]));
       ts[1].insertBefore(tr, total);
     });
     putText(children(total, 'tc')[1], `本次申请付款合计（小写）￥${C.money(group.total)}`);
-    return { doc, body };
+    return { doc, body, fields };
   }
   function displayDate(value) {
     return value ? value.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日') : '＿＿＿＿年＿＿月＿＿日';
@@ -153,7 +163,7 @@
     const align = title ? 'center' : attr(all(p, 'jc')[0], 'val') || 'left';
     return { element: p, value, size, line, bold, align, lines, height: lines.length * line, overflow: noWrap && measure(value) > width * .92 };
   }
-  function detailWidths(table, width, config, ctx) {
+  function detailWidths(table, width, config, ctx, fields) {
     const rows = children(table, 'tr').slice(0, -1);
     ctx.font = `bold ${Math.max(1, Math.floor(config.table * 2) / 2)}px ${FONT}`;
     const measure = value => Math.max(...String(value).split('\n').map(line => ctx.measureText(line).width));
@@ -161,7 +171,7 @@
     const headerWidths = headers.map(cell => measure(cellText(cell)) / .92 + config.pad * 2 + 2);
     const longest = headerWidths.map((min, col) => Math.max(min, ...rows.slice(1).map(row => measure(cellText(children(row, 'tc')[col])) / .92 + config.pad * 2 + 2)));
     // Single-line fields reserve their full contents; total/paid columns receive no spare width.
-    const compact = new Set([...SINGLE_LINE_COLUMNS, 4, 5]);
+    const compact = new Set(fields.flatMap((field, col) => SINGLE_LINE_FIELDS.has(field) || ['合同总金额', '已付金额'].includes(field) ? [col] : []));
     const minimum = headerWidths.map((min, col) => compact.has(col) ? longest[col] : min);
     const demand = minimum.map((min, col) => compact.has(col) ? 0 : Math.sqrt(Math.max(0, longest[col] - min)));
     const base = minimum.reduce((a, b) => a + b, 0), total = demand.reduce((a, b) => a + b, 0);
@@ -171,6 +181,7 @@
   function measureLayout(filled, config) {
     const ctx = document.createElement('canvas').getContext('2d');
     const width = PAGE.width - config.mx * 2, blocks = [], overflowFields = new Set();
+    const detailFields = ['序号', ...filled.fields];
     let height = 0, tableIndex = 0, paragraphIndex = 0;
     for (const el of filled.body.children) {
       if (el.localName === 'p') {
@@ -185,14 +196,14 @@
         const tableConfig = tableIndex === 1 ? { ...config, table: config.detail, tableLine: config.detailLine }
           : tableIndex >= 2 ? { ...config, table: config.footer, tableLine: config.footerLine } : config;
         const raw = children(children(el, 'tblGrid')[0], 'gridCol').map(e => Number(attr(e, 'w')));
-        const sum = raw.reduce((a, b) => a + b, 0), grid = tableIndex === 1 ? config.detailGrid || detailWidths(el, width, tableConfig, ctx) : raw.map(w => width * w / sum);
-        if (tableIndex === 1 && grid.reduce((n,w) => n + w, 0) > width + .01) for (const col of SINGLE_LINE_COLUMNS) overflowFields.add(C.fields[col - 1]);
+        const sum = raw.reduce((a, b) => a + b, 0), grid = tableIndex === 1 ? config.detailGrid || detailWidths(el, width, tableConfig, ctx, detailFields) : raw.map(w => width * w / sum);
+        if (tableIndex === 1 && grid.reduce((n,w) => n + w, 0) > width + .01) for (const field of detailFields) if (SINGLE_LINE_FIELDS.has(field)) overflowFields.add(field);
         const rows = children(el, 'tr').map(row => {
           let col = 0;
           const cells = children(row, 'tc').map(cell => {
             const span = Number(attr(all(cell, 'gridSpan')[0], 'val') || 1);
-            const noWrap = tableIndex === 1 && SINGLE_LINE_COLUMNS.has(col) && span === 1;
-            const field = ['序号', ...C.fields][col];
+            const field = detailFields[col];
+            const noWrap = tableIndex === 1 && SINGLE_LINE_FIELDS.has(field) && span === 1;
             const cw = grid.slice(col, col + span).reduce((a, b) => a + b, 0); col += span;
             const ps = children(cell, 'p').map(p => paragraphModel(p, tableConfig.table, tableConfig.tableLine, cw - config.pad * 2, ctx, false, noWrap));
             if (ps.some(p => p.overflow)) overflowFields.add(field);

@@ -16,7 +16,7 @@ function harness(){
     for(let i=0;i<7;i++){
       const next=scripts.find(script=>!script.dataset.loaded);
       assert(next,'存在待加载依赖');
-      if(next.src==='payment-tool.js')context.PaymentTool={mount:panel=>mounts.push(panel)};
+      if(next.src.split('?')[0]==='payment-tool.js')context.PaymentTool={mount:panel=>mounts.push(panel)};
       next.onload();await flush();
       if(context.PaymentTool)break;
     }
@@ -31,6 +31,7 @@ test('首页不预加载付款库；重复进入共享加载，切走不挂载�
   assert.equal(h.loadPaymentTool(),shared);assert.equal(h.requests.length,1);
   await h.switchTool('contract');await h.finish();await first;
   assert.equal(h.mounts.length,0);assert.equal(h.requests.length,7);
+  assert(h.requests.filter(s=>s.src.startsWith('payment-')).every(s=>s.src.includes('?v=')),'付款脚本使用版本参数，避免复用旧版模板解析代码');
   await h.switchTool('payment');assert.equal(h.mounts.length,1);assert.equal(h.requests.length,7);
   await h.switchTool('funds');await h.switchTool('payment');assert.equal(h.requests.length,7);
 });

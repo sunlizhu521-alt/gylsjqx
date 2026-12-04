@@ -210,6 +210,20 @@ test('付款总金额列可以完全缺失，总额仅取本次申请付款金�
  const b=C.analyze([...C.required,'付款总金额'],[row({付款总金额:'#DIV/0!'})]);assert.deepEqual(b.errors,[]);assert.equal(b.groups[0].total,220500n);
 });
 
+test('optional due date and payment terms support new and legacy headings without inventing missing values',()=>{
+ for(const field of ['应付日期','应付时间','应付款时间']) {
+  const source=row({[field]:'2026年12月18日',账期:'月结30天，50%承兑',付款事由:'货款'});
+  const result=C.analyze([...C.required,field,'账期'],[source]);assert.deepEqual(result.errors,[]);
+  assert.equal(result.groups[0].rows[0].应付日期,'2026-12-18');assert.equal(result.groups[0].rows[0].账期,'月结30天，50%承兑');
+  assert.equal(result.groups[0].rows[0].付款事由,'货款，12月18日前付款');assert.equal(source[field],'2026年12月18日');
+ }
+ const blank=C.analyze(C.required,[row()]);assert.deepEqual(blank.errors,[]);assert.equal(blank.groups[0].rows[0].应付日期,'');assert.equal(blank.groups[0].rows[0].账期,'');
+ const preferred=C.analyze([...C.required,'应付日期','应付时间','账期'],[row({应付日期:'',应付时间:'2026-12-18',账期:0})]);
+ assert.equal(preferred.groups[0].rows[0].应付日期,'');assert.equal(preferred.groups[0].rows[0].账期,'0');
+ const slash=C.analyze([...C.required,'应付日期'],[row({应付日期:'/'})]);assert.deepEqual(slash.errors,[]);assert.equal(slash.groups[0].rows[0].应付日期,'/');
+ for(const value of ['12月18日','2026-02-30'])assert.match(C.analyze([...C.required,'应付日期'],[row({应付日期:value})]).errors.join('\n'),/第 2 行：应付日期/);
+});
+
 test('备注按付款分类、经办人、原备注连接，空值不加连接符且不修改原始记录',()=>{
  for(const [note,handler,original,expected] of [['正常付款','张三','第一批','正常付款-张三-第一批'],['','张三','原备注','张三-原备注'],['加急','','说明','加急-说明'],[null,undefined,null,''],['  加急  ',' 张三 ','  原备注  ','加急-张三-原备注'],[0,'张三',0,'0-张三-0'],['/','张三','/','/-张三-/'],['加急','张三','','加急-张三'],['','','原备注\n第二行','原备注\n第二行']]){
   const source=row({付款分类:note,经办人:handler,对接人:'不使用的对接人',备注:original});

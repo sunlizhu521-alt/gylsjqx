@@ -5,6 +5,9 @@ const path = require('node:path');
 const os = require('node:os');
 const assert = require('node:assert/strict');
 const C = require('../payment-core.js');
+const NEW_HEADERS = ['序号','供应商全称','开户银行及账号','合同编号','合同总金额','已付金额','本次申请付款金额','应付日期','账期','票据状态','付款事由','备注'];
+const ELEVEN_HEADERS = ['序号','供应商全称','开户银行及账号','合同编号','本次申请付款金额','应付日期','账期','合同金额','票据状态','付款事由','备注'];
+const LEGACY_HEADERS = ['序号', ...C.fields];
 const base = (extra = {}) => ({
   申请日期: '2026-09-25', 付款主体: '甲公司', 申请部门: '履约部', 经办人: '测试人', 付款总金额: '',
   供应商全称: '测试供应商有限公司', 开户银行及账号: '收款单位\n测试供应商有限公司\n收款银行名称\n测试银行支行\n收款账号\n0012 3456 7890 1234\n收款银行行号\n123456789012',
@@ -25,6 +28,7 @@ const base = (extra = {}) => ({
     assert.equal(await page.title(), '供应链数据清洗');
     assert.match(await page.locator('#toolTitle').innerText(), /付款节奏跟进/);
     await page.locator('[data-tool="payment"]').click();
+    await page.locator('#paymentGenerate + #paymentDownloadWord').waitFor();
     assert.equal(await page.locator('#embeddedTools iframe[data-tool="funds"]').isVisible(), false);
     async function upload(rows, options = {}) {
       await page.waitForFunction(() => !document.querySelector('#paymentExcel').disabled);
@@ -35,7 +39,7 @@ const base = (extra = {}) => ({
         const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '付款明细');
         if (options.date1904) wb.Workbook = {WBProps:{date1904:true}};
         return Array.from(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: options.xls ? 'biff8' : 'xlsx' })));
-      }, { rows, headers: ['填写时间', ...C.required.filter(h => !options.noBank || h !== '开户银行及账号'), '对接人', '付款分类', '应付时间', ...(options.ignoredTotalError ? ['付款总金额'] : [])], options });
+      }, { rows, headers: ['填写时间', ...C.required.filter(h => !options.noBank || h !== '开户银行及账号'), '对接人', '付款分类', rows.some(r=>Object.hasOwn(r,'应付日期')) ? '应付日期' : '应付时间', '账期', ...(options.ignoredTotalError ? ['付款总金额'] : [])], options });
       await page.locator('#paymentExcel').setInputFiles({ name: options.xls ? '测试.xls' : '测试.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(array) });
       await page.waitForFunction(() => !document.querySelector('[data-reference="detail"]').textContent.includes('正在读取') && document.querySelector('#paymentGroups').textContent.length > 0);
       for (const input of await page.locator('[data-field="计划付款日期"]').all()) {
@@ -67,6 +71,16 @@ const base = (extra = {}) => ({
       assert.deepEqual(downloadLog.slice(before), [name], 'one-click downloads exactly one Word file');
       return file;
     }
+    async function inspectDetails(file) {
+      return page.evaluate(async bytes => {
+        const z = await JSZip.loadAsync(new Uint8Array(bytes));
+        const d = new DOMParser().parseFromString(await z.file('word/document.xml').async('string'), 'application/xml');
+        const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+        const text = e => [...e.getElementsByTagNameNS(ns, 't')].map(t => t.textContent).join('');
+        const rows = [...d.getElementsByTagNameNS(ns, 'tbl')[1].getElementsByTagNameNS(ns, 'tr')];
+        return {headers:[...rows[0].getElementsByTagNameNS(ns,'tc')].map(cell=>text(cell).replace(/\s/g,'')), first:[...rows[1].getElementsByTagNameNS(ns,'tc')].map(text)};
+      }, [...await fs.readFile(file)]);
+    }
     assert.equal(await page.locator('#paymentGenerate + #paymentDownloadWord').count(), 1);
     await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急 AP00027464（￥175714.10） AP00027463（￥7049.90） AP00027462（￥-89156.00）',备注:'原备注不输出',对接人:'张三'})], {keepDefault:true});
     await generate();
@@ -85,14 +99,16 @@ const base = (extra = {}) => ({
       return { cells, sizes: [...d.getElementsByTagNameNS(ns, 'tbl')[1].getElementsByTagNameNS(ns, 'sz')].filter(e=>e.parentNode.parentNode.localName==='r').map(e=>Number(e.getAttributeNS(ns,'val'))), widths: [...d.getElementsByTagNameNS(ns, 'tbl')[1].getElementsByTagNameNS(ns, 'gridCol')].map(e=>Number(e.getAttributeNS(ns,'w'))), text: [...d.getElementsByTagNameNS(ns, 't')].map(e => e.textContent).join(''), sections: d.getElementsByTagNameNS(ns, 'sectPr').length };
     }, [...await fs.readFile(sample)]);
     assert.equal(docStats.sections, 1);
-    assert.equal(docStats.cells[4], '/'); assert.equal(docStats.cells[5], '/'); assert.equal(docStats.cells[7], '已开票');
-    assert.equal(docStats.cells[8], '货款，11月2日前付款');
+    assert.deepEqual((await inspectDetails(sample)).headers, NEW_HEADERS);
+    assert.equal(docStats.cells[4], '/'); assert.equal(docStats.cells[5], '/'); assert.equal(docStats.cells[6], '2,205.00');
+    assert.equal(docStats.cells[7], '2026-11-02'); assert.equal(docStats.cells[8], ''); assert.equal(docStats.cells[9], '已开票');
+    assert.equal(docStats.cells[10], '货款，11月2日前付款');
     assert.ok(docStats.text.includes('2026年11月06日'));
     assert.doesNotMatch(docStats.text, /未开票/);
     assert.ok(docStats.text.includes('原备注不输出'));
     assert.ok(docStats.sizes.length > 0 && docStats.sizes.every(size => size >= 16 && size <= 18), 'payment details stay between 8 and 9pt');
     assert.ok(docStats.text.includes('加急-测试人-原备注不输出'));
-    assert.ok(docStats.widths[9] > docStats.widths[4], 'long remarks receive more width than empty amount columns');
+    assert.ok(docStats.widths[11] > docStats.widths[4], 'long remarks receive more width than empty contract amount columns');
     assert.ok(docStats.widths.every(v => v > 0));
     for (const text of ['贰仟贰佰零伍元整', '☑ 采购货款', '☑ 对公转账', '三、审批意见', '四、财务办结记录', '整体付款凭证：详见银行付款单', '0012 3456 7890 1234']) assert.ok(docStats.text.includes(text), text);
     assert.equal((docStats.text.match(/2,205\.00/g) || []).length, 3);
@@ -111,8 +127,24 @@ const base = (extra = {}) => ({
     assert.ok(changedXml.includes('2026年09月26日'), 'one-click regenerates after editing and switching tools');
     await upload([base({应付时间:44866.5,付款分类:'正常付款',对接人:'张三',备注:'原备注不输出',合同总金额:0,已付金额:0})], {date1904:true});
     const detailCells = await page.locator('#paymentGroups tbody tr').first().locator('td').allTextContents();
-    assert.equal(detailCells[4], '0'); assert.equal(detailCells[5], '0');
-    assert.equal(detailCells[8], '货款，11月2日前付款'); assert.equal(detailCells[9], '正常付款-测试人-原备注不输出');
+    assert.equal(detailCells[4], '0'); assert.equal(detailCells[5], '0'); assert.equal(detailCells[7], '2026-11-02');
+    assert.equal(detailCells[10], '货款，11月2日前付款'); assert.equal(detailCells[11], '正常付款-测试人-原备注不输出');
+    await upload([base({应付日期:46328.5,账期:''})]);
+    assert.deepEqual((await page.locator('#paymentGroups thead tr').first().locator('th').allTextContents()).slice(0,12), ['源行',...NEW_HEADERS.slice(1)], 'preview keeps the twelve-column template headings');
+    assert.equal((await page.locator('#paymentGroups tbody tr').first().locator('td').allTextContents())[7], '2026-11-02', 'Excel date serials in the new due-date column stay dates');
+    await upload([base({应付日期:'2026/12/25',账期:0,合同总金额:'98765.43',已付金额:'123.45',本次申请付款金额:'456.78'})]); await generate();
+    const mapped = await inspectDetails(await save('docx', 'new-template-mapping'));
+    assert.deepEqual(mapped.headers, NEW_HEADERS);
+    assert.deepEqual(mapped.first.slice(4,10), ['98765.43','123.45','456.78','2026-12-25','0','已开票'], 'new date and account period cannot shift or replace paid/contract amounts');
+    await page.locator('#paymentTemplate').setInputFiles({name:'自定义十一列模板.docx',mimeType:'application/octet-stream',buffer:await fs.readFile(path.join(__dirname,'fixtures/payment-template-11-columns.docx'))});
+    await page.waitForFunction(()=>document.querySelector('#paymentStatus').textContent.includes('模板结构检查通过'));
+    await generate();
+    const eleven = await inspectDetails(await save('docx','custom-eleven-columns')); await save('pdf','custom-eleven-columns');
+    assert.deepEqual(eleven.headers,ELEVEN_HEADERS);
+    assert.deepEqual(eleven.first.slice(4,9),['456.78','2026-12-25','0','98765.43','已开票']);
+    assert.ok(!eleven.first.includes('123.45'),'eleven-column custom template intentionally omits paid amount');
+    await page.locator('#paymentResetTemplate').click();
+    await page.waitForFunction(()=>document.querySelector('#paymentStatus').textContent.includes('模板结构检查通过'));
     await upload([base({应付时间:'日期不明确'})]);
     assert.match(await page.locator('#paymentGroups').innerText(), /应付时间.*请核对付款期限/);
     await upload([base({ 本次申请付款金额: '' })]);
@@ -143,15 +175,17 @@ const base = (extra = {}) => ({
     assert.equal(await page.locator('[data-payment-download="docx"]').isDisabled(), true);
     await upload([base()]); await generate();
     // Template replacement changes preserved approval content, never payment constants.
-    const custom = await page.evaluate(async () => {
-      const z = await JSZip.loadAsync(await (await fetch('assets/payment-template.docx')).arrayBuffer());
+    const legacyBytes = [...await fs.readFile(path.join(__dirname, 'fixtures/payment-template-legacy.docx'))];
+    const custom = await page.evaluate(async bytes => {
+      const z = await JSZip.loadAsync(new Uint8Array(bytes));
       z.file('word/document.xml', (await z.file('word/document.xml').async('string')).replace('部门负责人审核', '部门主管审核'));
       return Array.from(await z.generateAsync({ type: 'uint8array' }));
-    });
+    }, legacyBytes);
     await page.locator('#paymentTemplate').setInputFiles({ name: '自定义模板.docx', mimeType: 'application/octet-stream', buffer: Buffer.from(custom) });
     await page.waitForFunction(() => document.querySelector('#paymentStatus').textContent.includes('模板结构检查通过'));
     await generate();
     const customPath = await save('docx', 'custom');
+    assert.deepEqual((await inspectDetails(customPath)).headers, LEGACY_HEADERS, 'old ten-column templates remain usable');
     assert.equal(await page.evaluate(async bytes => (await (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string')).includes('部门主管审核'), [...await fs.readFile(customPath)]), true);
     await page.locator('#paymentTemplate').setInputFiles({ name: '损坏模板.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('broken') });
     await page.waitForFunction(() => document.querySelector('#paymentStatus').classList.contains('payment-error'));
@@ -284,7 +318,7 @@ const base = (extra = {}) => ({
       await page.locator('#paymentPages').scrollIntoViewIfNeeded();
       await page.screenshot({path:path.join(out,'actual-directory.png'),fullPage:false});
     }
-    await upload([base({'开户银行及账号':''})]);
+    await upload([base({'开户银行及账号':'',应付日期:'2026-12-25',账期:'45天',合同总金额:'98765.43',已付金额:'123.45',本次申请付款金额:'456.78'})]);
     await uploadDirectory([['测试供应商有限公司','0011 2233']]);
     await page.locator('#paymentTemplate').setInputFiles({ name: '缓存模板.docx', mimeType: 'application/octet-stream', buffer: Buffer.from(custom) });
     await page.waitForFunction(() => !document.querySelector('[data-reference="template"]').textContent.includes('正在读取'));
@@ -302,6 +336,9 @@ const base = (extra = {}) => ({
     await page.locator('[data-field="计划付款日期"]').fill('2026-09-25'); await generate();
     assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
     const restored = await save('docx','cache-restored');
+    const restoredDetails = await inspectDetails(restored);
+    assert.deepEqual(restoredDetails.headers, LEGACY_HEADERS, 'cached old template preserves its column order');
+    assert.deepEqual(restoredDetails.first.slice(4,7), ['98765.43','123.45','456.78']);
     const restoredXml = await page.evaluate(async bytes => (await (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string')), [...await fs.readFile(restored)]);
     assert.ok(restoredXml.includes('部门主管审核')); assert.ok(restoredXml.includes('卡号:0011 2233'));
     const fresh = await page.context().newPage();
@@ -314,6 +351,10 @@ const base = (extra = {}) => ({
     await page.locator('#paymentResetTemplate').click();
     await page.waitForFunction(() => !document.querySelector('[data-reference="template"]').textContent.includes('正在读取'));
     assert.equal(await page.evaluate(async()=>!!(await PaymentCache.get('template')).blob),false);
+    await upload([base({应付日期:'2026-12-25',账期:'45天',合同总金额:'98765.43',已付金额:'123.45',本次申请付款金额:'456.78'})]); await generate();
+    const resetDetails = await inspectDetails(await save('docx','reset-new-builtin'));
+    assert.deepEqual(resetDetails.headers, NEW_HEADERS, 'reset replaces cached old template with latest built-in template');
+    assert.deepEqual(resetDetails.first.slice(4,10), ['98765.43','123.45','456.78','2026-12-25','45天','已开票']);
     await page.locator('#paymentClearCache').click();
     await page.waitForFunction(() => !document.querySelector('#paymentExcel').disabled);
     assert.equal(await page.evaluate(async()=>!!(await PaymentCache.get('detail'))),false);
@@ -328,6 +369,6 @@ const base = (extra = {}) => ({
     assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
     await page.screenshot({path:path.join(out,'cache-desktop.png'),fullPage:false});
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ status: 'PASS', scenarios: ['identity', 'single/export/uppercase', 'stale-download', 'switch-state', 'invalid-amount', 'missing-subject', 'conflict', 'total-confirmation', 'custom-template', 'invalid-template', 'xls', 'formula-error', 'directory-match/export', 'three-reference-times', 'directory-conflict', 'directory-duplicate', 'directory-unmatched', 'directory-mapping', 'directory-fill-only', 'optional-bank-column', 'directory-precision', 'directory-failed-upload', 'directory-removal', 'three-subjects', '30-long-rows', '45-short-rows', 'mobile', 'console'], output: out }, null, 2));
+    console.log(JSON.stringify({ status: 'PASS', scenarios: ['identity', 'single/export/uppercase', 'new-twelve-column-template', 'due-date-and-zero-term', 'eleven-column-custom-template', 'legacy-ten-column-template', 'legacy-cache-restore-and-builtin-reset', 'stale-download', 'switch-state', 'invalid-amount', 'missing-subject', 'conflict', 'total-confirmation', 'custom-template', 'invalid-template', 'xls', 'formula-error', 'directory-match/export', 'three-reference-times', 'directory-conflict', 'directory-duplicate', 'directory-unmatched', 'directory-mapping', 'directory-fill-only', 'optional-bank-column', 'directory-precision', 'directory-failed-upload', 'directory-removal', 'three-subjects', '30-long-rows', '45-short-rows', 'mobile', 'console'], output: out }, null, 2));
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

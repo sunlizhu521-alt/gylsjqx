@@ -27,7 +27,7 @@ function loadPaymentTool() {
         'payment-cache.js', 'payment-core.js', 'payment-document.js', 'payment-tool.js']) {
         if ([...document.scripts].some(script => script.dataset.loaded === src)) continue;
         await new Promise((resolve, reject) => {
-          const script = document.createElement('script'); script.src = src;
+          const script = document.createElement('script'); script.src = src.startsWith('payment-') ? src + '?v=weekly-due-terms-20261204' : src;
           script.onload = () => { script.dataset.loaded = src; resolve(); };
           script.onerror = () => { script.remove(); reject(new Error('付款工具加载失败，请重试。')); };
           document.head.append(script);

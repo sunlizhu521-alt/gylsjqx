@@ -370,12 +370,15 @@
       for (const field of ['合同总金额', '已付金额']) if (!text(row[field]).trim()) row[field] = '/';
       row['票据状态'] = '已开票';
       row['备注'] = [record['付款分类'], record['经办人'], record['备注']].map(v => text(v).trim()).filter(Boolean).join('-');
+      row['账期'] = text(record['账期']);
+      const dueField = ['应付日期', '应付时间', '应付款时间'].find(field => Object.hasOwn(record, field));
       try {
-        const due = text(record['应付时间'] ?? record['应付款时间']).trim();
+        const due = text(record[dueField]).trim();
         const parsed = due && due !== '/' ? date(due.replace(/[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/, '')) : '';
+        row['应付日期'] = parsed || due;
         const deadline = parsed ? `${Number(parsed.slice(5, 7))}月${Number(parsed.slice(8, 10))}日前付款` : '';
         row['付款事由'] = [text(record['付款事由']).trim(), deadline].filter(Boolean).join('，');
-      } catch (e) { errors.push(`第 ${source} 行：应付时间${e.message}，请核对付款期限`); }
+      } catch (e) { errors.push(`第 ${source} 行：${dueField || '应付日期'}${e.message}，请核对付款期限`); }
       try { row._cents = cents(record['本次申请付款金额']); group.total += row._cents; }
       catch (e) { errors.push(`第 ${source} 行：本次申请付款金额${e.message}`); }
       if (group.total > MAX_CENTS) errors.push(`${subject}：合计超出支持范围`);

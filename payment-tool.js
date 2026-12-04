@@ -22,7 +22,7 @@
     if (box) { box.textContent = message; box.classList.toggle('payment-error', error); }
   }
   async function builtin() {
-    const response = await fetch('assets/payment-template.docx');
+    const response = await fetch('assets/payment-template.docx?v=weekly-due-terms-20261204');
     if (!response.ok) throw new Error('内置模板读取失败，请刷新或上传模板');
     return D.readTemplate(await response.arrayBuffer());
   }
@@ -94,6 +94,7 @@
       <p class="payment-fixed">付款类型：<strong>采购货款</strong>　付款方式：<strong>对公转账</strong>（固定）</p>
       <p class="payment-hint">引用供应商名录时，“开户银行及账号”显示银行名称和卡号；未引用名录时整理原明细的单位和账号。账号空格保留，原始明细不改。</p>
       <p class="payment-hint">付款明细备注：付款分类-经办人-原明细备注，空白项略过。</p>
+      <p class="payment-hint">新版模板增加应付日期、账期。应付日期兼容“应付时间／应付款时间”；账期读取原文，未提供时留空。已缓存的旧模板仍可使用，点击“恢复内置付款申请模板”可切换新版。</p>
       <div id="paymentStatus" role="status" aria-live="polite"></div>
       <div id="paymentGroups"></div>
       <div id="paymentBudgetChecks"></div>
@@ -435,7 +436,7 @@
         let value = matrix[i][j] ?? '';
         const cell = sheet[XLSX.utils.encode_cell({ r: range.s.r + i, c: range.s.c + j })];
         if (cell?.t === 'e' || (cell?.f && cell.v == null)) errors.push(`第 ${record._row} 行 ${h}：公式错误或缺少计算结果，请在 Excel 中重算保存`);
-        if (['申请日期', '应付时间', '应付款时间'].includes(h) && typeof value === 'number') {
+        if (['申请日期', '应付日期', '应付时间', '应付款时间'].includes(h) && typeof value === 'number') {
           const d = XLSX.SSF.parse_date_code(value, { date1904: !!state.workbook.Workbook?.WBProps?.date1904 });
           value = d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : value;
         }
@@ -472,6 +473,7 @@
   }
   function renderGroups() {
     const host = root.querySelector('#paymentGroups'), a = state.analysis;
+    const detailFields = state.template?.fields || C.fields;
     renderBudgetChecks();
     if (!a) { host.replaceChildren(); return; }
     if (a.errors.length) { host.innerHTML = `<div class="payment-error"><strong>请先修正以下问题后重新上传：</strong><ul>${a.errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`; return; }
@@ -482,7 +484,7 @@
       <div class="payment-info-grid">${[...C.infoFields, '计划付款日期'].map(f => `<label>${f}<input data-field="${f}" type="${f.includes('日期') ? 'date' : 'text'}" value="${esc(g.info[f])}" ${f !== '计划付款日期' ? 'required' : ''} />${g.choices[f]?.length > 1 ? `<span class="payment-error">源表不一致：${g.choices[f].map(v => esc(v || '空白')).join('、')}。请填写统一值。</span>` : ''}</label>`).join('')}</div>
       ${g.bankChecks?.length ? `<div class="payment-warning">${g.bankChecks.map(esc).join('<br>')}<label><input type="checkbox" data-bank-confirm ${g.bankConfirmed ? 'checked' : ''} />已对照下方原始明细和引用银行信息，确认使用供应商名录</label></div>` : ''}
       ${g.rows.some(r => r._bankReference?.notice) ? `<p class="payment-warning">${g.rows.filter(r => r._bankReference?.notice).map(r => `第 ${r._row} 行：${esc(r._bankReference.notice)}`).join('<br>')}</p>` : ''}
-      <details ${g.bankChecks?.length ? 'open' : ''}><summary>核对 ${g.rows.length} 条原始明细及引用信息</summary><div class="payment-detail-scroll"><table><thead><tr><th>源行</th>${C.fields.map(f => `<th>${f}</th>`).join('')}<th>银行信息来源</th><th>申请单引用银行信息</th></tr></thead><tbody>${g.rows.map(r => `<tr><td>${r._row}</td>${C.fields.map(f => `<td>${esc(r[f])}</td>`).join('')}<td>${esc(r._bankReference?.source)}</td><td>${esc(C.bankSummary(r._resolvedBank, r['供应商全称']).value)}</td></tr>`).join('')}</tbody></table></div></details>
+      <details ${g.bankChecks?.length ? 'open' : ''}><summary>核对 ${g.rows.length} 条原始明细及引用信息</summary><div class="payment-detail-scroll"><table><thead><tr><th>源行</th>${detailFields.map(f => `<th>${f === '合同总金额' && detailFields.includes('应付日期') && !detailFields.includes('已付金额') ? '合同金额' : f}</th>`).join('')}<th>银行信息来源</th><th>申请单引用银行信息</th></tr></thead><tbody>${g.rows.map(r => `<tr><td>${r._row}</td>${detailFields.map(f => `<td>${esc(r[f])}</td>`).join('')}<td>${esc(r._bankReference?.source)}</td><td>${esc(C.bankSummary(r._resolvedBank, r['供应商全称']).value)}</td></tr>`).join('')}</tbody></table></div></details>
     </section>`).join('');
     host.querySelectorAll('input').forEach(input => input.addEventListener('input', () => {
       const group = a.groups[Number(input.closest('[data-group]').dataset.group)];

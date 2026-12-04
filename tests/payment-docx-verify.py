@@ -21,6 +21,8 @@ with ZipFile(reference) as source, ZipFile(result) as output:
     changed = [n for n in source.namelist() if not n.endswith('/') and source.read(n) != output.read(n)]
     assert changed == ['word/document.xml'], changed
     original = E.fromstring(source.read('word/document.xml')).findall('w:body/w:tbl', ns)
+    original_headers = [text(cell) for cell in original[1].find('w:tr', ns).findall('w:tc', ns)]
+    assert len(original_headers) in (10, 11, 12), original_headers
     doc = E.fromstring(output.read('word/document.xml'))
     expected_pages, blocks = [], []
     for block in doc.find('w:body', ns):
@@ -46,6 +48,7 @@ for i, (page, blocks) in enumerate(zip(pages, expected_pages)):
         assert text(tables[2]) == text(original[2]), 'Approval text changed'
         assert text(tables[3]) == text(original[3]), 'Settlement text changed'
     content = re.sub(r'\s+', '', page.extract_text())
+    assert [text(cell) for cell in tables[1].find('w:tr', ns).findall('w:tc', ns)] == original_headers
     # PDF fallback-font runs can extract check marks after the surrounding text.
     assert content.count('☑') == sum(text(block).count('☑') for block in blocks)
     for block in blocks:
@@ -54,7 +57,7 @@ for i, (page, blocks) in enumerate(zip(pages, expected_pages)):
             assert text(element).replace('☑', '') in content.replace('☑', ''), f'Content missing on actual page {i + 1}: {text(element)}'
     for row in tables[1].findall('w:tr', ns)[1:]:
         cells = row.findall('w:tc', ns)
-        if len(cells) == 10:
+        if len(cells) == len(original_headers):
             previous_number += 1
             detail_count += 1
             assert text(cells[0]) == str(previous_number), 'Detail numbering must continue across pages'

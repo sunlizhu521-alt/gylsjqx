@@ -1,4 +1,5 @@
 // Start a static server first. All fixtures are synthetic; artifacts default to a temporary directory.
+// QA_TEMPLATE=tests/fixtures/payment-template-legacy.docx (or payment-template-11-columns.docx) verifies an older custom layout.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -13,7 +14,7 @@ function rows(count, subject, prefix, long = false) {
       ? '收款单位\n排版测试供应商有限公司\n收款账号\n0012 3456 7890 1234'
       : '单位:测试供应商\n账号:0012345678901234',
     合同编号: long ? `MDST-DGFK202611${String(i + 1).padStart(5, '0')}` : '/',
-    合同总金额: '/', 已付金额: '/', 本次申请付款金额: '1.10', 票据状态: '已开票',
+    合同总金额: '/', 已付金额: '/', 本次申请付款金额: '1.10', 应付日期: '2026-11-20', 账期: i ? '30天' : 0, 票据状态: '已开票',
     付款事由: long ? '采购配件及运输费用，按已确认对账单支付本批货款。' : '货款',
     付款分类: long ? `正常付款 AP${String(i + 1).padStart(8, '0')}（￥1.10）` : '',
     对接人: '不使用的对接人', 备注: `${prefix}-记录-${String(i + 1).padStart(3, '0')}`,
@@ -29,11 +30,13 @@ function rows(count, subject, prefix, long = false) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(process.env.QA_URL || 'http://127.0.0.1:8899/');
+    await page.locator('[data-tool="payment"]').click();
     await page.waitForFunction(() => window.PaymentDocument && window.PaymentCore && window.PDFLib && window.JSZip);
-    await page.evaluate(async () => {
-      const response = await fetch('assets/payment-template.docx');
-      if (!response.ok) throw new Error('Layout test could not load the built-in template');
-      const template = await PaymentDocument.readTemplate(await response.arrayBuffer());
+    const templateBytes = process.env.QA_TEMPLATE ? [...await fs.readFile(process.env.QA_TEMPLATE)] : null;
+    await page.evaluate(async templateBytes => {
+      const response = templateBytes ? null : await fetch('assets/payment-template.docx');
+      if (response && !response.ok) throw new Error('Layout test could not load the built-in template');
+      const template = await PaymentDocument.readTemplate(templateBytes ? new Uint8Array(templateBytes).buffer : await response.arrayBuffer());
       const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
       const children = (element, name) => [...element.children].filter(e => e.namespaceURI === ns && e.localName === name);
       const text = element => [...element.getElementsByTagNameNS(ns, 't')].map(e => e.textContent).join('').replace(/\s/g, '');
@@ -41,19 +44,23 @@ function rows(count, subject, prefix, long = false) {
         .filter(e => e.parentNode.parentNode.localName === 'r').map(e => Number(e.getAttributeNS(ns, 'val')) / 2);
       const original = new DOMParser().parseFromString(template.xml, 'application/xml');
       const originalTables = [...original.getElementsByTagNameNS(ns, 'tbl')];
+      const expectedHeader = children(children(originalTables[1], 'tr')[0], 'tc').map(text);
+      const detailFields = template.fields;
+      if (!Array.isArray(detailFields) || ![9,10,11].includes(detailFields.length)) throw new Error('Unsupported detail field mapping');
+      const singleLineColumns = ['供应商全称','合同编号','本次申请付款金额','备注','应付日期'].map(field => detailFields.indexOf(field) + 1).filter(col => col > 0);
       function inspectPage(blocks) {
         const tables = blocks.filter(e => e.localName === 'tbl');
         const paragraphs = blocks.filter(e => e.localName === 'p');
         if (tables.length < 2) throw new Error('A generated page is missing its metadata or detail table');
         const detailRows = children(tables[1], 'tr');
-        const dataRows = detailRows.slice(1).filter(row => children(row, 'tc').length === 10);
-        const totalRows = detailRows.slice(1).filter(row => children(row, 'tc').length !== 10);
+        const dataRows = detailRows.slice(1).filter(row => children(row, 'tc').length === expectedHeader.length);
+        const totalRows = detailRows.slice(1).filter(row => children(row, 'tc').length !== expectedHeader.length);
         return {
           title: text(paragraphs[0]), date: text(paragraphs[1]), metadata: text(tables[0]),
           headers: children(detailRows[0], 'tc').map(text),
           rows: dataRows.map(row => children(row, 'tc').map(text)),
-          singleLineFields: dataRows.every(row => [1,3,6,9].every(col=>children(row, 'tc')[col].getElementsByTagNameNS(ns, 'noWrap').length === 1)),
-          singleLineBreaks: dataRows.reduce((n,row) => n + [1,3,6,9].reduce((count,col)=>count + children(row, 'tc')[col].getElementsByTagNameNS(ns, 'br').length, 0), 0),
+          singleLineFields: dataRows.every(row => singleLineColumns.every(col=>children(row, 'tc')[col].getElementsByTagNameNS(ns, 'noWrap').length === 1)),
+          singleLineBreaks: dataRows.reduce((n,row) => n + singleLineColumns.reduce((count,col)=>count + children(row, 'tc')[col].getElementsByTagNameNS(ns, 'br').length, 0), 0),
           detailSizes: sizes(tables[1]), totalRows: totalRows.map(text),
           footerTables: tables.slice(2).map(text), footerSizes: tables.slice(2).flatMap(sizes),
           footerTitles: paragraphs.filter(p => /审批意见|财务办结记录/.test(text(p))).map(p => ({ text: text(p), sizes: sizes(p) })),
@@ -97,7 +104,7 @@ function rows(count, subject, prefix, long = false) {
         });
       }
       window.paymentLayoutQa = {
-        template, inspectDocx, base64, cases: {},
+        template, inspectDocx, base64, cases: {}, expectedHeader,
         originalFooter: originalTables.slice(2).map(text),
         normalize: value => String(value).replace(/\s/g, ''),
       };
@@ -129,12 +136,14 @@ function rows(count, subject, prefix, long = false) {
           for (let sample = 2; sample < layout.width-2; sample += 5) edge(layout.mx+sample,y,false);
         }
       };
-    });
+    }, templateBytes);
 
+    const templateColumns = await page.evaluate(()=>window.paymentLayoutQa.expectedHeader.length);
+    const wideContractRows = rows(2, '合同编号单行主体', 'C', true).map((r,i)=>({...r,合同编号:r.合同编号+'\n',合同总金额:i?'123456789.01':'/',已付金额:i?'987.65':'/',本次申请付款金额:i?'321.09':'1.10',应付日期:i?'2026-12-25':'2026-11-20',账期:i?'45天':0,备注:'原付款备注保留'}));
     const fixtures = [
       { name: 'single', rows: rows(1, '单条主体', 'S'), singlePage: true, targetSize: 9 },
       { name: 'medium', rows: rows(8, '中等明细主体', 'M'), singlePage: true, targetSize: 9 },
-      { name: 'contract', rows: rows(2, '合同编号单行主体', 'C', true).map((r,i)=>({...r,合同编号:r.合同编号+'\n',合同总金额:i?'123456789.01':'/',已付金额:i?'0.00':'/',备注:'原付款备注保留'})), singlePage: true },
+      { name: 'contract', rows: templateColumns === 12 ? wideContractRows.map((r,i)=>({...r,合同总金额:i?'98765.43':'/',付款分类:'正常付款',备注:'对账付款'})) : wideContractRows, singlePage: true },
       { name: 'long-30', rows: rows(30, '长明细主体', 'L', true), singlePage: false },
       { name: 'short-45', rows: rows(45, '短明细主体', 'T'), singlePage: false },
     ];
@@ -142,7 +151,7 @@ function rows(count, subject, prefix, long = false) {
     for (const fixture of fixtures) {
       const result = await page.evaluate(async fixture => {
         const qa = window.paymentLayoutQa, C = PaymentCore, D = PaymentDocument;
-        const analysis = C.analyze([...C.required, '付款分类', '对接人'], fixture.rows);
+        const analysis = C.analyze([...C.required, '付款分类', '对接人', '应付日期', '账期'], fixture.rows);
         if (analysis.errors.length || analysis.groups.length !== 1) throw new Error(JSON.stringify(analysis.errors));
         const group = analysis.groups[0];
         group.info['计划付款日期'] = '2026-11-06';
@@ -166,18 +175,23 @@ function rows(count, subject, prefix, long = false) {
         document.body.append(output);
         return {
           ...doc, pdfPages: parsedPdf.getPageCount(), pdfSizes: parsedPdf.getPages().map(p => p.getSize()),
+          layoutDiagnostics: layouts.map(layout => {
+            const table = layout.blocks.filter(block=>block.type==='table')[1];
+            return {grid:table.grid, rows:table.rows.slice(0,2).map(row=>row.cells.map(cell=>({width:cell.width,paragraphs:cell.ps.map(p=>({lines:p.lines.length,bold:p.bold,size:p.size}))})))};
+          }),
           pdfTransforms: parsedPdf.getPages().map(p => new TextDecoder().decode(PDFLib.decodePDFRawStream(p.node.Contents().lookup(0)).decode())),
-          expectedRows: group.rows.map((row, i) => [String(i + 1), ...C.fields.map(field => {
+          expectedRows: group.rows.map((row, i) => [String(i + 1), ...qa.template.fields.map(field => {
             const value = field === '本次申请付款金额' ? C.money(row._cents)
               : field === '开户银行及账号' ? C.bankSummary(row._resolvedBank ?? row[field], row['供应商全称']).value : C.text(row[field]);
             return qa.normalize(value);
           })]),
-          expectedHeader: ['序号', ...C.fields], subject: group.subject, total: C.money(group.total), upper: C.upper(group.total),
+          expectedHeader: qa.expectedHeader, subject: group.subject, total: C.money(group.total), upper: C.upper(group.total),
           originalFooter: qa.originalFooter, docx: await qa.base64(docx), pdf: await qa.base64(pdf),
         };
       }, fixture);
       await fs.writeFile(path.join(out, `${fixture.name}.docx`), Buffer.from(result.docx, 'base64'));
       await fs.writeFile(path.join(out, `${fixture.name}.pdf`), Buffer.from(result.pdf, 'base64'));
+      await fs.writeFile(path.join(out, `${fixture.name}-layout.json`), JSON.stringify(result.layoutDiagnostics, null, 2));
       for (let i = 0; i < result.pages.length; i++) {
         await page.locator('#layoutQaOutput canvas').nth(i).screenshot({ path: path.join(out, `${fixture.name}-page-${i + 1}.png`) });
       }
@@ -187,7 +201,7 @@ function rows(count, subject, prefix, long = false) {
       assert.ok(result.pdfSizes.every(size => Math.abs(size.width - 841.9) < .1 && Math.abs(size.height - 595.3) < .1));
       assert.ok(result.pdfTransforms.every(content => content.includes('841.9 0 0 595.3 0 0 cm')), 'PDF must keep the preview print size, without shrinking fonts and borders again');
       assert.ok(fixture.singlePage ? result.pages.length === 1 : result.pages.length > 1, `${fixture.name}: unexpected pagination (${result.pages.length})`);
-      assert.ok(result.pages.length <= (fixture.singlePage ? 1 : 4), `${fixture.name}: print safety must not introduce unnecessary pages`);
+      assert.ok(result.pages.length <= (fixture.singlePage ? 1 : templateColumns === 10 ? 4 : 8), `${fixture.name}: extra optional columns may increase pages while preserving readable text`);
       assert.deepEqual(result.pages.flatMap(p => p.rows), result.expectedRows, `${fixture.name}: all columns and continuous row numbers survive without omissions or duplication`);
       for (const [i, current] of result.pages.entries()) {
         const last = i === result.pages.length - 1;
@@ -230,6 +244,15 @@ function rows(count, subject, prefix, long = false) {
     assert.equal(combined.pdfPages, combined.sections);
     assert.equal(combined.pages.filter(page => page.footerTables.length).length, 3);
 
+    if (templateColumns === 12) {
+      const message = await page.evaluate(async input=>{
+        const group=PaymentCore.analyze([...PaymentCore.required,'付款分类','对接人','应付日期','账期'],input).groups[0];
+        try { await PaymentDocument.layout(window.paymentLayoutQa.template,group); return ''; }
+        catch(error) { return error.message; }
+      },wideContractRows);
+      assert.match(message,/8 磅.*无法单行/, 'twelve columns reject excessive single-line content instead of clipping or reducing readable font size');
+    }
+
     const oversized = rows(1, '超长单条主体', 'O');
     oversized[0].付款事由 = '这一条明细必须完整显示\n'.repeat(600);
     const failure = await page.evaluate(async input => {
@@ -248,7 +271,7 @@ function rows(count, subject, prefix, long = false) {
     }
     assert.deepEqual(errors, []);
     // DOCX sections encode intended pages; render the saved Word files to verify physical pagination.
-    const report = { status: 'PASS', cases: reports, combinedRows: 76, combinedDocxSections: combined.sections, combinedPdfPages: combined.pdfPages, oversizedRowError: failure, output: out };
+    const report = { status: 'PASS', templateColumns, cases: reports, combinedRows: 76, combinedDocxSections: combined.sections, combinedPdfPages: combined.pdfPages, oversizedRowError: failure, output: out };
     await fs.writeFile(path.join(out, 'layout-report.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report, null, 2));
   } finally { await browser.close(); }
