@@ -100,7 +100,7 @@ test('四槽齐备才生成三表，月份与状态筛选只重算，不重新�
  await h.change('reportMonth','2026-13');assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
 });
 
-test('仅分工与仓库持久保存，重新打开恢复原始文件及引用时间；订单入库必须新上传',async()=>{
+test('未上传商品维度时仅保存分工与仓库，重新打开恢复文件与引用时间；订单入库必须新上传',async()=>{
  const db=database(),h=harness({db});await fill(h);
  assert.deepEqual([...db.records.keys()].sort(),['division','warehouses']);
  assert.equal(db.operations.some(o=>['orders','receipts'].includes(o.key)),false);
@@ -482,7 +482,7 @@ test('可选商品维度上传、分类多选和导出使用最新来源，移�
  await h.select('productGroup',['配件']);assert.deepEqual(h.builds.at(-1).settings.productGroups,['配件']);
  h.get('productGroupFilter').open=true;await h.doc.dispatch('click',h.get('status'));assert.equal(h.get('productGroupFilter').open,false);
  await h.get('download').click();assert.equal(h.exports.length,1);
- assert.equal(h.db.operations.some(o=>o.key==='products'),false);
+ assert.equal(h.db.records.get('products').filename,'商品维度.xlsx');
  await h.upload('products',file('新维度.xlsx',{name:'新'}));assert.equal(h.builds.at(-1).sources.products.filename,'新维度.xlsx');assert.equal(h.builds.at(-1).settings.productGroups,null);
  const pending=deferred(),slow=h.upload('products',file('慢维度.xlsx',{}, {arrayBuffer:()=>pending.promise}));
  assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
@@ -492,4 +492,39 @@ test('可选商品维度上传、分类多选和导出使用最新来源，移�
  await h.get('clear-products').click();assert.equal(h.get('download').disabled,false);assert.equal(h.builds.at(-1).sources.products,undefined);assert.equal(h.get('productGroup').disabled,true);
  await h.upload('products',file('有公式错误.xlsx',{errors:['销售产品线公式错误']}));assert.equal(h.get('download').disabled,true);
  const reopened=harness({db:h.db});await flush();assert.equal(reopened.get('productsReference').textContent,'尚未上传');assert.equal(reopened.get('productGroup').disabled,true);
+});
+
+test('商品维度自动保存并恢复文件和引用时间，重新上传业务文件后使用缓存分类',async()=>{
+ const h=harness();await fill(h);await h.upload('products',file('商品维度最新版.xlsx',{name:'当前分类'}));
+ const saved=h.db.records.get('products');assert.equal(saved.filename,'商品维度最新版.xlsx');assert(saved.referenceTime);assert(saved.bytes);
+ const reopened=harness({db:h.db,storage:h.storage});await flush();
+ assert.match(reopened.get('productsReference').textContent,/商品维度最新版.xlsx/);assert.match(reopened.get('productsReference').textContent,/已从浏览器恢复/);assert(reopened.get('productsReference').textContent.includes(saved.referenceTime));
+ assert.equal(reopened.get('ordersReference').textContent,'尚未上传');assert.equal(reopened.get('receiptsReference').textContent,'尚未上传');assert.equal(reopened.get('download').disabled,true);
+ await reopened.upload('orders',file('订单.xlsx'));await reopened.upload('receipts',file('入库.xlsx'));assert.equal(reopened.get('download').disabled,false);
+ assert.equal(reopened.builds.at(-1).sources.products.rows[0].name,'当前分类');
+ await reopened.select('productGroup',['配件']);assert.deepEqual(reopened.builds.at(-1).settings.productGroups,['配件']);
+ await reopened.get('clear-products').click();assert.equal(reopened.db.records.has('products'),false);assert.equal(reopened.get('download').disabled,false);
+ const cleared=harness({db:h.db,storage:h.storage});await flush();assert.equal(cleared.get('productsReference').textContent,'尚未上传');
+});
+
+test('商品维度慢恢复不覆盖新上传；坏文件替换删除旧缓存',async()=>{
+ const pending=deferred(),started=deferred();
+ const db=database({products:{filename:'旧缓存.xlsx',referenceTime:'2026/12/1 10:00',bytes:encode({slow:true})}});
+ const h=harness({db,core:{readBook:async bytes=>{const data=JSON.parse(Buffer.from(bytes));if(data.slow){started.resolve();await pending.promise;}return data;}}});
+ await started.promise;await h.upload('products',file('新商品维度.xlsx',{name:'新分类'}));pending.resolve();await flush();
+ assert.equal(db.records.get('products').filename,'新商品维度.xlsx');assert.match(h.get('productsReference').textContent,/新商品维度.xlsx/);
+ await fill(h);assert.equal(h.builds.at(-1).sources.products.rows[0].name,'新分类');
+ await h.upload('products',file('错误维度.xlsx',{bad:true}));assert.equal(db.records.has('products'),false);assert.equal(h.get('download').disabled,true);
+ const reopened=harness({db,storage:h.storage});await flush();assert.equal(reopened.get('productsReference').textContent,'尚未上传');
+});
+
+test('商品维度缓存损坏明确提示并清理，存储失败本次可用且旧缓存不复活',async()=>{
+ const bad=database({products:{filename:'坏缓存.xlsx',referenceTime:'2026/12/1',bytes:encode({errors:['公式错误']})}}),broken=harness({db:bad});await flush();
+ assert.equal(bad.records.has('products'),false);assert.match(broken.get('issues').textContent,/商品维度表.*缓存恢复失败/);assert.equal(broken.get('download').disabled,true);
+ const h=harness();await fill(h);await h.upload('products',file('旧维度.xlsx'));
+ h.db.setFail(true);await h.upload('products',file('新维度.xlsx',{name:'新分类'}));
+ assert.equal(h.get('download').disabled,false);assert.equal(h.builds.at(-1).sources.products.rows[0].name,'新分类');assert.match(h.get('issues').textContent,/商品维度表.*未保存缓存/);
+ assert(h.storage.getItem('gylsjqx-kingdee-purchase-cache-invalid-products'));
+ h.db.setFail(false);const reopened=harness({db:h.db,storage:h.storage});await flush();
+ assert.equal(h.db.records.has('products'),false);assert.match(reopened.get('issues').textContent,/商品维度表.*旧缓存已停用/);assert.equal(reopened.get('download').disabled,true);
 });

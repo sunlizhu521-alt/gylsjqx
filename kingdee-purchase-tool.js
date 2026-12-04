@@ -2,7 +2,7 @@
   'use strict';
   const $ = id => document.getElementById(id), C = window.KingdeePurchaseCore;
   const requiredKinds = ['division','orders','receipts','warehouses'], kinds = [...requiredKinds,'products'], tables = ['orders','receipts','deliveries'];
-  const cachedKinds = new Set(['division','warehouses']);
+  const cachedKinds = new Set(['division','warehouses','products']);
   const labels = {division:'采购分工明细',orders:'金蝶采购订单',receipts:'金蝶采购入库单',warehouses:'仓库列表',products:'商品维度表'};
   const slots = Object.fromEntries(kinds.map(kind => [kind,{version:0,state:'empty',parsed:null,reference:'尚未上传',error:'',notice:''}]));
   const pages = {orders:0,receipts:0,deliveries:0,issues:0}, pageSize = 100;
@@ -58,7 +58,7 @@
   const canDownload = () => !!result && !result.errors.length && validMonth() && sourcesReady();
 
   function cache(kind, operation, record, valid = () => true) {
-    // Only the two reference tables may enter persistent storage.
+    // Only reference tables may enter persistent storage.
     if (!cachedKinds.has(kind)) return Promise.reject(Error('该文件不允许缓存'));
     const task=cacheQueue.then(()=>{
       if (!valid()) return undefined;
@@ -182,7 +182,7 @@
     if(reading)$('status').textContent='正在读取文件，请稍候…';
     else if(issues.some(item=>item.error))$('status').textContent='存在读取或数量错误，当前不能下载。请查看核对提示并重新上传修正后的文件。';
     else if(!validMonth())$('status').textContent='请选择有效的汇总月份。';
-    else if(!result)$('status').textContent='请上传四份必需文件；采购分工明细和仓库列表可自动恢复，订单和入库单每次重新上传。商品维度表可选，用于成品／配件筛选。';
+    else if(!result)$('status').textContent='请上传四份必需文件；采购分工明细、仓库列表和商品维度表可自动恢复，订单和入库单每次重新上传。商品维度表可选，用于成品／配件筛选。';
     else $('status').textContent=`整理完成：${stats.orderCount} 条采购订单明细、${stats.receiptCount} 条入库明细。${issues.length?'请查看核对提示；可以下载。':'可以下载。'}`;
     controls();
   }

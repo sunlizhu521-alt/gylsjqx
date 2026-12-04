@@ -17,7 +17,7 @@ const inputs={
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base);await page.locator('button[data-tool="kingdee-purchase"]').click();
   let frame=await(await page.locator('iframe[data-tool="kingdee-purchase"]').elementHandle()).contentFrame();
-  const ready=()=>frame.waitForFunction(()=>window.KingdeePurchaseCore&&!document.getElementById('divisionFile').disabled&&!document.getElementById('divisionReference').textContent.includes('正在恢复')&&!document.getElementById('warehousesReference').textContent.includes('正在恢复'));
+  const ready=()=>frame.waitForFunction(()=>window.KingdeePurchaseCore&&!document.getElementById('divisionFile').disabled&&!document.getElementById('divisionReference').textContent.includes('正在恢复')&&!document.getElementById('warehousesReference').textContent.includes('正在恢复')&&!document.getElementById('productsReference').textContent.includes('正在恢复'));
   const upload=async(kind,buffer,name=kind+'.xlsx')=>{
    await frame.locator('#'+kind+'File').setInputFiles({name,mimeType,buffer});
    await frame.waitForFunction(kind=>!document.getElementById(kind+'File').value&&!document.getElementById('status').textContent.includes('正在读取'),kind);
@@ -53,9 +53,16 @@ const inputs={
   await page.setViewportSize({width:1440,height:900});await page.reload();await page.locator('button[data-tool="kingdee-purchase"]').click();
   frame=await(await page.locator('iframe[data-tool="kingdee-purchase"]').elementHandle()).contentFrame();await ready();
   assert.match(await frame.locator('#divisionReference').textContent(),/已从浏览器恢复/);assert.match(await frame.locator('#warehousesReference').textContent(),/已从浏览器恢复/);
-  for(const kind of ['orders','receipts','products'])assert.equal(await frame.locator('#'+kind+'Reference').textContent(),'尚未上传');
-  assert(await frame.locator('#productGroup').evaluate(e=>e.disabled));assert(await frame.locator('#download').isDisabled());assert.deepEqual(errors,[]);
-  console.log('PASS: 商品维度上传、三表筛选与下载、替换失败恢复、切换保留、窄屏与缓存隔离。');
+  assert.match(await frame.locator('#productsReference').textContent(),/products.xlsx[\s\S]*引用时间[\s\S]*已从浏览器恢复/);
+  for(const kind of ['orders','receipts'])assert.equal(await frame.locator('#'+kind+'Reference').textContent(),'尚未上传');
+  assert.equal(await frame.locator('#productGroup').evaluate(e=>e.disabled),false);assert(await frame.locator('#download').isDisabled());
+  await upload('orders',inputs.orders);await upload('receipts',inputs.receipts);await select('配件');await counts(2);
+  await frame.locator('#clear-products').click();await counts(4);
+  await frame.waitForFunction(()=>localStorage.getItem('gylsjqx-kingdee-purchase-cache-invalid-products')===null);
+  await page.reload();await page.locator('button[data-tool="kingdee-purchase"]').click();
+  frame=await(await page.locator('iframe[data-tool="kingdee-purchase"]').elementHandle()).contentFrame();await ready();
+  assert.equal(await frame.locator('#productsReference').textContent(),'尚未上传');assert(await frame.locator('#productGroup').evaluate(e=>e.disabled));assert.deepEqual(errors,[]);
+  console.log('PASS: 商品维度上传、三表筛选与下载、替换失败恢复、切换保留、窄屏、商品维度自动恢复及清除缓存。');
   await context.close();
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
