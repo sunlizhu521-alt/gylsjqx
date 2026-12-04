@@ -7,8 +7,8 @@ const products=line=>pack([['物料编码','销售产品线'],['001',line||'健�
 const inputs={
  division:pack([['正确物料编码','SKU'],...['001','002','003','004'].map(code=>[code,'SKU'+code])]),
  warehouses:pack([['金蝶名称','仓库类型'],['仓库甲','材料仓']]),
- orders:pack([['单据编号','采购日期','供应商','单据状态','关闭状态','业务关闭','物料编码','物料名称','事业部','运营','采购数量','累计入库数量','剩余入库数量','交货日期','创建人','采购组织'],...['001','002','003','004'].map((code,i)=>['CG'+i,'2026-11-01','测试供应商','已审核','未关闭','正常',code,'商品'+code,'事业部甲','运营甲',(i+1)*10,i+1,(i+1)*9,'2026-11-20','李奇','采购组织甲'])]),
- receipts:pack([['单据类型','单据编号','入库日期','供应商','单据状态','物料编码','物料名称','实收数量','仓库','订单单号','SKU'],...['001','002','003','004'].map((code,i)=>['标准采购入库','RK'+i,'2026-11-10','测试供应商','已审核',code,'商品'+code,i+1,'仓库甲','CG'+i,'SKU'+code])])
+ orders:pack([['单据编号','采购日期','供应商','单据状态','关闭状态','业务关闭','物料编码','物料名称','事业部','运营','采购数量','累计入库数量','剩余入库数量','交货日期','创建人','采购组织'],...['001','002','003','004'].map((code,i)=>['CG'+i,'2026-11-01','MATESIDE GLOBAL US INC.','已审核','未关闭','正常',code,'商品'+code,'事业部甲','运营甲',(i+1)*10,i+1,(i+1)*9,'2026-11-20','李奇','采购组织甲'])]),
+ receipts:pack([['单据类型','单据编号','入库日期','供应商','单据状态','物料编码','物料名称','实收数量','仓库','订单单号','SKU'],...['001','002','003','004'].map((code,i)=>['标准采购入库','RK'+i,'2026-11-10','MATESIDE GLOBAL US INC.','已审核',code,'商品'+code,i+1,'仓库甲','CG'+i,'SKU'+code])])
 };
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
@@ -25,8 +25,20 @@ const inputs={
   const counts=async n=>{for(const kind of ['orders','receipts','deliveries'])assert.equal(await frame.locator('#'+kind+'Count').textContent(),'（'+n+' 条）');};
   const select=async category=>{await frame.locator('#productGroupFilter').evaluate(e=>e.open=true);await frame.locator('#productGroupNone').click();if(category)await frame.locator('#productGroupChoices input').evaluateAll((es,value)=>es.find(e=>e.value===value).click(),category);};
   await ready();
+  for(const [name,value] of Object.entries({order:'已审核',creatorGroup:'采购履约',supplierGroup:'内部交易供应商',receipt:'已审核'}))assert.equal(await frame.locator('#'+name+'Summary').textContent(),value);
   for(const [kind,buffer] of Object.entries(inputs))await upload(kind,buffer);
-  await counts(4);assert(await frame.locator('#productGroup').evaluate(e=>e.disabled));
+  await counts(4);
+  const mixedOrders=X.utils.sheet_to_json(X.read(inputs.orders).Sheets.Sheet1,{header:1});
+  const mixedReceipts=X.utils.sheet_to_json(X.read(inputs.receipts).Sheets.Sheet1,{header:1});
+  for(let i=0;i<3;i++){
+   const o=[...mixedOrders[1]],r=[...mixedReceipts[1]];o[0]='PO-extra'+i;r[1]='RK-extra'+i;r[9]=o[0];
+   if(i===0){o[3]='创建';r[4]='审核中';}else if(i===1)o[14]='外部人员';else{o[2]='外部供应商';r[3]=o[2];}
+   mixedOrders.push(o);mixedReceipts.push(r);
+  }
+  await upload('orders',pack(mixedOrders));await upload('receipts',pack(mixedReceipts));await counts(4);
+  for(const name of ['order','creatorGroup','supplierGroup','receipt']){await frame.locator('#'+name+'Filter').evaluate(e=>e.open=true);await frame.locator('#'+name+'All').click();}
+  await counts(7);await upload('orders',inputs.orders);await upload('receipts',inputs.receipts);await counts(4);
+  assert(await frame.locator('#productGroup').evaluate(e=>e.disabled));
   await upload('products',products());await counts(4);assert.equal(await frame.locator('#productGroup').evaluate(e=>e.disabled),false);
   await select('配件');await counts(2);
   await page.locator('h1').first().click();assert.equal(await frame.locator('#productGroupFilter').getAttribute('open'),null);
@@ -95,7 +107,7 @@ const inputs={
   assert.equal(delivery.N1.v,'采购日期');assert.equal(delivery.N2.v,'2026-10-15\n2026-11-01');assert.equal(delivery.O2.z,'yyyy-mm-dd');assert.equal(delivery.P2.v,'2026-11-15\n2026-11-20');
   assert.equal(delivery.Q2.v,1);assert.equal(delivery.R2.v,0);assert.equal(delivery.S2.v,'按期');assert.equal(delivery.R3.v,1);assert.equal(delivery.S3.v,'逾期');assert.equal(delivery['!autofilter'].ref,'A1:T6');
   await frame.locator('#monthFilter').evaluate(e=>e.open=true);await frame.locator('#monthAll').click();assert.equal(await frame.locator('#receiptsCount').textContent(),'（6 条）');assert.deepEqual(errors,[]);
-  console.log('PASS: 金蝶商品分类、采购日期与多交期、最晚交期判断、月份多选、预览下载及缓存。');
+  console.log('PASS: 金蝶商品分类、采购日期与多交期、最晚交期判断、月份多选、默认筛选、预览下载及缓存。');
   await context.close();
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

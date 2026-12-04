@@ -9,6 +9,7 @@
   const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const display = v => typeof v === 'number' ? v.toFixed(2) : String(v ?? '');
   let result = null, exporting = false, issues = [], cacheQueue = Promise.resolve();
+  const defaultSelections={order:['已审核'],creatorGroup:['采购履约'],supplierGroup:['内部交易供应商'],receipt:['已审核']};
   const filters = {
     month:{field:'reportMonth',key:'months',selection:[],values:[]},
     order:{field:'orderStatus',key:'orderStatuses',selection:null,values:[]},
@@ -19,6 +20,7 @@
     receipt:{field:'receiptStatus',key:'receiptStatuses',selection:null,values:[]},
     warehouse:{field:'warehouseType',key:'warehouseTypes',selection:null,values:[]}
   };
+  for(const [name,selection] of Object.entries(defaultSelections))filters[name].selection=[...selection];
   if (!C || !window.KingdeePurchaseExport || !window.XLSX || !window.JSZip) {
     $('status').textContent='工具加载失败，请刷新页面后重试。'; return;
   }
@@ -136,6 +138,7 @@
   }
   function filterOptions(name, values=[]) {
     const filter=filters[name],previous=filter.selection;
+    if(defaultSelections[name])values=[...new Set([...values,...(filter.selection || [])])];
     filter.values=values;
     if(filter.selection!==null){
       filter.selection=filter.selection.filter(value=>values.includes(value));
@@ -144,6 +147,7 @@
     }
     const selected=new Set(filter.selection ?? values);
     $(name+'Summary').textContent=filter.selection===null || (values.length && selected.size===values.length)?'全部':selected.size?'已选 '+selected.size+' 项':'未选'+(name==='warehouse'?'仓库':name==='creator'?'创建人':name.endsWith('Group')?'分类':'状态');
+    if(defaultSelections[name] && filter.selection!==null && selected.size===1)$(name+'Summary').textContent=[...selected][0];
     if(name==='month')$(name+'Summary').textContent=filter.selection===null?'全部':selected.size===1?[...selected][0].replace('-','年')+'月':selected.size?'已选 '+selected.size+' 个月':'未选月份';
     $(name+'Choices').replaceChildren();
     for(const value of values){
@@ -193,7 +197,7 @@
   }
   function resetFilter(kind){
     const names={orders:['order','creatorGroup','creator','supplierGroup','productGroup'],receipts:['receipt','warehouse','supplierGroup','productGroup'],warehouses:['warehouse'],products:['productGroup']}[kind] || [];
-    for(const name of names){filters[name].selection=null;filterOptions(name);$(name+'Filter').open=false;}
+    for(const name of names){filters[name].selection=defaultSelections[name]?[...defaultSelections[name]]:null;filterOptions(name);$(name+'Filter').open=false;}
   }
   async function parseFile(kind,bytes,filename) {
     let book;
@@ -292,6 +296,7 @@
     }catch(error){$('status').textContent='导出失败：'+error.message+'。可以重新下载。';}
     finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);exporting=false;controls();}
   });
+  for(const name of Object.keys(defaultSelections))filterOptions(name);
   refresh();
   for(const kind of cachedKinds){
     const slot=slots[kind],version=slot.version,current=()=>version===slot.version;

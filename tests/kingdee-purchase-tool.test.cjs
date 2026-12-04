@@ -95,7 +95,7 @@ test('四槽齐备才生成三表，月份与状态筛选只重算，不重新�
  assert.equal(h.get('download').disabled,false);assert.equal(h.get('result').hidden,false);
  const count=h.reads.length;
  await h.select('month',['2026-10']);await h.select('order',['创建']);await h.select('receipt',['审核中']);await h.get('warehouseNone').click();await h.checkWarehouse('未匹配仓库',true);
- assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{months:['2026-10'],fulfillmentCreators:[...require('../kingdee-purchase-core.js').DEFAULT_FULFILLMENT_CREATORS],internalSuppliers:[...require('../kingdee-purchase-core.js').DEFAULT_INTERNAL_SUPPLIERS],orderStatuses:['创建'],orderCreatorGroups:null,orderCreators:null,supplierGroups:null,productGroups:null,receiptStatuses:['审核中'],warehouseTypes:['未匹配仓库']});
+ assert.equal(h.reads.length,count);assert.deepEqual(h.builds.at(-1).settings,{months:['2026-10'],fulfillmentCreators:[...require('../kingdee-purchase-core.js').DEFAULT_FULFILLMENT_CREATORS],internalSuppliers:[...require('../kingdee-purchase-core.js').DEFAULT_INTERNAL_SUPPLIERS],orderStatuses:['创建'],orderCreatorGroups:['采购履约'],orderCreators:null,supplierGroups:['内部交易供应商'],productGroups:null,receiptStatuses:['审核中'],warehouseTypes:['未匹配仓库']});
  await h.get('download').click();assert.equal(h.downloads[0],'2026年10月金蝶采购订单和采购入库单.xlsx');assert.equal(h.exports[0].month,'2026-10');
  await h.get('monthNone').click();assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);
 });
@@ -169,6 +169,7 @@ test('真实核心集成：四份Excel上传、日期和状态筛选、下载结
  const headers=['单据编号','采购日期','供应商','单据状态','关闭状态','业务关闭','物料编码','物料名称','事业部','运营','采购数量','累计入库数量','剩余入库数量','交货日期','创建时间','创建人','采购组织'];
  await h.upload('orders',input('订单.xlsx',[headers,['CGDD0001','2026/11/1','供应商甲','已审核','未关闭','正常','000123','商品甲','事业部甲','运营甲',10,8,2,'2026/11/20','2026/10/31 12:01:02','李奇','采购组织甲'],['CGDD0002','2026/11/1','供应商甲','创建','未关闭','正常','000123','商品甲','事业部甲','运营甲',3,0,3,'2026/11/21','2026/11/01 09:00:00','徐英','采购组织乙']]));
  await h.upload('receipts',input('入库.xlsx',[['单据类型','单据编号','入库日期','供应商','单据状态','物料编码','物料名称','实收数量','仓库','订单单号','SKU'],['标准采购入库','CGRK0001','2026/11/19','供应商甲','已审核','000123','商品甲',8,'仓库甲','CGDD0001','型号甲']]));
+ await h.get('supplierGroupAll').click();await h.get('orderAll').click();
  assert.equal(h.get('download').disabled,false);assert.match(h.get('ordersStats').textContent,/采购数量 13.00/);assert.match(h.get('deliveriesPreview').innerHTML,/>按期</);
  await h.select('creatorGroup',['采购履约']);assert.match(h.get('ordersStats').textContent,/采购数量 13.00/);
  h.get('fulfillmentNames').value='李奇';await h.get('saveFulfillmentNames').click();assert.match(h.get('ordersStats').textContent,/采购数量 10.00/);assert.match(h.get('receiptsStats').textContent,/入库合计 8.00/);
@@ -295,15 +296,15 @@ test('替换或移除入库与仓库来源重置全选，替换订单或分工�
 test('两类单据状态支持多选、清空、全选，切月保留；只重置被替换来源的筛选',async()=>{
  const h=harness();await fill(h);
  for(const [name,key,values,source] of [['order','orderStatuses',['创建','（空白）'],'orders'],['receipt','receiptStatuses',['已审核','审核中'],'receipts']]){
-  assert.equal(h.builds.at(-1).settings[key],null);
+  assert.deepEqual(h.builds.at(-1).settings[key],['已审核']);
   await h.select(name,values);assert.deepEqual(h.builds.at(-1).settings[key],values);
   assert(h.filterInputs(name).filter(input=>input.checked).every(input=>values.includes(input.value)));
   const reads=h.reads.length;await h.select('month',['2026-10']);assert.equal(h.reads.length,reads);assert.deepEqual(h.builds.at(-1).settings[key],values);
   await h.get(name+'None').click();assert.deepEqual(h.builds.at(-1).settings[key],[]);assert.equal(h.get(name+'Summary').textContent,'未选状态');
   await h.get(name+'All').click();assert.equal(h.builds.at(-1).settings[key],null);assert.equal(h.get(name+'Summary').textContent,'全部');
   await h.select(name,[values[0]]);await h.upload('division',file('新分工.xlsx'));assert.deepEqual(h.builds.at(-1).settings[key],[values[0]]);
-  await h.upload(source,file('替换来源.xlsx'));assert.equal(h.builds.at(-1).settings[key],null);
-  await h.select(name,[values[0]]);await h.get('clear-'+source).click();assert.equal(h.get(name+'Summary').textContent,'全部');assert.equal(h.filterInputs(name).length,0);
+  await h.upload(source,file('替换来源.xlsx'));assert.deepEqual(h.builds.at(-1).settings[key],['已审核']);
+  await h.select(name,[values[0]]);await h.get('clear-'+source).click();assert.equal(h.get(name+'Summary').textContent,'已审核');assert.deepEqual(h.filterInputs(name).map(input=>input.value),['已审核']);
   await h.upload(source,file('重传来源.xlsx'));
  }
 });
@@ -334,14 +335,14 @@ test('创建人多选与状态独立，切月和替换入库保留，替换订�
 });
 
 
-test('采购履约分类多选默认全部，可与创建人叠加；换订单重置分类但保留人员名单',async()=>{
- const h=harness();await fill(h);assert.equal(h.builds.at(-1).settings.orderCreatorGroups,null);
+test('采购履约分类默认采购履约，可与创建人叠加；换订单重置分类但保留人员名单',async()=>{
+ const h=harness();await fill(h);assert.deepEqual(h.builds.at(-1).settings.orderCreatorGroups,['采购履约']);
  await h.select('creatorGroup',['采购履约']);await h.select('creator',['李奇']);
  assert.deepEqual(h.builds.at(-1).settings.orderCreatorGroups,['采购履约']);assert.deepEqual(h.builds.at(-1).settings.orderCreators,['李奇']);
  await h.select('month',['2026-10']);await h.upload('receipts',file('新入库.xlsx'));assert.deepEqual(h.builds.at(-1).settings.orderCreatorGroups,['采购履约']);
  await h.get('creatorGroupNone').click();assert.deepEqual(h.builds.at(-1).settings.orderCreatorGroups,[]);assert.equal(h.get('creatorGroupSummary').textContent,'未选分类');
  await h.select('creatorGroup',['采购履约','非采购履约']);assert.deepEqual(h.builds.at(-1).settings.orderCreatorGroups,['采购履约','非采购履约']);
- const names=h.get('fulfillmentNames').value;await h.upload('orders',file('新订单.xlsx'));assert.equal(h.builds.at(-1).settings.orderCreatorGroups,null);assert.equal(h.get('fulfillmentNames').value,names);
+ const names=h.get('fulfillmentNames').value;await h.upload('orders',file('新订单.xlsx'));assert.deepEqual(h.builds.at(-1).settings.orderCreatorGroups,['采购履约']);assert.equal(h.get('fulfillmentNames').value,names);
 });
 
 test('真实核心联动：分类缩小创建人选项，保留有效选择，失效恢复全部，主动清空不覆盖',async()=>{
@@ -351,6 +352,7 @@ test('真实核心联动：分类缩小创建人选项，保留有效选择，�
  await h.upload('orders',file('订单.xlsx',{rows:['李奇','徐英','外部人员',''].map((creator,i)=>({...order,number:'PO'+i,creator}))}));
  await h.upload('division',file('分工.xlsx',{rows:[]}));await h.upload('warehouses',file('仓库.xlsx',{rows:[]}));await h.upload('receipts',file('入库.xlsx',{rows:[]}));
  const names=()=>h.filterInputs('creator').map(node=>node.value);
+ await h.get('supplierGroupAll').click();await h.get('creatorGroupAll').click();
  assert.deepEqual(names(),['李奇','徐英','外部人员','（空白）']);
  await h.select('creator',['李奇','外部人员']);
  await h.check('creatorGroup','非采购履约',false);await h.check('creatorGroup','（空白）',false);
@@ -393,15 +395,15 @@ test('人员名单缓存损坏或无法存储时明确提示，本次名单仍�
 
 
 test('供应商分类可多选，切月保留；更换订单或入库重置，两份维表不影响选择',async()=>{
- const h=harness();await fill(h);assert.equal(h.builds.at(-1).settings.supplierGroups,null);
+ const h=harness();await fill(h);assert.deepEqual(h.builds.at(-1).settings.supplierGroups,['内部交易供应商']);
  await h.select('supplierGroup',['内部交易供应商']);assert.deepEqual(h.builds.at(-1).settings.supplierGroups,['内部交易供应商']);
  const reads=h.reads.length;await h.select('month',['2026-10']);assert.equal(h.reads.length,reads);assert.deepEqual(h.builds.at(-1).settings.supplierGroups,['内部交易供应商']);
  for(const kind of ['division','warehouses']){await h.upload(kind,file('新'+kind+'.xlsx'));assert.deepEqual(h.builds.at(-1).settings.supplierGroups,['内部交易供应商']);}
  await h.check('supplierGroup','非内部交易供应商',true);assert.deepEqual(h.builds.at(-1).settings.supplierGroups,['内部交易供应商','非内部交易供应商']);
  await h.get('supplierGroupNone').click();assert.deepEqual(h.builds.at(-1).settings.supplierGroups,[]);assert.equal(h.get('supplierGroupSummary').textContent,'未选分类');
  for(const kind of ['orders','receipts']){
-  await h.select('supplierGroup',['内部交易供应商']);await h.upload(kind,file('替换'+kind+'.xlsx'));assert.equal(h.builds.at(-1).settings.supplierGroups,null);
-  await h.select('supplierGroup',['内部交易供应商']);await h.get('clear-'+kind).click();assert.equal(h.get('supplierGroupSummary').textContent,'全部');assert.equal(h.filterInputs('supplierGroup').length,0);
+  await h.select('supplierGroup',['内部交易供应商']);await h.upload(kind,file('替换'+kind+'.xlsx'));assert.deepEqual(h.builds.at(-1).settings.supplierGroups,['内部交易供应商']);
+  await h.select('supplierGroup',['内部交易供应商']);await h.get('clear-'+kind).click();assert.equal(h.get('supplierGroupSummary').textContent,'内部交易供应商');assert.deepEqual(h.filterInputs('supplierGroup').map(input=>input.value),['内部交易供应商']);
   await h.upload(kind,file('重传'+kind+'.xlsx'));
  }
 });
@@ -413,6 +415,7 @@ test('真实核心集成：内部交易供应商筛选同步三个预览和导�
  await h.upload('orders',file('订单.xlsx',{rows:suppliers.map((supplier,i)=>({...order,number:'PO'+i,supplier,creator:i?'外部人员':'李奇'}))}));
  await h.upload('division',file('分工.xlsx',{rows:[]}));await h.upload('warehouses',file('仓库.xlsx',{rows:[{warehouse:'仓库甲',type:'材料仓'}]}));
  await h.upload('receipts',file('入库.xlsx',{rows:suppliers.map((supplier,i)=>({date:'2026-11-10',supplier,material:'0001',sku:'SKU',name:'商品',number:'RK'+i,order:'PO'+i,status:'已审核',type:'标准采购入库',quantity:4,warehouse:'仓库甲'}))}));
+ await h.get('creatorGroupAll').click();
  for(const [group,supplier] of [['内部交易供应商',suppliers[0]],['非内部交易供应商',suppliers[1]]]){
   await h.select('supplierGroup',[group]);await h.get('download').click();
   for(const kind of ['orders','receipts','deliveries']){
@@ -468,7 +471,7 @@ test('真实核心集成：供应商名单保存立即更新三表，保留分�
   assert.deepEqual(h.exports.at(-1)[kind].rows.map(row=>row[4]),[suppliers[1]]);
   assert(h.get(kind+'Preview').innerHTML.includes('<td>'+suppliers[1]+'</td>'));assert.equal(h.get(kind+'Count').textContent,'（1 条）');
  }
- assert.equal(h.get('supplierGroupSummary').textContent,'已选 1 项');
+ assert.equal(h.get('supplierGroupSummary').textContent,'内部交易供应商');
  h.get('internalSupplierNames').value='';await h.get('saveInternalSuppliers').click();await h.get('download').click();
  for(const kind of ['orders','receipts','deliveries'])assert.equal(h.exports.at(-1)[kind].rows.length,0);
  await h.select('supplierGroup',['非内部交易供应商']);await h.get('download').click();
@@ -539,4 +542,31 @@ test('月份多选、全选、清空与其他筛选联用，下载使用完整�
  await h.get('monthNone').click();assert.equal(h.get('download').disabled,true);assert.equal(h.get('result').hidden,true);assert.match(h.get('status').textContent,/至少选择一个/);
  await h.get('monthAll').click();assert.equal(h.get('download').disabled,false);assert.deepEqual(h.builds.at(-1).settings.months,['2026-10','2026-11']);
  await h.upload('receipts',file('12月入库.xlsx',{date:'2026-12-01'}));assert.deepEqual(h.builds.at(-1).settings.months,['2026-10','2026-11','2026-12']);
+});
+
+test('默认已审核、采购履约、内部交易同步三表和下载，手动全选、清空及文件替换可用',async()=>{
+ const real=require('../kingdee-purchase-core.js'),h=harness({core:{build:real.build}});await flush();
+ const defaults={order:'已审核',creatorGroup:'采购履约',supplierGroup:'内部交易供应商',receipt:'已审核'};
+ for(const [name,value] of Object.entries(defaults))assert.equal(h.get(name+'Summary').textContent,value);
+ const order={date:'2026-11-01',material:'0001',sku:'SKU',name:'商品',department:'事业部',operator:'运营',organization:'采购组织',supplier:'MATESIDE GLOBAL US INC.',creator:'李奇',closing:'未关闭',business:'正常',quantity:10,delivered:4,remaining:6,deadline:'2026-11-20',status:'已审核'};
+ const orders=[{}, {status:'创建'}, {supplier:'外部供应商'}, {creator:'外部人员'}, {}].map((extra,i)=>({...order,...extra,number:'PO'+i}));
+ const receipts=orders.map((o,i)=>({date:'2026-11-10',supplier:o.supplier,material:'0001',sku:'SKU',name:'商品',number:'RK'+i,order:o.number,status:[1,4].includes(i)?'审核中':'已审核',type:'标准采购入库',quantity:4,warehouse:'仓库甲'}));
+ await h.upload('division',file('分工.xlsx',{rows:[]}));await h.upload('warehouses',file('仓库.xlsx',{rows:[{warehouse:'仓库甲',type:'材料仓'}]}));
+ await h.upload('orders',file('订单.xlsx',{rows:orders}));await h.upload('receipts',file('入库.xlsx',{rows:receipts}));
+ await h.get('download').click();
+ assert.deepEqual(h.exports.at(-1).orders.rows.map(r=>r[5]),['PO0','PO4']);
+ assert.deepEqual(h.exports.at(-1).receipts.rows.map(r=>r[6]),['RK0']);assert.equal(h.exports.at(-1).deliveries.rows.length,1);
+ assert.deepEqual(h.filterInputs('creator').map(e=>e.value),['李奇']);
+ for(const name of Object.keys(defaults))await h.get(name+'All').click();await h.get('download').click();
+ for(const kind of ['orders','receipts','deliveries'])assert.equal(h.exports.at(-1)[kind].rows.length,5);
+ await h.get('supplierGroupNone').click();await h.get('download').click();
+ for(const kind of ['orders','receipts','deliveries'])assert.equal(h.exports.at(-1)[kind].rows.length,0);
+ await h.upload('orders',file('无已审核.xlsx',{rows:orders.map(o=>({...o,status:'创建'}))}));
+ await h.upload('receipts',file('无已审核入库.xlsx',{rows:receipts.map(r=>({...r,status:'审核中'}))}));
+ for(const [name,value] of Object.entries(defaults))assert.equal(h.get(name+'Summary').textContent,value);
+ await h.get('download').click();for(const kind of ['orders','receipts','deliveries'])assert.equal(h.exports.at(-1)[kind].rows.length,0);
+ await h.upload('orders',file('最新订单.xlsx',{rows:orders}));await h.upload('receipts',file('最新入库.xlsx',{rows:receipts}));
+ await h.get('download').click();assert.equal(h.exports.at(-1).orders.rows.length,2);assert.equal(h.exports.at(-1).receipts.rows.length,1);
+ const reopened=harness({db:h.db,storage:h.storage});await flush();
+ for(const [name,value] of Object.entries(defaults))assert.equal(reopened.get(name+'Summary').textContent,value);
 });
