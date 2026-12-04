@@ -41,6 +41,19 @@ async function patch(source,path,fn) {
 }
 function xmlCell(xml,address) {return xml.match(new RegExp('<c\\b[^>]*\\br="'+address+'"[^>]*(?:/>|>[\\s\\S]*?</c>)'))?.[0];}
 
+test('blank creation dates export as native default dates with original styles and comments preserved',async()=>{
+ for(const date1904 of [false,true]){
+  const original={物料编码:'空日期',金蝶名称:'轮椅售后配件',物料分组:'轮椅售后包'},rows=[original,{...original,物料编码:'公式空日期'},{...original,物料编码:'有效日期',金蝶创建时间:'2026/10/01'}];
+  const book=makeBook(D,rows.map(row=>D.map(h=>row[h]??'')));book.Workbook={WBProps:{date1904}};
+  book.Sheets.维度原表.E2={t:'s',v:'  ',z:'@',c:[{a:'原作者',t:'创建时间原批注'}]};book.Sheets.维度原表.E3={t:'s',v:'',f:'IF(1,"",1)'};
+  const source=X.write(book,{type:'buffer',bookType:'xlsx'}),material=makeBook(M,[['新增','','','护理床售后配件','','护理床子零件']]),analysis=Core.analyze(book,material,{asOfDate:'2026-12-04'}),result=Core.resolve(analysis);
+  assert.equal(result.canExport,true);const output=X.read(await Export(source,analysis,result),{cellNF:true}).Sheets.维度原表;
+  for(const row of [2,3,5]){assert.equal(output['E'+row].v,45292-(date1904?1462:0));assert.equal(output['E'+row].t,'n');assert.equal(output['E'+row].z,'yyyy-mm-dd');assert.equal(output['E'+row].f,undefined);assert.equal(output['V'+row].v,'35个月');assert.equal(output['W'+row].v,'衰弱期');}
+  assert.equal(output.E2.c[0].t,'创建时间原批注');assert.equal(output.E4.v,'2026/10/01');
+  const forged=structuredClone(result);forged.rows[0].values[4]=45293;forged.rows[0].cells[4].v=45293;await assert.rejects(()=>Export(source,analysis,forged),/创建时间|创建日期/);
+ }
+});
+
 test('auto-classified after-sales parts export without row confirmations and keep original content',async()=>{
  const original={物料编码:'原配件',金蝶名称:'轮椅坐垫',金蝶创建时间:'2026-10-01',物料分组:'轮椅售后包',销售产品线:'其他/配件',销售系列:'售后配件',销售产品分类:'其他/配件',财务加权平均价:0};
  const book=makeBook(D,[D.map(h=>original[h]??'')]);book.Sheets.维度原表.N2={t:'s',v:'',c:[{a:'人工',t:'空白格原批注'}]};
@@ -160,11 +173,12 @@ test('derived formula and cache tampering is rejected at download',async()=>{
   assert.equal(sheet.E6.t,'n');assert.equal(sheet.E6.v,46309);assert.equal(sheet.V6.v,'1个月');assert.equal(sheet.W6.v,'新品期');
 });
 
-test('blank fields remain blank and manual prices keep numeric precision with 0.00 format',async()=>{
+test('blank prices stay blank, cleared creation date defaults, and numeric precision is preserved',async()=>{
   const {source,analysis}=await fixture();
   const blank=confirmedResolve(analysis,{'0003':{金蝶创建时间:''}});assert.equal(blank.canExport,true);
   let sheet=X.read(await Export(source,analysis,blank)).Sheets.维度原表;
-  for(const col of ['J','K','L','V','W'])assert.equal(sheet[col+'6']?.v??'','');
+  for(const col of ['J','K','L'])assert.equal(sheet[col+'6']?.v??'','');
+  assert.equal(sheet.E6.v,45292);assert.equal(sheet.V6.v,'34个月');assert.equal(sheet.W6.v,'衰弱期');
   assert.match(sheet.V6.f,/IFERROR/);assert.match(sheet.W6.f,/IFERROR/);
   const prices=confirmedResolve(analysis,{'0003':{...MANUAL,'财务加权平均价':'0','不含税结算价':12.345,'结算价':'0'}});assert.equal(prices.canExport,true);
   sheet=X.read(await Export(source,analysis,prices),{cellNF:true}).Sheets.维度原表;

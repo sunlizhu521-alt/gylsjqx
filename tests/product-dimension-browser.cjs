@@ -309,7 +309,7 @@ function assertOutput(bytes) {
     await upload(page,'material',materialFixture([materialRow('FUTURE','未来创建国内','集团','M-BASE1','轮椅组','2026/12/01')]),'未来日期.xlsx');
     assert(await page.locator('#download').isDisabled(),'未来创建日期留空月龄，须确认原日期');assert.deepEqual((await productRow(page,'FUTURE')).slice(21,23),['','']);await allReviews(page);
     assert.match(await page.locator('#pending-counts').innerText(),/[1-9]/);await confirmedReady(page,'确认未来日期原值');await allReviews(page);await setField(page,'FUTURE','金蝶创建时间','日期不详');assert(await page.locator('#download').isDisabled(),'改变日期使确认失效');assert.deepEqual((await productRow(page,'FUTURE')).slice(21,23),['','']);
-    await setField(page,'FUTURE','金蝶创建时间','');assert(await page.locator('#download').isDisabled());assert.deepEqual((await productRow(page,'FUTURE')).slice(21,23),['',''],'清空日期时派生字段一起留空');
+    await setField(page,'FUTURE','金蝶创建时间','');assert.equal((await productRow(page,'FUTURE'))[4],'2024-01-01');assert.deepEqual((await productRow(page,'FUTURE')).slice(21,23),['34个月','衰弱期'],'空白日期按2024/01/01计算');await confirmedReady(page);
     await setField(page,'FUTURE','金蝶创建时间','2026-04-14');await confirmedReady(page);const repaired=await productRow(page,'FUTURE');assert.equal(repaired[21],'7个月');assert.equal(repaired[22],'稳定期');
     await upload(page,'material',material,'合成物料.xlsx');await confirmedReady(page);
     await page.evaluate(()=>{window.__realDimensionExport=window.ProductDimensionExport;window.ProductDimensionExport=async()=>{throw Error('测试生成失败');};});

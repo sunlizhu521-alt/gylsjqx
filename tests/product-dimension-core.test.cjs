@@ -54,14 +54,14 @@ test('sparse relocated material headers retain original source addresses and dup
   s.B1={t:'s',v:'编码'};a=C.analyze(dimension([]),m);assert.equal(a.issues[0].code,'duplicate-header');
 });
 
-test('appends only absent codes, retains source values and never fills existing blanks', () => {
+test('appends only absent codes, retains source values and defaults blank creation dates', () => {
   const d = dimension([drow('001'), ['002','','','','','','手填']]);
   const m = material([mrow('001'),mrow('002'),mrow('003')]);
   const before = JSON.stringify(d);
   const analysis = C.analyze(d, m), result = resolve(analysis);
   assert.equal(result.canExport, true);
   assert.deepEqual(result.rows.map(row => row.code), ['001','002','003']);
-  assert.deepEqual(result.rows[1].values.slice(0,7), ['002','','','','','','手填']);
+  assert.deepEqual(result.rows[1].values.slice(0,7), ['002','','','',45292,'','手填']);
   assert.deepEqual(result.rows[2].values.slice(0,7), ['003','新领星','0','新商品',46340,'新分组','']);
   assert.equal(result.rows[0].cells[2].t, 'n');
   assert.equal(JSON.stringify(d), before);

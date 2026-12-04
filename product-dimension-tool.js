@@ -46,11 +46,15 @@
     $(label).textContent=`第 ${current+1} / ${total} 页，共 ${rows.length} 条`;
     return {page:current,rows:rows.slice(current*pageSize,(current+1)*pageSize)};
   }
+  const fixedColumnsObserver=new ResizeObserver(entries=>{
+    const table=entries[0].target;let left=0;
+    for(const [index,cell]of [...table.tHead.rows[0].cells].slice(0,4).entries()){table.style.setProperty(`--fixed-left-${index}`,`${left}px`);left+=cell.getBoundingClientRect().width;}
+  });
   function showReviews() {
     const scrollLeft=$('reviews').scrollLeft,scrollTop=$('reviews').scrollTop;
     const focused=document.activeElement?.closest('#reviews input'),focusId=focused?.id;
     const selection=focused ? [focused.selectionStart,focused.selectionEnd] : null;
-    $('reviews').replaceChildren();
+    fixedColumnsObserver.disconnect();$('reviews').replaceChildren();
     const rows=result.rows,pending=result.pendingFields || [];
     const rowIndices=new Map(rows.map((row,index)=>[rowKey(row),index]));
     const unconfirmed=new Set((result.unresolved||[]).map(rowKey));
@@ -89,7 +93,7 @@
           const raw=original?.values[analysis.headers.indexOf(header)];
           shown=typeof raw==='number'?XLSX.SSF.format('yyyy-mm-dd',raw,{date1904:analysis.date1904}):raw??shown;
         }
-        input.autocomplete='off';input.value=String(Object.hasOwn(manual,header)?manual[header]:shown);input.setAttribute('aria-invalid',String(invalidFields.has(header)));input.readOnly=!editable;
+        input.autocomplete='off';input.value=String(Object.hasOwn(manual,header)&&!(header==='金蝶创建时间'&&String(manual[header]??'').trim()==='')?manual[header]:shown);input.setAttribute('aria-invalid',String(invalidFields.has(header)));input.readOnly=!editable;
         if(priceFields.includes(header))input.inputMode='decimal';
         input.setAttribute('aria-label',`${row.code} 第${row.sourceRow}行 ${header}`);
         input.placeholder=editable?'直接填写':'';
@@ -129,6 +133,7 @@
       }
       actionCell.append(provenance);
     }
+    if(visible.length)fixedColumnsObserver.observe(t);
     $('reviews').scrollLeft=scrollLeft;$('reviews').scrollTop=scrollTop;
     const restored=focusId&&document.getElementById(focusId);
     if(restored){restored.focus({preventScroll:true});if(selection)restored.setSelectionRange(...selection);}

@@ -16,6 +16,7 @@
   const EDITABLE_HEADERS = [...new Set(['金蝶创建时间',...CLASS_FIELDS,...OPTIONAL,'销售区域',...PRICES])];
   const own = (o,k) => Object.prototype.hasOwnProperty.call(o || {},k);
   const text = v => String(v ?? '').trim();
+  const blankCreationCell = (cell,value=cell?.v) => cell?.t!=='e'&&(!cell?.f||cell.v!=null)&&text(value)==='';
   const missing = v => !text(v) || /^(?:待确认|待补|待补全|待补充|待核对|未匹配|无法区分|未知|无|无资料|N\/A|NA|null|undefined|\/)$/i.test(text(v)) || /^[-—–―－﹣−]+$/.test(text(v));
   const numericCategory = v => typeof v==='number' || /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text(v));
   const sku = v => missing(v) || text(v) === '0' ? '' : text(v);
@@ -346,14 +347,16 @@
       }
       const rawCreated=own(manual,'金蝶创建时间')?manual['金蝶创建时间']:row.values[headers.indexOf('金蝶创建时间')];
       const creationCell=row.cells[headers.indexOf('金蝶创建时间')];
-      const created=creationCell?.t==='e'||(creationCell?.f&&creationCell.v==null)?null:dateValue(rawCreated,analysis.date1904),creationMethod=own(manual,'金蝶创建时间')?'manual':'source';
+      const defaultCreated=blankCreationCell(creationCell,rawCreated);
+      const created=creationCell?.t==='e'||(creationCell?.f&&creationCell.v==null)?null:dateValue(defaultCreated?'2024/01/01':rawCreated,analysis.date1904),creationMethod=own(manual,'金蝶创建时间')?'manual':defaultCreated?'default':'source';
+      if(defaultCreated){set('金蝶创建时间',created.serial,detail(creationMethod,'空白创建时间默认按2024/01/01计算'));row.cells[headers.indexOf('金蝶创建时间')].z='yyyy-mm-dd';}
       if(!created||!asOf||created.serial>asOf.serial) {
         const reason=!created?'创建日期缺失或无法识别，请填写有效日期':'创建日期晚于处理日期，请核对';
-        if(row.isNew)set('金蝶创建时间',text(rawCreated)===''?'':rawCreated,detail(creationMethod,reason));addPending(row.code,'金蝶创建时间',reason);
+        if(row.isNew&&!defaultCreated)set('金蝶创建时间',text(rawCreated)===''?'':rawCreated,detail(creationMethod,reason));addPending(row.code,'金蝶创建时间',reason);
         set('上架时间（月）','',detail('pending','缺少有效创建日期，暂留空'));
         set('生命周期','',detail('pending','缺少有效创建日期，暂留空'));
       } else {
-        if(row.isNew){set('金蝶创建时间',created.serial,detail(creationMethod,'按目标工作簿日期系统保存日期'));row.cells[headers.indexOf('金蝶创建时间')].z='yyyy-mm-dd';}
+        if(row.isNew&&!defaultCreated){set('金蝶创建时间',created.serial,detail(creationMethod,'按目标工作簿日期系统保存日期'));row.cells[headers.indexOf('金蝶创建时间')].z='yyyy-mm-dd';}
         const computed=age(created,asOf);
         set('上架时间（月）',computed.age,detail('derived','按创建日期至处理日期计算完整月数'));
         set('生命周期',computed.stage,detail('derived','完整月数≤6新品期，≤24稳定期，其余衰弱期'));
@@ -388,7 +391,7 @@
       for(const c of updated)if(!Number.isInteger(c)||c<0||c>=headers.length)push(row.code,'','更新列无效');
       if(!row.isNew)for(let c=0;c<headers.length;c++){
         const h=headers[c];if(h==='物料编码')continue;
-        const allowed=DATES.includes(h)||(BLANK_FIELDS.includes(h)&&blankCell(source.cells[c]));
+        const allowed=DATES.includes(h)||(BLANK_FIELDS.includes(h)&&blankCell(source.cells[c]))||(h==='金蝶创建时间'&&blankCreationCell(source.cells[c]));
         if(updated.has(c)&&!allowed)push(row.code,h,'原有非空值或未授权列不能修改');
         if(!DATES.includes(h)&&!Object.is(row.values[c],source.values[c])&&(!allowed||!updated.has(c)))push(row.code,h,'来源值被未授权修改');
       }
@@ -402,7 +405,9 @@
       if((row.isNew||updated.has(modelColumn))&&text(get('型号'))!==''&&missing(get('型号')))push(row.code,'型号','型号内容无效，请填写明确内容或留空');
       const creationCell=row.cells[headers.indexOf('金蝶创建时间')];
       const created=creationCell?.t==='e'||(creationCell?.f&&creationCell.v==null)?null:dateValue(get('金蝶创建时间'),analysis.date1904);
-      if(row.isNew){const expectedCreated=dateValue(source.values[headers.indexOf('金蝶创建时间')],analysis.date1904);if(row.fields?.金蝶创建时间?.method!=='manual'&&!Object.is(get('金蝶创建时间'),expectedCreated&&asOf&&expectedCreated.serial<=asOf.serial?expectedCreated.serial:text(source.values[headers.indexOf('金蝶创建时间')])===''?'':source.values[headers.indexOf('金蝶创建时间')]))push(row.code,'金蝶创建时间','创建日期与物料来源不一致');}
+      const creationColumn=headers.indexOf('金蝶创建时间'),sourceBlank=blankCreationCell(source.cells[creationColumn]),defaultSerial=dateValue('2024/01/01',analysis.date1904).serial;
+      if(!row.isNew&&sourceBlank&&get('金蝶创建时间')!==defaultSerial)push(row.code,'金蝶创建时间','空白创建时间必须默认填写2024/01/01');
+      if(row.isNew){const expectedCreated=dateValue(source.values[creationColumn],analysis.date1904),expectedValue=sourceBlank?defaultSerial:expectedCreated&&asOf&&expectedCreated.serial<=asOf.serial?expectedCreated.serial:source.values[creationColumn];if(row.fields?.金蝶创建时间?.method!=='manual'&&!Object.is(get('金蝶创建时间'),expectedValue))push(row.code,'金蝶创建时间','创建日期与物料来源或空白默认日期不一致');}
       if(!asOf||typeof get('当前日期')!=='number'||get('当前日期')!==asOf.serial)push(row.code,'当前日期','当前日期与处理日期不一致');
       if(created&&asOf&&created.serial<=asOf.serial){const computed=age(created,asOf);if(get('上架时间（月）')!==computed.age)push(row.code,'上架时间（月）','上架月龄与完整月数不一致');if(get('生命周期')!==computed.stage)push(row.code,'生命周期','生命周期与完整月数不一致');}
       else {if(text(get('上架时间（月）'))!=='')push(row.code,'上架时间（月）','缺少有效创建日期时月龄须留空');if(text(get('生命周期'))!=='')push(row.code,'生命周期','缺少有效创建日期时生命周期须留空');}

@@ -168,6 +168,7 @@
         node=setAttr(node,'t',kind==='n'?null:'str');
         return body(node,`<${prefix(node)}f>${escape(cell.f)}</${prefix(node)}f><${prefix(node)}v>${kind==='n'?value:cellText(value)}</${prefix(node)}v>`);
       }
+      if(dateColumns.has(col)&&kind==='n')node=setAttr(node,'s',formulaStyle(attr(node,'s'),'yyyy-mm-dd'));
       const rendered=valueCell(address,value,attr(node,'s')??0,kind);
       return body(setAttr(node,'t',attr(rendered,'t')),content(rendered));
     }

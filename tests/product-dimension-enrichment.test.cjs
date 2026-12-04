@@ -162,12 +162,13 @@ test('completion placeholders and numeric classifications are blocked but numeri
  const allowed=C.resolve(a,{'新':{型号:117,财务加权平均价:0}});assert.equal(allowed.canExport,true);assert.equal(get(allowed.rows.at(-1),'型号'),'117');assert.equal(get(allowed.rows.at(-1),'财务加权平均价'),0);
 });
 
-test('missing creation dates and unsupported classifications stay blank and require review',()=>{
+test('blank creation dates default to 2024 while unsupported classifications still require review',()=>{
  for(const date of ['', '   ', '\u3000']){
   const original=old('旧','S',{金蝶创建时间:'历史原日期',销售产品线:'历史人工值','上架时间（月）':'历史月龄',生命周期:'历史阶段'});
   const a=analyze([original],[material('新','NO-MATCH','陌生商品','陌生组',date)]),r=C.resolve(a),n=r.rows.at(-1);
   assert.equal(r.canExport,false);assert(r.pendingFields.length>0);assert.deepEqual(C.validateResult(a,r),[]);
-  for(const field of [...C.REQUIRED_HEADERS.filter(h=>h!=='当前日期'),'金蝶创建时间','型号','品牌','国家','是否正常备货'])assert.equal(get(n,field),'',field);
+  for(const field of [...C.REQUIRED_HEADERS.filter(h=>!['当前日期','上架时间（月）','生命周期'].includes(h)),'型号','品牌','国家','是否正常备货'])assert.equal(get(n,field),'',field);
+  assert.equal(get(n,'金蝶创建时间'),45292);assert.equal(get(n,'上架时间（月）'),'34个月');assert.equal(get(n,'生命周期'),'衰弱期');assert(!r.pendingFields.some(p=>p.code==='新'&&p.field==='金蝶创建时间'));
   assert.equal(get(n,'当前日期'),46340);unchangedExceptDates(r.rows[0].values,original);assert.deepEqual(C.resolve(a).rows,r.rows);
   for(const field of ['上架时间（月）','生命周期']){
    const forged=structuredClone(r);forged.rows.at(-1).values[H.indexOf(field)]=field==='上架时间（月）'?'0个月':'新品期';
@@ -175,12 +176,24 @@ test('missing creation dates and unsupported classifications stay blank and requ
   }
  }
 });
-test('manual clearing preserves blanks instead of repeating automatic enrichment',()=>{
+test('manual clearing preserves classification blanks and defaults the cleared creation date',()=>{
  const a=analyze([old('旧','S',{品牌:'旧品牌'})],[material('新','S')]),overrides={'新':{销售产品线:'   ',销售区域:'',品牌:'',金蝶创建时间:'  '}};
  const r=C.resolve(a,overrides),n=r.rows.at(-1);
  assert.equal(r.canExport,false);assert.deepEqual(C.validateResult(a,r),[]);
- for(const field of ['销售产品线','销售区域','品牌','金蝶创建时间','上架时间（月）','生命周期'])assert.equal(get(n,field),'');
+ for(const field of ['销售产品线','销售区域','品牌'])assert.equal(get(n,field),'');
+ assert.equal(get(n,'金蝶创建时间'),45292);assert.equal(get(n,'上架时间（月）'),'34个月');assert.equal(get(n,'生命周期'),'衰弱期');
  assert.equal(n.fields.销售产品线.method,'manual');assert.deepEqual(C.resolve(a,overrides).rows,r.rows);
+});
+
+test('existing blank creation dates use the default in both Excel date systems without changing filled dates',()=>{
+ for(const use1904 of [false,true]){
+  const source=[old('空','A',{金蝶创建时间:''}),old('空格','B',{金蝶创建时间:' \u3000 '}),old('公式空','C'),old('有效','D',{金蝶创建时间:'2026/10/01'}),old('零','E',{金蝶创建时间:0}),old('异常','F',{金蝶创建时间:'-'})];
+  const b=book(H,source,use1904);b.Sheets.数据.E4={t:'s',v:'',f:'IF(1,"",1)'};
+  const a=C.analyze(b,null,{asOfDate:'2026-12-04'}),r=C.resolve(a),serial=45292-(use1904?1462:0);
+  for(const row of r.rows.slice(0,3)){assert.equal(get(row,'金蝶创建时间'),serial);assert.equal(get(row,'上架时间（月）'),'35个月');assert.equal(get(row,'生命周期'),'衰弱期');assert(row.updatedColumns.includes(4));assert.equal(row.fields.金蝶创建时间.method,'default');assert(!r.pendingFields.some(p=>p.code===row.code));}
+  assert.equal(get(r.rows[3],'金蝶创建时间'),'2026/10/01');assert.equal(get(r.rows[4],'金蝶创建时间'),0);assert.equal(get(r.rows[5],'金蝶创建时间'),'-');assert.deepEqual(C.validateResult(a,r),[]);
+  const forged=structuredClone(r);forged.rows[0].values[4]=serial+1;forged.rows[0].cells[4].v=serial+1;assert(C.validateResult(a,forged).some(p=>p.field==='金蝶创建时间'));
+ }
 });
 
 test('dimension alone fills only genuinely empty historical cells with original classification constraints',()=>{
