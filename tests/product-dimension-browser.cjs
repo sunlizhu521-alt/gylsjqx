@@ -63,8 +63,7 @@ async function confirmRemaining(scope) {
   await scope.locator('#review-search').fill('');await scope.locator('#review-filter').selectOption('pending');
   let confirmed=0;
   while(await scope.locator('#reviews .confirm-review').count()) {
-    const button=scope.locator('#reviews .confirm-review').first(),card=button.locator('xpath=ancestor::details[1]');
-    if(await card.getAttribute('open')===null)await card.locator('summary').click();
+    const button=scope.locator('#reviews .confirm-review').first(),card=button.locator('xpath=ancestor::tr[1]');
     assert(await button.isEnabled(),'异常内容不能通过确认跳过：'+await card.innerText());
     await button.click();
     assert(++confirmed<25000,'逐行人工确认必须有进展');
@@ -76,8 +75,6 @@ async function confirmedReady(scope,label='') {
 }
 function field(scope,code,name) { return scope.locator(`#reviews input[data-code=${JSON.stringify(code)}][data-field=${JSON.stringify(name)}]`); }
 async function setField(scope,code,name,value) {
-  const card=scope.locator(`details.review[data-code=${JSON.stringify(code)}]`);
-  if(await card.getAttribute('open')===null)await card.locator('summary').first().click();
   const input=field(scope,code,name);await input.fill(value);await input.dispatchEvent('change');
 }
 async function allReviews(scope) { await scope.locator('#review-filter').selectOption('all'); }
@@ -186,7 +183,7 @@ function assertOutput(bytes) {
     await setField(page,'ACCESSORY-0','型号','');await ready(page,'配件型号清空仍可下载');assert.equal((await previewRow(page,'ACCESSORY-0'))[16],'');
     await upload(page,'dimension',accessoryEdited,'人工配件型号保留.xlsx');await ready(page,'配件已有型号保留');await allReviews(page);assert.equal((await previewRow(page,'ACCESSORY-0'))[16],'人工配件型号');assert.equal(await field(page,'ACCESSORY-0','型号').locator('xpath=self::*[not(@readonly) and not(@disabled)]').count(),0);
     const nonAccessory=historyRow('NOT-ACCESSORY','NO-MODEL-CANDIDATE','');nonAccessory[3]='名称含配件但分类为整机';nonAccessory[5]='整机独立组';nonAccessory[6]='整机产品线';nonAccessory[7]='整机系列';
-    await upload(page,'dimension',dimensionFixture([...accessoryRows,nonAccessory]),'非配件型号仍核对.xlsx');assert(await page.locator('#download').isDisabled(),'非配件不能仅凭名称跳过型号确认');assert.equal(await page.locator('details.review[data-code="NOT-ACCESSORY"] .confirm-review').count(),1);
+    await upload(page,'dimension',dimensionFixture([...accessoryRows,nonAccessory]),'非配件型号仍核对.xlsx');assert(await page.locator('#download').isDisabled(),'非配件不能仅凭名称跳过型号确认');assert.equal(await page.locator('tr.review[data-code="NOT-ACCESSORY"] .confirm-review').count(),1);
     const originalModel=historyRow('MODEL-SOURCE','M-APPROVED','MD-APPROVED'),secondHistory=historyRow('SECOND-HISTORY','K1-M-OTHER','K1-MD-OTHER'),wrapHistory=historyRow('WRAP-HISTORY','RE-M-OTHER','RE-MD-OTHER',true);
     secondHistory[3]='二手历史轮椅国内';secondHistory[8]='二手商品-九大产品线';wrapHistory[3]='全新换包装历史轮椅国内';
     const namedTargets=[['NAME-SECOND','K1-M-APPROVED','二手测试甲轮椅国内','二手商品-九大产品线'],['NAME-WRAP','RE-M-APPROVED','全新换包装测试乙轮椅国内','全新换包装-九大产品线'],['NAME-NEW-WRAP','RE-M-APPROVED','新换包装测试丙轮椅国内','全新换包装-九大产品线']];
@@ -220,25 +217,25 @@ function assertOutput(bytes) {
     const original=dimensionFixture(),material=materialFixture();
     await upload(page,'dimension',original,'合成维度.xlsx');
     assert(await page.locator('#download').isDisabled(),'原有未确定字段须确认后才能下载');
-    const originals=page.locator('details.review[data-code="OLD"]');assert.equal(await originals.count(),2,'同编码原行分别展示');
-    await page.locator('#review-search').fill('保留SKU');assert.equal(await page.locator('#reviews details.review').count(),2,'核对列表支持已有SKU搜索');await page.locator('#review-search').fill('');
+    assert.deepEqual(await page.locator('#reviews thead th').allTextContents(),[...headers,'确认处理'],'核对表与全部商品预览同列序，行末确认');
+    assert.equal(await page.locator('#reviews > details').count(),0,'不再逐商品展开卡片');
+    const originals=page.locator('tr.review[data-code="OLD"]');assert.equal(await originals.count(),2,'同编码原行分别展示');
+    await page.locator('#review-search').fill('保留SKU');assert.equal(await page.locator('#reviews tr.review').count(),2,'核对列表支持已有SKU搜索');await page.locator('#review-search').fill('');
     const firstKey=await originals.first().getAttribute('data-row-key'),secondKey=await originals.nth(1).getAttribute('data-row-key');assert.notEqual(firstKey,secondKey);
-    const firstOld=page.locator(`details.review[data-row-key=${JSON.stringify(firstKey)}]`);
-    if(await firstOld.getAttribute('open')===null)await firstOld.locator('summary').click();
+    const firstOld=page.locator(`tr.review[data-row-key=${JSON.stringify(firstKey)}]`);
     const contextText=await firstOld.innerText();
     for(const value of ['保留SKU','原商品名称','原分组','人工分类','合成维度.xlsx'])assert(contextText.includes(value),'核对展示原有上下文：'+value);
     assert.equal(await firstOld.locator('input[data-field="销售产品线"]:not([readonly]):not([disabled])').count(),0,'已有人工产品线不可编辑');
-    const oldSeries=firstOld.locator('input[data-field="销售系列"]');await oldSeries.fill('123');await oldSeries.dispatchEvent('change');
+    const oldSeries=firstOld.locator('input[data-field="销售系列"]');assert(await oldSeries.isVisible(),'单元格直接填写，无需展开商品');await oldSeries.fill('123');await oldSeries.dispatchEvent('change');
     assert.equal(await firstOld.count(),1,'旧行无效人工分类仍在待确认列表');assert.equal(await oldSeries.getAttribute('aria-invalid'),'true');assert(await firstOld.locator('.confirm-review').isDisabled(),'无效人工分类不能确认后绕过');
     await oldSeries.fill('人工旧系列');await oldSeries.dispatchEvent('change');assert.equal(await oldSeries.getAttribute('aria-invalid'),'false');
     assert.equal((await previewRow(page,'OLD'))[7],'人工旧系列','原有空白允许人工补充');
     const oldPreview=await page.locator('#preview tbody tr').evaluateAll(rows=>rows.map(row=>Array.from(row.cells,c=>c.textContent)).filter(row=>row[0]==='OLD'));
     assert.equal(oldPreview[1][7],'','同编码第二行不继承第一行填写');
     await firstOld.locator('.confirm-review').click();
-    assert.equal(await page.locator(`details.review[data-row-key=${JSON.stringify(firstKey)}]`).count(),0,'确认后移出未确认列表');
-    assert.equal(await page.locator(`details.review[data-row-key=${JSON.stringify(secondKey)}]`).count(),1,'另一个同编码行仍须独立确认');
+    assert.equal(await page.locator(`tr.review[data-row-key=${JSON.stringify(firstKey)}]`).count(),0,'确认后移出未确认列表');
+    assert.equal(await page.locator(`tr.review[data-row-key=${JSON.stringify(secondKey)}]`).count(),1,'另一个同编码行仍须独立确认');
     await page.locator('#review-filter').selectOption('reviewed');assert.equal(await firstOld.count(),1,'可查看已确认未确定项');
-    if(await firstOld.getAttribute('open')===null)await firstOld.locator('summary').click();
     await oldSeries.fill('人工调整系列');await oldSeries.dispatchEvent('change');
     await page.locator('#review-filter').selectOption('pending');assert.equal(await firstOld.count(),1,'修改本行后原确认失效');
     await confirmedReady(page,'历史空白补填并逐行确认');
@@ -287,7 +284,7 @@ function assertOutput(bytes) {
     const bytes=await download(page,page);assertOutput(bytes);await preserved(original,bytes);
     if(process.env.QA_SCREENSHOT)await page.screenshot({path:process.env.QA_SCREENSHOT,fullPage:true});
     await page.setViewportSize({width:390,height:844});const dimensions=await page.locator('body').evaluate(body=>({width:body.clientWidth,scroll:body.scrollWidth}));assert(dimensions.scroll<=dimensions.width+2,'窄屏仅表格横向滚动');
-    if(process.env.QA_MOBILE_SCREENSHOT){await page.locator('#reviews .review-context').first().evaluate(el=>el.scrollIntoView({block:'start'}));await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));await page.screenshot({path:process.env.QA_MOBILE_SCREENSHOT});}
+    if(process.env.QA_MOBILE_SCREENSHOT){await page.locator('#reviews').first().evaluate(el=>el.scrollIntoView({block:'start'}));await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));await page.screenshot({path:process.env.QA_MOBILE_SCREENSHOT});}
     await page.setViewportSize({width:1440,height:1000});
     await upload(page,'dimension',bytes,'合成维度_V1.xlsx');await confirmedReady(page);assertOutput(await download(page,page));
     assert.equal(await page.locator('#reviews .confirm-review').count(),0,'重新上传后剩余空白逐行确认完成');
@@ -326,16 +323,16 @@ function assertOutput(bytes) {
     await page.locator('#preview-next').click();assert.equal(await page.locator('#preview tbody tr').count(),21);assert(await page.locator('#preview-next').isDisabled());
     await page.locator('#preview-search').fill('PAGE-120');assert.equal(await page.locator('#preview tbody tr').count(),1);assert(await page.locator('#preview-prev').isDisabled());
     await page.locator('#preview-search').fill('');assert.equal(await page.locator('#preview tbody tr').count(),50);
-    await allReviews(page);assert.equal(await page.locator('#reviews details.review').count(),50,'核对区域分页限制');
-    await page.locator('#review-next').click();assert.equal(await page.locator('#reviews details.review').first().getAttribute('data-code'),'PAGE-050');
-    await page.locator('#review-prev').click();assert.equal(await page.locator('#reviews details.review').first().getAttribute('data-code'),'PAGE-000');
+    await allReviews(page);assert.equal(await page.locator('#reviews tr.review').count(),50,'核对区域分页限制');
+    await page.locator('#review-next').click();assert.equal(await page.locator('#reviews tr.review').first().getAttribute('data-code'),'PAGE-050');
+    await page.locator('#review-prev').click();assert.equal(await page.locator('#reviews tr.review').first().getAttribute('data-code'),'PAGE-000');
     await upload(page,'material',materialFixture([materialRow('OPTIONAL','可移除新增','集团','M-BASE1','轮椅组')]),'可选物料.xlsx');await confirmedReady(page);
     await page.locator('#remove-material').click();await confirmedReady(page,'移除可选物料');
     assert.equal(await page.locator('#materialFile').inputValue(),'');await page.locator('#preview-search').fill('OPTIONAL');assert.equal(await page.locator('#preview tbody tr').count(),0);
     await upload(page,'dimension',dimensionFixture(Array.from({length:121},(_,i)=>['REVIEW-'+String(i).padStart(3,'0'),'','人工核对SKU-'+i,'需确认物料'+i,'2026/11/01','待补组'])),'分页核对.xlsx');
-    assert(await page.locator('#download').isDisabled());assert.equal(await page.locator('#reviews details.review').count(),50);
-    await page.locator('#review-next').click();assert.equal(await page.locator('#reviews details.review').first().getAttribute('data-code'),'REVIEW-050');
-    await page.locator('#review-search').fill('REVIEW-120');assert.equal(await page.locator('#reviews details.review').count(),1);assert(await page.locator('#review-prev').isDisabled());
+    assert(await page.locator('#download').isDisabled());assert.equal(await page.locator('#reviews tr.review').count(),50);
+    await page.locator('#review-next').click();assert.equal(await page.locator('#reviews tr.review').first().getAttribute('data-code'),'REVIEW-050');
+    await page.locator('#review-search').fill('REVIEW-120');assert.equal(await page.locator('#reviews tr.review').count(),1);assert(await page.locator('#review-prev').isDisabled());
     await page.locator('#reviews .confirm-review').click();assert(await page.locator('#download').isDisabled(),'筛选出的单行确认不跳过其他页未确认项');
     await page.locator('#review-search').fill('');await confirmedReady(page,'跨页逐行确认');
     const reviewedBook=X.read(await download(page,page));assert.equal(X.utils.sheet_to_json(reviewedBook.Sheets[reviewedBook.SheetNames[0]],{header:1}).length,122,'确认后仍保留全部明细');
@@ -352,7 +349,7 @@ function assertOutput(bytes) {
       const realBytes=fs.readFileSync(process.env.QA_DIMENSION_FILE);
       await upload(page,'dimension',realBytes,path.basename(process.env.QA_DIMENSION_FILE));
       if(process.env.QA_MATERIAL_FILE)await upload(page,'material',fs.readFileSync(process.env.QA_MATERIAL_FILE),path.basename(process.env.QA_MATERIAL_FILE));
-      assert((await page.locator('#preview tbody tr').count())<=50);assert((await page.locator('#reviews details.review').count())<=50);
+      assert((await page.locator('#preview tbody tr').count())<=50);assert((await page.locator('#reviews tr.review').count())<=50);
       if(await page.locator('#reviews .confirm-review').count())assert(await page.locator('#download').isDisabled(),'真实未确定信息必须由用户确认');
       // Real business records are inspected only; test automation never confirms or exports them.
       console.log('REAL READ-ONLY:',await page.locator('#counts').innerText(),await page.locator('#enrichment-counts').innerText(),await page.locator('#pending-counts').innerText());

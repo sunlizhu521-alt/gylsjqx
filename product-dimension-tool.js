@@ -62,7 +62,7 @@
     $('preview-note').textContent='显示自动整理后的全部商品；下载包含所有原记录及新增商品。';
   }
   function showReviews() {
-    const expanded=new Set(Array.from($('reviews').querySelectorAll('details.review[open]')).map(item=>item.dataset.rowKey));
+    const scrollLeft=$('reviews').scrollLeft,scrollTop=$('reviews').scrollTop;
     const focused=document.activeElement?.closest('#reviews input'),focusId=focused?.id;
     const selection=focused ? [focused.selectionStart,focused.selectionEnd] : null;
     $('reviews').replaceChildren();
@@ -76,37 +76,28 @@
     const filtered=rows.filter(row=>(filter==='all'||filter==='pending'&&unconfirmed.has(rowKey(row))||filter==='reviewed'&&pendingByRow.has(rowKey(row))&&!unconfirmed.has(rowKey(row)))&&(!query||searchColumns.some(c=>String(row.values[c]??'').toLowerCase().includes(query))));
     const page=paginate(filtered,reviewPage,'review-prev','review-next','review-page');reviewPage=page.page;
     const visible=page.rows;
-    const visibleKeys=new Set(visible.map(rowKey));
-    for(const key of expanded)if(!visibleKeys.has(key))expanded.delete(key);
     if(!visible.length){const p=document.createElement('p');p.className='muted';p.textContent=query?'没有符合搜索条件的商品。':'当前没有待确认商品。可切换到“已确认”或“全部商品”查看。';$('reviews').append(p);}
-    for(const [index,row] of visible.entries()) {
+    const t=document.createElement('table'),head=t.createTHead().insertRow(),body=t.createTBody();
+    t.setAttribute('aria-label','未确定字段确认');
+    for(const header of [...analysis.headers,'确认处理']){const th=document.createElement('th');th.scope='col';th.textContent=header;head.append(th);}
+    if(visible.length)$('reviews').append(t);
+    for(const row of visible) {
       const missing=pendingByRow.get(rowKey(row))||[],missingFields=new Set(missing.map(item=>item.field)),invalidFields=new Set((invalidByRow.get(rowKey(row))||[]).map(item=>item.field));
       const key=rowKey(row),original=originalByRow.get(key),manual=overrides[key]||{};
-      const card=document.createElement('details');card.className='review';card.dataset.code=row.code;card.dataset.rowKey=key;
-      card.open=expanded.has(key)||(!expanded.size&&index===0);
-      const summary=document.createElement('summary');summary.textContent=`${row.code} · ${displayValue(row,'金蝶名称')}（${missing.length?`${unconfirmed.has(key)?'待确认':'已确认保留'} ${missing.length} 项`:'已补全'}）`;card.append(summary);
-      const provenance=document.createElement('p');provenance.className='muted';provenance.textContent=row.isNew?`${sources.material.filename} / ${analysis.materialSheet} 第${row.sourceRow}行`:`${sources.dimension.filename} / ${analysis.dimensionSheet} 第${row.sourceRow}行`;card.append(provenance);
-      const contextTitle=document.createElement('h3');contextTitle.textContent='来源表现有信息';card.append(contextTitle);
-      const context=document.createElement('dl');context.className='review-context';
-      for(const [c,header] of analysis.headers.entries()) {
-        if(computedFields.includes(header))continue;
-        const value=original?.values[c];
-        if(c>5&&(value==null||value===''))continue;
-        const item=document.createElement('div'),label=document.createElement('dt'),content=document.createElement('dd');
-        label.textContent=header;content.textContent=value==null||value===''?'（空白）':dateFields.includes(header)&&typeof value==='number'?XLSX.SSF.format('yyyy-mm-dd',value,{date1904:analysis.date1904}):String(value);
-        item.append(label,content);context.append(item);
-      }
-      card.append(context);
-      const grid=document.createElement('div');grid.className='editor-grid';
-      const changedFields=new Set((row.updatedColumns||[]).map(c=>analysis.headers[c]));
+      const card=body.insertRow();card.className='review';card.dataset.code=row.code;card.dataset.rowKey=key;
       const mayBeBlank=header=>optionalBlankFields.includes(header)||header==='型号'&&C.modelMayBeBlank(row.values,analysis.headers);
-      const editingFields=C.EDITABLE_HEADERS.map((header,fieldIndex)=>({header,fieldIndex})).filter(({header})=>row.isNew||missingFields.has(header)||changedFields.has(header)||filter==='all'&&mayBeBlank(header)&&!String(original?.values[analysis.headers.indexOf(header)]??'').trim());
-      editingFields.sort((a,b)=>Number(missingFields.has(b.header))-Number(missingFields.has(a.header)));
-      for(const {fieldIndex,header} of editingFields) {
-        const meta=row.fields?.[header] || {},wrap=document.createElement('div');wrap.className='editor-field';
-        const label=document.createElement('label'),input=document.createElement('input');
+      for(const header of analysis.headers) {
+        const cell=card.insertCell(),fieldIndex=C.EDITABLE_HEADERS.indexOf(header);
+        if(computedFields.includes(header)){
+          const output=document.createElement('output');output.dataset.code=row.code;output.dataset.field=header;
+          output.setAttribute('aria-label',header);output.textContent=String(displayValue(row,header));cell.append(output);continue;
+        }
         const sourceCell=original?.cells[analysis.headers.indexOf(header)];
-        const editable=row.isNew||header!=='金蝶创建时间'&&!priceFields.includes(header)&&!sourceCell?.f&&sourceCell?.t!=='e'&&(sourceCell?.v==null||sourceCell.v==='');
+        const editable=fieldIndex>=0&&(row.isNew||header!=='金蝶创建时间'&&!priceFields.includes(header)&&!sourceCell?.f&&sourceCell?.t!=='e'&&(sourceCell?.v==null||sourceCell.v===''));
+        if(fieldIndex<0||!editable&&!missingFields.has(header)){cell.textContent=displayValue(row,header);continue;}
+        if(missingFields.has(header))cell.classList.add('pending-field');
+        const meta=row.fields?.[header] || {},wrap=document.createElement('div');wrap.className='editor-field';
+        const input=document.createElement('input');
         input.type='text';input.id=`edit-${rowIndices.get(rowKey(row))}-${fieldIndex}`;input.dataset.code=row.code;input.dataset.field=header;
         let shown=displayValue(row,header);
         if(header==='金蝶创建时间'&&missingFields.has(header)){
@@ -115,7 +106,8 @@
         }
         input.autocomplete='off';input.value=String(Object.hasOwn(manual,header)?manual[header]:shown);input.setAttribute('aria-invalid',String(invalidFields.has(header)));input.readOnly=!editable;
         if(priceFields.includes(header))input.inputMode='decimal';
-        label.htmlFor=input.id;label.textContent=header;
+        input.setAttribute('aria-label',`${row.code} 第${row.sourceRow}行 ${header}`);
+        input.placeholder=editable?'直接填写':'';
         const suggestions=document.createElement('datalist');suggestions.id=input.id+'-options';input.setAttribute('list',suggestions.id);
         for(const candidate of (meta.candidates || []).slice(0,200)) {const option=document.createElement('option');option.value=String(candidate.value);suggestions.append(option);}
         const note=document.createElement('small');note.id=input.id+'-note';note.className=invalidFields.has(header)?'required-note':'muted';input.setAttribute('aria-describedby',note.id);
@@ -129,16 +121,14 @@
           overrides[key][header]=input.value;delete confirmations[key];
           calculate();
         });
-        wrap.append(label,input,suggestions,note);grid.append(wrap);
+        const details=document.createElement('details'),summary=document.createElement('summary');
+        summary.textContent=invalidFields.has(header)?'需要修正':missingFields.has(header)?'未确定原因／候选':'填写依据';
+        details.append(summary,note);wrap.append(input,suggestions,details);cell.append(wrap);
       }
-      card.append(grid);
-      const computed=document.createElement('p');computed.className='computed';
-      for(const header of computedFields){
-        const output=document.createElement('output');output.dataset.code=row.code;output.dataset.field=header;
-        output.setAttribute('aria-label',header);output.textContent=String(displayValue(row,header));
-        computed.append(header+'：',output,'　');
-      }
-      card.append(computed);
+      const actionCell=card.insertCell();actionCell.className='review-actions';
+      const state=document.createElement('p');state.textContent=missing.length?`${unconfirmed.has(key)?'待确认':'已确认保留'} ${missing.length} 项`:'已补全';actionCell.append(state);
+      const provenance=document.createElement('small');provenance.className='muted';
+      provenance.textContent=row.isNew?`${sources.material.filename} / ${analysis.materialSheet} 第${row.sourceRow}行`:`${sources.dimension.filename} / ${analysis.dimensionSheet} 第${row.sourceRow}行`;
       if(missing.length) {
         const actions=document.createElement('div');actions.className='actions';
         const confirm=document.createElement('button');confirm.dataset.rowKey=key;
@@ -150,10 +140,11 @@
           confirm.className='reopen-review secondary';confirm.textContent='撤销本行确认';
           confirm.addEventListener('click',()=>{if(busy)return;delete confirmations[key];calculate();});
         }
-        actions.append(confirm);card.append(actions);
+        actions.append(confirm);actionCell.append(actions);
       }
-      $('reviews').append(card);
+      actionCell.append(provenance);
     }
+    $('reviews').scrollLeft=scrollLeft;$('reviews').scrollTop=scrollTop;
     const restored=focusId&&document.getElementById(focusId);
     if(restored){restored.focus({preventScroll:true});if(selection)restored.setSelectionRange(...selection);}
   }
