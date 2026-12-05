@@ -971,9 +971,12 @@
     for (const file of Object.values(zip.files)) {
       if (file.dir || !/^word\/.*\.xml$/.test(file.name)) continue;
       const xml = await file.async('string');
-      if (!/宋体|SimSun|黑体|SimHei/.test(xml)) continue;
+      if (!/宋体|SimSun|黑体|SimHei|\bkern\b/.test(xml)) continue;
       const doc = parseXml(xml);
       let partChanged = false;
+      // ONLYOFFICE mis-scales bold glyph advances when Word pair kerning is enabled.
+      // Remove inherited and direct kerning only in the PDF copy; keep bold and explicit spacing.
+      for (const kern of all(doc, 'kern')) { kern.remove(); partChanged = true; }
       const replaceFont = (node, namespace, attribute) => {
         const name = node.getAttributeNS(namespace, attribute);
         const mapped = pdfFonts.get(name);
