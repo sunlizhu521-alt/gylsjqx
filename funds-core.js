@@ -74,7 +74,7 @@ const amountText=c=>{const n=money(c).cents;return n===undefined?str(c?.w??c?.v)
 function formatReviewText(value){return str(value).split(/[\r\n]+/).flatMap(line=>line.startsWith('核对范围：')?[line]:line.split(/(?<=[；。])/u)).map(str).filter(Boolean).map((part,i)=>(i+1)+'、'+part).join('\n');}
 function codes(v,ap=false){const s=str(v).normalize('NFKC').toUpperCase();return [...new Set(s.match(ap?/AP\d+/g:/[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\d[A-Z0-9-]*/g)||[])];}
 const identifiersConflict=(a,b)=>a.length>0&&b.length>0&&(a.length!==b.length||a.some(v=>!b.includes(v)));
-function settled(v){const n=norm(v);return ['是','结清','已结清'].includes(n)?'是':['否','未结清'].includes(n)?'否':n;}
+function settled(v){const n=norm(v);return ['是','结清','已结清','承兑结清'].includes(n)?'是':['否','未结清'].includes(n)?'否':n;}
 function date(c,date1904,month=false){
  if(!c||c.v==null||c.v==='')return empty();
  if(c.t==='e'||(c.f&&c.v==null))return {...cell(c.w||'公式结果不可用'),invalid:true};

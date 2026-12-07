@@ -353,6 +353,37 @@ test('明确金额按分计算且不静默截断第三位或越界金额',()=>{
  assert.equal(C.money({v:'￥1,000.20'}).cents,100020n);assert.equal(C.money({v:0.1+0.2}).cents,30n);assert(C.money({v:0.001}).invalid);assert(C.money({v:'90071992547409.92'}).invalid);assert(C.money({v:'待核对'}).invalid);
  const i=fixture('徐英');set(i,'ledger','申请付款金额',3,0.3);set(i,'ledger','已付款金额',3,0.1);set(i,'ledger','是否结清',3,'');const r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('剩余金额')].v,0.2);
 });
+test('正常付款是、结清、已结清、承兑结清等同，含空格、公式结果和零金额',()=>{
+ for(const status of ['是','结清','已结清','承兑结清','　承兑结清 \n',{t:'s',v:'承兑结清',f:'"承兑结清"'}])for(const amount of [0,100]){
+  const i=fixture('徐英');set(i,'ledger','申请付款金额',3,amount);set(i,'ledger','已付款金额',3,amount);set(i,'ledger','是否结清',3,status);
+  const before=JSON.stringify(i),r=C.build(i),row=r.normalRows[0];
+  assert(!r.issues.some(q=>q.kind==='settlement'),JSON.stringify(status));
+  assert.equal(row[C.NORMAL_HEADERS.indexOf('是否结清')].v,'是');
+  assert.equal(row[C.NORMAL_HEADERS.indexOf('已付金额')].v,amount);assert.equal(row[C.NORMAL_HEADERS.indexOf('剩余金额')].v,0);
+  assert.equal(JSON.stringify(i),before);
+ }
+});
+test('结清同义值不取消金额冲突核对，不将部分承兑或未结清误判为结清',()=>{
+ for(const status of ['是','结清','承兑结清']){
+  const i=fixture('徐英');set(i,'ledger','是否结清',3,status);set(i,'ledger','已付款金额',3,20);
+  const r=C.build(i);assert(r.issues.some(q=>q.kind==='settlement'&&!q.resolved));
+  assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否结清')].v,status);
+ }
+ for(const status of ['否','未结清','承兑未结清','部分承兑结清','承兑结清待确认']){
+  const i=fixture('徐英');set(i,'ledger','是否结清',3,status);
+  assert(C.build(i).issues.some(q=>q.kind==='settlement'),status);
+ }
+});
+test('承兑结清不补造实付金额，空白保留，异常金额和公式错误仍提示',()=>{
+ for(const paid of ['',-1,'金额待核对',{t:'n',f:'SUM(A1:A2)'}]){
+  const i=fixture('徐英');set(i,'ledger','是否结清',3,'承兑结清');set(i,'ledger','已付款金额',3,paid);
+  const before=JSON.stringify(i),r=C.build(i),row=r.normalRows[0];
+  assert.equal(row[C.NORMAL_HEADERS.indexOf('是否结清')].v,'承兑结清');
+  if(paid==='')assert.equal(row[C.NORMAL_HEADERS.indexOf('已付金额')].v,'');
+  else assert(r.issues.some(q=>['amount','formula'].includes(q.kind)));
+  assert.equal(JSON.stringify(i),before);
+ }
+});
 test('正常付款结清与金额冲突需要明确选择，负余额不得自动更新',()=>{
  const i=fixture('徐英');set(i,'ledger','已付款金额',3,20);let r=C.build(i),q=r.issues.find(x=>x.kind==='settlement');assert(q);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('剩余金额')].v,0);r=C.build(i,{[q.id]:['recalculate']});assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('剩余金额')].v,80);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('是否结清')].v,'否');set(i,'ledger','已付款金额',3,101);r=C.build(i);assert.equal(r.normalRows[0][C.NORMAL_HEADERS.indexOf('剩余金额')].v,0);assert(r.issues.some(x=>x.kind==='amount'));
 });
@@ -1297,7 +1328,7 @@ test('李奇合同口径保留原付款情况，不按申请金额判断结清�
  }
 });
 test('李奇原付款零值、空白及负数保留，不以本次申请金额覆盖',()=>{
- for(const [paid,balance,status] of [[0,1000,'否'],[100,900,'否'],['','',''],[-10,1010,'否'],[1000,0,'是']]){
+ for(const [paid,balance,status] of [[0,1000,'否'],[100,900,'否'],['','',''],[-10,1010,'否'],[1000,0,'是'],[1000,0,'承兑结清']]){
   const i=fixture();set(i,'ledger','申请付款金额',3,100);set(i,'ledger','已付款金额',3,paid);set(i,'ledger','剩余付款金额',3,balance);set(i,'ledger','是否结清',3,status);
   const r=C.build(i);assert.deepEqual(r.normalRows[0].slice(C.NORMAL_HEADERS.indexOf('已付金额'),C.NORMAL_HEADERS.indexOf('剩余金额')+1).map(c=>c.v),[paid,status,balance]);assert(!r.issues.some(q=>['amount','settlement'].includes(q.kind)));
  }

@@ -32,7 +32,7 @@ function row(name,amount,flag,oa,due,extra={}) {
 function fixture() {
   const records = {
     李奇: [row('空OA唯一候选',100,'否','','2026-11-30',{'合同总金额':1000,'已付金额':300,'剩余金额':700,'是否结清':'否'}),row('空白分类多候选',101,'　\n','　','2026-11-21'),row('谈判无OA排除',201,'是','','2026-11-05'),row('谈判有OA排除',202,'是',flowCode(202),'2026-11-06'),row('月底先录入',106,'否','','2026-10-31'),row('调整后同申请周',107,'否','','2026-10-20')],
-    徐英: [row('有OA已结清',102,'否',flowCode(102),'2026-11-22',{'已付金额':102,'剩余金额':0,'是否结清':'是'}),row('零额缺日期',0,'','','')],
+    徐英: [row('有OA已结清',102,'否',flowCode(102),'2026-11-22',{'已付金额':102,'剩余金额':0,'是否结清':'承兑结清'}),row('零额缺日期',0,'','','')],
     邢芳芳: [row('台账否命中谈判表',103,'否','','月底协商')],
     操思敏: [row('台账空申请分类谈判',104,'',flowCode(104),'2026-11-24')],
     孙立柱: [row('别名表头本行日期',105,'否','','2026-11-25')]
@@ -80,6 +80,7 @@ function fixture() {
     }
     assert.deepEqual(['合同总金额','已付金额','剩余金额','是否结清'].map(h=>find('空OA唯一候选')[col(h)]),[1000,300,700,'否']);
     assert.equal(find('有OA已结清')[col('合同编号')],flowCode(102));assert.equal(find('有OA已结清')[col('流程编号')],flowCode(102));assert.equal(find('有OA已结清')[col('已付金额')],102);assert.equal(find('有OA已结清')[col('剩余金额')],0);
+    assert.equal(find('有OA已结清')[col('是否结清')],'是','承兑结清按已结清处理');
     assert.equal(find('零额缺日期')[col('本次申请付款金额')],0);assert.equal(find('零额缺日期')[col('是否结清')],'是');assert.equal(find('零额缺日期')[col('申请付款的日期')],'2026/12/21周');
     for(const [name,header,iso] of [['空OA唯一候选','应付时间','2026-11-25'],['零额缺日期','预估时间','2027-01-01'],['空OA唯一候选','开票时间','2026-11-01'],['空OA唯一候选','登记月份','2026-11-01'],['空OA唯一候选','申请日期','2026-10-10']])assertNativeDate(sheet,name,header,iso);
     assert.equal(find('空OA唯一候选')[col('登记月份')],'2026年11月');assert.equal(find('空OA唯一候选')[col('开票时间')],'2026年11月1日');assert.equal(find('空OA唯一候选')[col('申请日期')],'2026年10月10日');
@@ -94,6 +95,7 @@ function fixture() {
     }
     const preview=await frame.locator('#normalPreview tbody tr').evaluateAll(nodes=>nodes.map(row=>[...row.cells].map(cell=>cell.textContent)));
     assert.deepEqual(preview.map(row=>row[col('供应商全称')]),expectedOrder,'预览与导出排序一致');
+    assert.equal(preview.find(row=>row[col('供应商全称')]==='有OA已结清')[col('是否结清')],'是','承兑结清预览与下载一致');
     for(const record of rows){const shown=preview.find(row=>row[col('供应商全称')]===record[col('供应商全称')]);for(const key of ['合同编号','付款事由',...DATE_HEADERS,...FLOW])assert.equal(shown[col(key)],String(record[col(key)]));}
     for(const [r,record] of rows.entries())assert.equal(preview.find(row=>row[col('供应商全称')]===record[col('供应商全称')])[col('本次申请付款金额')],X.utils.format_cell(sheet[X.utils.encode_cell({r:r+1,c:col('本次申请付款金额')})]),'金额列预览和导出格式一致');
     const redRow=rows.indexOf(find('空OA唯一候选'))+2;
