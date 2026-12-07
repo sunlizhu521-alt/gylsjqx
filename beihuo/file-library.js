@@ -646,6 +646,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
     const columnMap = buildColumnMapByAliases(rows[headerIndex], {
       applicant: TABLE_FIELD_ALIASES.demandApplicant,
       oaProcessNo: TABLE_FIELD_ALIASES.demandProcessNo,
+      sourceSku: ["SKU", "下单SKU"],
       stockReason: TABLE_FIELD_ALIASES.demandStockReason,
       purchaseEntity: TABLE_FIELD_ALIASES.demandPurchaseEntity,
       requiredReadyDate: TABLE_FIELD_ALIASES.demandRequiredReadyDate,
@@ -713,6 +714,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
         oaMaterialCode,
         materialCodeIssue,
         sku: category.sku || "",
+        sourceSku: getCellValue(row, columnMap.sourceSku),
         materialCodeValid: materialCodeIssue ? "待核对" : divisionIndex.materialCodes.has(oaMaterialKey) ? "是" : "否",
         materialName: category.materialName || "",
         quantity,
@@ -1822,20 +1824,17 @@ async function downloadReviewWorkbook() {
   // allocation validation or the current filters prevent a normal export.
   const rows = state.demandRows.filter(row => row.materialCodeValid === "待核对").map(row => ({
     ...row,
-    purchaseEntity: usesRowEditor() ? row.purchaseEntity : row.purchaseEntity || state.purchaseEntityOverride,
-    reviewSource: (row.sourceRows?.length ? row.sourceRows : [row]).map(source =>
-      `${source.sourceFile || ""} / ${source.sourceSheet || ""} 第 ${source.sourceRowNumber ?? ""} 行`
-    ).join("；"),
+    sku: row.sku || row.sourceSku || "",
   }));
   if (!rows.length) return;
   const category = currentCategory().label;
   const shortName = state.filenameShortName || defaultAllocationName(state.records.get(currentCategory().slotId)?.name);
   const columns = [
-    ...(state.activeCategory === "electronic" ? DETAIL_COLUMNS.flatMap(column => column.key === "materialName"
-      ? [column, { key: "specification", label: "规格型号" }, { key: "unit", label: "单位" }] : [column]) : DETAIL_COLUMNS),
-    { key: "oaMaterialCode", label: "备货OA的物料编码" },
-    { key: "materialCodeIssue", label: "待核对原因" },
-    { key: "reviewSource", label: "来源文件及行号" },
+    { key: "oaProcessNo", label: "流程编号" },
+    { key: "applicant", label: "申请人" },
+    { key: "oaMaterialCode", label: "识别码" },
+    { key: "sku", label: "SKU" },
+    { key: "quantity", label: "数量" },
   ];
   state.exporting = true; updateDemandMetrics();
   try {
@@ -1971,7 +1970,7 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
     const daysColumn = columns.findIndex(column => column.key === "deliveryDays");
     const orderNoColumn = columns.findIndex(column => column.key === "purchaseOrderNo");
-    for (let r = 1; r < sheetRows.length; r++) {
+    for (let r = 1; deliveryColumn >= 0 && r < sheetRows.length; r++) {
       const address = window.XLSX.utils.encode_cell({ r, c: deliveryColumn });
       const row = buyerRows[r - 1];
       // 手填或来源已有的交期保留；空白或由天数计算的交期才使用联动公式。
