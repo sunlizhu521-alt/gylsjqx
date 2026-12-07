@@ -20,6 +20,12 @@ function fixture({term,negTerm,owners={}}={}){
 }
 const normalRow=r=>Object.fromEntries(r.normalHeaders.map((h,c)=>[h,r.normalRows[0][c]]));
 const negRow=r=>Object.fromEntries(r.negotiated.headers.map((h,c)=>[h,r.negotiated.rows[0][c]]));
+function addSupplierTerm(input,term,{owner='李奇',supplier='合成谈判供应商'}={}){
+ const name=input.ledger.book.SheetNames.find(n=>n.startsWith('对账明细-'+owner)),sheet=input.ledger.book.Sheets[name];
+ const headers=[...LH,'账期'];X.utils.sheet_add_aoa(sheet,[headers],{origin:'A1'});
+ const record={'供应商名称':supplier,'付款主体':'迈德斯特','申请付款金额':999,'是否谈判付款':'是','账期':term};
+ X.utils.sheet_add_aoa(sheet,[headers.map(h=>record[h]??'')],{origin:-1});
+}
 
 test('两张付款表前八列一致，OA编号映射合同编号，其他正常付款字段保留',()=>{
  const input=fixture({term:'月结30天',negTerm:'90天',owners:{跟单员:'原谈判对接人'}}),before=JSON.stringify(input),r=C.build(input),normal=normalRow(r),neg=negRow(r);
@@ -34,8 +40,8 @@ test('两张付款表前八列一致，OA编号映射合同编号，其他正常
  assert.equal(JSON.stringify(input),before);
 });
 
-test('正常付款账期区分缺列、空白、零值、文本及有效公式缓存，不移动源列',()=>{
- for(const [term,expected] of [[undefined,''],['',''],[0,0],['45天','45天'],[{t:'n',f:'15+15',v:30},30],[{t:'s',f:'"月结"&"60天"',v:'月结60天'},'月结60天']]){
+test('正常付款纯数字账期按票到天数显示，保留零值、文字条款及公式结果，不改动来源',()=>{
+ for(const [term,expected] of [[undefined,''],['',''],[0,'票到0天'],[30,'票到30天'],[60,'票到60天'],['30','票到30天'],[' ３０.００　','票到30天'],['45天','45天'],['月结30天','月结30天'],['票到30天','票到30天'],['30/60天','30/60天'],['3 0','3 0'],[-30,-30],[30.5,30.5],['50%承兑','50%承兑'],[true,true],[{t:'n',f:'15+15',v:30},'票到30天'],[{t:'s',f:'"30"',v:'30'},'票到30天'],[{t:'s',f:'"月结"&"60天"',v:'月结60天'},'月结60天']]){
   const input=fixture({term}),before=JSON.stringify(input),r=C.build(input),cell=normalRow(r)['账期'];
   assert.equal(cell.v,expected);assert.equal(cell.t,typeof expected==='number'?'n':'s');assert.equal(cell.f,undefined);
   assert(!r.issues.some(q=>q.message.includes('账期')));assert.equal(JSON.stringify(input),before);
@@ -50,7 +56,7 @@ test('正常付款账期公式错误或缺少计算结果必须提示来源，�
  }
 });
 
-test('谈判账期仅保留源值，零值及公式不被台账覆盖；手工列、批次和公式仍保留源坐标',()=>{
+test('无匹配供应商账期时保留谈判源值；手工列、批次和公式仍保留源坐标',()=>{
  for(const negTerm of [undefined,'',0,'按合同', {t:'n',v:90,f:'30*3'}, {t:'e',v:23,f:'A99',w:'#REF!'}]){
   const input=fixture({term:30,negTerm}),sheet=input.negotiated.book.Sheets['11月谈判付款主表'];
   sheet.M2={t:'n',v:200,f:'SUM(O2:O2)'};sheet.O2.c=[{a:'手工',t:'人工付款批注'}];sheet.O2.s={fill:{fgColor:{rgb:'FF8800'}}};
@@ -60,6 +66,53 @@ test('谈判账期仅保留源值，零值及公式不被台账覆盖；手工�
   assert.deepEqual(n.columnOrder.slice(8),n.headers.map((_,c)=>c).filter(c=>!n.leadingColumns.includes(c)));
   assert.equal(n.columnOrder.length,n.headers.length);assert.equal(new Set(n.columnOrder).size,n.headers.length);assert.equal(JSON.stringify(input),before);
  }
+});
+
+test('谈判账期跨人员按供应商取台账，不要求付款主体、OA号或金额相同',()=>{
+ for(const owner of C.PEOPLE)for(const [term,expected] of [[30,'票到30天'],['60','票到60天'],[0,'票到0天'],['月结45天','月结45天'],[{t:'n',v:90,f:'30*3'},'票到90天']]){
+  const input=fixture({negTerm:'旧账期'});addSupplierTerm(input,term,{owner,supplier:' 合成谈判供应商 '});
+  const before=JSON.stringify(input),result=C.build(input),row=negRow(result);
+  assert.equal(row.账期.v,expected);assert.equal(row.账期.f,undefined);assert.equal(row.账期.t,'s');
+  assert.equal(row.应付时间.v,'2027年2月1日');assert.equal(row.付款主体.v,'国源');assert.equal(row.本次申请付款金额.v,200);
+  assert(!result.issues.some(q=>q.kind==='payment-terms'));assert.equal(JSON.stringify(input),before);
+ }
+});
+
+test('同供应商一致账期去重，空白忽略；不同供应商及缺失账期不能覆盖谈判原值',()=>{
+ const input=fixture({negTerm:'旧账期'});
+ for(const [owner,term] of [['李奇',30],['徐英','30'],['操思敏','票到30天'],['孙立柱',' ３０.００ '],['邢芳芳','']])addSupplierTerm(input,term,{owner});
+ let result=C.build(input);assert.equal(negRow(result).账期.v,'票到30天');assert(!result.issues.some(q=>q.kind==='payment-terms'));
+ const missing=fixture({negTerm:'旧账期'});addSupplierTerm(missing,'');addSupplierTerm(missing,60,{supplier:'合成谈判供应商分公司'});
+ result=C.build(missing);assert.equal(negRow(result).账期.v,'旧账期');assert(!result.issues.some(q=>q.kind==='payment-terms'));
+});
+
+test('同供应商不同账期提示全部候选和来源，确认后填充；失效选择不能自动套用',()=>{
+ const input=fixture({negTerm:'原手填'});addSupplierTerm(input,30);addSupplierTerm(input,60,{owner:'徐英'});
+ const before=JSON.stringify(input),first=C.build(input),problem=first.issues.find(q=>q.kind==='payment-terms');
+ assert(problem);assert.equal(problem.resolved,false);assert.equal(negRow(first).账期.v,'原手填');assert.equal(problem.choices.length,3);
+ const choice=problem.choices.find(c=>c.label.startsWith('票到60天'));assert.match(choice.label,/本次台账.xlsx \/ 对账明细-徐英1101 第 3 行/);
+ let result=C.build(input,{[problem.id]:[choice.value]});assert.equal(negRow(result).账期.v,'票到60天');assert(result.issues.find(q=>q.id===problem.id).resolved);
+ result=C.build(input,{[problem.id]:['keep']});assert.equal(negRow(result).账期.v,'原手填');assert(result.issues.find(q=>q.id===problem.id).resolved);
+ assert.equal(JSON.stringify(input),before);
+ input.ledger.book.Sheets['对账明细-徐英1101'].Q3.v=90;
+ result=C.build(input,{[problem.id]:[choice.value]});assert(!result.issues.find(q=>q.id===problem.id).resolved);assert.equal(negRow(result).账期.v,'原手填');
+});
+
+test('供应商账期错误或公式无结果不能自动选取；有效候选经确认才使用',()=>{
+ for(const term of [{t:'n',f:'A99'},{t:'e',f:'A99',v:23,w:'#REF!'}]){
+  const input=fixture({negTerm:'原手填'});addSupplierTerm(input,term);addSupplierTerm(input,30,{owner:'徐英'});
+  const result=C.build(input),problem=result.issues.find(q=>q.kind==='payment-terms');
+  assert(problem&&!problem.resolved);assert.match(problem.message,/对账明细-李奇 第 2 行/);assert.equal(negRow(result).账期.v,'原手填');
+  const selected=problem.choices.find(c=>c.label.startsWith('票到30天'));
+  assert.equal(negRow(C.build(input,{[problem.id]:[selected.value]})).账期.v,'票到30天');
+ }
+});
+
+test('合并账期不能静默覆盖多行，必须提示取消合并或确认保留原值',()=>{
+ const input=fixture({negTerm:'合并手填'});addSupplierTerm(input,30);
+ const sheet=input.negotiated.book.Sheets['11月谈判付款主表'];sheet['!merges']=[{s:{r:1,c:16},e:{r:2,c:16}}];sheet['!ref']='A1:Q3';
+ const before=JSON.stringify(input),result=C.build(input),problem=result.issues.find(q=>q.id.startsWith('payment-terms-merge:'));
+ assert(problem&&!problem.resolved);assert.equal(negRow(result).账期.v,'合并手填');assert.equal(JSON.stringify(input),before);
 });
 
 test('谈判对接人依原列优先级，不从创建人或台账借值，未选中人员列原样保留',()=>{

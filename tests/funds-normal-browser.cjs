@@ -4,7 +4,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const X = require('../vendor/xlsx.full.min.js'), C = require('../funds-core.js');
 const base = process.env.QA_URL || 'http://127.0.0.1:8963/';
 const FLOW = ['当前节点','未操作者','流程状态','申请人','流程编号'];
-const LH = ['登记月份','供应商名称','付款主体','对公付款0A流程号','开票时间','开票金额','摘要','申请付款金额','应付款时间','单据号【财务应付单】','OA合同编号','合同总金额','已付金额','是否结清','剩余金额','是否谈判付款','是否提交付款申请单',...FLOW,'预估付款时间'];
+const LH = ['登记月份','供应商名称','付款主体','对公付款0A流程号','开票时间','开票金额','摘要','申请付款金额','应付款时间','单据号【财务应付单】','OA合同编号','合同总金额','已付金额','是否结清','剩余金额','是否谈判付款','是否提交付款申请单',...FLOW,'预估付款时间','账期'];
 const AH = ['申请日期','供应商名称','付款主体','流程编码','申请付款金额','付款分类'];
 const OH = ['流程编号','收款单位','付款金额',...FLOW.slice(0,4)];
 const DATE_HEADERS = new Set(['登记月份','应付时间','预估时间','开票时间','申请日期','申请付款的日期']);
@@ -42,6 +42,7 @@ function fixture() {
     const aliases=name==='孙立柱'?LH.map(h=>h==='应付款时间'?'应付时间':h==='对公付款0A流程号'?'对公付款OA流程号':h):LH;
     const sheet=X.utils.aoa_to_sheet([aliases,...records[name].map(record=>LH.map(header=>record[header]??''))]);
     if(name==='李奇'){sheet['!merges']=[{s:{r:3,c:15},e:{r:4,c:15}}];delete sheet.P5;}
+    for(let r=1;r<=records[name].length;r++)sheet['X'+(r+1)]={t:'n',v:records[name][r-1]['申请付款金额']===0?0:30};
     if(name==='徐英')sheet.W3={t:'n',v:46388,f:'DATE(2027,1,1)',z:'yyyy-mm-dd'};
     X.utils.book_append_sheet(ledger,sheet,'对账明细-'+name);
   }
@@ -51,6 +52,7 @@ function fixture() {
   ]);
   const oa=X.utils.book_new();append(oa,'Sheet0',OH,[[100,'空OA唯一候选',100],[101,'空白分类多候选',101],[111,'空白分类多候选',101],[102,'有OA已结清',102],[103,'台账否命中谈判表',103],[104,'台账空申请分类谈判',104],[105,'别名表头本行日期',105],[202,'谈判有OA排除',202]].map(([id,name,amount])=>({'流程编号':flowCode(id),'收款单位':name,'付款金额':amount,'当前节点':'财务审核','未操作者':'合成人员','流程状态':'未归档','申请人':'合成申请人'})));
   const negotiated=X.utils.book_new();append(negotiated,'谈判付款',[...LH,'是否谈判分批'],[row('台账否命中谈判表',103,'是',flowCode(103),'2026-12-31',{'是否提交付款申请单':'未提交','是否谈判分批':'是'})]);
+  negotiated.Sheets.谈判付款.X2={t:'s',v:'旧账期90天'};
   return {ledger,applications,oa,negotiated,records};
 }
 (async()=>{
@@ -101,10 +103,26 @@ function fixture() {
     const redRow=rows.indexOf(find('空OA唯一候选'))+2;
     assert(/^FF0000$/.test(sheet['A'+redRow].s.fgColor.rgb),'已匹配纸质申请行标红，排序后跟随记录');
     assert.equal(book.Sheets.谈判付款.G2.v,'2026-12-31','谈判原应付日期保留');
+    assert.equal(book.Sheets.谈判付款.H2.v,'票到30天','谈判账期按供应商取台账，覆盖旧账期');
+    assert.equal(await frame.locator('#negotiatedPreview tbody tr').first().locator('td').nth(7).innerText(),'票到30天');
+    for(const record of rows)assert.equal(record[col('账期')],record[col('本次申请付款金额')]===0?'票到0天':'票到30天');
+    for(const shown of preview)assert.equal(shown[col('账期')],shown[col('供应商全称')]==='零额缺日期'?'票到0天':'票到30天');
     const progress=X.utils.sheet_to_json(book.Sheets.付款进度整理,{defval:''});assert.equal(progress.find(row=>row.供应商名称==='空OA唯一候选').应付时间,'','付款进度的台账匹配规则不变，原OA号空白时不借用正常付款的日期');
     assert.equal(data.ledger.Sheets['对账明细-李奇'].I2.v,'2026-11-30');assert.equal(data.ledger.Sheets['对账明细-李奇'].I6.v,'2026-10-31','上传源台账不改写');
     assert.equal(await frame.locator('#pendingCount').innerText(),'0');
     assert.doesNotMatch(await frame.locator('#classificationSummary').innerText(),/无对公付款 OA 号未纳入/);
+
+    const conflict=X.read(encode(data.ledger),{cellNF:true}),extra=row('台账否命中谈判表',999,'是','','2026-12-25',{'付款主体':'另一主体','账期':60});
+    X.utils.sheet_add_aoa(conflict.Sheets['对账明细-李奇'],[LH.map(h=>extra[h]??'')],{origin:-1});
+    await upload('ledger',conflict);await analyze();
+    const termIssue=frame.locator('[data-issue-id^="payment-terms:"]');assert.equal(await termIssue.count(),1);assert(await frame.locator('#download').isDisabled());
+    const selected=await termIssue.locator('select option').evaluateAll(options=>options.find(o=>o.textContent.includes('票到60天')).value);
+    await termIssue.locator('select').selectOption(selected);
+    const chosen=await download();assert.equal(chosen.Sheets.谈判付款.H2.v,'票到60天');assert.equal(await frame.locator('#negotiatedPreview tbody tr').first().locator('td').nth(7).innerText(),'票到60天');
+    const reuploaded=X.utils.book_new();X.utils.book_append_sheet(reuploaded,chosen.Sheets.谈判付款,'谈判付款');
+    await upload('negotiated',reuploaded);await upload('ledger',data.ledger);await analyze();
+    assert.equal((await download()).Sheets.谈判付款.H2.v,'票到30天','重上传时重新按当前台账账期填充');
+    await upload('negotiated',data.negotiated);
 
     const bad=X.read(encode(data.ledger),{cellNF:true});
     bad.Sheets['对账明细-李奇'].P2={t:'s',v:'待定'};
