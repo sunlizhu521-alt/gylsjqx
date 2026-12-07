@@ -8,6 +8,7 @@ const tools = [
   { id: 'seal', icon: '章', title: '检验报告单-电子章', status: '可用-品质', desc: '旋正检验报告图片，加盖内置质检合格章，下载 JPG。', href: 'quality-seal.html' },
   { id: 'beihuo', icon: '备', title: '备货分配', status: '可用', desc: '上传备货需求和维度表，匹配采购分工、汇总数量并导出分配明细。', href: 'beihuo/index.html' },
   { id: 'stock-ship', icon: '货', title: '备货&发货整理', status: '可用', desc: '读取备货和发货文件夹，整理两张明细表并按所选月份命名下载。', href: 'stock-ship.html' },
+  { id: 'shipping-forecast', icon: '预', title: '计划部-发货预估', status: '可用', desc: '关联采购分工和商品资料，按跟单员、产品线、系列及供应商筛选发货预估。', href: 'shipping-forecast.html' },
   { id: 'kingdee-purchase', icon: '采', title: '金蝶采购订单和采购入库单', status: '可用', desc: '按月汇总采购和入库数量，关联订单核对交货日期，维度文件可缓存。', href: 'kingdee-purchase.html' },
   { id: 'supplier-balances', icon: '往', title: '供应商往来款分析', status: '可用', desc: '汇总供应商采购应付金额和入库数量，按金额分档并追溯来源。', href: 'supplier-balances.html' },
   { id: 'product-dimension', icon: '维', title: '维护商品维度表', status: '可用', desc: '学习已有商品资料，补全空白分类并更新日期公式；可选追加新物料。', href: 'product-dimension.html' },

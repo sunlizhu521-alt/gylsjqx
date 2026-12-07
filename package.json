@@ -39,6 +39,7 @@
     "test:payment-oa-browser": "node tests/payment-oa-browser.cjs",
     "build": "node scripts/build-site.cjs",
     "test:homepage-state-browser": "node tests/homepage-state-browser.cjs",
+    "test:shipping-forecast-browser": "node tests/shipping-forecast-browser.cjs",
     "test:browser:all": "node scripts/test-browsers.cjs",
     "test:beihuo-b2b-edit-browser": "node beihuo/tests/b2b-edit-browser.cjs",
     "test:beihuo-category-pages-browser": "node beihuo/tests/category-pages-browser.cjs",
