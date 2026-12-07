@@ -31,7 +31,7 @@ function allocationRecord(rows, sheetName = '需求') {
   return { name: `${sheetName}.xlsx`, file: { name: `${sheetName}.xlsx`, arrayBuffer: async () => bytes } };
 }
 
-test('四类待核对仅导出指定五列，跨筛选分页并保留编号、SKU、零值和未知数量', async () => {
+test('四类待核对仅导出指定六列，跨筛选分页并保留编号、SKU、品名、零值和未知数量', async () => {
   for (const category of ['regular', 'b2b', 'electronic', 'parts']) {
     const { context, elements, run } = loadApp();
     context.category = category;
@@ -39,6 +39,7 @@ test('四类待核对仅导出指定五列，跨筛选分页并保留编号、SK
       materialCodeValid: i < 21 ? '待核对' : i === 21 ? '是' : '否',
       materialCode: '', oaMaterialCode: '000' + i, quantityNumber: i === 0 ? 0 : i === 1 ? NaN : 1.5,
       oaProcessNo: '000123', applicant: '申请人甲', sku: i === 1 ? '' : '手填SKU', sourceSku: '原始SKU',
+      materialName: i === 0 ? '已填品名' : '', sourceMaterialName: i === 1 ? '原始品名' : '',
       quantity: i === 1 ? '' : undefined, materialCodeIssue: '正确物料编码冲突',
       supplierDeliveryDate: '2026-12-20', supplierRemarks: '人工保留', purchaseOrderNo: '000123',
       specification: '规格甲', unit: '件',
@@ -56,8 +57,8 @@ test('四类待核对仅导出指定五列，跨筛选分页并保留编号、SK
     assert.deepEqual(Array.from(book.SheetNames), ['待核对']);
     const sheet = book.Sheets['待核对'], data = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
     const value = (row, label) => data[row][data[0].indexOf(label)];
-    assert.deepEqual(Array.from(data[0]), ['流程编号', '申请人', '识别码', 'SKU', '数量']);
-    assert.equal(sheet['!ref'], 'A1:E22');
+    assert.deepEqual(Array.from(data[0]), ['流程编号', '申请人', '识别码', 'SKU', '品名', '数量']);
+    assert.equal(sheet['!ref'], 'A1:F22');
     assert.equal(data.length, 22);
     assert.equal(value(1, '数量'), 0); assert.equal(value(2, '数量'), ''); assert.equal(value(3, '数量'), 1.5);
     assert.equal(value(1, '流程编号'), '000123');
@@ -65,6 +66,9 @@ test('四类待核对仅导出指定五列，跨筛选分页并保留编号、SK
     assert.equal(value(1, '识别码'), '0000');
     assert.equal(value(1, 'SKU'), '手填SKU');
     assert.equal(value(2, 'SKU'), '原始SKU');
+    assert.equal(value(1, '品名'), '已填品名');
+    assert.equal(value(2, '品名'), '原始品名');
+    assert.equal(value(3, '品名'), '');
     assert.equal(sheet['!autofilter'].ref, sheet['!ref']);
     assert.equal(shapes[0].review, true);
     assert.match(name, /-待核对.xlsx$/);
@@ -230,7 +234,7 @@ test('missing, blank, conflicting division mappings retain rows and report deman
   const { context, elements, run } = loadApp();
   context.records = {
     purchaseDivision: allocationRecord([[], ['备货OA物料编码', '正确物料编码', '采购下单人'], [], ['0099', '', '旧采购人']], '产品线明细'),
-    demand: allocationRecord([[], ['物料编码', '数量', '申请人', 'SKU'], [], ['0099', 0, '采购甲', '原始SKU'], ['0099', 1.5, '采购甲'], ['0088', '', '']]),
+    demand: allocationRecord([[], ['物料编码', '数量', '申请人', 'SKU', '品名'], [], ['0099', 0, '采购甲', '原始SKU', '原始品名'], ['0099', 1.5, '采购甲'], ['0088', '', '']]),
   };
   let rows = await run('buildDemandAllocationRows(records)');
   assert.equal(rows.length, 3);
@@ -239,6 +243,7 @@ test('missing, blank, conflicting division mappings retain rows and report deman
   ]);
   assert.equal(rows[0].quantityNumber, 0);
   assert.equal(rows[0].sourceSku, '原始SKU');
+  assert.equal(rows[0].sourceMaterialName, '原始品名');
   assert.equal(rows[0].sku, '', '未确认映射不改变普通分配的 SKU 规则，来源 SKU 仅用于待核对导出');
   assert.equal(rows[1].quantityNumber, 1.5);
   assert(Number.isNaN(rows[2].quantityNumber));

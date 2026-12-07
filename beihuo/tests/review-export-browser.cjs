@@ -34,7 +34,7 @@ function file(name, rows, sheetName = '数据') {
       await page.locator(`#category-tab-${category}`).click();
       await page.waitForFunction(category => state.activeCategory === category && !state.loading, category);
       await upload(slot, file('合成' + label + '.xlsx', [
-        ['识别码', '数量', '申请人', '流程编号', '采购主体', '物料名称', '供应商反馈交期', '供应商备注', '规格型号', '单位', 'SKU'],
+        ['识别码', '数量', '申请人', '流程编号', '采购主体', '品名', '供应商反馈交期', '供应商备注', '规格型号', '单位', 'SKU'],
         ...Array.from({ length: 21 }, (_, i) => ['00' + i, i === 0 ? 0 : i === 1 ? '未知' : 1.5, '张三', 'OA' + i, '主体甲', '物料' + i, '2026-12-20', '手工保留内容', '规格甲', '件', '源SKU' + i]),
         ['GOOD', 10, '张三', 'OA正常', '主体甲', '正常物料'],
       ]));
@@ -54,8 +54,8 @@ function file(name, rows, sheetName = '数据') {
       assert.deepEqual(book.SheetNames, ['待核对']);
       const sheet = book.Sheets['待核对'], rows = X.utils.sheet_to_json(sheet, { header: 1, defval: '' });
       const value = (r, name) => rows[r][rows[0].indexOf(name)];
-      assert.deepEqual(rows[0], ['流程编号', '申请人', '识别码', 'SKU', '数量']);
-      assert.equal(sheet['!ref'], 'A1:E22');
+      assert.deepEqual(rows[0], ['流程编号', '申请人', '识别码', 'SKU', '品名', '数量']);
+      assert.equal(sheet['!ref'], 'A1:F22');
       assert.equal(rows.length, 22);
       assert.equal(value(1, '数量'), 0); assert.equal(value(2, '数量'), ''); assert.equal(value(3, '数量'), 1.5);
       assert.equal(sheet[X.utils.encode_cell({ r: 3, c: rows[0].indexOf('数量') })].z, '0');
@@ -63,6 +63,7 @@ function file(name, rows, sheetName = '数据') {
       assert.equal(value(1, '流程编号'), 'OA0');
       assert.equal(value(1, '申请人'), '张三');
       assert.equal(value(1, 'SKU'), '源SKU0');
+      assert.equal(value(1, '品名'), '物料0');
       assert.deepEqual(rows.slice(1).map(row => row[2]), Array.from({ length: 21 }, (_, i) => '00' + i));
       assert.equal(sheet['!autofilter'].ref, sheet['!ref']);
       assert.equal(Object.values(sheet).some(cell => cell?.f), false);
@@ -79,6 +80,6 @@ function file(name, rows, sheetName = '数据') {
     await page.locator('#downloadReviewButton').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(os.tmpdir(), 'beihuo-review-export.png') });
     assert.deepEqual(errors, []);
-    console.log('PASS four-category upload, exact five-column pending export across filters/pages, original identifiers and SKU, zero/blank/precision, integer formatting, filters, wrap and no formulas');
+    console.log('PASS four-category upload, exact six-column pending export across filters/pages, original identifiers, SKU and product name, zero/blank/precision, integer formatting, filters, wrap and no formulas');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

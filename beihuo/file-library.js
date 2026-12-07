@@ -656,6 +656,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
     columnMap.purchaseEntity = findExactHeaderColumnIndex(rows[headerIndex], "采购主体") ?? columnMap.purchaseEntity;
     columnMap.supplierDeliveryDate = findExactHeaderColumnIndex(rows[headerIndex], "供应商反馈交期");
     columnMap.supplierRemarks = findExactHeaderColumnIndex(rows[headerIndex], "供应商备注");
+    columnMap.sourceMaterialName = rows[headerIndex].findIndex(value => ["品名", "物料名称", "产品名称", "商品名称", "名称"].includes(normalizeDemandHeader(value)));
     // 需求表只提供 OA 原编码；正确编码必须来自采购分工明细。
     columnMap.oaMaterialCode = findOaMaterialCodeColumn(rows[headerIndex], TABLE_FIELD_ALIASES.demandMaterialCode);
     columnMap.quantity = findDemandQuantityColumnIndex(rows[headerIndex], columnMap);
@@ -715,6 +716,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
         materialCodeIssue,
         sku: category.sku || "",
         sourceSku: getCellValue(row, columnMap.sourceSku),
+        sourceMaterialName: getCellValue(row, columnMap.sourceMaterialName),
         materialCodeValid: materialCodeIssue ? "待核对" : divisionIndex.materialCodes.has(oaMaterialKey) ? "是" : "否",
         materialName: category.materialName || "",
         quantity,
@@ -803,7 +805,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       buyer: ["对接采购", ...TABLE_FIELD_ALIASES.divisionBuyer],
       deliveryDays: ["交付天数"],
       supplierDeliveryDate: ["供应商反馈交期"], supplierRemarks: ["供应商备注"],
-      materialName: ["产品名称", "物料名称", "名称"], sku: ["SKU"],
+      materialName: ["产品名称", "物料名称", "品名", "名称"], sku: ["SKU"],
       ...(electronic ? { specification: ["规格型号"], unit: ["单位"] } : {}),
     });
     cols.oaMaterialCode = findOaMaterialCodeColumn(header, TABLE_FIELD_ALIASES.demandMaterialCode);
@@ -1825,6 +1827,7 @@ async function downloadReviewWorkbook() {
   const rows = state.demandRows.filter(row => row.materialCodeValid === "待核对").map(row => ({
     ...row,
     sku: row.sku || row.sourceSku || "",
+    materialName: row.materialName || row.sourceMaterialName || "",
   }));
   if (!rows.length) return;
   const category = currentCategory().label;
@@ -1834,6 +1837,7 @@ async function downloadReviewWorkbook() {
     { key: "applicant", label: "申请人" },
     { key: "oaMaterialCode", label: "识别码" },
     { key: "sku", label: "SKU" },
+    { key: "materialName", label: "品名" },
     { key: "quantity", label: "数量" },
   ];
   state.exporting = true; updateDemandMetrics();
