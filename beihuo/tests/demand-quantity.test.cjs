@@ -31,6 +31,95 @@ function allocationRecord(rows, sheetName = '需求') {
   return { name: `${sheetName}.xlsx`, file: { name: `${sheetName}.xlsx`, arrayBuffer: async () => bytes } };
 }
 
+test('四类待核对导出跨筛选分页，保留零值、未知数量、人工填写与全部来源', async () => {
+  for (const category of ['regular', 'b2b', 'electronic', 'parts']) {
+    const { context, elements, run } = loadApp();
+    context.category = category;
+    context.rows = Array.from({ length: 23 }, (_, i) => ({
+      materialCodeValid: i < 21 ? '待核对' : i === 21 ? '是' : '否',
+      materialCode: '', oaMaterialCode: '000' + i, quantityNumber: i === 0 ? 0 : i === 1 ? NaN : 1.5,
+      quantity: i === 1 ? '' : undefined, materialCodeIssue: '正确物料编码冲突',
+      supplierDeliveryDate: '2026-12-20', supplierRemarks: '人工保留', purchaseOrderNo: '000123',
+      specification: '规格甲', unit: '件',
+      sourceRows: [{ sourceFile: '原表.xlsx', sourceSheet: '需求', sourceRowNumber: i + 2 },
+        { sourceFile: '第二份.xlsx', sourceSheet: '需求二', sourceRowNumber: i + 100 }],
+    }));
+    const before = JSON.stringify(context.rows);
+    context.writeStyledDetailWorkbook = async (book, shapes, name) => { context.exported = { book, shapes, name }; };
+    run('state.activeCategory = category; state.demandRows = rows; state.filteredRows = []; state.currentPage = 2; state.purchaseEntityOverride = "手填主体"; updateDemandMetrics()');
+    assert.equal(elements.get('#downloadDetailButton').disabled, true);
+    assert.equal(elements.get('#downloadReviewButton').disabled, false);
+    assert.equal(elements.get('#downloadReviewButton').textContent, '导出本类全部待核对（21）');
+    await run('downloadReviewWorkbook()');
+    const { book, shapes, name } = context.exported;
+    assert.deepEqual(Array.from(book.SheetNames), ['待核对']);
+    const sheet = book.Sheets['待核对'], data = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+    const value = (row, label) => data[row][data[0].indexOf(label)];
+    assert.equal(data.length, 22);
+    assert.equal(value(1, '数量'), 0); assert.equal(value(2, '数量'), ''); assert.equal(value(3, '数量'), 1.5);
+    assert.equal(value(1, '备货OA的物料编码'), '0000');
+    assert.equal(value(1, '采购单订单号'), '000123');
+    assert.equal(value(1, '供应商备注'), '人工保留');
+    assert.equal(value(1, '供应商反馈交期'), '2026-12-20');
+    assert.equal(value(1, '待核对原因'), '正确物料编码冲突');
+    assert.match(value(1, '来源文件及行号'), /原表.xlsx \/ 需求 第 2 行；第二份.xlsx \/ 需求二 第 100 行/);
+    assert.equal(value(1, '采购主体'), ['regular', 'parts'].includes(category) ? '手填主体' : '');
+    if (category === 'electronic') { assert.equal(value(1, '规格型号'), '规格甲'); assert.equal(value(1, '单位'), '件'); }
+    assert.equal(sheet['!autofilter'].ref, sheet['!ref']);
+    assert.equal(shapes[0].review, true);
+    assert.match(name, /-待核对.xlsx$/);
+    assert.equal(Object.values(sheet).some(cell => cell?.f), false);
+    assert.equal(JSON.stringify(context.rows), before);
+    assert.equal(run('state.exporting'), false);
+  }
+});
+
+test('待核对导出无记录、重新计算中或文件更新中不下载', async () => {
+  const { context, elements, run } = loadApp();
+  let writes = 0;
+  context.writeStyledDetailWorkbook = async () => { writes++; };
+  run('updateDemandMetrics()');
+  assert.equal(elements.get('#downloadReviewButton').disabled, true);
+  await run('downloadReviewWorkbook()');
+  run('state.demandRows = [{materialCodeValid:"待核对"}]');
+  for (const flag of ['state.dirty', 'state.loading', 'state.exporting', 'libraryPending']) {
+    run(`${flag} = 1; updateDemandMetrics()`);
+    assert.equal(Boolean(elements.get('#downloadReviewButton').disabled), true, flag);
+    await run('downloadReviewWorkbook()');
+    run(`${flag} = 0`);
+  }
+  assert.equal(writes, 0);
+  context.window.JSZip = undefined;
+  const alerts = [];
+  context.window.alert = message => alerts.push(message);
+  run('updateDemandMetrics()');
+  assert.equal(elements.get('#downloadReviewButton').disabled, true);
+  await run('downloadReviewWorkbook()');
+  assert.match(alerts[0], /组件未加载/);
+});
+
+test('待核对导出失败恢复按钮，生成中切换类别不混入其他类别', async () => {
+  const { context, elements, run } = loadApp();
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  let captured;
+  context.writeStyledDetailWorkbook = async (book, shapes, name) => { captured = { book, name }; await pending; throw new Error('合成失败'); };
+  context.console = { ...console, error() {} };
+  const alerts = [];
+  context.window.alert = message => alerts.push(message);
+  run('state.demandRows = [{materialCodeValid:"待核对", oaMaterialCode:"A", quantityNumber:0}]');
+  const exporting = run('downloadReviewWorkbook()');
+  assert.equal(run('state.exporting'), true);
+  run('state.activeCategory="parts";state.demandRows=[{materialCodeValid:"待核对",oaMaterialCode:"B"}]');
+  release(); await exporting;
+  assert.match(captured.name, /常规备货/);
+  assert.match(JSON.stringify(captured.book), /"A"/);
+  assert.doesNotMatch(JSON.stringify(captured.book), /"B"/);
+  assert.match(alerts[0], /合成失败/);
+  assert.equal(run('state.exporting'), false);
+  assert.equal(elements.get('#downloadReviewButton').disabled, false);
+});
+
 test('所有筛选器双向联动，同项可多选，取消条件恢复选项且不修改明细', () => {
   const { context, run } = loadApp();
   context.rows = [

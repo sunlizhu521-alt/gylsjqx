@@ -117,6 +117,7 @@ const els = {
   clearFiltersButton: document.querySelector("#clearFiltersButton"),
   downloadDetailButton: document.querySelector("#downloadDetailButton"),
   downloadBuyerWorkbookButton: document.querySelector("#downloadBuyerWorkbookButton"),
+  downloadReviewButton: document.querySelector("#downloadReviewButton"),
   detailState: document.querySelector("#detailState"),
   materialCodeWarnings: document.querySelector("#materialCodeWarnings"),
   electronicImportNotes: document.querySelector("#electronicImportNotes"),
@@ -340,6 +341,7 @@ function bindEvents() {
   els.clearFiltersButton?.addEventListener("click", clearAllFilters);
   els.downloadDetailButton?.addEventListener("click", () => downloadDetailWorkbook());
   els.downloadBuyerWorkbookButton?.addEventListener("click", () => downloadDetailWorkbook(true));
+  els.downloadReviewButton?.addEventListener("click", () => downloadReviewWorkbook());
   els.previousPageButton?.addEventListener("click", () => changeDetailPage(-1));
   els.nextPageButton?.addEventListener("click", () => changeDetailPage(1));
   document.addEventListener("click", (event) => {
@@ -1619,6 +1621,11 @@ function updateDemandMetrics() {
   const disabled = state.dirty || state.loading || state.exporting || libraryPending > 0 || !state.filteredRows.length || !window.XLSX || allocationValidationIssues().length > 0;
   if (els.downloadDetailButton) els.downloadDetailButton.disabled = disabled;
   if (els.downloadBuyerWorkbookButton) els.downloadBuyerWorkbookButton.disabled = disabled;
+  if (els.downloadReviewButton) {
+    const count = state.demandRows.filter(row => row.materialCodeValid === "待核对").length;
+    els.downloadReviewButton.textContent = `导出本类全部待核对（${count}）`;
+    els.downloadReviewButton.disabled = state.dirty || state.loading || state.exporting || libraryPending > 0 || !count || !window.XLSX || !window.JSZip;
+  }
 }
 
 function renderFilterControls() {
@@ -1805,6 +1812,54 @@ function renderSupplierDateInput(value, attrs) {
     ? `<div class="source-note">原值：${escapeHtml(value)}；请重新选择日期。</div>` : ""}`;
 }
 
+async function downloadReviewWorkbook() {
+  if (state.exporting || state.loading || state.dirty || libraryPending) return;
+  if (!window.XLSX || !window.JSZip) {
+    window.alert("Excel 导出组件未加载，请刷新页面后重试。");
+    return;
+  }
+  // Review export includes every unresolved mapping in this category, even when
+  // allocation validation or the current filters prevent a normal export.
+  const rows = state.demandRows.filter(row => row.materialCodeValid === "待核对").map(row => ({
+    ...row,
+    purchaseEntity: usesRowEditor() ? row.purchaseEntity : row.purchaseEntity || state.purchaseEntityOverride,
+    reviewSource: (row.sourceRows?.length ? row.sourceRows : [row]).map(source =>
+      `${source.sourceFile || ""} / ${source.sourceSheet || ""} 第 ${source.sourceRowNumber ?? ""} 行`
+    ).join("；"),
+  }));
+  if (!rows.length) return;
+  const category = currentCategory().label;
+  const shortName = state.filenameShortName || defaultAllocationName(state.records.get(currentCategory().slotId)?.name);
+  const columns = [
+    ...(state.activeCategory === "electronic" ? DETAIL_COLUMNS.flatMap(column => column.key === "materialName"
+      ? [column, { key: "specification", label: "规格型号" }, { key: "unit", label: "单位" }] : [column]) : DETAIL_COLUMNS),
+    { key: "oaMaterialCode", label: "备货OA的物料编码" },
+    { key: "materialCodeIssue", label: "待核对原因" },
+    { key: "reviewSource", label: "来源文件及行号" },
+  ];
+  state.exporting = true; updateDemandMetrics();
+  try {
+    const { workbook, sheetShapes } = buildDetailWorkbook(rows, false, columns);
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    delete workbook.Sheets[workbook.SheetNames[0]];
+    workbook.SheetNames = ["待核对"];
+    workbook.Sheets["待核对"] = sheet;
+    sheetShapes[0].review = true;
+    sheetShapes[0].regular = true; // ordinary numbers 0.00; quantities retain integer display
+    sheet["!cols"] = sheet["!cols"].map(column => ({ wch: Math.min(column.wch, 60) }));
+    sheet["!rows"] = window.XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" }).map(row => ({
+      hpt: Math.min(409, Math.max(30, ...row.map((value, index) =>
+        Math.ceil(getTextDisplayWidth(value) / (sheet["!cols"][index].wch - 2)) * 16 + 8))),
+    }));
+    await writeStyledDetailWorkbook(workbook, sheetShapes, allocationFileName(rows, category, getBeijingToday(), shortName) + "-待核对.xlsx");
+  } catch (error) {
+    console.error("review workbook export failed", error);
+    window.alert("待核对导出失败：" + error.message + "，请重试。");
+  } finally {
+    state.exporting = false; updateDemandMetrics();
+  }
+}
+
 async function downloadDetailWorkbook(splitIntoSheets = false) {
   if (state.exporting || state.loading || state.dirty || libraryPending) return;
   if (allocationValidationIssues().length) { renderDemandDashboard(); return; }
@@ -1947,7 +2002,8 @@ async function writeStyledDetailWorkbook(workbook, sheetShapes, fileName) {
     type: "array",
   });
   const zip = await window.JSZip.loadAsync(workbookArray);
-  zip.file("xl/styles.xml", buildDetailWorkbookStylesXml());
+  const styles = buildDetailWorkbookStylesXml();
+  zip.file("xl/styles.xml", sheetShapes.some(shape => shape.review) ? styles.replaceAll('wrapText="0"', 'wrapText="1"') : styles);
   if (sheetShapes.some(shape => shape.electronic)) {
     // 当前 Excel 库不写出 CalcPr，需在实际文件中启用公式自动重算。
     const path = "xl/workbook.xml", xml = await zip.file(path).async("string");
