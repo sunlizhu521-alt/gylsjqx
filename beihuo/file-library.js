@@ -1030,24 +1030,25 @@ function getEffectiveDemandRows() { return state.demandRows; }
 function mergeDemandRowsByMaterial(rows, categoryId = "regular") {
   const groups = new Map();
   rows.forEach((row) => {
-    // 常规备货不跨 OA 合并；编号缺失时无法确认同一需求，逐行保留。
+    // 不同要求货好时间分别成行；常规备货还需同 OA，缺失编号逐行保留。
     const materialKey = normalizeLookupKey(row.materialCode);
+    const readyDate = b2bDate(row.requiredReadyDate) || String(row.requiredReadyDate ?? "").trim();
     const processNo = String(row.oaProcessNo ?? "").trim();
     const missingProcessNo = !processNo || /^[/／\-—]+$/.test(processNo);
     const key = materialKey && !(categoryId === "regular" && missingProcessNo)
-      ? JSON.stringify([normalizeLookupKey(row.businessUnit), materialKey, ...(categoryId === "regular" ? [processNo] : [])]) : Symbol();
+      ? JSON.stringify([normalizeLookupKey(row.businessUnit), materialKey, readyDate, ...(categoryId === "regular" ? [processNo] : [])]) : Symbol();
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   });
   return [...groups.values()].map((items) => {
-    const merged = { ...items[0] };
+    const merged = { ...items[0], requiredReadyDate: b2bDate(items[0].requiredReadyDate) || String(items[0].requiredReadyDate ?? "").trim() };
     const fields = new Set([
       ...DETAIL_COLUMNS.map((column) => column.key),
       ...FILTER_DEFINITIONS.map((filter) => filter.key),
       "oaMaterialCode",
     ]);
     fields.forEach((key) => {
-      if (["businessUnit", "materialCode", "quantity", "minimumOrderStatus"].includes(key)) return;
+      if (["businessUnit", "materialCode", "requiredReadyDate", "quantity", "minimumOrderStatus"].includes(key)) return;
       const values = [...new Set(items.map((row) => String(row[key] ?? "").trim()).filter(Boolean))];
       merged[key] = values.join(key === "oaProcessNo" ? "/" : "、");
     });

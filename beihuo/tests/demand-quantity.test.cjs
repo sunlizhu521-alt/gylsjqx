@@ -759,6 +759,44 @@ test('常规备货隔离不同OA不改变配件需求既有合并规则与导出
   assert.equal(sheet.J2.v, 6.25); assert.equal(sheet.J2.z, '0');
 });
 
+test('常规和配件按要求货好时间拆行，同日不同写法合计，空白及异常日期不混入其他日期', () => {
+  const { context, run } = loadApp();
+  context.rows = [
+    ['2026-12-01', 2], ['2026年12月1日', 3], ['2026/12/8', 7], ['', 0],
+    ['-', NaN], ['/', 1.5], ['2026-02-30', 4], ['2027-12-01', 6],
+  ].map(([requiredReadyDate, quantityNumber], i) => ({
+    businessUnit: '事业部甲', materialCode: '0001', oaProcessNo: 'OA-1', buyer: '采购甲',
+    requiredReadyDate, quantityNumber, minimumOrderQuantity: '6', sourceRowNumber: i + 2,
+    sourceFile: '需求.xlsx', sourceSheet: '明细', supplierRemarks: `备注${i + 1}`,
+  }));
+  const before = JSON.stringify(context.rows);
+  for (const category of ['regular', 'parts']) {
+    context.category = category;
+    const rows = run('mergeDemandRowsByMaterial(rows, category)');
+    assert.deepEqual(Array.from(rows, r => r.requiredReadyDate), ['2026-12-01', '2026-12-08', '', '-', '/', '2026-02-30', '2027-12-01']);
+    assert.deepEqual(Array.from(rows, r => r.quantityNumber), [5, 7, 0, NaN, 1.5, 4, 6]);
+    assert.deepEqual(Array.from(rows, r => r.minimumOrderStatus), ['不满足', '满足', '不满足', '', '不满足', '不满足', '满足']);
+    assert.deepEqual(Array.from(rows[0].sourceRows, r => r.sourceRowNumber), [2, 3]);
+    assert.equal(rows[1].supplierRemarks, '备注3');
+    context.output = rows;
+    run('state.activeCategory = category');
+    for (const combined of [false, true]) {
+      const result = run(`buildDetailWorkbook(output, ${combined})`);
+      const book = XLSX.read(XLSX.write(result.workbook, { type: 'buffer', bookType: 'xlsx' }), { cellNF: true });
+      for (const sheet of Object.values(book.Sheets)) {
+        const values = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+        const dateCol = values[0].indexOf('要求货好时间'), qtyCol = values[0].indexOf('数量');
+        assert(dateCol >= 0);
+        assert.deepEqual(values.slice(1).map(r => r[dateCol]), Array.from(rows, r => r.requiredReadyDate));
+        assert.deepEqual(values.slice(1).map(r => r[qtyCol]), [5, 7, 0, '', 1.5, 4, 6]);
+        assert.equal(sheet[XLSX.utils.encode_cell({ r: 5, c: qtyCol })].z, '0');
+        assert.equal((sheet['!merges'] || []).length, 0);
+      }
+    }
+    assert.equal(JSON.stringify(context.rows), before);
+  }
+});
+
 test('merge preserves blank codes and handles unknown, zero, signed decimal and overflowing quantities', () => {
   const { context, elements, run } = loadApp();
   const row = (materialCode, quantityNumber, oaProcessNo = 'OA-' + materialCode) => ({ materialCode, quantityNumber, oaProcessNo, minimumOrderQuantity: '1' });

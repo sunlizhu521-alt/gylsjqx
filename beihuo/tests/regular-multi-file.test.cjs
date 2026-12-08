@@ -104,6 +104,19 @@ test('同名文件同sheet同行有独立来源ID，手填备注和交期缓存�
   assert.deepEqual(plain(restored.run('state.demandRows.map(row=>row.quantityNumber)')), [1, 2]);
 });
 
+test('不同货好时间跨文件拆行，分别手填交期备注后刷新不串行', async () => {
+  const a = app(), header = [...demandHeaders, '要求货好时间'];
+  const records = fixtures([
+    file('第一批.xlsx', [header, ['运营甲', '0001', 2, 'OA-1', '主体甲', '2026-12-01'], ['运营甲', '0001', 7, 'OA-1', '主体甲', '2026-12-08']]),
+    file('第二批.xlsx', [header, ['运营甲', '0001', 3, 'OA-1', '主体甲', '2026年12月1日']]),
+  ]);
+  await start(a, records);
+  assert.deepEqual(plain(a.run('state.demandRows.map(r=>[r.requiredReadyDate,r.quantityNumber])')), [['2026-12-01',5],['2026-12-08',7]]);
+  a.run('applySupplierEdit(getSupplierRowId(state.demandRows[0]),"supplierRemarks","第一批备注");applySupplierEdit(getSupplierRowId(state.demandRows[1]),"supplierRemarks","第二批备注");applySupplierEdit(getSupplierRowId(state.demandRows[1]),"supplierDeliveryDate","2026-12-09")');
+  const restored = app(a.cache); await start(restored, records);
+  assert.deepEqual(plain(restored.run('state.demandRows.map(r=>[r.requiredReadyDate,r.quantityNumber,r.supplierRemarks,r.supplierDeliveryDate])')), [['2026-12-01',5,'第一批备注',''],['2026-12-08',7,'第二批备注','2026-12-09']]);
+});
+
 test('旧单文件缓存继续读取并恢复原填写，只有常规上传控件启用多选', async () => {
   const a = app(), records = fixtures([demand('旧需求.xlsx', [['运营甲', '0001', 7, 'OA-1', '主体甲']])]);
   delete records[3].files;
