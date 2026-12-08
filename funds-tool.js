@@ -1,7 +1,8 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const kinds = ['ledger', 'applications', 'negotiated', 'oa'];
+  const requiredKinds = ['ledger', 'applications', 'negotiated', 'oa'];
+  const kinds = [...requiredKinds, 'supplierDirectory'];
   const inputs = {}, revisions = {}, decisions = {}, dateDrafts = {};
   let result = null, preparedBlob = null, busy = false;
   let sourceRevision = 0, resultRevision = -1;
@@ -48,11 +49,12 @@
     } catch (_) { return false; }
   }
   function pending() { return result ? result.issues.filter(issue => !issue.resolved).length : 0; }
-  function currentSources() { return kinds.every(kind => inputs[kind]?.file && inputs[kind].file === $(kind+'File').files[0]); }
+  function currentSources() { return requiredKinds.every(kind=>inputs[kind]) && kinds.every(kind => inputs[kind]?.file === $(kind+'File').files[0]); }
   function controls() {
     for (const kind of kinds) $(kind+'File').disabled = busy;
+    $('removeSupplierDirectory').disabled = busy || !$('supplierDirectoryFile').files.length;
     $('negotiatedSheet').disabled = busy || !inputs.negotiated;
-    $('analyze').disabled = busy || !kinds.every(kind => inputs[kind]) || !$('negotiatedSheet').value;
+    $('analyze').disabled = busy || !currentSources() || !$('negotiatedSheet').value;
     $('download').disabled = busy || !result || !preparedBlob || pending() > 0;
     if(result)$('stats').textContent=$('stats').textContent.replace(/待处理 \d+ 项/,'待处理 '+pending()+' 项');
     document.querySelectorAll('[data-decision]').forEach(select => { select.disabled = busy; });
@@ -257,15 +259,16 @@
     const revision = revisions[kind] = (revisions[kind] || 0)+1;
     delete inputs[kind]; invalidate();
     if (!file) {
-      $(kind+'Info').textContent = '尚未引用';
+      $(kind+'Info').textContent = '尚未引用';$(kind+'Info').classList.remove('file-error');
       if (kind === 'negotiated') $('negotiatedSheet').replaceChildren(new Option('请上传文件',''));
-      $('status').textContent = '文件已移除，请上传最新文件后重新整理。'; return;
+      $('status').textContent = kind==='supplierDirectory'?'供应商名录已移除，账期使用采购付款台账，请重新整理。':'文件已移除，请上传最新文件后重新整理。'; return;
     }
     const info = $(kind+'Info'); info.classList.remove('file-error'); info.textContent = '正在读取 '+file.name+'…';
     if (kind === 'negotiated') $('negotiatedSheet').replaceChildren(new Option('正在读取…',''));
     try {
       if (file.size > 50*1024*1024) throw Error('单个文件不能超过 50 MB');
       if (kind === 'negotiated' && !/\.xlsx$/i.test(file.name)) throw Error('谈判付款汇总请使用 .xlsx，以保留原表结构和格式');
+      if (kind === 'supplierDirectory' && !/\.xlsx?$/i.test(file.name)) throw Error('供应商名录请使用 .xlsx 或 .xls 文件');
       const bytes = await file.arrayBuffer();
       if (revision !== revisions[kind]) return;
       const book = XLSX.read(bytes,{type:'array',cellStyles:true,cellNF:true,cellDates:false});
@@ -279,7 +282,7 @@
       }
       inputs[kind] = {book,name:file.name,bytes,file};
       info.textContent = file.name+'\n引用时间：'+timeNow();
-      $('status').textContent = '文件已读取。上传四份文件并确认谈判工作表后，点击“整理并核对”。';
+      $('status').textContent = '文件已读取。上传四份必需文件并确认谈判工作表后，点击“整理并核对”；供应商名录可选，账期优先使用名录。';
     } catch (e) {
       if (revision !== revisions[kind]) return;
       info.textContent = file.name+'\n读取失败：'+e.message; info.classList.add('file-error');
@@ -288,6 +291,7 @@
     }
     controls();
   });
+  $('removeSupplierDirectory').addEventListener('click',()=>{$('supplierDirectoryFile').value='';$('supplierDirectoryFile').dispatchEvent(new Event('change'));});
   $('negotiatedSheet').addEventListener('change',()=>{invalidate();$('status').textContent='已更换谈判付款工作表，请重新整理并核对。';});
   $('analyze').addEventListener('click',()=>analyze());
   $('onlyPending').addEventListener('change',()=>{if(result)showIssues();});
@@ -307,6 +311,6 @@
     finally { if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);busy=false;controls(); }
   });
   if (window.XLSX && window.JSZip && window.FundsCore && window.FundsExport) {
-    controls(); $('status').textContent = '请上传四份文件。';
+    controls(); $('status').textContent = '请上传四份必需文件；供应商名录可选。';
   } else $('status').textContent = '工具未加载完整，请刷新页面重试。';
 })();

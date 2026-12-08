@@ -86,6 +86,36 @@ test('同供应商一致账期去重，空白忽略；不同供应商及缺失�
  result=C.build(missing);assert.equal(negRow(result).账期.v,'旧账期');assert(!result.issues.some(q=>q.kind==='payment-terms'));
 });
 
+test('供应商名录账期优先用于正常和谈判付款，未匹配或空白回退台账，源文件不变',()=>{
+ for(const header of ['供应商名称','供应商全称','供应商'])for(const term of [0,60,'票到90天']){
+  const input=fixture({term:30,negTerm:'原谈判账期'});addSupplierTerm(input,30);
+  input.supplierDirectory={name:'名录.xlsx',book:book('供应商名录',[header,'账期'],[{[header]:'合成正常供应商','账期':term},{[header]:'合成谈判供应商','账期':term}])};
+  const before=JSON.stringify(input),result=C.build(input),expected=typeof term==='number'?'票到'+term+'天':term;
+  assert.equal(normalRow(result).账期.v,expected);assert.equal(negRow(result).账期.v,expected);assert(!result.issues.some(q=>q.kind==='payment-terms'));assert.equal(JSON.stringify(input),before);
+ }
+ const input=fixture({term:30,negTerm:'旧值'});addSupplierTerm(input,60);
+ input.supplierDirectory={name:'名录.xlsx',book:book('名录',['供应商名称','账期'],[{供应商名称:'合成正常供应商',账期:''},{供应商名称:'其他供应商',账期:90}])};
+ const result=C.build(input);assert.equal(normalRow(result).账期.v,'票到30天');assert.equal(negRow(result).账期.v,'票到60天');
+});
+
+test('名录同供应商账期冲突或公式异常必须核对，不自动使用低优先级台账',()=>{
+ for(const terms of [[30,60],[30,{t:'e',v:23,w:'#REF!'}],[{t:'n',f:'A9'}]]){
+  const input=fixture({term:90,negTerm:'旧值'});addSupplierTerm(input,90);
+  input.supplierDirectory={name:'名录.xlsx',book:book('名录',['供应商名称','账期'],terms.flatMap(账期=>['合成正常供应商','合成谈判供应商'].map(供应商名称=>({供应商名称,账期}))))};
+  const result=C.build(input),issues=result.issues.filter(q=>q.kind==='payment-terms');assert.equal(issues.length,2);assert(issues.every(q=>!q.resolved&&q.message.startsWith('供应商名录中')));
+  assert.equal(normalRow(result).账期.v,'票到90天');assert.equal(negRow(result).账期.v,'旧值');
+  if(terms.length>1){const decisions=Object.fromEntries(issues.map(q=>[q.id,[q.choices.find(c=>c.label==='30天').value]])),confirmed=C.build(input,decisions);assert.equal(normalRow(confirmed).账期.v,'票到30天');assert.equal(negRow(confirmed).账期.v,'票到30天');}
+ }
+});
+
+test('供应商名录缺少必需表头或多张候选表时明确报错',()=>{
+ const input=fixture();input.supplierDirectory={name:'名录.xlsx',book:book('名录',['供应商名称','其他字段'],[])};
+ assert.throws(()=>C.build(input),/名录.xlsx.*未找到包含 供应商名称、账期/);
+ input.supplierDirectory.book=book('名录',['供应商名称','账期'],[]);
+ X.utils.book_append_sheet(input.supplierDirectory.book,X.utils.aoa_to_sheet([['供应商名称','账期']]),'旧名录');
+ assert.throws(()=>C.build(input),/名录.xlsx.*存在多个可用明细工作表/);
+});
+
 test('同供应商不同账期提示全部候选和来源，确认后填充；失效选择不能自动套用',()=>{
  const input=fixture({negTerm:'原手填'});addSupplierTerm(input,30);addSupplierTerm(input,60,{owner:'徐英'});addSupplierTerm(input,'月结30天',{owner:'操思敏'});addSupplierTerm(input,0,{owner:'孙立柱'});
  const before=JSON.stringify(input),first=C.build(input),problem=first.issues.find(q=>q.kind==='payment-terms');

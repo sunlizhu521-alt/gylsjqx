@@ -112,6 +112,21 @@ function fixture() {
     assert.equal(await frame.locator('#pendingCount').innerText(),'0');
     assert.doesNotMatch(await frame.locator('#classificationSummary').innerText(),/无对公付款 OA 号未纳入/);
 
+    const directory=X.utils.book_new();append(directory,'供应商名录',['供应商全称','账期'],[{'供应商全称':'台账否命中谈判表','账期':60},{'供应商全称':'有OA已结清','账期':90}]);
+    await upload('supplierDirectory',directory);assert(await frame.locator('#download').isDisabled());await analyze();
+    let directoryOutput=await download();assert.equal(directoryOutput.Sheets.谈判付款.H2.v,'票到60天');
+    assert.equal(normalRecords(directoryOutput.Sheets.正常付款).find(r=>r.供应商全称==='有OA已结清').账期,'票到90天');
+    assert.equal(normalRecords(directoryOutput.Sheets.正常付款).find(r=>r.供应商全称==='空OA唯一候选').账期,'票到30天','名录未匹配时沿用本行台账');
+    await page.locator('.tool-tab:not([data-tool="funds"])').first().click();await page.locator('.tool-tab[data-tool="funds"]').click();
+    assert.match(await frame.locator('#supplierDirectoryInfo').innerText(),/合成-supplierDirectory.xlsx/);
+    directory.Sheets.供应商名录.B2.v=120;await upload('supplierDirectory',directory);await analyze();directoryOutput=await download();assert.equal(directoryOutput.Sheets.谈判付款.H2.v,'票到120天','替换同名名录使用新账期');
+    const badDirectory=X.utils.book_new();append(badDirectory,'名录',['供应商','其他字段'],[]);
+    await upload('supplierDirectory',badDirectory);await frame.locator('#analyze:not([disabled])').click();await frame.locator('#status').filter({hasText:'未找到包含 供应商名称、账期'}).waitFor();assert(await frame.locator('#download').isDisabled());
+    await frame.locator('#removeSupplierDirectory').click();await analyze();assert.equal((await download()).Sheets.谈判付款.H2.v,'票到30天','移除名录恢复台账来源');
+    await frame.locator('#supplierDirectoryFile').setInputFiles({name:'无效名录.txt',mimeType:'text/plain',buffer:Buffer.from('invalid')});
+    await frame.locator('#supplierDirectoryInfo.file-error').waitFor();assert(await frame.locator('#analyze').isDisabled());assert(await frame.locator('#download').isDisabled());
+    await frame.locator('#removeSupplierDirectory').click();assert.equal(await frame.locator('#supplierDirectoryInfo.file-error').count(),0);
+
     const conflict=X.read(encode(data.ledger),{cellNF:true}),extra=row('台账否命中谈判表',999,'是','','2026-12-25',{'付款主体':'另一主体','账期':60});
     X.utils.sheet_add_aoa(conflict.Sheets['对账明细-李奇'],[LH.map(h=>extra[h]??'')],{origin:-1});
     await upload('ledger',conflict);await analyze();

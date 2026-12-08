@@ -54,6 +54,14 @@ test('月份或账期无效、分批、工作日及溢出时不编造参考日�
   assert.match(issue.message,/无法估算参考日期/);assert(!issue.message.includes('参考付款日期：'));assert(!issue.resolved);assert.equal(row.预估时间.v,'');
  }
 });
+test('补填付款日期参考使用供应商名录优先账期，未上传或移除后恢复台账账期',()=>{
+ const input=fixture({'所属月份':'2026-12','账期':30});input.supplierDirectory={name:'名录.xlsx',book:book('名录',[['供应商名称','账期'],['合成供应商',60]])};
+ const before=JSON.stringify(input),first=C.build(input);assert.match(first.issues.find(q=>q.kind==='payment-date').message,/参考付款日期：2027年2月8日/);assert.equal(first.normalRows[0][C.NORMAL_HEADERS.indexOf('账期')].v,'票到60天');assert.equal(JSON.stringify(input),before);
+ X.utils.sheet_add_aoa(input.supplierDirectory.book.Sheets.名录,[['合成供应商',90]],{origin:-1});
+ const conflict=C.build(input),termIssue=conflict.issues.find(q=>q.kind==='payment-terms');assert.match(conflict.issues.find(q=>q.kind==='payment-date').message,/账期待核对/);
+ const confirmed=C.build(input,{[termIssue.id]:[termIssue.choices.find(c=>c.label==='60天').value]});assert.match(confirmed.issues.find(q=>q.kind==='payment-date').message,/参考付款日期：2027年2月8日/);
+ delete input.supplierDirectory;assert.match(C.build(input).issues.find(q=>q.kind==='payment-date').message,/参考付款日期：2027年1月9日/);
+});
 test('应付与预估均空必须人工补完整日期，不能保留空白或按账期自动放行',()=>{
  for(const extra of [{},{'预估时间':''},{'预估付款时间':'　 '},{'预估付款月份':''}]){
   const input=fixture(extra),before=JSON.stringify(input),built=C.build(input),pending=built.issues.find(i=>i.kind==='payment-date');

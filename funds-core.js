@@ -357,6 +357,7 @@ function build(inputs,decisions={}){
  const negotiated=table(inputs.negotiated,selected,['供应商名称','申请付款金额'],['提交付款申请单日期','提交时间汇总','付款自然周'],[],true,true);
  const applications=oneTable(inputs.applications,['供应商名称','申请付款金额'],['是否OA备注','是否已付款']);
  const flow=oneTable(inputs.oa,['流程编号']);
+ const supplierDirectory=inputs.supplierDirectory?.book?oneTable(inputs.supplierDirectory,['供应商名称','账期']):null;
  const ledgerTables=PEOPLE.map(person=>{
   const names=inputs.ledger.book.SheetNames.filter(n=>new RegExp('^对账明细[-－—]?'+person+'(?:\\d{4}|\\d{8})?$').test(norm(n)));
   if(names.length!==1)throw Error('资金台账中'+person+'的对账明细'+(names.length?'存在多个版本':'缺失'));
@@ -450,6 +451,37 @@ function build(inputs,decisions={}){
   const owners=[...new Set(matches.map(r=>r.owner))];return owners.length===1?owners[0]:'';
  }
  function reviewOwner(target){return target.normal?target.record.owner:usable(target.values[negotiatedOwnerKey])?str(target.values[negotiatedOwnerKey].v):ledgerOwner(target.record);}
+ function indexTerms(records,label){
+  const groups=new Map(),source=r=>r.source.file+' / '+r.source.sheet+' 第 '+r.source.row+' 行';
+  for(const record of records){
+   const supplier=record.values['供应商名称'],original=record.values['账期'];
+   if(!usable(supplier)||blank(original))continue;
+   const name=supplierKey(supplier.v);
+   if(!groups.has(name))groups.set(name,{label,candidates:new Map(),invalid:[]});
+   const group=groups.get(name);
+   if(!usable(original)){group.invalid.push(source(record));continue;}
+   const formatted=paymentTerms(original),key=JSON.stringify([formatted.t,norm(formatted.v)]);
+   if(!group.candidates.has(key))group.candidates.set(key,{cell:formatted,sources:[]});
+   group.candidates.get(key).sources.push(source(record));
+  }
+  return groups;
+ }
+ function chooseTerms(record,group){
+  if(!group)return;
+  const candidates=[...group.candidates];
+  if(candidates.length===1&&!group.invalid.length)return candidates[0][1].cell;
+  const choices=[{value:'keep',label:'保留原账期'},...candidates.map(([key,c])=>({value:'terms:'+key,label:String(c.cell.v).replace(/^票到(\d+)天$/,'$1天')}))];
+  const message=group.label+'中同一供应商'+(candidates.length>1?'存在不同账期':'的账期公式结果不可用')+'，请核对来源后选择账期。'+(group.invalid.length?' 账期错误或公式结果缺失：'+group.invalid.join('；'):'')+candidates.map(([,c])=>'\n'+String(c.cell.v)+'：'+c.sources.join('；')).join('');
+  const chosen=issue('payment-terms:'+record.id,'payment-terms',message,record,choices)[0];
+  return candidates.find(([key])=>'terms:'+key===chosen)?.[1].cell;
+ }
+ const directoryTerms=indexTerms(supplierDirectory?.records||[],'供应商名录'),supplierTerms=indexTerms(ledger,'采购付款台账');
+ for(let i=0;i<normal.length;i++){
+  const record=normal[i],supplier=record.values['供应商名称'];
+  const selected=chooseTerms(record,usable(supplier)?directoryTerms.get(supplierKey(supplier.v)):null);
+  if(selected)normal[i]={...record,values:{...record.values,'账期':clone(selected)}};
+  else if(issues.some(q=>q.id==='payment-terms:'+record.id&&!q.resolved))normal[i]={...record,paymentTermsPending:true};
+ }
  const normalDates=new Map(normal.map(record=>{
   const estimate=normalEstimate({record});
   let applicationDate=normalDueDate(record.values['应付款时间'],record.date1904);
@@ -479,30 +511,13 @@ function build(inputs,decisions={}){
  });
  const targets=[...negotiatedObjects,...normalObjects];
  function set(target,key,c){if(!target.normal&&targetCols[key]===undefined)return;target.values[key]=clone(c);if(!target.normal)updateMap.set(X.utils.encode_cell({r:target.record.r,c:targetCols[key]}),clone(c));}
- // Terms belong to the supplier, independently of payment OA, amount and entity.
- const supplierTerms=new Map(),termSource=r=>r.source.file+' / '+r.source.sheet+' 第 '+r.source.row+' 行';
- for(const record of ledger){
-  const supplier=record.values['供应商名称'],original=record.values['账期'];
-  if(!usable(supplier)||blank(original))continue;
-  const name=supplierKey(supplier.v);
-  if(!supplierTerms.has(name))supplierTerms.set(name,{candidates:new Map(),invalid:[]});
-  const group=supplierTerms.get(name);
-  if(!usable(original)){group.invalid.push(termSource(record));continue;}
-  const formatted=paymentTerms(original),key=JSON.stringify([formatted.t,norm(formatted.v)]);
-  if(!group.candidates.has(key))group.candidates.set(key,{cell:formatted,sources:[]});
-  group.candidates.get(key).sources.push(termSource(record));
- }
+ // Supplier-directory terms take priority; unmatched suppliers fall back to the ledger.
  for(const target of negotiatedObjects){
-  const supplier=target.values['供应商名称'],group=usable(supplier)&&supplierTerms.get(supplierKey(supplier.v));
+  const supplier=target.values['供应商名称'],name=usable(supplier)?supplierKey(supplier.v):'',group=directoryTerms.get(name)||supplierTerms.get(name);
   if(!group)continue;
   const column=targetCols['账期'],merged=(negotiated.sheet['!merges']||[]).some(m=>m.s.r<=target.record.r&&m.e.r>=target.record.r&&m.s.c<=column&&m.e.c>=column);
   if(merged){issue('payment-terms-merge:'+target.record.id,'payment-terms','账期处于合并单元格中，不能按供应商逐行填充。请先取消原表账期合并后重新上传，或确认保留原值。',target.record);continue;}
-  const candidates=[...group.candidates];
-  if(candidates.length===1&&!group.invalid.length){set(target,'账期',candidates[0][1].cell);continue;}
-  const choices=[{value:'keep',label:'保留原账期'},...candidates.map(([key,c])=>({value:'terms:'+key,label:String(c.cell.v).replace(/^票到(\d+)天$/,'$1天')}))];
-  const message='采购付款台账中同一供应商'+(candidates.length>1?'存在不同账期':'的账期公式结果不可用')+'，请核对来源后选择账期。'+(group.invalid.length?' 账期错误或公式结果缺失：'+group.invalid.join('；'):'')+candidates.map(([,c])=>'\n'+String(c.cell.v)+'：'+c.sources.join('；')).join('');
-  const chosen=issue('payment-terms:'+target.record.id,'payment-terms',message,target.record,choices)[0];
-  const selected=candidates.find(([key])=>'terms:'+key===chosen);if(selected)set(target,'账期',selected[1].cell);
+  const selected=chooseTerms(target.record,group);if(selected)set(target,'账期',selected);
  }
  function applyFinancial(target){
   const src=target.record;
@@ -1029,9 +1044,9 @@ function build(inputs,decisions={}){
   const period=date(typeof month?.v==='string'?{...month,v:str(month.v).replace(/月$/,'')}:month,record.date1904,true);
   const historyMonth=!period.invalid&&period.t==='n'?X.SSF.format('yyyy-mm',period.v):'';
   const historyKey=supplier?.t!=='e'&&norm(supplier?.v)&&amount.cents!==undefined&&historyMonth?JSON.stringify([norm(supplier.v),amount.cents.toString(),historyMonth]):'';
-  const terms=record.values['账期'],duration=usable(terms)?String(paymentTerms(terms).v).normalize('NFKC').trim().match(/^(?:票到|月结)?\s*(\d+(?:\.0+)?)\s*(?:天|日)$/):null;
+  const terms=record.values['账期'],duration=!record.paymentTermsPending&&usable(terms)?String(paymentTerms(terms).v).normalize('NFKC').trim().match(/^(?:票到|月结)?\s*(\d+(?:\.0+)?)\s*(?:天|日)$/):null;
   const days=duration?Number(duration[1]):NaN;
-  let reminder='无法估算参考日期：请核实台账所属月份及明确的账期天数，再手工填写。';
+  let reminder=record.paymentTermsPending?'账期待核对，确认账期后再显示参考付款日期。':'无法估算参考日期：请核实台账所属月份及明确的账期天数，再手工填写。';
   if(historyMonth&&Number.isSafeInteger(days)){
    const [year,month]=historyMonth.split('-').map(Number),estimated=new Date(Date.UTC(year,month-1,10)+days*86400000);
    if(Number.isFinite(estimated.getTime())&&estimated.getUTCFullYear()<=9999)reminder='参考付款日期：'+estimated.getUTCFullYear()+'年'+(estimated.getUTCMonth()+1)+'月'+estimated.getUTCDate()+'日（台账所属月份按'+year+'年'+month+'月10日＋账期'+days+'天估算）。仅供参考，请核实后填写并确认。';
