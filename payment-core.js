@@ -52,18 +52,14 @@
     if (!groups?.length) throw new Error('没有可下载的付款申请单');
     if (groups.length !== 1) throw new Error('请按付款主体分别下载');
     const g = groups[0];
-    if (!text(g.info['计划付款日期']).trim()) throw new Error(`${g.subject}：请填写计划付款日期并重新生成后下载`);
-    const period = date(g.info['计划付款日期']);
+    const period = date(text(g.info['计划付款日期']).trim());
     const subject = subjectName(g.subject).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
     return `${period}${subject}${money(g.total).replace(/,/g, '')}.${extension}`;
   }
   function printDownloadName(groups) {
     if (!groups?.length) throw new Error('没有可下载的付款申请单');
-    const dates = groups.map(g => {
-      const planned = date(g.info['计划付款日期']);
-      if (!planned) throw new Error(`${g.subject}：请填写计划付款日期并重新生成后下载`);
-      return planned;
-    }).sort();
+    const dates = groups.map(g => date(text(g.info['计划付款日期']).trim())).sort();
+    if (dates.includes('')) return '付款申请单-打印.docx';
     const [, month, day] = dates[0].split('-');
     return `${Number(month)}月${Number(day)}日付款申请单-打印.docx`;
   }

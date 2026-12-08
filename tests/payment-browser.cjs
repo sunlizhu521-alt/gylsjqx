@@ -84,10 +84,19 @@ const base = (extra = {}) => ({
     await upload([base()], {keepBlank:true});
     await generate();
     assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
-    const beforeBlankDate = downloadLog.length;
-    await page.locator('#paymentDownloadWord').click();
-    await page.waitForFunction(() => document.querySelector('#paymentStatus').textContent.includes('请填写计划付款日期'));
-    assert.equal(downloadLog.length, beforeBlankDate, 'blank default still requires a manual date before download');
+    const blankPrint = await downloadPrint('付款申请单-打印.docx');
+    const blankWord = await save('docx', 'blank-planned-date');
+    const blankPdf = await save('pdf', 'blank-planned-date');
+    assert.deepEqual(await fs.readFile(blankPrint), await fs.readFile(blankWord));
+    const blankDateText = await page.evaluate(async bytes => {
+      const z = await JSZip.loadAsync(new Uint8Array(bytes));
+      const d = new DOMParser().parseFromString(await z.file('word/document.xml').async('string'),'application/xml');
+      const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      const cell = d.getElementsByTagNameNS(ns,'tbl')[0].getElementsByTagNameNS(ns,'tr')[2].getElementsByTagNameNS(ns,'tc')[3];
+      return [...cell.getElementsByTagNameNS(ns,'t')].map(t=>t.textContent).join('');
+    }, [...await fs.readFile(blankWord)]);
+    assert.match(blankDateText, /^＿＿＿＿年＿＿月＿＿日付款方式/);
+    assert.equal(await page.evaluate(async bytes => (await PDFLib.PDFDocument.load(new Uint8Array(bytes))).getPageCount(), [...await fs.readFile(blankPdf)]), 1);
     await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急 AP00027464（￥175714.10） AP00027463（￥7049.90） AP00027462（￥-89156.00）',备注:'原备注不输出',对接人:'张三'})], {plannedDate:'2026-11-06'});
     await generate();
     assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
@@ -301,10 +310,9 @@ const base = (extra = {}) => ({
     assert.ok(combinedStats.every(s => s.rowMarginOverrides === 0), 'template row padding cannot override the measured table padding');
     assert.deepEqual(combinedStats[0].tables, combinedStats.slice(1).flatMap(s => s.tables), 'merged Word preserves all details, bank data, approvals and widths in subject order');
     await page.locator('[data-field="计划付款日期"]').nth(2).fill('');
-    const beforeMissingDate = downloadLog.length;
-    await page.locator('#paymentDownloadWord').click();
-    await page.waitForFunction(() => document.querySelector('#paymentStatus').textContent.includes('请填写计划付款日期'));
-    assert.equal(downloadLog.length, beforeMissingDate, 'validate every planned date before starting the combined download');
+    await downloadPrint('付款申请单-打印.docx');
+    await save('docx', 'mixed-blank-date-subject', 2);
+    await save('pdf', 'mixed-blank-date-subject', 2);
     await page.locator('[data-field="计划付款日期"]').nth(2).fill('2026-09-25'); await generate();
     const pageCount = await page.evaluate(async bytes => (await PDFLib.PDFDocument.load(new Uint8Array(bytes))).getPageCount(), [...await fs.readFile(pdfPath)]);
     assert.equal(pageCount, 1);
