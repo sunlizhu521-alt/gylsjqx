@@ -172,8 +172,8 @@
       if (!issue.multiple) select.add(new Option('请选择核对结果',''));
       else select.size = Math.min(6,Math.max(3,issue.choices.length));
       for (const choice of issue.choices) {
-        // Matched OA candidates already identify their own source file.
-        const label = issue.source?.file && !choice.value.startsWith('match:') ? issue.source.file + '：' + choice.label : choice.label;
+        // Terms keep compact labels; their ledger sources are in the issue message.
+        const label = issue.kind !== 'payment-terms' && issue.source?.file && !choice.value.startsWith('match:') ? issue.source.file + '：' + choice.label : choice.label;
         const option = new Option(label,choice.value);
         option.title = label;
         option.selected = (decisions[issue.id] || []).includes(choice.value);

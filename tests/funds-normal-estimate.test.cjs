@@ -27,6 +27,33 @@ test('付款日期历史只接受完整且真实的日期',()=>{
  for(const raw of ['2026-12-10','2028-02-29','1900-01-01','9999-12-31'])assert(C.parsePaymentDate(raw));
  for(const raw of ['',null,46366,'2026-12','2026-02-29','2026-12-32','1899-12-31','待确认','2026-12-10T00:00:00Z'])assert.equal(C.parsePaymentDate(raw),null);
 });
+test('补填日期按所属月份10日加账期提示，跨月跨年及闰日正确，提示不代表确认',()=>{
+ for(const [month,terms,expected] of [
+  ['2026年10月',30,'2026年11月9日'],['2026-12',30,'2027年1月9日'],['2026-11-30',0,'2026年11月10日'],
+  ['2028-02','票到19天','2028年2月29日'],['2027-02','月结19天','2027年3月1日'],['2026-12','３０.００','2027年1月9日'],
+  ['2026-12','60天','2027年2月8日'],['2026-12',' 票到 30 天 ','2027年1月9日'],['2026-12','30日','2027年1月9日'],
+  ['2026-12',{t:'n',f:'15+15',v:30},'2027年1月9日']
+ ]){
+  const input=fixture({'所属月份':month,'账期':terms}),before=JSON.stringify(input),{built,row}=result(input),issue=built.issues.find(q=>q.kind==='payment-date');
+  assert(issue.message.includes('参考付款日期：'+expected),issue.message);assert.match(issue.message,/月10日＋账期\d+天估算/);
+  assert(!issue.resolved);assert.equal(row.预估时间.v,'');assert.equal(row.应付时间.v,'');assert.equal(built.stats.pending,1);assert.equal(JSON.stringify(input),before);
+ }
+ for(const date1904 of [false,true]){
+  const input=fixture({'所属月份':{t:'n',v:46371-(date1904?1462:0),z:'yyyy年m月'},'账期':30},'徐英',true);
+  input.ledger.book.Workbook={WBProps:{date1904}};
+  assert.match(C.build(input).issues.find(q=>q.kind==='payment-date').message,/参考付款日期：2027年1月9日/,'日期格式及列位置不影响所属月份识别');
+ }
+});
+test('月份或账期无效、分批、工作日及溢出时不编造参考日期',()=>{
+ for(const extra of [
+  ...['','2026-13','2026-02-30','历史订单',{t:'e',v:46371},{t:'n',f:'A1'}].map(v=>({'所属月份':v})),
+  ...['','3 0',-30,30.5,'30至60天','30/60天','7个工作日','预付50%','先款后货','约30天','30天或60天','1个月',Number.MAX_SAFE_INTEGER,{t:'e',v:30},{t:'n',f:'A1'}].map(v=>({'账期':v})),
+  {'所属月份':'9999-12','账期':30}
+ ]){
+  const {built,row}=result(fixture(extra)),issue=built.issues.find(q=>q.kind==='payment-date');
+  assert.match(issue.message,/无法估算参考日期/);assert(!issue.message.includes('参考付款日期：'));assert(!issue.resolved);assert.equal(row.预估时间.v,'');
+ }
+});
 test('应付与预估均空必须人工补完整日期，不能保留空白或按账期自动放行',()=>{
  for(const extra of [{},{'预估时间':''},{'预估付款时间':'　 '},{'预估付款月份':''}]){
   const input=fixture(extra),before=JSON.stringify(input),built=C.build(input),pending=built.issues.find(i=>i.kind==='payment-date');

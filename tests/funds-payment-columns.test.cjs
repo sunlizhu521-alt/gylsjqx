@@ -87,10 +87,10 @@ test('同供应商一致账期去重，空白忽略；不同供应商及缺失�
 });
 
 test('同供应商不同账期提示全部候选和来源，确认后填充；失效选择不能自动套用',()=>{
- const input=fixture({negTerm:'原手填'});addSupplierTerm(input,30);addSupplierTerm(input,60,{owner:'徐英'});
+ const input=fixture({negTerm:'原手填'});addSupplierTerm(input,30);addSupplierTerm(input,60,{owner:'徐英'});addSupplierTerm(input,'月结30天',{owner:'操思敏'});addSupplierTerm(input,0,{owner:'孙立柱'});
  const before=JSON.stringify(input),first=C.build(input),problem=first.issues.find(q=>q.kind==='payment-terms');
- assert(problem);assert.equal(problem.resolved,false);assert.equal(negRow(first).账期.v,'原手填');assert.equal(problem.choices.length,3);
- const choice=problem.choices.find(c=>c.label.startsWith('票到60天'));assert.match(choice.label,/本次台账.xlsx \/ 对账明细-徐英1101 第 3 行/);
+ assert(problem);assert.equal(problem.resolved,false);assert.equal(negRow(first).账期.v,'原手填');assert.deepEqual(problem.choices.map(c=>c.label),['保留原账期','30天','60天','月结30天','0天']);
+ const choice=problem.choices.find(c=>c.label==='60天');assert.match(problem.message,/票到60天：本次台账.xlsx \/ 对账明细-徐英1101 第 3 行/);
  let result=C.build(input,{[problem.id]:[choice.value]});assert.equal(negRow(result).账期.v,'票到60天');assert(result.issues.find(q=>q.id===problem.id).resolved);
  result=C.build(input,{[problem.id]:['keep']});assert.equal(negRow(result).账期.v,'原手填');assert(result.issues.find(q=>q.id===problem.id).resolved);
  assert.equal(JSON.stringify(input),before);
@@ -103,7 +103,7 @@ test('供应商账期错误或公式无结果不能自动选取；有效候选�
   const input=fixture({negTerm:'原手填'});addSupplierTerm(input,term);addSupplierTerm(input,30,{owner:'徐英'});
   const result=C.build(input),problem=result.issues.find(q=>q.kind==='payment-terms');
   assert(problem&&!problem.resolved);assert.match(problem.message,/对账明细-李奇 第 2 行/);assert.equal(negRow(result).账期.v,'原手填');
-  const selected=problem.choices.find(c=>c.label.startsWith('票到30天'));
+  const selected=problem.choices.find(c=>c.label==='30天');
   assert.equal(negRow(C.build(input,{[problem.id]:[selected.value]})).账期.v,'票到30天');
  }
 });

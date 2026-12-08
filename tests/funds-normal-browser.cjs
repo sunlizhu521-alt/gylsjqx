@@ -116,7 +116,9 @@ function fixture() {
     X.utils.sheet_add_aoa(conflict.Sheets['对账明细-李奇'],[LH.map(h=>extra[h]??'')],{origin:-1});
     await upload('ledger',conflict);await analyze();
     const termIssue=frame.locator('[data-issue-id^="payment-terms:"]');assert.equal(await termIssue.count(),1);assert(await frame.locator('#download').isDisabled());
-    const selected=await termIssue.locator('select option').evaluateAll(options=>options.find(o=>o.textContent.includes('票到60天')).value);
+    assert.deepEqual(await termIssue.locator('select option').allTextContents(),['请选择核对结果','保留原账期','60天','30天']);
+    assert.match(await termIssue.innerText(),/票到60天：合成-ledger.xlsx \/ 对账明细-李奇 第 8 行/);
+    const selected=await termIssue.locator('select option').evaluateAll(options=>options.find(o=>o.textContent==='60天').value);
     await termIssue.locator('select').selectOption(selected);
     const chosen=await download();assert.equal(chosen.Sheets.谈判付款.H2.v,'票到60天');assert.equal(await frame.locator('#negotiatedPreview tbody tr').first().locator('td').nth(7).innerText(),'票到60天');
     const reuploaded=X.utils.book_new();X.utils.book_append_sheet(reuploaded,chosen.Sheets.谈判付款,'谈判付款');
@@ -140,6 +142,8 @@ function fixture() {
     await upload('ledger',corrected);await analyze();
     const dateIssue=frame.locator('[data-issue-id^="normal-payment-date:"]').filter({hasText:'零额缺日期'}),dateInput=dateIssue.locator('input[type=date]');
     assert.equal(await dateIssue.count(),1);assert(await frame.locator('#download').isDisabled());assert.equal(await dateIssue.locator('select').count(),0);
+    assert.match(await dateIssue.innerText(),/参考付款日期：2026年11月10日/);assert.match(await dateIssue.innerText(),/2026年11月10日＋账期0天估算/);
+    assert.equal(await dateInput.inputValue(),'','参考日期只提醒，不自动填写或确认');
     await dateInput.fill('2026-12-15');assert(await frame.locator('#download').isDisabled(),'填写但未确认不能下载');
     await dateIssue.getByRole('button',{name:'确认付款日期'}).click();
     const refreshed=await download(),latest=normalRecords(refreshed.Sheets.正常付款);

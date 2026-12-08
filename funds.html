@@ -75,7 +75,7 @@
     <small id="classificationSummary"></small>
     <div id="issues">
       <div class="review-heading"><h2>需要核对：<span id="pendingCount">0</span> 项</h2><label><input id="onlyPending" type="checkbox" checked> 只显示待核对项</label></div>
-      <details class="help-details"><summary>查看核对操作说明</summary><ul><li>选项前显示对应文件名，核对来源后选择处理方式；多选时按住 Command / Ctrl。</li><li>付款日期缺失项必须填写完整日期并确认，没有“保留原值”选项。其他核对项的“保留原值”不能与其他选项同时选择。确认后的流程信息写入两张付款表。</li></ul></details>
+      <details class="help-details"><summary>查看核对操作说明</summary><ul><li>账期选项简化显示为“30天、60天”等，来源见核对说明；其他选项前显示对应文件名，核对来源后选择处理方式；多选时按住 Command / Ctrl。</li><li>付款日期缺失项会按台账所属月份（模板A列）的当月10日＋本行账期天数提醒参考日期，月份或账期无法识别则提示无法估算。必须填写完整日期并确认，没有“保留原值”选项。其他核对项的“保留原值”不能与其他选项同时选择。确认后的流程信息写入两张付款表。</li></ul></details>
       <div class="issue-list" id="issueList"></div>
     </div>
     <div class="actions"><button id="download" disabled>下载付款节奏跟进表</button><span id="filenameHint"></span></div>
