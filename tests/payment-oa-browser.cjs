@@ -55,6 +55,9 @@ const docXml = async data => (await Zip.loadAsync(data)).file('word/document.xml
       },role);
     }
     async function generate() {
+      for (const input of await page.locator('[data-field="计划付款日期"]').all()) {
+        if (!await input.inputValue()) await input.fill('2026-11-27');
+      }
       await page.locator('#paymentGenerate').click();
       await page.waitForFunction(() => !document.querySelector('#paymentGenerate').disabled);
     }

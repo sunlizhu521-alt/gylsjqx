@@ -343,15 +343,6 @@
     if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) throw new Error('日期无效');
     return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   }
-  function weekFriday(now = new Date()) {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts(now).map(p => [p.type, p.value]));
-    const friday = new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day));
-    // Monday-Sunday is one week, so weekends use the Friday just passed.
-    friday.setUTCDate(friday.getUTCDate() + 4 - (friday.getUTCDay() + 6) % 7);
-    return friday.toISOString().slice(0, 10);
-  }
   function analyze(headers, records) {
     const errors = [], groups = new Map();
     const missing = required.filter(f => !headers.includes(f));
@@ -385,20 +376,19 @@
       catch (e) { errors.push(`第 ${source} 行：申请日期${e.message}`); }
       group.rows.push(row);
     }
-    const plannedDate = weekFriday();
     for (const group of groups.values()) {
       for (const field of infoFields) {
         const choices = [...new Set(group.rows.map(r => text(r[field]).trim()))];
         group.choices[field] = choices;
         group.info[field] = choices.length === 1 ? choices[0] : '';
       }
-      group.info['计划付款日期'] = plannedDate;
+      group.info['计划付款日期'] = '';
     }
     if (!records.length) errors.push('工作表没有付款明细');
     else if (!groups.size && !errors.length) errors.push('本次申请付款金额均为 0，没有需要生成的付款明细');
     return { errors, groups: [...groups.values()] };
   }
-  const api = { fields, required, infoFields, cents, money, upper, text, date, weekFriday, analyze, downloadName, printDownloadName, subjectName, bankSummary, buildDirectory, resolveBank, parseBudget, matchBudget, parsePaymentOA, matchPaymentOA };
+  const api = { fields, required, infoFields, cents, money, upper, text, date, analyze, downloadName, printDownloadName, subjectName, bankSummary, buildDirectory, resolveBank, parseBudget, matchBudget, parsePaymentOA, matchPaymentOA };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaymentCore = api;
 })(typeof window === 'undefined' ? globalThis : window);

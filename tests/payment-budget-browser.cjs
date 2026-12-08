@@ -50,6 +50,9 @@ const budgetBytes = rows => bytes([['预算明细', [budgetHeaders, ...rows]]]);
       await settled(role);
     }
     async function generate() {
+      for (const input of await page.locator('[data-field="计划付款日期"]').all()) {
+        if (!await input.inputValue()) await input.fill('2026-11-27');
+      }
       await page.locator('#paymentGenerate').click();
       await page.waitForFunction(() => !document.querySelector('#paymentGenerate').disabled);
     }

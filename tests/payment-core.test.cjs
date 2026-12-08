@@ -63,20 +63,9 @@ test('real dates validate and leap-day errors are not silently normalized', () =
   assert.equal(C.date(''),'');
   for(const d of ['2026-02-29','2026-13-01','2026-00-02','9/25/26'])assert.throws(()=>C.date(d));
 });
-test('planned payment defaults to the Friday of the current Beijing Monday-Sunday week', () => {
-  const cases = [
-    ['2026-11-02T02:00:00Z', '2026-11-06'],
-    ['2026-11-06T02:00:00Z', '2026-11-06'],
-    ['2026-11-07T02:00:00Z', '2026-11-06'],
-    ['2026-11-08T15:59:59Z', '2026-11-06'],
-    ['2026-11-08T16:00:00Z', '2026-11-13'],
-    ['2026-12-31T02:00:00Z', '2027-01-01'],
-    ['2024-02-29T02:00:00Z', '2024-03-01'],
-  ];
-  for (const [now, expected] of cases) assert.equal(C.weekFriday(new Date(now)), expected, now);
-  const expected = C.weekFriday();
-  const a = C.analyze(C.required, [row(), row({付款主体:'乙公司'})]);
-  assert.deepEqual(a.groups.map(g => g.info['计划付款日期']), [expected, expected]);
+test('planned payment starts blank for every subject and does not infer from source dates', () => {
+  const a = C.analyze(C.required, [row(), row({付款主体:'乙公司',应付日期:'2026-12-25',计划付款日期:'2026-12-18'})]);
+  assert.deepEqual(a.groups.map(g => g.info['计划付款日期']), ['', '']);
 });
 test('blank contract and paid amounts become slashes without changing zero or source values', () => {
   for (const value of ['', '  ', null, undefined, 0, '0.00', '/', 1234.56, '#VALUE!']) {

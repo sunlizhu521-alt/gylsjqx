@@ -21,7 +21,6 @@ const base = (extra = {}) => ({
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
     await page.clock.setFixedTime(new Date('2026-11-02T02:00:00Z'));
-    let expectedFriday = '2026-11-06';
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     const downloadLog = []; page.on('download', d => downloadLog.push(d.suggestedFilename()));
     await page.goto(process.env.QA_URL || 'http://127.0.0.1:8899/');
@@ -43,8 +42,8 @@ const base = (extra = {}) => ({
       await page.locator('#paymentExcel').setInputFiles({ name: options.xls ? '测试.xls' : '测试.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(array) });
       await page.waitForFunction(() => !document.querySelector('[data-reference="detail"]').textContent.includes('正在读取') && document.querySelector('#paymentGroups').textContent.length > 0);
       for (const input of await page.locator('[data-field="计划付款日期"]').all()) {
-        assert.equal(await input.inputValue(), expectedFriday);
-        if (!options.keepDefault) await input.fill('2026-09-25');
+        assert.equal(await input.inputValue(), '', 'new upload starts with an empty planned payment date');
+        if (!options.keepBlank) await input.fill(options.plannedDate || '2026-09-25');
       }
     }
     async function generate() {
@@ -82,11 +81,18 @@ const base = (extra = {}) => ({
       }, [...await fs.readFile(file)]);
     }
     assert.equal(await page.locator('#paymentGenerate + #paymentDownloadWord').count(), 1);
-    await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急 AP00027464（￥175714.10） AP00027463（￥7049.90） AP00027462（￥-89156.00）',备注:'原备注不输出',对接人:'张三'})], {keepDefault:true});
+    await upload([base()], {keepBlank:true});
+    await generate();
+    assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
+    const beforeBlankDate = downloadLog.length;
+    await page.locator('#paymentDownloadWord').click();
+    await page.waitForFunction(() => document.querySelector('#paymentStatus').textContent.includes('请填写计划付款日期'));
+    assert.equal(downloadLog.length, beforeBlankDate, 'blank default still requires a manual date before download');
+    await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急 AP00027464（￥175714.10） AP00027463（￥7049.90） AP00027462（￥-89156.00）',备注:'原备注不输出',对接人:'张三'})], {plannedDate:'2026-11-06'});
     await generate();
     assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
     assert.equal(await page.locator('[data-payment-download="docx"]').isDisabled(), false);
-    await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急',备注:'原备注不输出',对接人:'张三'})], {keepDefault:true});
+    await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急',备注:'原备注不输出',对接人:'张三'})], {plannedDate:'2026-11-06'});
     const direct = await downloadPrint('11月6日付款申请单-打印.docx');
     assert.match(await page.locator('#paymentStatus').innerText(), /已开始下载合并 Word，共 1 个付款主体/);
     const sample = await save('docx', 'synthetic-single'); await save('pdf', 'synthetic-single');
@@ -334,10 +340,10 @@ const base = (extra = {}) => ({
       const records = await Promise.all(['detail','template','directory'].map(k => PaymentCache.get(k)));
       return records.map(r => ({name:r.name,time:r.time}));
     });
-    await page.clock.setFixedTime(new Date('2026-11-09T02:00:00Z')); expectedFriday = '2026-11-13';
+    await page.clock.setFixedTime(new Date('2026-11-09T02:00:00Z'));
     await page.reload(); await page.locator('[data-tool="payment"]').click();
     await page.waitForFunction(() => !document.querySelector('#paymentExcel').disabled);
-    assert.equal(await page.locator('[data-field="计划付款日期"]').inputValue(), expectedFriday);
+    assert.equal(await page.locator('[data-field="计划付款日期"]').inputValue(), '', 'restored source files do not assign a planned date');
     for (const [i,kind] of ['detail','template','directory'].entries()) assert.equal(await page.locator(`[data-reference="${kind}"]`).innerText(), '引用时间：'+savedNames[i].time);
     assert.match(await page.locator('label.payment-upload').nth(1).innerText(), /缓存模板.docx/);
     await page.locator('[data-field="计划付款日期"]').fill('2026-09-25'); await generate();
