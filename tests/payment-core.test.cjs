@@ -43,7 +43,7 @@ test('blank optional total is allowed but does not supply output total', () => {
 test('slash and blank fields stay distinct from zero; bank text stays exact', () => {
   const bank='收款银行\n账号 0012 3456\n行号 123456';
   const a=C.analyze(C.required,[row({开户银行及账号:bank})]);
-  assert.equal(a.groups[0].rows[0].已付金额,'/');assert.equal(a.groups[0].rows[0].备注,'测试人');assert.equal(a.groups[0].rows[0].开户银行及账号,bank);
+  assert.equal(a.groups[0].rows[0].已付金额,'/');assert.equal(a.groups[0].rows[0].对接人,'测试人');assert.equal(a.groups[0].rows[0].开户银行及账号,bank);
 });
 test('conflicting subject information requires a new choice rather than first row wins', () => {
   const a=C.analyze(C.required,[row(),row({_row:3,经办人:'另一人'})]);
@@ -55,7 +55,7 @@ test('missing subjects and amounts are reported with original row', () => {
 });
 test('missing or duplicate column names stop processing', () => {
   assert.equal(C.analyze(C.required.slice(1),[row()]).groups.length,0);
-  assert.equal(C.analyze([...C.required,'备注'],[row()]).errors.length,1);
+  assert.equal(C.analyze([...C.required,'经办人'],[row()]).errors.length,1);
 });
 test('real dates validate and leap-day errors are not silently normalized', () => {
   assert.equal(C.date('2024/2/29'),'2024-02-29');
@@ -88,7 +88,7 @@ test('blank contract and paid amounts become slashes without changing zero or so
     assert.equal(source['合同总金额'], value);
     assert.equal(source['已付金额'], value);
     assert.equal(output['开户银行及账号'], '');
-    assert.equal(output['备注'], '测试人');
+    assert.equal(output['对接人'], '测试人');
   }
 });
 test('invoice status is always issued and source records stay unchanged', () => {
@@ -215,7 +215,7 @@ test('optional due date and payment terms support new and legacy headings withou
   const source=row({[field]:'2026年12月18日',账期:'月结30天，50%承兑',付款事由:'货款'});
   const result=C.analyze([...C.required,field,'账期'],[source]);assert.deepEqual(result.errors,[]);
   assert.equal(result.groups[0].rows[0].应付日期,'2026-12-18');assert.equal(result.groups[0].rows[0].账期,'月结30天，50%承兑');
-  assert.equal(result.groups[0].rows[0].付款事由,'货款，12月18日前付款');assert.equal(source[field],'2026年12月18日');
+  assert.equal(result.groups[0].rows[0].付款事由,'货款');assert.equal(source[field],'2026年12月18日');
  }
  const blank=C.analyze(C.required,[row()]);assert.deepEqual(blank.errors,[]);assert.equal(blank.groups[0].rows[0].应付日期,'');assert.equal(blank.groups[0].rows[0].账期,'');
  const preferred=C.analyze([...C.required,'应付日期','应付时间','账期'],[row({应付日期:'',应付时间:'2026-12-18',账期:0})]);
@@ -224,25 +224,37 @@ test('optional due date and payment terms support new and legacy headings withou
  for(const value of ['12月18日','2026-02-30'])assert.match(C.analyze([...C.required,'应付日期'],[row({应付日期:value})]).errors.join('\n'),/第 2 行：应付日期/);
 });
 
-test('备注按付款分类、经办人、原备注连接，空值不加连接符且不修改原始记录',()=>{
- for(const [note,handler,original,expected] of [['正常付款','张三','第一批','正常付款-张三-第一批'],['','张三','原备注','张三-原备注'],['加急','','说明','加急-说明'],[null,undefined,null,''],['  加急  ',' 张三 ','  原备注  ','加急-张三-原备注'],[0,'张三',0,'0-张三-0'],['/','张三','/','/-张三-/'],['加急','张三','','加急-张三'],['','','原备注\n第二行','原备注\n第二行']]){
-  const source=row({付款分类:note,经办人:handler,对接人:'不使用的对接人',备注:original});
-  const result=C.analyze([...C.required,'付款分类','对接人'],[source]);
-  assert.deepEqual(result.errors,[]);assert.equal(result.groups[0].rows[0].备注,expected);assert.equal(source.付款分类,note);assert.equal(source.经办人,handler);assert.equal(source.备注,original);
-  assert.equal(C.analyze([...C.required,'付款分类','对接人'],[source]).groups[0].rows[0].备注,expected);
+test('对接人列存在时保留其值，仅缺列时读取经办人，不拼接分类和备注',()=>{
+ for(const [contact,expected] of [['李四','李四'],['  李四  ','李四'],['',''],['  ',''],[null,''],[undefined,''],[0,'0'],['/','/']]){
+  const source=row({付款分类:'加急',经办人:'张三',对接人:contact,备注:'原备注'}), original={...source};
+  const result=C.analyze([...C.required,'付款分类','备注','对接人'],[source]);
+  assert.deepEqual(result.errors,[]);assert.equal(result.groups[0].rows[0].对接人,expected);
+  assert.equal(C.analyze(C.required,[source]).groups[0].rows[0].对接人,'张三');
+  assert.deepEqual(source,original);
  }
+ const blank=C.analyze(C.required,[row({经办人:''})]);assert.equal(blank.groups[0].rows[0].对接人,'');
+ assert.ok(!C.required.includes('备注'));assert.ok(!C.required.includes('对接人'));
 });
-test('付款事由附加应付时间的月日前付款，兼容日期文本、时间及空值',()=>{
- for(const [due,expected] of [['2026-11-02','货款，11月2日前付款'],['2026年11月2日','货款，11月2日前付款'],['2026/11/2 08:30:00','货款，11月2日前付款'],['2028-02-29','货款，2月29日前付款'],['','货款'],[null,'货款'],['/','货款']]){
+test('付款事由仅保留原文，应付时间单独验证日期文本、时间及空值',()=>{
+ for(const [due,expected] of [['2026-11-02','货款'],['2026年11月2日','货款'],['2026/11/2 08:30:00','货款'],['2028-02-29','货款'],['','货款'],[null,'货款'],['/','货款']]){
   const source=row({付款事由:'货款',应付时间:due});
   const result=C.analyze([...C.required,'应付时间'],[source]);
   assert.deepEqual(result.errors,[]);assert.equal(result.groups[0].rows[0].付款事由,expected);assert.equal(source.付款事由,'货款');assert.equal(source.应付时间,due);
  }
  const alias=C.analyze([...C.required,'应付款时间'],[row({应付款时间:'2026-11-02',付款事由:''})]);
- assert.equal(alias.groups[0].rows[0].付款事由,'11月2日前付款');
+ assert.equal(alias.groups[0].rows[0].付款事由,'');
  for(const due of ['2026-02-29','11月内','不确定',0,'#VALUE!']){
   const result=C.analyze([...C.required,'应付时间'],[row({应付时间:due,付款事由:'货款'})]);
   assert.match(result.errors.join(''),/第 2 行：应付时间.*请核对付款期限/);
   assert.equal(result.groups[0].rows[0].付款事由,'货款');
+ }
+});
+
+test('付款事由的原有期限、换行和空白不改写',()=>{
+ for(const reason of ['','  ','货款，11月2日前付款','  首批货款\n尾款另付  ']) {
+  const source=row({付款事由:reason,应付日期:'2026-12-18',付款分类:'加急',备注:'其他内容'});
+  const result=C.analyze([...C.required,'应付日期','付款分类','备注'],[source]);
+  assert.deepEqual(result.errors,[]);assert.equal(result.groups[0].rows[0].付款事由,reason);
+  assert.equal(source.付款事由,reason);
  }
 });

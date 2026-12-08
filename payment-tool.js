@@ -93,7 +93,7 @@
       <div class="payment-toolbar"><label>工作表 <select id="paymentSheet" ${state.workbook ? '' : 'disabled'}>${(state.workbook?.SheetNames || []).map(n => `<option ${n === state.sheet ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label><button id="paymentResetTemplate" class="secondary-button">恢复内置付款申请模板</button></div>
       <p class="payment-fixed">付款类型：<strong>采购货款</strong>　付款方式：<strong>对公转账</strong>（固定）</p>
       <p class="payment-hint">引用供应商名录时，“开户银行及账号”显示银行名称和卡号；未引用名录时整理原明细的单位和账号。账号空格保留，原始明细不改。</p>
-      <p class="payment-hint">付款明细备注：付款分类-经办人-原明细备注，空白项略过。</p>
+      <p class="payment-hint">对接人：有“对接人”列时读取该列（空白保留），无该列时读取“经办人”。付款事由仅保留来源原文。</p>
       <p class="payment-hint">新版模板增加应付日期、账期。应付日期兼容“应付时间／应付款时间”；账期读取原文，未提供时留空。已缓存的旧模板仍可使用，点击“恢复内置付款申请模板”可切换新版。</p>
       <div id="paymentStatus" role="status" aria-live="polite"></div>
       <div id="paymentGroups"></div>

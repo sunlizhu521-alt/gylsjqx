@@ -8,8 +8,8 @@
   const PRINT_MARGIN = 22.68; // 8 mm: keep table strokes inside the printable area.
   const BORDER_WIDTH = .75;
   const EXTENDED_TEMPLATE_FIELDS = [...C.fields.slice(0, 6), '应付日期', '账期', ...C.fields.slice(6)];
-  const NEW_TEMPLATE_FIELDS = ['供应商全称', '开户银行及账号', '合同编号', '本次申请付款金额', '应付日期', '账期', '合同金额', '票据状态', '付款事由', '备注'];
-  const SINGLE_LINE_FIELDS = new Set(['供应商全称', '合同编号', '本次申请付款金额', '应付日期', '备注']);
+  const NEW_TEMPLATE_FIELDS = ['供应商全称', '开户银行及账号', '合同编号', '本次申请付款金额', '应付日期', '账期', '合同金额', '票据状态', '付款事由', '对接人'];
+  const SINGLE_LINE_FIELDS = new Set(['供应商全称', '合同编号', '本次申请付款金额', '应付日期', '对接人']);
   const children = (e, name) => [...e.children].filter(c => c.namespaceURI === W && c.localName === name);
   const all = (e, name) => [...e.getElementsByTagNameNS(W, name)];
   const attr = (e, name) => e?.getAttributeNS(W, name);
@@ -68,7 +68,7 @@
     const paragraphs = children(body, 'p').filter(p => paragraphText(p).trim());
     const tableRows = tables.map(t => children(t, 'tr'));
     const counts = tableRows.map(rs => rs.length);
-    const headings = tableRows[1]?.[0] ? children(tableRows[1][0], 'tc').map(cell => cellText(cell).replace(/\s/g, '')) : [];
+    const headings = tableRows[1]?.[0] ? children(tableRows[1][0], 'tc').map(cell => cellText(cell).replace(/\s/g, '')).map(heading => heading === '备注' ? '对接人' : heading) : [];
     const fields = headings.join('|') === ['序号', ...C.fields].join('|') ? C.fields.slice()
       : headings.join('|') === ['序号', ...EXTENDED_TEMPLATE_FIELDS].join('|') ? EXTENDED_TEMPLATE_FIELDS.slice()
       : headings.join('|') === ['序号', ...NEW_TEMPLATE_FIELDS].join('|') ? NEW_TEMPLATE_FIELDS.map(field => field === '合同金额' ? '合同总金额' : field) : null;
@@ -122,6 +122,8 @@
     const rows = children(ts[1], 'tr'), proto = rows[1].cloneNode(true), total = rows.at(-1);
     // Compact these two headings before reducing detail type or adding a page.
     const headings = children(rows[0], 'tc');
+    const contactColumn = fields.indexOf('对接人') + 1;
+    if (contactColumn && cellText(headings[contactColumn]).replace(/\s/g, '') === '备注') putText(headings[contactColumn], '对接人');
     for (const [field, heading] of [['合同总金额', '合同\n总金额'], ['已付金额', '已付\n金额']]) {
       const col = fields.indexOf(field) + 1;
       if (col && cellText(headings[col]).replace(/\s/g, '') === field) putText(headings[col], heading);

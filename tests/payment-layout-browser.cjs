@@ -17,7 +17,7 @@ function rows(count, subject, prefix, long = false) {
     合同总金额: '/', 已付金额: '/', 本次申请付款金额: '1.10', 应付日期: '2026-11-20', 账期: i ? '30天' : 0, 票据状态: '已开票',
     付款事由: long ? '采购配件及运输费用，按已确认对账单支付本批货款。' : '货款',
     付款分类: long ? `正常付款 AP${String(i + 1).padStart(8, '0')}（￥1.10）` : '',
-    对接人: '不使用的对接人', 备注: `${prefix}-记录-${String(i + 1).padStart(3, '0')}`,
+    对接人: `${prefix}-记录-${String(i + 1).padStart(3, '0')}`, 备注: '不输出的原备注',
   }));
 }
 
@@ -44,10 +44,10 @@ function rows(count, subject, prefix, long = false) {
         .filter(e => e.parentNode.parentNode.localName === 'r').map(e => Number(e.getAttributeNS(ns, 'val')) / 2);
       const original = new DOMParser().parseFromString(template.xml, 'application/xml');
       const originalTables = [...original.getElementsByTagNameNS(ns, 'tbl')];
-      const expectedHeader = children(children(originalTables[1], 'tr')[0], 'tc').map(text);
+      const expectedHeader = children(children(originalTables[1], 'tr')[0], 'tc').map(text).map(heading => heading === '备注' ? '对接人' : heading);
       const detailFields = template.fields;
       if (!Array.isArray(detailFields) || ![9,10,11].includes(detailFields.length)) throw new Error('Unsupported detail field mapping');
-      const singleLineColumns = ['供应商全称','合同编号','本次申请付款金额','备注','应付日期'].map(field => detailFields.indexOf(field) + 1).filter(col => col > 0);
+      const singleLineColumns = ['供应商全称','合同编号','本次申请付款金额','对接人','应付日期'].map(field => detailFields.indexOf(field) + 1).filter(col => col > 0);
       function inspectPage(blocks) {
         const tables = blocks.filter(e => e.localName === 'tbl');
         const paragraphs = blocks.filter(e => e.localName === 'p');
@@ -249,7 +249,7 @@ function rows(count, subject, prefix, long = false) {
         const group=PaymentCore.analyze([...PaymentCore.required,'付款分类','对接人','应付日期','账期'],input).groups[0];
         try { await PaymentDocument.layout(window.paymentLayoutQa.template,group); return ''; }
         catch(error) { return error.message; }
-      },wideContractRows);
+      },wideContractRows.map(row=>({...row,对接人:'超长对接人'.repeat(30)})));
       assert.match(message,/8 磅.*无法单行/, 'twelve columns reject excessive single-line content instead of clipping or reducing readable font size');
     }
 
@@ -264,7 +264,7 @@ function rows(count, subject, prefix, long = false) {
     }, oversized);
     assert.match(failure, /单条|单行|第\s*2\s*行/, 'an oversized individual row must be identified explicitly');
     assert.match(failure, /无法|过长|过多|超|容纳|拆分/, 'an oversized row must fail instead of shrinking below the readable minimum');
-    for (const field of ['供应商全称','合同编号','备注']) {
+    for (const field of ['供应商全称','合同编号','对接人']) {
       const input=rows(1,'单行过长测试','U');input[0][field]='过长内容'.repeat(100);
       const message=await page.evaluate(async input=>{const group=PaymentCore.analyze([...PaymentCore.required,'付款分类','对接人'],input).groups[0];try{await PaymentDocument.layout(window.paymentLayoutQa.template,group);return '';}catch(e){return e.message;}},input);
       assert.match(message,new RegExp(field));assert.match(message,/8 磅.*无法单行/);

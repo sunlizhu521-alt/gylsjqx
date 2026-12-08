@@ -21,7 +21,7 @@ with ZipFile(reference) as source, ZipFile(result) as output:
     changed = [n for n in source.namelist() if not n.endswith('/') and source.read(n) != output.read(n)]
     assert changed == ['word/document.xml'], changed
     original = E.fromstring(source.read('word/document.xml')).findall('w:body/w:tbl', ns)
-    original_headers = [text(cell) for cell in original[1].find('w:tr', ns).findall('w:tc', ns)]
+    original_headers = ['对接人' if text(cell) == '备注' else text(cell) for cell in original[1].find('w:tr', ns).findall('w:tc', ns)]
     assert len(original_headers) in (10, 11, 12), original_headers
     doc = E.fromstring(output.read('word/document.xml'))
     expected_pages, blocks = [], []

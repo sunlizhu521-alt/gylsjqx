@@ -5,8 +5,8 @@ const path = require('node:path');
 const os = require('node:os');
 const assert = require('node:assert/strict');
 const C = require('../payment-core.js');
-const NEW_HEADERS = ['序号','供应商全称','开户银行及账号','合同编号','合同总金额','已付金额','本次申请付款金额','应付日期','账期','票据状态','付款事由','备注'];
-const ELEVEN_HEADERS = ['序号','供应商全称','开户银行及账号','合同编号','本次申请付款金额','应付日期','账期','合同金额','票据状态','付款事由','备注'];
+const NEW_HEADERS = ['序号','供应商全称','开户银行及账号','合同编号','合同总金额','已付金额','本次申请付款金额','应付日期','账期','票据状态','付款事由','对接人'];
+const ELEVEN_HEADERS = ['序号','供应商全称','开户银行及账号','合同编号','本次申请付款金额','应付日期','账期','合同金额','票据状态','付款事由','对接人'];
 const LEGACY_HEADERS = ['序号', ...C.fields];
 const base = (extra = {}) => ({
   申请日期: '2026-09-25', 付款主体: '甲公司', 申请部门: '履约部', 经办人: '测试人', 付款总金额: '',
@@ -39,7 +39,7 @@ const base = (extra = {}) => ({
         const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '付款明细');
         if (options.date1904) wb.Workbook = {WBProps:{date1904:true}};
         return Array.from(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: options.xls ? 'biff8' : 'xlsx' })));
-      }, { rows, headers: ['填写时间', ...C.required.filter(h => !options.noBank || h !== '开户银行及账号'), '对接人', '付款分类', rows.some(r=>Object.hasOwn(r,'应付日期')) ? '应付日期' : '应付时间', '账期', ...(options.ignoredTotalError ? ['付款总金额'] : [])], options });
+      }, { rows, headers: ['填写时间', ...C.required.filter(h => !options.noBank || h !== '开户银行及账号'), ...(options.noContact ? [] : ['对接人']), '备注', '付款分类', rows.some(r=>Object.hasOwn(r,'应付日期')) ? '应付日期' : '应付时间', '账期', ...(options.ignoredTotalError ? ['付款总金额'] : [])], options });
       await page.locator('#paymentExcel').setInputFiles({ name: options.xls ? '测试.xls' : '测试.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(array) });
       await page.waitForFunction(() => !document.querySelector('[data-reference="detail"]').textContent.includes('正在读取') && document.querySelector('#paymentGroups').textContent.length > 0);
       for (const input of await page.locator('[data-field="计划付款日期"]').all()) {
@@ -84,8 +84,8 @@ const base = (extra = {}) => ({
     assert.equal(await page.locator('#paymentGenerate + #paymentDownloadWord').count(), 1);
     await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急 AP00027464（￥175714.10） AP00027463（￥7049.90） AP00027462（￥-89156.00）',备注:'原备注不输出',对接人:'张三'})], {keepDefault:true});
     await generate();
-    assert.match(await page.locator('#paymentStatus').innerText(), /备注.*8 磅.*无法单行/);
-    assert.equal(await page.locator('[data-payment-download="docx"]').isDisabled(), true);
+    assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
+    assert.equal(await page.locator('[data-payment-download="docx"]').isDisabled(), false);
     await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急',备注:'原备注不输出',对接人:'张三'})], {keepDefault:true});
     const direct = await downloadPrint('11月6日付款申请单-打印.docx');
     assert.match(await page.locator('#paymentStatus').innerText(), /已开始下载合并 Word，共 1 个付款主体/);
@@ -102,13 +102,13 @@ const base = (extra = {}) => ({
     assert.deepEqual((await inspectDetails(sample)).headers, NEW_HEADERS);
     assert.equal(docStats.cells[4], '/'); assert.equal(docStats.cells[5], '/'); assert.equal(docStats.cells[6], '2,205.00');
     assert.equal(docStats.cells[7], '2026-11-02'); assert.equal(docStats.cells[8], ''); assert.equal(docStats.cells[9], '已开票');
-    assert.equal(docStats.cells[10], '货款，11月2日前付款');
+    assert.equal(docStats.cells[10], '货款');
     assert.ok(docStats.text.includes('2026年11月06日'));
     assert.doesNotMatch(docStats.text, /未开票/);
-    assert.ok(docStats.text.includes('原备注不输出'));
+    assert.ok(!docStats.text.includes('原备注不输出'));
     assert.ok(docStats.sizes.length > 0 && docStats.sizes.every(size => size >= 16 && size <= 18), 'payment details stay between 8 and 9pt');
-    assert.ok(docStats.text.includes('加急-测试人-原备注不输出'));
-    assert.ok(docStats.widths[11] > docStats.widths[4], 'long remarks receive more width than empty contract amount columns');
+    assert.equal(docStats.cells[11], '张三');
+    assert.ok(!docStats.text.includes('加急'));
     assert.ok(docStats.widths.every(v => v > 0));
     for (const text of ['贰仟贰佰零伍元整', '☑ 采购货款', '☑ 对公转账', '三、审批意见', '四、财务办结记录', '整体付款凭证：详见银行付款单', '0012 3456 7890 1234']) assert.ok(docStats.text.includes(text), text);
     assert.equal((docStats.text.match(/2,205\.00/g) || []).length, 3);
@@ -128,7 +128,14 @@ const base = (extra = {}) => ({
     await upload([base({应付时间:44866.5,付款分类:'正常付款',对接人:'张三',备注:'原备注不输出',合同总金额:0,已付金额:0})], {date1904:true});
     const detailCells = await page.locator('#paymentGroups tbody tr').first().locator('td').allTextContents();
     assert.equal(detailCells[4], '0'); assert.equal(detailCells[5], '0'); assert.equal(detailCells[7], '2026-11-02');
-    assert.equal(detailCells[10], '货款，11月2日前付款'); assert.equal(detailCells[11], '正常付款-测试人-原备注不输出');
+    assert.equal(detailCells[10], '货款'); assert.equal(detailCells[11], '张三');
+    await upload([base({对接人:'',付款事由:'  原始事由，12月1日前付款\n第二行  ',应付日期:'2026-12-25'})]); await generate();
+    const blankContact = await inspectDetails(await save('docx','blank-contact'));
+    assert.equal(blankContact.first[11], '', 'an existing blank contact column must not fall back');
+    assert.equal(blankContact.first[10], '  原始事由，12月1日前付款第二行  ', 'only original reason text reaches the document');
+    await upload([base({对接人:'忽略',经办人:'王五'})], {noContact:true}); await generate();
+    const fallbackContact = await inspectDetails(await save('docx','fallback-contact'));
+    assert.equal(fallbackContact.first[11], '王五', 'missing contact column uses handler');
     await upload([base({应付日期:46328.5,账期:''})]);
     assert.deepEqual((await page.locator('#paymentGroups thead tr').first().locator('th').allTextContents()).slice(0,12), ['源行',...NEW_HEADERS.slice(1)], 'preview keeps the twelve-column template headings');
     assert.equal((await page.locator('#paymentGroups tbody tr').first().locator('td').allTextContents())[7], '2026-11-02', 'Excel date serials in the new due-date column stay dates');
@@ -164,7 +171,7 @@ const base = (extra = {}) => ({
     assert.equal(await page.locator('[data-confirm]').count(), 0);
     assert.doesNotMatch(await page.locator('#paymentGroups').innerText(), /行付款总金额/);
     assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
-    await upload([base({本次申请付款金额:0,备注:'ZERO-OMIT'}),base({本次申请付款金额:'0.01',备注:'KEEP-ONE',开户银行及账号:'未知银行原文'}),base({本次申请付款金额:'2.20',备注:'KEEP-TWO'})]); await generate();
+    await upload([base({本次申请付款金额:0,对接人:'ZERO-OMIT'}),base({本次申请付款金额:'0.01',对接人:'KEEP-ONE',开户银行及账号:'未知银行原文'}),base({本次申请付款金额:'2.20',对接人:'KEEP-TWO'})]); await generate();
     assert.doesNotMatch(await page.locator('#paymentGroups').innerText(), /银行信息无法明确识别|ZERO-OMIT/);
     assert.match(await page.locator('#paymentGroups').innerText(), /2 笔/);
     const filtered = await save('docx','zero-filtered'); await save('pdf','zero-filtered');
