@@ -16,26 +16,176 @@
     return text(value).replace(/\s+/g, ' ').trim();
   }
 
+  function parseCsvMatrix(source) {
+    const input = text(source).replace(/^\uFEFF/, '');
+    if (!input) return [];
+    const matrix = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    for (let index = 0; index < input.length; index += 1) {
+      const char = input[index];
+      if (inQuotes) {
+        if (char === '"') {
+          if (input[index + 1] === '"') { field += '"'; index += 1; }
+          else inQuotes = false;
+        } else {
+          field += char;
+        }
+        continue;
+      }
+      if (char === '"' && !field) { inQuotes = true; continue; }
+      if (char === ',') { row.push(field); field = ''; continue; }
+      if (char === '\r' || char === '\n') {
+        if (char === '\r' && input[index + 1] === '\n') index += 1;
+        row.push(field);
+        matrix.push(row);
+        row = [];
+        field = '';
+        continue;
+      }
+      field += char;
+    }
+    if (field || row.length) {
+      row.push(field);
+      matrix.push(row);
+    }
+    return matrix;
+  }
+
   function sanitizeFileName(value) {
     const cleaned = text(value).replace(INVALID_FILE_NAME, '_').replace(/\.+$/g, '').trim();
     return cleaned || '合同';
   }
 
+  const HEADER_HINTS = /(?:序号|编码|名称|物料|商品|产品|规格|型号|SKU|单位|数量|单价|金额|合计|备注|交货|供应商|采购方|订单号|合同编号|日期|税率|付款)/i;
+  const SECTION_TOTAL_PATTERN = /^(?:含税(?:运)?合计|价税合计|总计|合计)(?:[（(]?[大小]写[）)]?)?[：:]?$/;
+  const SECTION_FOOTER_PATTERN = /^(?:合计|总计|小计|创建人|创建日期|审核人|审核日期|制单人|制单日期)[：:]?$/;
+  const SECTION_PREAMBLE_PATTERN = /^(?:采购订单|采购合同|订货单|订单明细|单据编号|合同编号|合同编码|合同号|订单编号|采购日期|采购组织|采购部门|供应商|采购员|结算币别|付款条件|付款方式|价税合计|含税合计)$/;
+
   function findHeaderIndex(matrix) {
-    const hints = /(?:序号|编码|名称|物料|商品|产品|规格|型号|SKU|单位|数量|单价|金额|合计|备注|交货|供应商|采购方|订单号|合同编号|日期|税率|付款)/i;
     let best = null;
     for (let index = 0; index < Math.min(matrix.length, 50); index += 1) {
       const row = Array.isArray(matrix[index]) ? matrix[index] : [];
       const values = row.map(cleanHeader).filter(Boolean);
       if (!values.length) continue;
       const unique = new Set(values);
-      const hintCount = values.filter(value => hints.test(value)).length;
+      const hintCount = values.filter(value => HEADER_HINTS.test(value)).length;
       const numericCount = values.filter(value => /^[-+]?\d+(?:[.,]\d+)?$/.test(value)).length;
       const longTextCount = values.filter(value => value.length > 40).length;
       const score = values.length * 10 + hintCount * 30 + unique.size - numericCount * 4 - longTextCount * 5;
       if (!best || score > best.score) best = { index, score };
     }
     return best?.index ?? -1;
+  }
+
+  function headerSignature(row) {
+    const labels = (Array.isArray(row) ? row : []).map(cleanHeader).filter(Boolean);
+    if (labels.length < 3) return '';
+    const hintCount = labels.filter(value => HEADER_HINTS.test(value)).length;
+    if (hintCount < 2) return '';
+    return labels.map(normalizeLabel).join('|');
+  }
+
+  function firstNonEmptyCell(row) {
+    return (Array.isArray(row) ? row : []).map(cleanHeader).find(Boolean) || '';
+  }
+
+  function looksLikeSectionPreamble(row) {
+    const cells = (Array.isArray(row) ? row : []).map(cleanHeader).filter(Boolean);
+    if (!cells.length) return true;
+    return cells.some(cell => SECTION_PREAMBLE_PATTERN.test(normalizeLabel(cell)));
+  }
+
+  function sliceMergedRanges(mergedRanges, startRow, endRow) {
+    return (mergedRanges || [])
+      .filter(range => range?.s && range?.e && range.s.r >= startRow && range.e.r < endRow)
+      .map(range => ({
+        s: { r: range.s.r - startRow, c: range.s.c },
+        e: { r: range.e.r - startRow, c: range.e.c },
+      }));
+  }
+
+  function splitOrderSections(matrix, mergedRanges = []) {
+    const source = Array.isArray(matrix) ? matrix : [];
+    const firstHeader = findHeaderIndex(source);
+    if (firstHeader < 0) return [{ startRow: 0, endRow: source.length, matrix: source, merges: mergedRanges || [] }];
+    const signature = headerSignature(source[firstHeader]);
+    if (!signature) return [{ startRow: 0, endRow: source.length, matrix: source, merges: mergedRanges || [] }];
+
+    const headerIndexes = [firstHeader];
+    for (let index = firstHeader + 1; index < source.length; index += 1) {
+      if (headerSignature(source[index]) === signature) headerIndexes.push(index);
+    }
+    if (headerIndexes.length <= 1) {
+      return [{ startRow: 0, endRow: source.length, matrix: source, merges: mergedRanges || [] }];
+    }
+
+    const starts = [0];
+    for (let sectionIndex = 1; sectionIndex < headerIndexes.length; sectionIndex += 1) {
+      const prevHeader = headerIndexes[sectionIndex - 1];
+      const nextHeader = headerIndexes[sectionIndex];
+      let boundary = -1;
+      for (let rowIndex = prevHeader + 1; rowIndex < nextHeader; rowIndex += 1) {
+        if (!SECTION_TOTAL_PATTERN.test(firstNonEmptyCell(source[rowIndex]))) continue;
+        let end = rowIndex + 1;
+        while (end < nextHeader) {
+          const first = firstNonEmptyCell(source[end]);
+          if (SECTION_FOOTER_PATTERN.test(first)) { end += 1; continue; }
+          if (!first) {
+            let probe = end + 1;
+            while (probe < nextHeader && !firstNonEmptyCell(source[probe])) probe += 1;
+            if (probe < nextHeader && SECTION_FOOTER_PATTERN.test(firstNonEmptyCell(source[probe]))) { end = probe + 1; continue; }
+          }
+          break;
+        }
+        boundary = end;
+        break;
+      }
+      if (boundary < 0) {
+        let cursor = nextHeader;
+        while (cursor > prevHeader + 1) {
+          const candidate = source[cursor - 1];
+          const first = firstNonEmptyCell(candidate);
+          if (first && SECTION_FOOTER_PATTERN.test(first)) break;
+          if (!looksLikeSectionPreamble(candidate)) break;
+          cursor -= 1;
+        }
+        boundary = cursor;
+      }
+      starts.push(Math.max(starts[starts.length - 1] + 1, boundary));
+    }
+
+    return starts.map((startRow, index) => {
+      const endRow = index + 1 < starts.length ? starts[index + 1] : source.length;
+      return {
+        startRow,
+        endRow,
+        matrix: source.slice(startRow, endRow),
+        merges: sliceMergedRanges(mergedRanges, startRow, endRow),
+      };
+    });
+  }
+
+  function combineSourceTotals(sectionTotals = []) {
+    const items = (sectionTotals || []).filter(item => item && (text(item.lower).trim() || text(item.upper).trim()));
+    if (!items.length) return { lower: '', upper: '' };
+    if (items.length === 1) return { lower: text(items[0].lower).trim(), upper: text(items[0].upper).trim() };
+    const lowers = items.map(item => text(item.lower).trim()).filter(Boolean);
+    let lower = '';
+    if (lowers.length) {
+      try {
+        let sum = 0n;
+        for (const value of lowers) {
+          sum += amountCents(value);
+          if (sum > MAX_AMOUNT_CENTS) throw new Error('金额超出支持范围');
+        }
+        lower = formatAmountCents(sum);
+      } catch (_) {
+        lower = lowers.join(' + ');
+      }
+    }
+    return { lower, upper: '' };
   }
 
   function analyzeMatrix(matrix, maxRows = 1000) {
@@ -311,6 +461,9 @@
     text,
     cleanHeader,
     sanitizeFileName,
+    parseCsvMatrix,
+    splitOrderSections,
+    combineSourceTotals,
     analyzeMatrix,
     extractAdjacentLabelValues,
     distinctValues,

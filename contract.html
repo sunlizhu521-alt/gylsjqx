@@ -28,7 +28,7 @@
       <section class="sidebar-section">
         <span class="sidebar-label">生成步骤</span>
         <ol class="contract-steps" id="contractSteps">
-          <li class="active"><span>1</span><div><strong>上传订单</strong><small>Excel订单明细</small></div></li>
+          <li class="active"><span>1</span><div><strong>上传订单</strong><small>Excel或CSV订单明细</small></div></li>
           <li><span>2</span><div><strong>上传模板</strong><small>Word或Excel模板</small></div></li>
           <li><span>3</span><div><strong>字段映射</strong><small>选择对应订单列</small></div></li>
           <li><span>4</span><div><strong>生成PDF预览</strong><small>本地转换合同副本</small></div></li>
@@ -44,7 +44,7 @@
     <section class="contract-workspace">
       <header class="workspace-header contract-title-row">
         <div>
-          <p class="eyebrow">DOCX / XLSX / XLS</p>
+          <p class="eyebrow">DOCX / XLSX / XLS / CSV</p>
           <h1>合同生成</h1>
           <p>上传订单和合同模板，完成字段映射后生成实际PDF预览，确认无误再导出。</p>
         </div>
@@ -60,9 +60,9 @@
           <label class="contract-upload" id="orderDrop">
             <span class="upload-number">1</span>
             <strong>需要打印的订单明细</strong>
-            <small>支持 .xlsx、.xls，最大 20 MB</small>
+            <small>支持 .xlsx、.xls、.csv，最大 20 MB</small>
             <em id="orderFileName">点击选择订单文件</em>
-            <input id="orderFile" type="file" accept=".xlsx,.xls" />
+            <input id="orderFile" type="file" accept=".xlsx,.xls,.csv" />
           </label>
           <label class="contract-upload" id="templateDrop">
             <span class="upload-number">2</span>
@@ -137,7 +137,7 @@
   <script src="vendor/xlsx.full.min.js"></script>
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/pdf-lib.min.js"></script>
-  <script src="contract-core.js?v=8"></script>
-  <script src="contract-tool.js?v=48"></script>
+  <script src="contract-core.js?v=9"></script>
+  <script src="contract-tool.js?v=49"></script>
 </body>
 </html>

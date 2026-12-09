@@ -606,6 +606,107 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     await page.locator('[data-manual-key="signDate"]').fill('2026-09-29');
     assert.equal(await page.locator('[data-manual-key="signDate"]').inputValue(),'2026-09-29');
     assert.match(await page.locator('[data-business-key="signDate"]').innerText(),/未识别到日期填写位置/);
+
+    // Multi-order CSV (same sheet, repeated purchase order layout) merges into one contract.
+    const multiOrderCsv = [
+      ',,,,,,,,,,,,,,,,,,',
+      ',,采购订单,,,,,,,,,,,,,,,,',
+      ',,,,,,,,,,,,,,,,,,',
+      ',,单据编号:,,CGDD990001,,,,采购组织:,,,虚构采购公司,,,,结算币别:,,人民币,',
+      ',,采购日期:,,2026/12/9,,,,采购部门:,,,供应链计划部,,,,"付款条件:\n",,,',
+      ',,供应商:,,虚构供应公司,,,,采购员:,,,测试采购员,,,,价税合计:,,640.00,',
+      ',,,,,,,,,,,,,,,,,,',
+      ',物料编码,,物料名称,,规格型号,单位,,,数量,交货日期,,单价,,金额,,价税合计,,备注',
+      ',1003010038,,虚构防褥疮气床垫S01,, ,tao,,,3,2026/12/21 23:59:59,,113.274336,,339.82,,384.00,, ',
+      ',1003060007,,虚构防褥疮气床垫S07,,2250*1250,tao,,,2,2026/12/21 23:59:59,,113.274336,,226.55,,256.00,, ',
+      ',合计,,,,,,,,5.0,,,,,"¥566.37",,"¥640.00",,',
+      ',创建人,,测试采购员,,,,,,,审核人,,测试审核员,,,,,,',
+      ',创建日期,,2026/12/9,,,,,,,审核日期,,2026/12/9,,,,,,',
+      ',,,,,,,,,,,,,,,,,,',
+      ',,采购订单,,,,,,,,,,,,,,,,',
+      ',,,,,,,,,,,,,,,,,,',
+      ',,单据编号:,,CGDD990002,,,,采购组织:,,,虚构采购公司,,,,结算币别:,,人民币,',
+      ',,采购日期:,,2026/12/9,,,,采购部门:,,,供应链计划部,,,,"付款条件:\n",,,',
+      ',,供应商:,,虚构供应公司,,,,采购员:,,,测试采购员,,,,价税合计:,,1280.00,',
+      ',,,,,,,,,,,,,,,,,,',
+      ',物料编码,,物料名称,,规格型号,单位,,,数量,交货日期,,单价,,金额,,价税合计,,备注',
+      ',1003010038,,虚构防褥疮气床垫S01,, ,tao,,,6,2027/1/15 23:59:59,,113.274336,,679.65,,768.00,, ',
+      ',1003060007,,虚构防褥疮气床垫S07,,2250*1250,tao,,,4,2027/1/15 23:59:59,,113.274336,,453.10,,512.00,, ',
+      ',合计,,,,,,,,10.0,,,,,"¥1,132.75",,"¥1,280.00",,',
+      ',创建人,,测试采购员,,,,,,,审核人,,测试审核员,,,,,,',
+      ',创建日期,,2026/12/9,,,,,,,审核日期,,2026/12/9,,,,,,',
+    ].join('\r\n');
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('#orderFile').setInputFiles({ name: '多张采购订单.csv', mimeType: 'text/csv', buffer: Buffer.from(multiOrderCsv, 'utf8') });
+    await page.locator('#templateFile').setInputFiles({ name: '迈康&迈德斯特.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from(docxBytes) });
+    await page.waitForFunction(() => !document.querySelector('#mappingStage').hidden);
+    assert.match(await page.locator('#orderMeta').innerText(), /2 张订单 · 4 行/);
+    assert.match(await page.locator('#fileSummary').innerText(), /2张单，4行.*￥1,920\.00/);
+    assert.match(await page.locator('#templateDetectionSummary').innerText(), /序号按 4 条物料明细自动生成/);
+    assert.equal(await page.locator('[data-field-key="deliveryTime"]').inputValue(), '交货日期');
+    assert.equal(await page.locator('[data-strategy-key="deliveryTime"]').inputValue(), 'merge');
+    assert.equal(await page.locator('[data-field-key="taxUnitPrice"]').inputValue(), '含税单价');
+    assert.match(await page.locator('[data-business-key="taxTotalLower"]').innerText(), /原表核对值：1920\.00/);
+    assert.doesNotMatch(await page.locator('#contractIssues').innerText(), /不一致/);
+    await page.locator('[data-manual-key="signDate"]').fill('2026-12-09');
+    assert.equal(await page.locator('#outputName').inputValue(), '迈康&迈德斯特-2026-12-09-1920.00-CGDD990001、CGDD990002');
+    assert.match(await page.locator('#confirmSummary').innerText(), /识别 4 条物料明细（合并 2 张采购订单）/);
+    await page.locator('#confirmGenerate').check();
+    await page.evaluate(bytes => { window.__CONTRACT_PDF_CONVERTER__ = async () => new File([new Uint8Array(bytes)], 'multi.pdf', { type: 'application/pdf' }); }, Array.from(previewPdfBytes));
+    await page.locator('#generateContract').click();
+    await page.waitForFunction(() => !document.querySelector('#resultStage').hidden && document.querySelector('.pdf-preview-canvas')?.dataset.rendered === 'true');
+    await page.locator('#confirmExport').check();
+    const multiDownloadPromise = page.waitForEvent('download'); await page.locator('#downloadContract').click();
+    const multiDownload = await multiDownloadPromise;
+    assert.equal(multiDownload.suggestedFilename(), '迈康&迈德斯特-2026-12-09-1920.00-CGDD990001、CGDD990002.docx');
+    const multiPath = path.join(out, 'multi-order-csv.docx'); await multiDownload.saveAs(multiPath);
+    const multiXml = await page.evaluate(async bytes => (await (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string')), Array.from(await fs.readFile(multiPath)));
+    for (const expected of ['>2026/12/21、2027/1/15<', '人民币小写：1920.00元', '人民币大写：壹仟玖佰贰拾圆整', '>384.00<', '>256.00<', '>768.00<', '>512.00<', '>128<', '2250*1250']) {
+      assert.ok(multiXml.includes(expected), expected);
+    }
+    assert.doesNotMatch(multiXml, /CGDD990001|CGDD990002|23:59:59|113\.274336|虚构采购公司|测试采购员/);
+    assert.equal((multiXml.match(/<w:tr(?:\s|>)/g) || []).length, 12);
+
+    // Users can still switch multi-order delivery date strategy manually (e.g. to first).
+    await page.locator('[data-strategy-key="deliveryTime"]').selectOption('first');
+    assert.equal(await page.locator('[data-strategy-key="deliveryTime"]').inputValue(), 'first');
+    await page.locator('#generateContract').click();
+    await page.waitForFunction(() => !document.querySelector('#resultStage').hidden && document.querySelector('.pdf-preview-canvas')?.dataset.rendered === 'true');
+    await page.locator('#confirmExport').check();
+    const firstStrategyPromise = page.waitForEvent('download'); await page.locator('#downloadContract').click();
+    const firstStrategyPath = path.join(out, 'multi-order-first-date.docx'); await (await firstStrategyPromise).saveAs(firstStrategyPath);
+    const firstStrategyXml = await page.evaluate(async bytes => (await (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string')), Array.from(await fs.readFile(firstStrategyPath)));
+    assert.ok(firstStrategyXml.includes('>2026/12/21<'));
+    assert.doesNotMatch(firstStrategyXml, /2027\/1\/15/);
+
+    // Same multi-order layout in an Excel workbook (.xlsx) also merges cleanly.
+    await page.evaluate(() => localStorage.clear());
+    const multiOrderXlsx = await page.evaluate(csv => {
+      const matrix = ContractCore.parseCsvMatrix(csv);
+      const sheet = XLSX.utils.aoa_to_sheet(matrix);
+      const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, '采购订单');
+      return Array.from(new Uint8Array(XLSX.write(book, { type: 'array', bookType: 'xlsx' })));
+    }, multiOrderCsv);
+    await page.locator('#orderFile').setInputFiles({ name: '多张采购订单.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(multiOrderXlsx) });
+    await page.waitForFunction(() => document.querySelector('#orderFileName').textContent === '多张采购订单.xlsx');
+    assert.match(await page.locator('#orderMeta').innerText(), /2 张订单 · 4 行/);
+    assert.equal(await page.locator('[data-strategy-key="deliveryTime"]').inputValue(), 'merge');
+    assert.equal(await page.locator('#outputName').inputValue(), '迈康&迈德斯特-2026-12-09-1920.00-CGDD990001、CGDD990002');
+
+    // GBK-encoded CSV is decoded without garbled Chinese headers.
+    const gbkCsvBytes = Buffer.from([
+      // "物料编码,物料名称,数量,含税单价\r\n" in GBK
+      0xce, 0xef, 0xc1, 0xcf, 0xb1, 0xe0, 0xc2, 0xeb, 0x2c,
+      0xce, 0xef, 0xc1, 0xcf, 0xc3, 0xfb, 0xb3, 0xc6, 0x2c,
+      0xca, 0xfd, 0xc1, 0xbf, 0x2c,
+      0xba, 0xac, 0xcb, 0xb0, 0xb5, 0xa5, 0xbc, 0xdb, 0x0d, 0x0a,
+      // "M01,测试,2,15.5\r\n" in GBK
+      0x4d, 0x30, 0x31, 0x2c, 0xb2, 0xe2, 0xca, 0xd4, 0x2c, 0x32, 0x2c, 0x31, 0x35, 0x2e, 0x35, 0x0d, 0x0a,
+    ]);
+    await page.locator('#orderFile').setInputFiles({ name: 'GBK编码订单.csv', mimeType: 'text/csv', buffer: gbkCsvBytes });
+    await page.waitForFunction(() => document.querySelector('#orderFileName').textContent === 'GBK编码订单.csv');
+    assert.equal(await page.locator('[data-field-key="materialName"]').inputValue(), '物料名称');
+    assert.match(await page.locator('#fileSummary').innerText(), /￥31\.00/);
     assert.deepEqual(errors, []);
     assert.deepEqual(consoleErrors.filter(message => !message.includes('Failed to load resource: the server responded with a status of 404')), []);
     assert.deepEqual(httpErrors, []);

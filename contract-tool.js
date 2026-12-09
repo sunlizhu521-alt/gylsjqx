@@ -153,6 +153,22 @@
     $('downloadContract').disabled = true; $('downloadPdf').disabled = true; $('generatedPreview').replaceChildren();
   }
 
+  function decodeCsvBytes(bytes) {
+    const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (data.length >= 2 && data[0] === 0xff && data[1] === 0xfe) {
+      return new TextDecoder('utf-16le').decode(data.subarray(2));
+    }
+    if (data.length >= 2 && data[0] === 0xfe && data[1] === 0xff) {
+      return new TextDecoder('utf-16be').decode(data.subarray(2));
+    }
+    for (const encoding of ['utf-8', 'gb18030', 'gbk']) {
+      try {
+        return new TextDecoder(encoding, { fatal: true }).decode(data).replace(/^\uFEFF/, '');
+      } catch (_) { /* Try next common CSV encoding. */ }
+    }
+    return new TextDecoder('utf-8').decode(data).replace(/^\uFEFF/, '');
+  }
+
   async function loadOrder(file) {
     if (!file || state.busy) return;
     const version = ++uploadVersions.order;
@@ -160,18 +176,22 @@
     updateConfirmation();
     invalidateOutput(); status('正在读取订单明细…');
     try {
-      if (!/\.(xlsx|xls)$/i.test(file.name)) throw new Error('订单明细必须是 .xlsx 或 .xls 文件');
+      if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new Error('订单明细必须是 .xlsx、.xls 或 .csv 文件');
       if (file.size > 20 * 1024 * 1024) throw new Error('订单明细不能超过 20 MB');
       const bytes = await file.arrayBuffer();
       if (version !== uploadVersions.order) return;
-      const book = XLSX.read(bytes, { type: 'array', cellDates: false, cellFormula: true });
+      const book = /\.csv$/i.test(file.name)
+        ? { SheetNames: ['CSV'], Sheets: { CSV: { __rawMatrix: C.parseCsvMatrix(decodeCsvBytes(bytes)) } } }
+        : XLSX.read(bytes, { type: 'array', cellDates: false, cellFormula: true });
       if (!book.SheetNames.length) throw new Error('订单文件中没有工作表');
       state.orderFile = file; state.orderBytes = bytes; state.orderBook = book; state.orderSheet = book.SheetNames[0];
+      state.fieldSelections = {}; state.fieldStrategies = {}; state.mappingSignature = '';
       setOptions($('orderSheet'), book.SheetNames, state.orderSheet); $('orderSheet').disabled = false;
       analyzeOrder();
       if (state.templateModel) restoreMapping();
       $('orderFileName').textContent = file.name; $('orderDrop').classList.add('loaded');
-      status(`订单读取完成：${state.order.rows.length} 行，${state.order.headers.length} 个字段`, 'success');
+      const sectionNote = state.order.sectionCount > 1 ? `已合并 ${state.order.sectionCount} 张订单，共 ` : '';
+      status(`订单读取完成：${sectionNote}${state.order.rows.length} 行，${state.order.headers.length} 个字段`, 'success');
       updateAll();
     } catch (error) {
       if (version !== uploadVersions.order) return;
@@ -182,59 +202,110 @@
     }
   }
 
-  function analyzeOrder() {
-    const sheet = state.orderBook?.Sheets[state.orderSheet];
-    if (!sheet) throw new Error('找不到选中的订单工作表');
-    // Anchor at A1 so matrix indexes agree with absolute merged-cell coordinates.
-    const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
-    const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false, blankrows: true, range: { s: { r: 0, c: 0 }, e: range.e } });
-    state.order = C.analyzeMatrix(matrix, 1000);
-    const dateHeaders = state.order.headers.filter(header => BUSINESS_FIELDS.find(field => field.key === 'deliveryTime').aliases.some(alias => normalizeBusinessLabel(alias) === normalizeBusinessLabel(header)));
-    state.order.rows.forEach(record => dateHeaders.forEach(header => { record[header] = C.dateOnly(record[header]); }));
+  function analyzeOrderSection(matrix, merges, rowOffset, maxRows) {
+    const order = C.analyzeMatrix(matrix, maxRows);
+    order.rows.forEach(record => { record._row += rowOffset; });
+    const dateHeaders = order.headers.filter(header => BUSINESS_FIELDS.find(field => field.key === 'deliveryTime').aliases.some(alias => normalizeBusinessLabel(alias) === normalizeBusinessLabel(header)));
+    order.rows.forEach(record => dateHeaders.forEach(header => { record[header] = C.dateOnly(record[header]); }));
     const rightSideValues = C.extractAdjacentLabelValues(
       matrix,
       Object.fromEntries(BUSINESS_FIELDS.map(field => [field.key, field.key === 'taxTotalLower' ? [...field.aliases, '含税合计', '价税合计'] : field.aliases])),
-      sheet['!merges'] || [],
-      [state.order.headerIndex],
+      merges,
+      [order.headerIndex],
     );
-    state.order.sourceTotals = { lower: rightSideValues.taxTotalLower || '', upper: rightSideValues.taxTotalUpper || '' };
-    state.order.rightSideFields = {};
+    order.sourceTotals = { lower: rightSideValues.taxTotalLower || '', upper: rightSideValues.taxTotalUpper || '' };
+    order.rightSideFields = {};
     for (const definition of BUSINESS_FIELDS.filter(field => ORDER_RIGHT_SIDE_FIELDS.has(field.key) && !field.manualInput)) {
       const value = definition.key === 'deliveryTime' ? C.dateOnly(rightSideValues[definition.key]) : rightSideValues[definition.key];
       if (!C.text(value).trim()) continue;
       const header = `${definition.label}（右侧内容）`;
-      state.order.headers.push(header);
-      state.order.rows.forEach(record => { record[header] = value; });
-      state.order.rightSideFields[definition.key] = header;
+      order.headers.push(header);
+      order.rows.forEach(record => { record[header] = value; });
+      order.rightSideFields[definition.key] = header;
     }
-    const taxAmountHeader = state.order.headers.find(header => normalizeBusinessLabel(header) === '价税合计');
-    const explicitTaxPrice = state.order.headers.some(header => /含税.*单价/.test(normalizeBusinessLabel(header)));
+    const taxAmountHeader = order.headers.find(header => normalizeBusinessLabel(header) === '价税合计');
+    const explicitTaxPrice = order.headers.some(header => /含税.*单价/.test(normalizeBusinessLabel(header)));
     const deriveTaxPrice = taxAmountHeader && !explicitTaxPrice;
     if (deriveTaxPrice) {
-      state.order.headers = state.order.headers.filter(header => normalizeBusinessLabel(header) !== '单价');
-      state.order.headers.push('含税单价');
+      order.headers = order.headers.filter(header => normalizeBusinessLabel(header) !== '单价');
+      order.headers.push('含税单价');
     }
     const allowedHeaders = new Set(BUSINESS_FIELDS.filter(field => ORDER_FIELD_KEYS.has(field.key)).flatMap(field => field.aliases.map(normalizeBusinessLabel)));
-    const adjacentHeaders = new Set(Object.values(state.order.rightSideFields));
-    state.order.headers = state.order.headers.filter(header => allowedHeaders.has(normalizeBusinessLabel(header)) || adjacentHeaders.has(header));
-    const selections = Object.fromEntries(BUSINESS_FIELDS.filter(field => ORDER_FIELD_KEYS.has(field.key)).map(field => [field.key, bestOrderHeader(field)]));
-    state.order.rows = C.selectDetailRows(state.order.rows, state.order.headers, selections).map(row => {
+    const adjacentHeaders = new Set(Object.values(order.rightSideFields));
+    order.headers = order.headers.filter(header => allowedHeaders.has(normalizeBusinessLabel(header)) || adjacentHeaders.has(header));
+    const selections = Object.fromEntries(BUSINESS_FIELDS.filter(field => ORDER_FIELD_KEYS.has(field.key)).map(field => [field.key, bestOrderHeaderFrom(field, order.headers, order.rightSideFields)]));
+    order.rows = C.selectDetailRows(order.rows, order.headers, selections).map(row => {
       if (deriveTaxPrice) {
         try { row['含税单价'] = C.taxPriceFromAmount(row[taxAmountHeader], row[selections.quantity]); }
         catch (error) { throw new Error(`订单第 ${row._row} 行：${error.message}`); }
       }
-      return Object.fromEntries([['_row', row._row], ...state.order.headers.map(header => [header, row[header]])]);
+      return Object.fromEntries([['_row', row._row], ...order.headers.map(header => [header, row[header]])]);
     });
     // This printed order puts delivery dates in remarks and says 'see remarks' below the table.
     const remarkHeader = selections.remark;
     if (/详见备注|见备注/.test(C.text(rightSideValues.deliveryTime)) && remarkHeader) {
-      const oldHeader = state.order.rightSideFields.deliveryTime;
-      state.order.headers = state.order.headers.filter(header => header !== oldHeader);
-      state.order.rows.forEach(record => {
+      const oldHeader = order.rightSideFields.deliveryTime;
+      order.headers = order.headers.filter(header => header !== oldHeader);
+      order.rows.forEach(record => {
         record[remarkHeader] = C.dateOnly(record[remarkHeader]);
         if (oldHeader) delete record[oldHeader];
       });
-      state.order.rightSideFields.deliveryTime = remarkHeader;
+      order.rightSideFields.deliveryTime = remarkHeader;
+    }
+    return order;
+  }
+
+  function analyzeOrder() {
+    const sheet = state.orderBook?.Sheets[state.orderSheet];
+    if (!sheet) throw new Error('找不到选中的订单工作表');
+    // Anchor at A1 so matrix indexes agree with absolute merged-cell coordinates.
+    const matrix = Array.isArray(sheet.__rawMatrix)
+      ? sheet.__rawMatrix
+      : (() => {
+          const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
+          return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false, blankrows: true, range: { s: { r: 0, c: 0 }, e: range.e } });
+        })();
+    const maxRows = 1000;
+    const sections = C.splitOrderSections(matrix, sheet['!merges'] || []);
+    const parsedSections = sections.map((section, index) => {
+      try {
+        return analyzeOrderSection(section.matrix, section.merges, section.startRow, maxRows);
+      } catch (error) {
+        if (sections.length > 1) throw new Error(`第 ${index + 1} 张订单：${error.message}`);
+        throw error;
+      }
+    });
+    if (parsedSections.length === 1) {
+      state.order = { ...parsedSections[0], sectionCount: 1 };
+    } else {
+      const headers = [];
+      const headerSet = new Set();
+      const rightSideFields = {};
+      for (const section of parsedSections) {
+        for (const header of section.headers) {
+          if (headerSet.has(header)) continue;
+          headerSet.add(header);
+          headers.push(header);
+        }
+        for (const [key, header] of Object.entries(section.rightSideFields || {})) {
+          if (!rightSideFields[key]) rightSideFields[key] = header;
+        }
+      }
+      const rows = [];
+      for (const section of parsedSections) {
+        for (const row of section.rows) {
+          rows.push(Object.fromEntries([['_row', row._row], ...headers.map(header => [header, row[header] ?? ''])]));
+          if (rows.length > maxRows) throw new Error(`订单明细超过 ${maxRows} 行，请拆分后处理`);
+        }
+      }
+      state.order = {
+        headerIndex: parsedSections[0].headerIndex,
+        headers,
+        rows,
+        rightSideFields,
+        sourceTotals: C.combineSourceTotals(parsedSections.map(section => section.sourceTotals)),
+        sectionCount: parsedSections.length,
+      };
     }
     const allowed = new Set(state.order.headers);
     for (const [target, mapping] of Object.entries(state.mappings)) if (!allowed.has(mapping.field)) delete state.mappings[target];
@@ -429,7 +500,9 @@
   function updateAll() {
     const ready = !!(state.order && state.templateModel);
     $('mappingStage').hidden = !ready; $('confirmStage').hidden = !ready;
-    $('orderMeta').textContent = state.order ? `${state.order.rows.length} 行 · ${state.order.headers.length} 个字段` : '尚未读取订单';
+    $('orderMeta').textContent = state.order
+      ? `${state.order.sectionCount > 1 ? `${state.order.sectionCount} 张订单 · ` : ''}${state.order.rows.length} 行 · ${state.order.headers.length} 个字段`
+      : '尚未读取订单';
     if (ready) { ensureBusinessMappings(); renderBusinessMappings(); }
     const summary = [];
     if (state.orderFile && state.order) {
@@ -442,7 +515,8 @@
         const band = total.cents > 3000000n ? '＞3万' : total.cents < 3000000n ? '＜3万' : '＝3万';
         amountLabel = `合同总金额：￥${total.lower.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}（${band}）`;
       } catch (_) { /* Invalid quantity or price must not appear as a valid total. */ }
-      summary.push(`订单：${state.orderFile.name}（${state.order.rows.length}行）｜${amountLabel}`);
+      const countText = state.order.sectionCount > 1 ? `${state.order.sectionCount}张单，${state.order.rows.length}行` : `${state.order.rows.length}行`;
+      summary.push(`订单：${state.orderFile.name}（${countText}）｜${amountLabel}`);
     }
     if (state.templateFile) summary.push(`模板：${state.templateFile.name}`);
     $('fileSummary').textContent = summary.join('；') || '等待上传订单和合同模板';
@@ -499,11 +573,15 @@
     return BUSINESS_FIELDS.filter(field => !kind || field.kind === kind).map(field => ({ field, score: fieldMatchScore(value, field) })).sort((a, b) => b.score - a.score)[0];
   }
 
-  function bestOrderHeader(definition) {
-    const rightSideHeader = state.order.rightSideFields?.[definition.key];
+  function bestOrderHeaderFrom(definition, headers, rightSideFields = {}) {
+    const rightSideHeader = rightSideFields?.[definition.key];
     if (rightSideHeader) return rightSideHeader;
-    const best = state.order.headers.map(header => ({ header, score: fieldMatchScore(header, definition) })).sort((a, b) => b.score - a.score)[0];
+    const best = (headers || []).map(header => ({ header, score: fieldMatchScore(header, definition) })).sort((a, b) => b.score - a.score)[0];
     return best?.score > 0 ? best.header : '';
+  }
+
+  function bestOrderHeader(definition) {
+    return bestOrderHeaderFrom(definition, state.order.headers, state.order.rightSideFields);
   }
 
   function detailRecords() {
@@ -627,6 +705,10 @@
         if (definition.automatic) state.fieldSelections[definition.key] = definition.automatic;
         else if (!state.fieldSelections[definition.key] || !state.order.headers.includes(state.fieldSelections[definition.key])) state.fieldSelections[definition.key] = bestOrderHeader(definition);
       }
+      const deliveryField = state.fieldSelections.deliveryTime;
+      if (deliveryField && !state.fieldStrategies.deliveryTime && C.distinctValues(state.order.rows, deliveryField).length > 1) {
+        state.fieldStrategies.deliveryTime = 'merge';
+      }
       state.mappingSignature = signature;
     }
     detectTemplateBindings(); rebuildMappings();
@@ -678,7 +760,9 @@
       </div>`;
     }).join('');
     $('businessMappingRows').querySelectorAll('[data-field-key]').forEach(select => select.addEventListener('change', event => {
-      state.fieldSelections[event.target.dataset.fieldKey] = event.target.value; state.fieldStrategies[event.target.dataset.fieldKey] = '';
+      const key = event.target.dataset.fieldKey, value = event.target.value;
+      state.fieldSelections[key] = value;
+      state.fieldStrategies[key] = key === 'deliveryTime' && value && C.distinctValues(state.order.rows, value).length > 1 ? 'merge' : '';
       invalidateOutput(); rebuildMappings(); saveMapping(); updateAll();
     }));
     $('businessMappingRows').querySelectorAll('[data-strategy-key]').forEach(select => select.addEventListener('change', event => {
@@ -751,7 +835,7 @@
     try { amount = contractTotals().lower; } catch (_) { /* Invalid amounts are reported by confirmation validation. */ }
     const field = state.fieldSelections.contractNumber;
     if (field) {
-      try { number = C.resolveField(state.order.rows, field, state.fieldStrategies.contractNumber || 'first', ''); } catch (_) { /* No fabricated number on conflicting records. */ }
+      try { number = C.resolveField(state.order.rows, field, state.fieldStrategies.contractNumber || 'merge', ''); } catch (_) { /* No fabricated number on conflicting records. */ }
     }
     const parts = [$('outputParties').value.trim(), state.manualValues.signDate || '', amount, number];
     $('outputName').value = parts.map(value => C.text(value).trim()).filter(Boolean).join('-');
@@ -771,9 +855,14 @@
     if (state.templateBindings.taxAmount || state.templateBindings.taxTotalLower || state.templateBindings.taxTotalUpper) {
       try { contractTotals(); } catch (error) { issues.push(error.message); }
     }
+    const detailNote = state.order.sectionCount > 1
+      ? `（合并 ${state.order.sectionCount} 张采购订单）`
+      : detailRows.length !== state.order.rows.length
+        ? `（原表 ${state.order.rows.length} 行）`
+        : '';
     const summaryRows = [
       ['订单工作表', state.orderSheet],
-      ['物料明细', `识别 ${detailRows.length} 条物料明细${detailRows.length !== state.order.rows.length ? `（原表 ${state.order.rows.length} 行）` : ''}`],
+      ['物料明细', `识别 ${detailRows.length} 条物料明细${detailNote}`],
       ['合同模板', state.templateFile.name],
       ...(state.templateSheet ? [['合同工作表', state.templateSheet]] : []),
       ['输出文件', `${outputName}.${state.templateType}`],
@@ -823,7 +912,12 @@
       saveMapping(); status(`PDF预览已生成：${state.outputPdfFileName}（${previewText}）`, 'success'); toast('PDF预览生成完成，请核对后确认导出', 'success'); updateSteps();
       $('resultStage').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (error) { status(error.message, 'error'); toast(error.message, 'error'); }
-    finally { for (const [element, disabled] of controls) element.disabled = disabled; state.busy = false; $('generateContract').textContent = '生成PDF预览'; updateConfirmation(); updateExportButtons(); }
+    finally {
+      for (const [element, disabled] of controls) element.disabled = disabled;
+      $('resultPrevious').disabled = state.previewPage === 0;
+      $('resultNext').disabled = state.previewPage >= state.previewPageCount - 1;
+      state.busy = false; $('generateContract').textContent = '生成PDF预览'; updateConfirmation(); updateExportButtons();
+    }
   }
 
   async function preparePdfPreview(file, allowCompatPreview) {

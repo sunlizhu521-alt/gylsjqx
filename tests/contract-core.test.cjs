@@ -193,3 +193,69 @@ test('合同式订单序号空白时，合计之后的银行和条款不进入�
   assert.deepEqual(result.map(row => row._row), [10,11]);
   assert.equal(C.dateOnly(result[0].备注),'2026/10/6');
 });
+
+test('CSV 解析保留引号内换行、逗号、转义引号与前导零', () => {
+  const csv = '\uFEFF,,单据编号:,,CGDD990001,,,,,,"付款条件:\r\n",,,\r\n,001003010038,,"产品""A""",,,"¥806,019.47"';
+  const matrix = C.parseCsvMatrix(csv);
+  assert.equal(matrix.length, 2);
+  assert.equal(matrix[0][2], '单据编号:');
+  assert.equal(matrix[0][4], 'CGDD990001');
+  assert.equal(matrix[0][10], '付款条件:\r\n');
+  assert.equal(matrix[1][1], '001003010038');
+  assert.equal(matrix[1][3], '产品"A"');
+  assert.equal(matrix[1][6], '¥806,019.47');
+});
+
+test('同表连续多张采购订单按重复表头切分并平移合并单元格坐标', () => {
+  const makeOrder = (code, date, qty, total) => [
+    ['', '', '采购订单'],
+    ['', '', '单据编号:', '', code, '', '', '价税合计:', '', total],
+    ['', '物料编码', '', '物料名称', '', '规格型号', '单位', '', '数量', '交货日期', '单价', '金额', '价税合计', '备注'],
+    ['', '1003010038', '', '虚构气床垫A', '', ' ', 'tao', '', qty, `${date} 23:59:59`, '113.274336', '100.00', total, ' '],
+    ['', '合计', '', '', '', '', '', '', qty, '', '', '¥100.00', `¥${total}`, ''],
+    ['', '创建人', '', '测试员甲', '', '', '', '审核人', '', '测试员乙'],
+    ['', '创建日期', '', '2026/12/9', '', '', '', '审核日期', '', '2026/12/9'],
+    [''],
+  ];
+  const matrix = [...makeOrder('CGDD990001', '2026/12/21', '10', '1280.00'), ...makeOrder('CGDD990002', '2027/1/15', '20', '2560.00')];
+  const merges = [
+    { s: { r: 1, c: 2 }, e: { r: 1, c: 3 } },
+    { s: { r: 9, c: 2 }, e: { r: 9, c: 3 } },
+  ];
+  const sections = C.splitOrderSections(matrix, merges);
+  assert.equal(sections.length, 2);
+  assert.equal(sections[0].startRow, 0);
+  assert.equal(sections[1].startRow, 7);
+  assert.deepEqual(sections[1].merges, [{ s: { r: 2, c: 2 }, e: { r: 2, c: 3 } }]);
+
+  const firstValues = C.extractAdjacentLabelValues(sections[0].matrix, { contractNumber: ['单据编号'], taxTotalLower: ['价税合计'] }, sections[0].merges, [2]);
+  const secondValues = C.extractAdjacentLabelValues(sections[1].matrix, { contractNumber: ['单据编号'], taxTotalLower: ['价税合计'] }, sections[1].merges, [3]);
+  assert.deepEqual(firstValues, { contractNumber: 'CGDD990001', taxTotalLower: '1280.00' });
+  assert.deepEqual(secondValues, { contractNumber: 'CGDD990002', taxTotalLower: '2560.00' });
+
+  const combined = C.combineSourceTotals([{ lower: firstValues.taxTotalLower }, { lower: secondValues.taxTotalLower }]);
+  assert.deepEqual(combined, { lower: '3840.00', upper: '' });
+});
+
+test('单张订单和无合计续页重复表头均可安全切分且合并合计不吞异常', () => {
+  const single = [
+    ['物料编码', '物料名称', '数量', '单价'],
+    ['M-1', '物料甲', '2', '10'],
+  ];
+  assert.equal(C.splitOrderSections(single).length, 1);
+
+  const continued = [
+    ['单据编号:', 'CGDD990003'],
+    ['物料编码', '物料名称', '数量', '单价'],
+    ['M-1', '物料甲', '2', '10'],
+    ['物料编码', '物料名称', '数量', '单价'],
+    ['M-2', '物料乙', '3', '20'],
+  ];
+  const sections = C.splitOrderSections(continued);
+  assert.equal(sections.length, 2);
+  assert.equal(sections[1].startRow, 3);
+
+  assert.deepEqual(C.combineSourceTotals([{ lower: '¥910,802.00' }, { lower: '1,762,977.00' }]), { lower: '2673779.00', upper: '' });
+  assert.deepEqual(C.combineSourceTotals([{ lower: '100.00', upper: '壹佰元整' }]), { lower: '100.00', upper: '壹佰元整' });
+  assert.deepEqual(C.combineSourceTotals([{ lower: '100.00' }, { lower: '异常' }]), { lower: '100.00 + 异常', upper: '' });
+});
