@@ -181,6 +181,7 @@ h2 {
 }
 
 #materialCodeWarnings[hidden],
+#channelWarnings[hidden],
 #electronicImportNotes[hidden] {
   display: none;
 }

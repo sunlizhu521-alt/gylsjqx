@@ -13,6 +13,7 @@ const slots = [
   { id: "file-1", label: "Dim-YL医疗器械商品分类" },
   { id: "file-2", label: "Dim-采购部分工明细" },
   { id: "file-3", label: "Dim-花名册（姓名&一级部门）" },
+  { id: "sales-channels", label: "销售渠道表" },
   { id: "file-4", label: "备货需求表" },
   { id: "file-5", label: "新加坡公司明细" },
   ...DEMAND_CATEGORIES.slice(1).map(category => ({ id: category.slotId, label: category.label + "备货需求表" })),
@@ -24,6 +25,7 @@ const SLOT_IDS = {
   category: "file-1",
   purchaseDivision: "file-2",
   roster: "file-3",
+  channels: "sales-channels",
   demand: "file-4",
   singapore: "file-5",
 };
@@ -94,6 +96,7 @@ const els = {
   b2bEditHint: document.querySelector("#b2bEditHint"),
   b2bEditWarnings: document.querySelector("#b2bEditWarnings"),
   draftStatus: document.querySelector("#draftStatus"),
+  channelWarnings: document.querySelector("#channelWarnings"),
   filenameShortNameInput: document.querySelector("#filenameShortNameInput"),
   regularFieldSources: document.querySelector("#regularFieldSources"),
   b2bFieldSources: document.querySelector("#b2bFieldSources"),
@@ -268,6 +271,12 @@ function bindEvents() {
     const id = DEMAND_CATEGORIES[next].id; switchCategory(id); els.categoryTabs.querySelector(`[data-category="${id}"]`).focus();
   });
   const editDetail = event => {
+    const channelInput = event.target.closest("[data-channel-row]");
+    if (channelInput) {
+      if (event.type === "change") changeLibrary(() => applyChannelChoice(channelInput.dataset.channelRow, channelInput.value));
+      else applyChannelChoice(channelInput.dataset.channelRow, channelInput.value, false);
+      return;
+    }
     const render = event.type === "change";
     if (!render && (event.target.dataset?.b2bField || event.target.dataset?.supplierField) === "deliveryDays") {
       const date = calculateSupplierDeliveryDate(event.target.value);
@@ -402,11 +411,12 @@ async function savePendingFile(slotId, selected) {
     pendingSavedAt: now,
   };
 
-  if (slotId === SLOT_IDS.singapore) {
+  if (slotId === SLOT_IDS.singapore || slotId === SLOT_IDS.channels) {
     try {
-      buildSingaporeIndex(await readTableRows(record, "Dim-新加坡公司下单"));
+      if (slotId === SLOT_IDS.channels) buildSalesChannelIndex(await readTableRows(record, "", false, true), record);
+      else buildSingaporeIndex(await readTableRows(record, "Dim-新加坡公司下单"));
     } catch (error) {
-      setLibraryState("新加坡公司明细未更新，原文件保留：" + error.message);
+      setLibraryState(`${slotId === SLOT_IDS.channels ? "销售渠道表" : "新加坡公司明细"}未更新，原文件保留：` + error.message);
       return;
     }
   }
@@ -565,7 +575,7 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
     if (els.purchaseEntityInput) els.purchaseEntityInput.value = state.purchaseEntityOverride;
   }
 
-  if (Object.entries(records).some(([key, record]) => key !== "singapore" && !record)) {
+  if (Object.entries(records).some(([key, record]) => !["singapore", "channels"].includes(key) && !record)) {
     state.loading = false; state.dirty = false;
     state.demandRows = [];
     state.filteredRows = [];
@@ -575,10 +585,10 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   }
 
   try {
-    const rows = await buildDemandAllocationRows(records, categoryId);
+    const edits = new Map([...(draft?.edits || []), ...collectDraftEdits(previousRows, categoryId)]);
+    const rows = await buildDemandAllocationRows(records, categoryId, edits);
     if (revision !== dashboardRevision || categoryId !== state.activeCategory) return;
     if (preserveEdits || draft) {
-      const edits = new Map([...(draft?.edits || []), ...collectDraftEdits(previousRows, categoryId)]);
       if (usesRowEditor(categoryId)) {
         rows.forEach(row => { row.overrides = { ...edits.get(row.rowId) }; refreshB2bRow(row); });
       }
@@ -619,15 +629,17 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   renderDemandDashboard();
 }
 
-async function buildDemandAllocationRows(records, categoryId = "regular") {
-  const [categoryRows, divisionRows, rosterRows, demandRows, singaporeRows] = await Promise.all([
+async function buildDemandAllocationRows(records, categoryId = "regular", edits = new Map()) {
+  const [categoryRows, divisionRows, rosterRows, demandRows, singaporeRows, channelRows] = await Promise.all([
     readTableRows(records.category, "Dim-YL医疗器械商品分类"),
     readTableRows(records.purchaseDivision, "产品线明细", true, true, usesRowEditor(categoryId)),
     readTableRows(records.roster),
     readTableRows(records.demand, "", false, true, categoryId === "electronic" ? "electronic" : categoryId === "b2b" ? true : "supplierDates"),
     readTableRows(records.singapore, "Dim-新加坡公司下单"),
+    readTableRows(records.channels, "", false, true),
   ]);
-  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId);
+  const channels = records.channels ? buildSalesChannelIndex(channelRows, records.channels) : null;
+  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId, channels);
   const categoryIndex = buildCategoryIndex(categoryRows);
   const divisionIndex = buildPurchaseDivisionIndex(divisionRows);
   const minimumOrderIndex = buildMinimumOrderIndex(divisionRows);
@@ -735,6 +747,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular") {
       };
     }).filter(Boolean);
   });
+  detailRows.forEach(row => Object.assign(row, resolveSalesChannel(row.applicant, row.businessUnit, channels, edits.get(getSupplierRowId(row))?.channelChoice)));
   return mergeDemandRowsByMaterial(detailRows, categoryId).map(row => ({
     ...row, singaporeOrder: getSingaporeOrderStatus(row, singaporeIndex),
   }));
@@ -769,7 +782,7 @@ function findEditorHeaderIndex(rows, electronic = false) {
     row.some(value => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码", "SKU", "下单sku", "产品名称", "物料名称", "名称"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value))));
 }
 
-function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b") {
+function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b", channels = null) {
   const electronic = categoryId === "electronic";
   const division = buildPurchaseDivisionIndex(divisionTables);
   const byCorrectMaterial = new Map();
@@ -788,7 +801,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       if (key && raw) pushMapArray(minimum, key, raw);
     }
   }
-  const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables) };
+  const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables), channels };
   const result = [];
   result.skippedRows = []; result.importNotes = [];
   let foundTable = false;
@@ -896,7 +909,7 @@ function refreshB2bRow(row) {
     materialName: dimensionOrSource(products, "materialName", "名称", source.materialName),
     productLine: unique(products, "productLine", "产品线"), salesSeries: unique(products, "salesSeries", "系列"),
     purchaseGroup: unique(products, "purchaseGroup", "采购组"),
-    applicant, businessUnit: lookup.roster.byName.get(normalizeLookupKey(applicant)) || source.businessUnit || "",
+    applicant, ...resolveSalesChannel(applicant, lookup.roster.byName.get(normalizeLookupKey(applicant)) || source.businessUnit || "", lookup.channels, overrides.channelChoice),
     purchaseEntity: source.purchaseEntity || "", oaProcessNo: source.oaProcessNo || "", stockReason: source.stockReason || "",
     requiredReadyDate: b2bDate(source.requiredReadyDate) || source.requiredReadyDate || "",
     deliveryDays: source.deliveryDays ?? "",
@@ -907,6 +920,9 @@ function refreshB2bRow(row) {
     minimumOrderQuantity: unique(moqValues, "value", "起订量") || "", productionCycle: unique(candidates, "productionCycle", "生产周期") || "",
   };
   Object.assign(row, automatic, overrides);
+  if (row.channelContext && Object.hasOwn(overrides, "businessUnit")) {
+    row.channelIssue = validSalesChannel(overrides.businessUnit) ? "" : "原人工填写已保留，但尚未明确销售渠道，请选择或补填。";
+  }
   row.quantityNumber = getDemandRowQuantity([row.quantity], { quantity: 0 });
   if (Number.isFinite(row.quantityNumber)) row.quantity = String(row.quantityNumber);
   const minimumNumber = getDemandRowQuantity([row.minimumOrderQuantity], { quantity: 0 });
@@ -1035,7 +1051,7 @@ function mergeDemandRowsByMaterial(rows, categoryId = "regular") {
     const readyDate = b2bDate(row.requiredReadyDate) || String(row.requiredReadyDate ?? "").trim();
     const processNo = String(row.oaProcessNo ?? "").trim();
     const missingProcessNo = !processNo || /^[/／\-—]+$/.test(processNo);
-    const key = materialKey && !(categoryId === "regular" && missingProcessNo)
+    const key = materialKey && !row.channelIssue && !(categoryId === "regular" && missingProcessNo)
       ? JSON.stringify([normalizeLookupKey(row.businessUnit), materialKey, readyDate, ...(categoryId === "regular" ? [processNo] : [])]) : Symbol();
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
@@ -1070,6 +1086,7 @@ function mergeDemandRowsByMaterial(rows, categoryId = "regular") {
       oaProcessNo: row.oaProcessNo,
       oaMaterialCode: row.oaMaterialCode,
       quantityNumber: row.quantityNumber,
+      channelContext: row.channelContext,
     }));
     return merged;
   });
@@ -1329,6 +1346,80 @@ function buildRosterIndex(tables) {
   return { byName };
 }
 
+function validSalesChannel(value) {
+  const text = String(value ?? "").trim();
+  return Boolean(text) && !/^[#\/／\-—]/.test(text) && !["海外事业一部", "无", "待确认", "待核对", "未匹配"].includes(text);
+}
+
+function buildSalesChannelIndex(tables, record = {}) {
+  const byName = new Map(); let found = false;
+  for (const { rows, source = {} } of tables) {
+    const headers = ["事业部", "销售分渠道", "运营"];
+    const hi = rows.findIndex(row => headers.every(header => findExactHeaderColumnIndex(row, header) !== undefined));
+    if (hi < 0) continue;
+    const cols = headers.map(header => {
+      if (rows[hi].filter(value => normalizeDemandHeader(value) === normalizeDemandHeader(header)).length !== 1) throw new Error(`重复表头“${header}”`);
+      return findExactHeaderColumnIndex(rows[hi], header);
+    });
+    found = true;
+    rows.slice(hi + 1).forEach((row, offset) => {
+      if (getCellValue(row, cols[0]) !== "海外事业一部") return;
+      const name = getCellValue(row, cols[2]), value = getCellValue(row, cols[1]);
+      if (!validSalesChannel(name)) return;
+      const key = normalizeLookupKey(name);
+      if (!byName.has(key)) byName.set(key, { values: [], incomplete: false, sources: [] });
+      const match = byName.get(key);
+      if (validSalesChannel(value)) match.values.push(value); else match.incomplete = true;
+      match.sources.push(`${source.fileName || record.name || "销售渠道表"} / ${source.sheetName || ""} 第 ${hi + offset + 2} 行`);
+    });
+  }
+  if (!found) throw new Error("找不到表头：事业部、销售分渠道、运营");
+  for (const match of byName.values()) match.values = uniqueSortedValues(match.values);
+  return { byName, identity: record.uploadId || record.savedAt || record.name || "" };
+}
+
+function resolveSalesChannel(applicant, department, channels, choice) {
+  const result = { businessUnit: department, channelCandidates: [], channelIssue: "", channelContext: "" };
+  if (!channels || department !== "海外事业一部") return result;
+  const match = channels.byName.get(normalizeLookupKey(applicant));
+  const candidates = match?.values || [];
+  result.channelCandidates = candidates;
+  result.channelContext = JSON.stringify([normalizeLookupKey(applicant), department, channels.identity, candidates, Boolean(match?.incomplete)]);
+  if (choice?.context === result.channelContext && validSalesChannel(choice.value)) result.businessUnit = choice.value.trim();
+  else if (candidates.length === 1 && !match.incomplete) result.businessUnit = candidates[0];
+  else result.channelIssue = `${candidates.length ? "销售渠道不唯一或存在空白／占位记录，请逐笔确认" : "未匹配到明确销售渠道，请补填"}；当前保留海外事业一部。${match?.sources.join("；") || "请检查渠道表运营姓名是否与申请人一致。"}`;
+  return result;
+}
+
+async function applyChannelChoice(rowId, value, refresh = true) {
+  const row = state.demandRows.find(item => (item.rowId || getSupplierRowId(item)) === rowId);
+  if (!row?.channelContext) return;
+  const choice = context => ({ context, value: String(value ?? "").trim() });
+  if (usesRowEditor()) {
+    delete row.overrides.businessUnit;
+    row.overrides.channelChoice = choice(row.channelContext);
+    refreshB2bRow(row);
+  } else {
+    row.supplierSourceOverrides ||= {};
+    for (const source of row.sourceRows || [row]) {
+      const id = getSupplierRowId(source);
+      row.supplierSourceOverrides[id] = { ...(row.supplierSourceOverrides[id] || row.supplierOverrides), channelChoice: choice(source.channelContext || row.channelContext) };
+    }
+  }
+  saveCurrentDraft();
+  if (refresh) await refreshDemandDashboard({ preserveEdits: true });
+}
+
+function renderChannelCell(row) {
+  const id = escapeHtml(row.rowId || getSupplierRowId(row));
+  const value = row.channelIssue ? "" : row.businessUnit;
+  const options = uniqueSortedValues([...row.channelCandidates, ...(validSalesChannel(value) ? [value] : [])]);
+  const control = options.length
+    ? `<select class="b2b-cell-input" data-channel-row="${id}" aria-label="${escapeHtml(row.applicant)} 销售渠道"><option value="">请选择销售渠道</option>${options.map(item => `<option value="${escapeHtml(item)}"${item === value ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select>`
+    : `<input class="b2b-cell-input" data-channel-row="${id}" aria-label="${escapeHtml(row.applicant)} 销售渠道" placeholder="填写明确的销售渠道" value="${escapeHtml(value)}" />`;
+  return `<td>${control}${row.channelIssue ? `<small class="source-note">${escapeHtml(row.channelIssue)}</small>` : ""}</td>`;
+}
+
 function findHeaderRowIndex(rows, aliases, minimumScore = 2) {
   let bestIndex = -1;
   let bestScore = 0;
@@ -1541,6 +1632,7 @@ function renderSlot(slot) {
         <small>更新时间：${formatDateTime(display?.savedAt)}</small>
         <small>引用时间：${formatDateTime(record?.appliedAt)}</small>
         ${slot.id === SLOT_IDS.singapore ? '<small>选填：按供应商＋系列匹配</small>' : ""}
+        ${slot.id === SLOT_IDS.channels ? '<small>四类共用；表头：事业部、销售分渠道、运营。按申请人匹配运营，仅处理海外事业一部。</small>' : ""}
         ${slot.id === SLOT_IDS.demand ? '<small>可多选或拖入多个文件；重新选择会替换整组文件。</small>' : ""}
       </div>
       <div class="slot-actions">
@@ -1564,6 +1656,11 @@ function renderDemandDashboard(emptyMessage = state.emptyMessage) {
   renderFilterControls();
   renderDemandTable(emptyMessage);
   renderMaterialCodeWarnings();
+  if (els.channelWarnings) {
+    const pending = state.demandRows.filter(row => row.channelIssue);
+    els.channelWarnings.hidden = !pending.length;
+    els.channelWarnings.textContent = `${pending.length} 条销售渠道待确认：在明细“事业部”列选择或补填渠道。未确认时保留当前事业部值，默认仍为“海外事业一部”，数量保留。`;
+  }
   if (els.electronicImportNotes) {
     els.electronicImportNotes.hidden = state.activeCategory !== "electronic" || !(state.skippedRows.length || state.importNotes.length);
     els.electronicImportNotes.innerHTML = `<summary>电控导入说明：${state.skippedRows.length} 条无需求数量的物料未分配（展开查看）</summary><ul>${[
@@ -1784,6 +1881,7 @@ function renderDemandTableRow(row) {
   if (usesRowEditor()) {
     const invalid = new Set(b2bValidationIssues().filter(issue => issue.rowId === row.rowId).map(issue => issue.field));
     return `<tr>${getEditorColumns().map(column => {
+      if (column.key === "businessUnit" && row.channelContext) return renderChannelCell(row);
       const value = escapeHtml(row[column.key] ?? "");
       if (B2B_READONLY.has(column.key)) return `<td>${value}</td>`;
       const attrs = `class="b2b-cell-input" data-b2b-row="${escapeHtml(row.rowId)}" data-b2b-field="${column.key}" aria-label="${escapeHtml(row.materialCode || row.sourceRowNumber)} ${column.label}" aria-invalid="${invalid.has(column.key)}"`;
@@ -1795,7 +1893,7 @@ function renderDemandTableRow(row) {
   }
   return `
     <tr>
-      ${DETAIL_COLUMNS.filter(column => column.key !== "stockReason").map((column) => ["deliveryDays", "supplierDeliveryDate", "supplierRemarks"].includes(column.key)
+      ${DETAIL_COLUMNS.filter(column => column.key !== "stockReason").map((column) => column.key === "businessUnit" && row.channelContext ? renderChannelCell(row) : ["deliveryDays", "supplierDeliveryDate", "supplierRemarks"].includes(column.key)
         ? renderSupplierCell(row, column)
         : `<td>${escapeHtml(row[column.key] ?? "")}</td>`).join("")}
     </tr>

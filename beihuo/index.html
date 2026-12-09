@@ -35,12 +35,12 @@
           </div>
         </header>
 
-        <p class="source-note">四类需求共用商品分类、采购分工、花名册及新加坡公司明细；采购分工仅引用“产品线明细”sheet。常规备货可一次选择多个需求文件，重新上传替换整组；其他类别分别上传单个文件。最新上传及填写内容自动保存，刷新后恢复；本地文件修改后需重新上传。</p>
+        <p class="source-note">四类需求共用商品分类、采购分工、花名册、销售渠道表及新加坡公司明细；采购分工仅引用“产品线明细”sheet。海外事业一部按申请人匹配渠道表“运营”，导出事业部列填写销售分渠道，其他部门填写一级部门。未上传渠道表时沿用原规则。常规备货可一次选择多个需求文件，重新上传替换整组；其他类别分别上传单个文件。最新上传及填写内容自动保存，刷新后恢复；本地文件修改后需重新上传。</p>
         <section class="summary-grid" aria-label="文件库概览">
           <article class="metric">
             <span>当前页文件槽位</span>
-            <strong id="slotCount">5</strong>
-            <small>4 份共用文件＋本类需求</small>
+            <strong id="slotCount">6</strong>
+            <small>5 份共用文件＋本类需求</small>
           </article>
           <article class="metric">
             <span>已上传</span>
@@ -98,6 +98,7 @@
           <p class="source-note category-summary">当前类别：<strong id="activeCategoryName">常规备货</strong>。切换类别保留本次筛选及手填内容；刷新或重新打开后可继续填写。</p>
           <div class="demand-slot" id="demandSlot"></div>
           <p class="source-note" id="draftStatus" role="status" aria-live="polite">上传文件及填写内容自动保存在当前浏览器。</p>
+          <p class="source-note" id="channelWarnings" role="status" aria-live="polite" hidden></p>
           <div class="purchase-entity-field">
             <label for="filenameShortNameInput">文件简称</label>
             <input id="filenameShortNameInput" type="text" placeholder="例如：AX10" aria-describedby="filenameShortNameHint" />
@@ -197,7 +198,7 @@
               <tbody>
                 <tr><td>采购单订单下单人</td><td>Dim-采购部分工明细</td><td>采购单订单下单人</td><td>按备货OA原编码定位分工记录，优先使用采购组匹配的分工；多个结果用“、”合并。</td></tr>
                 <tr><td>是否新加坡公司下单</td><td>新加坡公司明细</td><td>供应商名称＋系列</td><td>供应商名称及销售系列同时匹配显示“是”，未匹配显示“否”；未上传明细时留空，缺少字段或多个供应商结果不一致时显示“待核对”。不改变采购主体。</td></tr>
-                <tr><td>事业部</td><td>Dim-花名册（姓名&amp;一级部门）</td><td>姓名、一级部门（A、B列）</td><td>使用备货需求表的申请人匹配花名册姓名，返回一级部门。</td></tr>
+                <tr><td>事业部</td><td>花名册、销售渠道表</td><td>姓名、一级部门；事业部、销售分渠道、运营</td><td>申请人匹配花名册姓名取得一级部门；海外事业一部再按申请人匹配渠道表运营，唯一渠道自动填入。多渠道或未匹配时逐笔选择或补填；未确认保留海外事业一部，不任选渠道。未上传渠道表时沿用一级部门。</td></tr>
                 <tr><td>申请人</td><td>备货需求表</td><td>创建人 / 申请人 / OA申请人 / 流程申请人</td><td>直接读取匹配到的申请人字段。</td></tr>
                 <tr><td>采购主体</td><td>备货需求表</td><td>采购主体 / 采购公司 / 采购组织等</td><td>优先读取备货需求明细中的采购主体；明细为空时才使用手填值。</td></tr>
                 <tr><td>供应商简称</td><td>Dim-采购部分工明细</td><td>供应商简称</td><td>取备货OA原编码对应的分工记录；不混入正确编码下其他原编码的供应商。多个供应商用“、”合并。</td></tr>
@@ -226,6 +227,7 @@
           <p class="field-source-note">按表头读取需求明细，排除空行、合计行及无数量列的配件说明。相同物料逐行保留，不合并数量或交期。</p>
           <ul class="b2b-source-rules">
             <li>事业部优先用申请人匹配花名册的一级部门，未匹配时保留原表事业部；两者均为空时留空。人工修改的事业部继续保留。</li>
+            <li>四类共用销售渠道表；海外事业一部按申请人匹配“运营”，把明确的销售分渠道填入事业部列。多渠道或未匹配时逐笔确认；替换渠道表后重新匹配，旧渠道选择不自动套用，其他手填内容保留。</li>
             <li>正确物料编码取采购分工的编码映射；采购人、供应商、起订量、生产周期优先取采购分工，SKU和名称优先取商品维度。</li>
             <li>维度信息缺失时，采购人补用“对接采购”，SKU依次补用“下单sku／SKU”，名称补用“产品名称”。两列采购反馈的非空内容按原顺序用分号合入“备注信息”。</li>
             <li>修改正确物料编码后，重新匹配未手动修改的关联资料；手填字段保留。匹配缺失或冲突时提示核对，不任取候选。</li>

@@ -50,6 +50,78 @@ async function start(app, records, category = 'electronic') {
 }
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 
+function channelFixtures(category) {
+  const records = fixtures(category);
+  records[2] = record('file-3', [['姓名', '一级部门'], ['甲', '海外事业一部'], ['乙', '海外事业一部'], ['丙', '海外事业一部'], ['丁', '国内事业部']], '花名册');
+  records[3] = record(records[3].id, [['物料编码', '数量', '申请人', '流程号', '事业部'],
+    ['0001', 1, '甲', 'OA-1', '来源旧部门'], ['0001', 2, '乙', 'OA-1', '来源旧部门'],
+    ['0001', 3, '乙', 'OA-1', '来源旧部门'], ['0001', 4, '丁', 'OA-1', '来源旧部门'],
+    ['0002', 0, '丙', 'OA-1', '来源旧部门'],
+  ], '需求');
+  records.push(record('sales-channels', [['运营', '销售分渠道', '事业部'],
+    ['甲', '英国组', '海外事业一部'], ['甲', '不应取值', '国内事业部'],
+    ['乙', '欧盟组', '海外事业一部'], ['乙', '美洲部', '海外事业一部'], ['乙', '欧盟组', '海外事业一部'],
+  ], '渠道'));
+  return records;
+}
+
+test('四类共用销售渠道，唯一自动匹配，冲突分行确认并恢复；替换表不套用旧渠道选择', async () => {
+  for (const category of ['regular', 'parts', 'b2b', 'electronic']) {
+    const cache = storage(), app = loadApp(cache), records = channelFixtures(category);
+    await start(app, records, category);
+    assert.equal(app.run('state.demandRows.length'), 5, 'unresolved source rows cannot be merged');
+    assert.deepEqual(plain(app.run('state.demandRows.map(r=>r.businessUnit)')), ['英国组', '海外事业一部', '海外事业一部', '国内事业部', '海外事业一部']);
+    assert.equal(app.run('state.demandRows.filter(r=>r.channelIssue).length'), 3);
+    if (['b2b', 'electronic'].includes(category)) {
+      app.run('applyB2bEdit(state.demandRows[0].rowId,"businessUnit","")');
+      assert.equal(app.run('state.demandRows[0].businessUnit'), '');
+      assert(app.run('state.demandRows[0].channelIssue'));
+      await app.run('applyChannelChoice(state.demandRows[0].rowId,"英国组")');
+    }
+    for (const [index, value] of [[1, '欧盟组'], [2, '美洲部'], [4, '补录渠道']]) {
+      app.context.index = index; app.context.value = value;
+      await app.run('applyChannelChoice(state.demandRows[index].rowId || getSupplierRowId(state.demandRows[index]), value, index !== 4)');
+    }
+    app.run('usesRowEditor() ? applyB2bEdit(state.demandRows[0].rowId,"supplierRemarks","保留备注") : applySupplierEdit(getSupplierRowId(state.demandRows[0]),"supplierRemarks","保留备注")');
+    const restored = loadApp(cache); await start(restored, records, category);
+    assert.deepEqual(plain(restored.run('state.demandRows.map(r=>[r.businessUnit,r.quantityNumber])')), [['英国组',1],['欧盟组',2],['美洲部',3],['国内事业部',4],['补录渠道',0]]);
+    assert.equal(restored.run('state.demandRows.filter(r=>r.channelIssue).length'), 0);
+    const changed = [...records]; changed[4] = { ...changed[4], uploadId: 'new-channel-upload' };
+    await start(restored, changed, category);
+    assert.equal(restored.run('state.demandRows.filter(r=>r.channelIssue).length'), 3);
+    assert.equal(restored.run('state.demandRows[0].supplierRemarks'), '保留备注');
+    await start(restored, changed.slice(0, 4), category);
+    assert(restored.run('state.demandRows.every(r=>!r.channelContext && !r.channelIssue)'));
+    assert(restored.run('state.demandRows.every(r=>["海外事业一部","国内事业部"].includes(r.businessUnit))'));
+    assert.equal(restored.run('state.demandRows.reduce((n,r)=>n+r.quantityNumber,0)'), 10);
+  }
+});
+
+test('常规和配件按确认后的渠道合计，重新上传渠道表后恢复原始待核对行', async () => {
+  for (const category of ['regular', 'parts']) {
+    const app = loadApp(storage()), records = channelFixtures(category);
+    await start(app, records, category);
+    for (let i = 0; i < 2; i++) await app.run('applyChannelChoice(getSupplierRowId(state.demandRows.find(r=>r.applicant==="乙" && r.channelIssue)), "欧盟组")');
+    assert.equal(app.run('state.demandRows.length'), 4);
+    assert.equal(app.run('state.demandRows.find(r=>r.businessUnit==="欧盟组").quantityNumber'), 5);
+    const changed = [...records]; changed[4] = { ...changed[4], uploadId: 'replacement' };
+    await start(app, changed, category);
+    assert.equal(app.run('state.demandRows.length'), 5);
+    assert.equal(app.run('state.demandRows.filter(r=>r.applicant==="乙" && r.channelIssue).length'), 2);
+  }
+});
+
+test('渠道表校验表头，重复同值去重，空白及错误值不得作为唯一渠道', () => {
+  const app = loadApp(storage());
+  assert.throws(()=>app.run('buildSalesChannelIndex([{rows:[["姓名","部门"]]}])'), /找不到表头/);
+  assert.throws(()=>app.run('buildSalesChannelIndex([{rows:[["事业部","销售分渠道","运营","运营"]]}])'), /重复表头/);
+  app.context.tables = [{ rows: [['事业部','销售分渠道','运营'],['海外事业一部','欧盟组','甲'],['海外事业一部','欧盟组','甲'],['海外事业一部','','甲'],['海外事业一部','#N/A','乙'],['海外事业一部','海外事业一部','丙']] }];
+  app.run('channels=buildSalesChannelIndex(tables)');
+  assert.deepEqual(plain(app.run('channels.byName.get("甲").values')), ['欧盟组']);
+  for (const name of ['甲', '乙', '丙']) { app.context.name = name; assert(app.run('resolveSalesChannel(name,"海外事业一部",channels).channelIssue')); }
+  assert.equal(app.run('resolveSalesChannel("甲","国内事业部",channels).businessUnit'), '国内事业部');
+});
+
 test('2B及电控填写逐格即时保存，刷新恢复空白、零值、精度及批量填写，不重复累计', async () => {
   for (const category of ['b2b', 'electronic']) {
     const cache = storage(), app = loadApp(cache), records = fixtures(category);
