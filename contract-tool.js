@@ -352,6 +352,9 @@
       pdfJsPromise = import('./vendor/pdf.min.mjs').then(pdfjs => {
         pdfjs.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.mjs', location.href).href;
         return pdfjs;
+      }).catch(error => {
+        pdfJsPromise = null;
+        throw error;
       });
     }
     return pdfJsPromise;
@@ -360,19 +363,28 @@
   function loadLegacyPdfJs() {
     if (!legacyPdfJsPromise) {
       legacyPdfJsPromise = new Promise((resolve, reject) => {
+        if (window.pdfjsLib?.getDocument && C.text(window.pdfjsLib.version).startsWith('3.')) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf-legacy-3.11.174.worker.min.js', location.href).href;
+          resolve(window.pdfjsLib);
+          return;
+        }
         const script = document.createElement('script');
         script.src = new URL('vendor/pdf-legacy-3.11.174.min.js', location.href).href;
         script.onload = () => {
           const pdfjs = window.pdfjsLib;
           if (!pdfjs?.getDocument || !C.text(pdfjs.version).startsWith('3.')) {
+            script.remove();
             reject(new Error('兼容PDF解析器加载异常'));
             return;
           }
           pdfjs.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf-legacy-3.11.174.worker.min.js', location.href).href;
           resolve(pdfjs);
         };
-        script.onerror = () => reject(new Error('兼容PDF解析器加载失败'));
+        script.onerror = () => { script.remove(); reject(new Error('兼容PDF解析器加载失败')); };
         document.head.append(script);
+      }).catch(error => {
+        legacyPdfJsPromise = null;
+        throw error;
       });
     }
     return legacyPdfJsPromise;
@@ -390,6 +402,9 @@
         const pdfium = await module.init({ wasmBinary });
         pdfium.PDFiumExt_Init();
         return pdfium;
+      }).catch(error => {
+        pdfiumPromise = null;
+        throw error;
       });
     }
     return pdfiumPromise;
@@ -894,13 +909,13 @@
       const blob = state.templateType === 'docx' ? await generateDocx() : await generateXlsx();
       state.output = blob; state.outputFileName = `${C.sanitizeFileName($('outputName').value)}.${state.templateType}`;
       $('generateContract').textContent = '正在转换PDF…';
-      let pdfFile = await convertContractToPdf(blob, state.outputFileName);
+      let pdfFile = await convertContractWithRetry(blob, state.outputFileName);
       status('PDF已转换，正在准备预览…');
       try { state.outputPdf = await preparePdfPreview(pdfFile, false); }
       catch (error) {
         if (error.code !== 'PDF_PARSE_FAILED') throw error;
         status('第一次PDF结果无法解析，正在自动重新转换…');
-        pdfFile = await convertContractToPdf(blob, state.outputFileName);
+        pdfFile = await convertContractWithRetry(blob, state.outputFileName);
         state.outputPdf = await preparePdfPreview(pdfFile, true);
       }
       state.outputPdfFileName = `${C.sanitizeFileName($('outputName').value)}.pdf`;
@@ -922,19 +937,27 @@
 
   async function preparePdfPreview(file, allowCompatPreview) {
     let normalized = await normalizePdfFile(file, state.outputFileName.replace(/\.[^.]+$/, '.pdf'));
-    const pdfjs = await loadPdfJs();
     const forceLegacyPreview = !!window.__CONTRACT_FORCE_LEGACY_PDF_PREVIEW__;
     const forcePdfiumPreview = !!window.__CONTRACT_FORCE_PDFIUM_PREVIEW__;
     let usedLegacyRenderer = false;
-    let result = forceLegacyPreview || forcePdfiumPreview
-      ? { document: null, lastError: new Error('测试兼容预览') }
-      : await parsePdfDocument(pdfjs, await normalized.arrayBuffer());
+    let pdfjs = null;
+    let result = { document: null, lastError: null };
+    if (forceLegacyPreview || forcePdfiumPreview) {
+      result = { document: null, lastError: new Error('测试兼容预览') };
+    } else {
+      try {
+        pdfjs = await loadPdfJs();
+        result = await parsePdfDocument(pdfjs, await normalized.arrayBuffer());
+      } catch (error) {
+        result = { document: null, lastError: error };
+      }
+    }
     if (!result.document && window.PDFLib?.PDFDocument) {
       try {
         const repaired = await window.PDFLib.PDFDocument.load(await normalized.arrayBuffer(), { ignoreEncryption: false, updateMetadata: false });
         const repairedBytes = await repaired.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
         normalized = await normalizePdfFile(repairedBytes, normalized.name);
-        if (!forceLegacyPreview && !forcePdfiumPreview) result = await parsePdfDocument(pdfjs, await normalized.arrayBuffer());
+        if (!forceLegacyPreview && !forcePdfiumPreview && pdfjs) result = await parsePdfDocument(pdfjs, await normalized.arrayBuffer());
       } catch (error) {
         result.lastError = error;
       }
@@ -1047,7 +1070,7 @@
           cMapPacked: true,
           standardFontDataUrl: new URL('vendor/pdfjs-standard-fonts/', location.href).href,
           wasmUrl: new URL('vendor/pdfjs-wasm/', location.href).href,
-          useSystemFonts: true,
+          useSystemFonts: attempt === 0,
         });
         return { document: await loadingTask.promise, lastError: null };
       } catch (error) {
@@ -1095,7 +1118,32 @@
     return changed ? zip.generateAsync({ type: 'blob', mimeType: MIME.docx, compression: 'DEFLATE' }) : blob;
   }
 
-  async function convertContractToPdf(blob, fileName) {
+  function converterError(message, code, retryable = false) {
+    const error = new Error(message);
+    error.code = code;
+    error.retryable = retryable;
+    return error;
+  }
+
+  function converterInputFileName(fileName) {
+    if (/\.xlsx$/i.test(fileName)) return 'contract.xlsx';
+    if (/\.docx$/i.test(fileName)) return 'contract.docx';
+    const ext = C.text(fileName).match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase() || 'docx';
+    return `contract.${ext}`;
+  }
+
+  async function convertContractWithRetry(blob, fileName) {
+    try {
+      return await convertContractToPdf(blob, fileName);
+    } catch (error) {
+      if (!error?.retryable) throw error;
+      status(`首次PDF转换异常（${error.message}），正在自动重建会话重试…`);
+      await new Promise(resolve => setTimeout(resolve, 600));
+      return await convertContractToPdf(blob, fileName, { settleDelayMs: 800 });
+    }
+  }
+
+  async function convertContractToPdf(blob, fileName, { settleDelayMs = 0 } = {}) {
     // Keep the downloadable Word document unchanged; normalize only the PDF conversion copy.
     if (/\.docx$/i.test(fileName)) blob = await prepareWordPdfFonts(blob);
     if (typeof window.__CONTRACT_PDF_CONVERTER__ === 'function') {
@@ -1106,14 +1154,15 @@
           return await normalizePdfFile(result, fileName.replace(/\.[^.]+$/, '.pdf'));
         } catch (error) { lastError = error; }
       }
-      throw lastError || new Error('PDF转换测试接口没有返回有效文件');
+      throw lastError || converterError('PDF转换测试接口没有返回有效文件', 'PDF_INVALID_RESULT', false);
     }
     try {
       status('正在加载PDF转换组件；首次使用需要下载组件，请稍候…');
       await ensureConverterFrame();
       const buffer = await blob.arrayBuffer();
       status('PDF转换组件已就绪，正在读取合同…');
-      await requestConverter('document:open-buffer', { fileName, buffer, readonly: false }, 'document:opened', [buffer]);
+      await requestConverter('document:open-buffer', { fileName: converterInputFileName(fileName), buffer, readonly: false }, 'document:opened', [buffer]);
+      if (settleDelayMs > 0) await new Promise(resolve => setTimeout(resolve, settleDelayMs));
       status('合同已读取，正在排版并生成PDF；首次加载字体可能需要一些时间…');
       let lastError;
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1124,7 +1173,7 @@
           if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 500));
         }
       }
-      throw lastError || new Error('PDF转换组件没有返回有效文件');
+      throw lastError || converterError('PDF转换组件没有返回有效文件', 'PDF_INVALID_RESULT', true);
     } finally {
       // The converter retains font/WASM state across documents; a fresh session avoids corrupt glyph metrics.
       resetConverter(new Error('PDF转换会话已结束'));
@@ -1136,10 +1185,10 @@
     if (value && typeof value.arrayBuffer === 'function') bytes = new Uint8Array(await value.arrayBuffer());
     else if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
     else if (ArrayBuffer.isView(value)) bytes = new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
-    else throw new Error('PDF转换组件没有返回文件');
-    if (bytes.length < 100) throw new Error('PDF转换结果不完整，正在重试');
+    else throw converterError('PDF转换组件没有返回文件', 'PDF_INVALID_RESULT', true);
+    if (bytes.length < 100) throw converterError('PDF转换结果不完整，正在重试', 'PDF_INVALID_RESULT', true);
     const prefix = new TextDecoder('latin1').decode(bytes.slice(0, Math.min(bytes.length, 1024))), headerIndex = prefix.indexOf('%PDF-');
-    if (headerIndex < 0) throw new Error('PDF转换结果格式无效，正在重试');
+    if (headerIndex < 0) throw converterError('PDF转换结果格式无效，正在重试', 'PDF_INVALID_RESULT', true);
     if (headerIndex > 0) bytes = bytes.slice(headerIndex);
     return new File([bytes], fileName, { type: MIME.pdf, lastModified: Date.now() });
   }
@@ -1154,7 +1203,7 @@
       // The editor may initialize after its load event and never emit document:ready.
       const probe = () => frame.contentWindow?.postMessage({ id: converterReadyId, type: 'document:get-state' }, ONLYOFFICE_ORIGIN);
       const interval = setInterval(probe, 1000);
-      const timeout = setTimeout(() => resetConverter(new Error('PDF转换组件加载超时，请检查网络后重新点击生成；无需重新上传文件')), CONVERTER_LOAD_TIMEOUT);
+      const timeout = setTimeout(() => resetConverter(converterError('PDF转换组件加载超时，请检查网络后重新点击生成；无需重新上传文件', 'CONVERTER_LOAD_TIMEOUT', true)), CONVERTER_LOAD_TIMEOUT);
       const finish = error => {
         clearTimeout(timeout); clearInterval(interval); frame.removeEventListener('load', probe);
         converterReadyResolve = null; converterReadyReject = null; converterReadyId = null;
@@ -1168,7 +1217,7 @@
       frame.src = `${ONLYOFFICE_ORIGIN}/editor?embed=1&locale=zh-CN&embedOrigin=${encodeURIComponent(location.origin)}`;
       frame.addEventListener('load', probe);
       frame.addEventListener('error', () => {
-        if (frame === converterFrame) resetConverter(new Error('PDF转换组件加载失败，请检查网络后重新点击生成；无需重新上传文件'));
+        if (frame === converterFrame) resetConverter(converterError('PDF转换组件加载失败，请检查网络后重新点击生成；无需重新上传文件', 'CONVERTER_LOAD_FAILED', true));
       }, { once: true });
       document.body.append(frame);
     });
@@ -1188,7 +1237,7 @@
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         converterRequests.delete(id);
-        reject(new Error(`${type === 'document:open-buffer' ? '读取合同' : '生成PDF'}超时，请重新点击生成；无需重新上传文件`));
+        reject(converterError(`${type === 'document:open-buffer' ? '读取合同' : '生成PDF'}超时，请重新点击生成；无需重新上传文件`, type === 'document:open-buffer' ? 'CONVERTER_OPEN_TIMEOUT' : 'CONVERTER_SAVE_TIMEOUT', false));
       }, CONVERSION_TIMEOUT);
       converterRequests.set(id, { expectedType, resolve, reject, timeout });
       try { converterFrame.contentWindow.postMessage({ id, type, payload }, ONLYOFFICE_ORIGIN, transfer); }
@@ -1209,7 +1258,7 @@
     if (!request) return;
     if (event.data.type === 'document:error') {
       clearTimeout(request.timeout); converterRequests.delete(event.data.id);
-      request.reject(new Error(`PDF转换失败：${event.data.payload?.message || '未知错误'}`));
+      request.reject(converterError(`PDF转换失败：${event.data.payload?.message || '未知错误'}`, 'CONVERTER_ERROR', true));
     } else if (event.data.type === request.expectedType) {
       clearTimeout(request.timeout); converterRequests.delete(event.data.id); request.resolve(event.data.payload || {});
     }

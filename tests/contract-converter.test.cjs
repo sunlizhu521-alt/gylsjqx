@@ -8,7 +8,7 @@ function harness() {
   let timerId = 0;
   const timer = (fn, delay, repeat = false) => { const id = ++timerId; timers.set(id, { fn, delay, repeat }); return id; };
   const context = vm.createContext({
-    ContractCore: {}, window: {}, location: { origin: 'https://example.test' },
+    ContractCore: { text: value => (value === null || value === undefined ? '' : String(value)) }, window: {}, location: { origin: 'https://example.test', href: 'https://example.test/contract.html' }, URL,
     File, Blob, ArrayBuffer, Uint8Array, TextDecoder,
     setTimeout: (fn, delay) => timer(fn, delay), clearTimeout: id => timers.delete(id),
     setInterval: (fn, delay) => timer(fn, delay, true), clearInterval: id => timers.delete(id),
@@ -29,7 +29,7 @@ function harness() {
     },
   });
   const source = fs.readFileSync(require.resolve('../contract-tool.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.testApi = { ensureConverterFrame, handleConverterMessage, convertContractToPdf,
+    window.testApi = { ensureConverterFrame, handleConverterMessage, convertContractToPdf, convertContractWithRetry, parsePdfDocument,
       pending: () => converterRequests.size };
   })();`);
   vm.runInContext(source, context);
@@ -203,4 +203,74 @@ for (const phase of ['open', 'save']) test(`${phase} 超时恢复组件，不再
   assert.equal(frame.messages.filter(item => item.type === 'document:save').length, phase === 'save' ? 1 : 0);
   const ready = h.ensureConverterFrame();
   h.receive(h.frames[1], 'document:ready'); await ready;
+});
+
+test('传给转换组件的文件名规范为纯 ASCII，输出 PDF 保留原中文合同名', async () => {
+  const h = harness();
+  const longName = '迈康&迈德斯特-2026-12-10-2673779.00-CGDD016136、CGDD016135.xlsx';
+  const result = h.convertContractToPdf(new Blob(['synthetic']), longName);
+  const frame = h.frames[0];
+  h.receive(frame, 'document:ready'); await flush();
+  const open = frame.messages.find(item => item.type === 'document:open-buffer');
+  assert.equal(open.payload.fileName, 'contract.xlsx');
+  h.receive(frame, 'document:opened', open.id); await flush();
+  const save = frame.messages.find(item => item.type === 'document:save');
+  h.receive(frame, 'document:saved', save.id, { file: new Blob(['%PDF-1.7\n' + 'x'.repeat(110)]) });
+  const pdf = await result;
+  assert.equal(pdf.name, longName.replace(/\.xlsx$/, '.pdf'));
+});
+
+test('首次 document:error 自动销毁旧会话并重建新会话重试成功，硬超时不重复等四分钟', async () => {
+  const h = harness();
+  const result = h.convertContractWithRetry(new Blob(['synthetic']), '测试合同.xlsx');
+  const first = h.frames[0];
+  h.receive(first, 'document:ready'); await flush();
+  const firstOpen = first.messages.find(item => item.type === 'document:open-buffer');
+  h.receive(first, 'document:opened', firstOpen.id); await flush();
+  const firstSave = first.messages.find(item => item.type === 'document:save');
+  h.receive(first, 'document:error', firstSave.id, { message: '偶发保存异常' });
+  await flush();
+  assert.equal(first.removed, true);
+  h.tick(600);
+  await flush();
+  assert.equal(h.frames.length, 2);
+  const second = h.frames[1];
+  h.receive(second, 'document:ready'); await flush();
+  const secondOpen = second.messages.find(item => item.type === 'document:open-buffer');
+  assert.equal(secondOpen.payload.fileName, 'contract.xlsx');
+  h.receive(second, 'document:opened', secondOpen.id); await flush();
+  assert.equal(second.messages.some(item => item.type === 'document:save'), false, '重试会话打开后应短暂稳定再保存');
+  h.tick(800);
+  await flush();
+  const secondSave = second.messages.find(item => item.type === 'document:save');
+  assert(secondSave);
+  h.receive(second, 'document:saved', secondSave.id, { file: new Blob(['%PDF-1.7\n' + 'y'.repeat(120)]) });
+  const pdf = await result;
+  assert.equal(pdf.name, '测试合同.pdf');
+  assert.equal(second.removed, true);
+  assert.equal(h.timers.size, 0);
+
+  const timeoutRun = h.convertContractWithRetry(new Blob(['synthetic']), '超时合同.xlsx');
+  const failed = assert.rejects(timeoutRun, /生成PDF超时/);
+  const third = h.frames[2];
+  h.receive(third, 'document:ready'); await flush();
+  h.receive(third, 'document:opened', third.messages[0].id); await flush();
+  h.tick(240000);
+  await failed;
+  assert.equal(h.frames.length, 3, '四分钟硬超时不得再开新会话');
+});
+
+test('PDF 解析首次失败时第二次自动关闭系统字体回退重试', async () => {
+  const h = harness();
+  const calls = [];
+  const fakePdfJs = {
+    getDocument(options) {
+      calls.push(options.useSystemFonts);
+      if (calls.length === 1) return { promise: Promise.reject(new Error('system font error')), destroy: async () => {} };
+      return { promise: Promise.resolve({ numPages: 1 }) };
+    },
+  };
+  const parsed = await h.parsePdfDocument(fakePdfJs, new Uint8Array([1, 2, 3]).buffer);
+  assert.deepEqual(calls, [true, false]);
+  assert.equal(parsed.document.numPages, 1);
 });

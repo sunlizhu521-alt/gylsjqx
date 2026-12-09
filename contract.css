@@ -123,7 +123,7 @@
 .contract-action-row { display:flex; justify-content:flex-end; margin-top:14px; }
 .generated-preview { display:grid; place-items:start center; overflow:visible; width:100%; min-height:0; padding:22px; box-sizing:border-box; border:1px solid var(--line); border-radius:8px; background:#e9eef5; color:#111827; }
 .result-actions { gap:10px; }
-.onlyoffice-converter-frame { position:fixed; left:-20000px; top:0; width:1200px; height:900px; border:0; opacity:0; pointer-events:none; }
+.onlyoffice-converter-frame { position:fixed; left:0; top:0; z-index:-1; width:1200px; height:900px; border:0; opacity:0.001; pointer-events:none; }
 .contract-limit-note { margin:14px 0 0; color:var(--muted); line-height:1.6; }
 .toast-area { position:fixed; left:18px; right:auto; bottom:18px; z-index:100; display:grid; gap:8px; width:min(230px,calc(100vw - 36px)); }
 .toast { max-width:360px; padding:11px 14px; border-left:4px solid var(--blue); border-radius:7px; background:var(--surface-solid); color:var(--text); box-shadow:var(--shadow); }
