@@ -34,12 +34,12 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
       await page.locator(`#category-tab-${category}`).click();
       await page.waitForFunction(category => state.activeCategory === category && !state.loading, category);
       await upload(slot, file(category + '.xlsx', [
-        ['物料编码', '数量', '申请人', '流程号', '采购主体', '要求货好时间'],
-        ['A', 2, '运营甲', 'OA-A', '主体甲', '2026-12-01'],
-        ['A', 3, '运营甲', 'OA-A', '主体甲', '2026年12月1日'],
-        ['A', 7, '运营甲', 'OA-A', '主体甲', '2026-12-08'],
-        ['A', 0, '运营甲', 'OA-A', '主体甲', ''],
-        ['B', 11, '运营甲', 'OA-B', '主体甲', '2026-12-15'],
+        ['物料编码', '数量', '申请人', '流程号', '采购主体', '要求货好时间', '事业部'],
+        ['A', 2, '运营甲', 'OA-A', '主体甲', '2026-12-01', '来源旧部门'],
+        ['A', 3, '运营甲', 'OA-A', '主体甲', '2026年12月1日', '来源旧部门'],
+        ['A', 7, '运营甲', 'OA-A', '主体甲', '2026-12-08', '来源旧部门'],
+        ['A', 0, '运营甲', 'OA-A', '主体甲', '', '来源旧部门'],
+        ['B', 11, '运营甲', 'OA-B', '主体甲', '2026-12-15', '来源旧部门'],
       ]));
       const editor = ['b2b', 'electronic'].includes(category);
       const expected = [
@@ -49,11 +49,13 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
       await page.waitForFunction(count => !state.dirty && state.demandRows.length === count, expected.length);
       assert.equal(await page.locator('#downloadBuyerWorkbookButton').isEnabled(), true);
       assert.deepEqual(sorted(await page.evaluate(() => state.demandRows.map(r => [r.buyer, r.requiredReadyDate, r.quantityNumber]))), sorted(expected));
+      assert.equal(await page.evaluate(() => state.demandRows.every(r => r.businessUnit === '事业部甲')), true);
       const checkSheet = (sheet, expectedRows) => {
         const values = X.utils.sheet_to_json(sheet, { header: 1, defval: '' }), headers = values[0];
         const buyer = headers.indexOf('采购单订单下单人'), date = headers.indexOf('要求货好时间'), qty = headers.indexOf('数量');
         assert(buyer >= 0 && date >= 0 && qty >= 0, category + ': missing formal export column');
         assert.deepEqual(sorted(values.slice(1).map(row => [row[buyer], row[date], row[qty]])), sorted(expectedRows));
+        assert(values.slice(1).every(row => row[headers.indexOf('事业部')] === '事业部甲'), category + ': roster department must take priority');
         assert.equal((sheet['!merges'] || []).length, 0, 'dates must remain individual cells');
         values.slice(1).forEach((row, i) => {
           assert(!String(row[date]).includes('、'));
@@ -79,6 +81,6 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
       }
     }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ status: 'PASS', base, categories: 4, formalDateColumn: true, separateDates: true, sameDateSum: true, blankAndZeroPreserved: true, buyerZipAndCombinedWorkbook: true, noMergedCells: true }));
+    console.log(JSON.stringify({ status: 'PASS', base, categories: 4, rosterDepartmentPriority: true, formalDateColumn: true, separateDates: true, sameDateSum: true, blankAndZeroPreserved: true, buyerZipAndCombinedWorkbook: true, noMergedCells: true }));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

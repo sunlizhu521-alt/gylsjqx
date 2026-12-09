@@ -896,7 +896,7 @@ function refreshB2bRow(row) {
     materialName: dimensionOrSource(products, "materialName", "名称", source.materialName),
     productLine: unique(products, "productLine", "产品线"), salesSeries: unique(products, "salesSeries", "系列"),
     purchaseGroup: unique(products, "purchaseGroup", "采购组"),
-    applicant, businessUnit: source.businessUnit || lookup.roster.byName.get(normalizeLookupKey(applicant)) || "",
+    applicant, businessUnit: lookup.roster.byName.get(normalizeLookupKey(applicant)) || source.businessUnit || "",
     purchaseEntity: source.purchaseEntity || "", oaProcessNo: source.oaProcessNo || "", stockReason: source.stockReason || "",
     requiredReadyDate: b2bDate(source.requiredReadyDate) || source.requiredReadyDate || "",
     deliveryDays: source.deliveryDays ?? "",

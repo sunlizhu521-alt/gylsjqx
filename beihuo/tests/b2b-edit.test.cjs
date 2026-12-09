@@ -107,6 +107,32 @@ test('2B gives dimensions priority, retains both procurement feedback columns an
   assert.equal(validation(app).length, 0);
 });
 
+test('2B和电控事业部优先匹配花名册，未匹配时保留来源，人工修改不覆盖', async () => {
+  for (const category of ['b2b', 'electronic']) {
+    const app = loadApp();
+    app.context.category = category;
+    app.context.records = fixture([
+      ['物料编码', '数量', '申请人', '事业部'],
+      ['0001', 1, '申请甲', '原表部门'],
+      ['0001', 2, '未知人员', '来源保留'],
+      ['0001', 0, '', '空姓名来源'],
+      ['0001', 3, '未知人员', ''],
+      ['0001', 4, '申请乙', ''],
+    ]);
+    app.context.rows = await app.run('buildDemandAllocationRows(records, category)');
+    app.run('state.activeCategory = category; state.demandRows = rows');
+    assert.deepEqual(Array.from(effective(app), row => row.businessUnit), ['海外事业一部', '来源保留', '空姓名来源', '', '国内事业部']);
+    edit(app, 0, 'applicant', '申请乙');
+    assert.equal(effective(app)[0].businessUnit, '国内事业部');
+    edit(app, 0, 'businessUnit', '人工确认部门');
+    edit(app, 0, 'applicant', '申请甲');
+    assert.equal(effective(app)[0].businessUnit, '人工确认部门');
+    edit(app, 0, 'businessUnit', '');
+    app.run('refreshB2bRow(rows[0])');
+    assert.equal(effective(app)[0].businessUnit, '', 'explicit manual blank remains unchanged');
+  }
+});
+
 test('2B falls back from blank 下单sku to SKU and retains rows with missing or invalid quantities', async () => {
   const app = await prepared(fixture([SAMPLE_HEADER,
     ['M3', 'SOURCE-3', '源名称', '0003', '', '', '', '操思敏', ''],
