@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>UDI工具｜供应链数据清洗</title>
+  <link rel="stylesheet" href="styles-merge14.css?v=tools-cleanup-20261027-38">
+  <style>
+    main { max-width: 1280px; margin: 24px auto; padding: 20px; min-width: 0; }
+    section { background: var(--surface, #fff); border: 1px solid var(--border, #dbe1eb); border-radius: 14px; padding: 22px; margin: 18px 0; }
+    h1 { margin: 8px 0 8px; }
+    h2 { font-size: 18px; margin: 0 0 14px; }
+    button, input, select { font: inherit; }
+    button { padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border, #bbc9df); background: var(--surface, #fff); color: inherit; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .primary { background: #2460b8; color: #fff; border-color: #2460b8; }
+    .primary:hover:not(:disabled) { background: #1d519e; }
+    .size-tabs { display: inline-flex; gap: 6px; padding: 4px; border-radius: 10px; background: var(--bg, #f3f6fb); border: 1px solid var(--border, #dbe1eb); }
+    .size-tab { border: none; background: transparent; padding: 7px 14px; border-radius: 7px; font-weight: 600; }
+    .size-tab.active { background: #2460b8; color: #fff; }
+    #dropZone { display: flex; flex-direction: column; gap: 10px; border: 1px dashed #9aaec9; border-radius: 10px; padding: 18px; cursor: pointer; }
+    #dropZone.drag { background: #e9f2ff; border-color: #2460b8; }
+    input[type="file"] { max-width: 100%; min-width: 0; }
+    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: end; margin-top: 14px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field span { font-size: 13px; color: var(--muted, #5d6a7e); }
+    .field input[type="text"], .field input[type="number"] { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border, #c5d0e0); background: var(--surface, #fff); color: inherit; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; align-items: center; }
+    #fileInfo, #status { overflow-wrap: anywhere; line-height: 1.7; margin: 10px 0 0; }
+    .status-warn { color: #9a5b00; }
+    .status-error { color: #b42318; }
+    .summary-bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: var(--bg, #f3f6fb); border: 1px solid var(--border, #dbe1eb); }
+    .batch-sn { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; padding: 12px; border-radius: 10px; background: var(--bg, #f6f8fc); border: 1px solid var(--border, #dbe1eb); }
+    .batch-sn input { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border, #c5d0e0); background: var(--surface, #fff); color: inherit; min-width: 210px; }
+    .preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+    .label-card { border: 1px solid var(--border, #dbe1eb); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--surface, #fff); }
+    .label-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted, #5d6a7e); }
+    .label-preview-box { background: #f2f4f8; border: 1px solid #d5dce7; border-radius: 8px; padding: 10px; display: flex; align-items: center; justify-content: center; }
+    .label-preview-box canvas { display: block; max-width: 100%; height: auto; background: #fff; box-shadow: 0 1px 4px rgba(15, 23, 42, .12); border: 1px dashed #c8d2e1; }
+    .name-row { display: flex; align-items: center; gap: 6px; }
+    .name-row input { flex: 1 1 auto; min-width: 0; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border, #c5d0e0); background: var(--surface, #fff); color: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    .name-row .ext { font-size: 12px; color: var(--muted, #5d6a7e); flex: none; }
+    .card-meta { font-size: 12px; color: var(--muted, #5d6a7e); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+    .card-meta button { padding: 5px 10px; font-size: 12px; }
+    details { margin-top: 14px; color: var(--muted, #5d6a7e); line-height: 1.8; }
+    summary { cursor: pointer; }
+    [hidden] { display: none !important; }
+    @media (max-width: 600px) {
+      main { padding: 10px; }
+      section { padding: 14px; }
+      .actions button { flex: 1 1 auto; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="index.html">← 返回工具箱</a>
+    <h1>UDI工具</h1>
+    <p>上传 UDI 多标签 PDF，自动识别切分每张标签，等比适配 50×30mm 与 80×60mm（300 DPI 无损 PNG），保留原二维码不重生成、不变形，按 SN 命名并打包 ZIP 下载。</p>
+
+    <section>
+      <h2>1. 上传 UDI PDF 文件</h2>
+      <label id="dropZone">
+        <strong>选择或拖入 UDI PDF 文件（支持多页、多文件）</strong>
+        <input id="pdfFile" type="file" accept=".pdf,application/pdf" multiple disabled>
+      </label>
+      <p id="fileInfo">未选择 PDF 文件</p>
+
+      <div class="controls-grid">
+        <label class="field">
+          <span>压缩包名称（自动取左上角型号-日期）</span>
+          <input id="archiveName" type="text" placeholder="例如：AY05-20260117" disabled>
+        </label>
+        <div class="field">
+          <span>预览尺寸</span>
+          <div class="size-tabs" role="tablist" aria-label="标签目标尺寸">
+            <button type="button" class="size-tab active" data-size="50x30" role="tab" aria-selected="true">50×30mm</button>
+            <button type="button" class="size-tab" data-size="80x60" role="tab" aria-selected="false">80×60mm</button>
+          </div>
+        </div>
+        <label class="field">
+          <span>四周留白（毫米，自动按尺寸设默认值）</span>
+          <input id="marginMm" type="number" min="0" max="10" step="0.5" value="1.5" disabled>
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="downloadBoth" class="primary" disabled>一键下载两种尺寸压缩包（ZIP）</button>
+        <button id="download50x30" disabled>仅下载 50×30mm（ZIP）</button>
+        <button id="download80x60" disabled>仅下载 80×60mm（ZIP）</button>
+        <button id="clearFiles" disabled>清空文件</button>
+      </div>
+
+      <p id="status" role="status" aria-live="polite">正在加载 UDI 工具…</p>
+
+      <details>
+        <summary>查看输出规范与使用说明</summary>
+        <p>1. 输出尺寸均按 <strong>300 DPI</strong> 无损 PNG 生成，并写入 PNG 物理打印尺寸（pHYs 元数据）：<strong>50×30mm = 591×354 px</strong>，<strong>80×60mm = 945×709 px</strong>。</p>
+        <p>2. 每个标签直接从原 PDF 高分辨率渲染并裁切，严格等比居中放置，<strong>原始二维码完全保留、不重新生成、不拉伸变形</strong>。</p>
+        <p>3. 单张图片自动命名为 SN 后的序列号（如 <code>261122C0157930001.png</code>），可在下方核对或修改；一键下载两种尺寸的压缩包默认为 <code>型号-日期.zip</code>（如 <code>AY05-20260117.zip</code>），内含 <code>50×30mm/</code> 和 <code>80×60mm/</code> 两个文件夹。</p>
+        <p>4. 全程仅在当前浏览器本地处理，不上传服务器；原 PDF 文件不会被修改。</p>
+      </details>
+    </section>
+
+    <section id="previewSection" hidden>
+      <div class="summary-bar">
+        <h2 style="margin:0">2. 标签识别与尺寸预览</h2>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <span class="pill" id="countPill">共 0 张</span>
+          <span class="pill" id="sizeSpecPill">当前预览：50×30mm（591×354 px · 300 DPI）</span>
+        </div>
+      </div>
+
+      <div id="batchSnBar" class="batch-sn" hidden>
+        <span style="font-size:13px">按起始 SN 顺序批量重命名：</span>
+        <input id="batchSnStart" type="text" placeholder="输入起始 SN，例如 261122C0157930001">
+        <button type="button" id="applyBatchSn">批量填充</button>
+      </div>
+
+      <div id="previewGrid" class="preview-grid"></div>
+    </section>
+  </main>
+
+  <script src="vendor/jszip.min.js"></script>
+  <script src="udi-core.js?v=udi-20261210"></script>
+  <script src="udi-tool.js?v=udi-20261210" onerror="document.getElementById('status').textContent='UDI 工具加载失败，请刷新页面重试。'"></script>
+</body>
+</html>

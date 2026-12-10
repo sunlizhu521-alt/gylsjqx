@@ -44,6 +44,7 @@
     "test:beihuo-b2b-edit-browser": "node beihuo/tests/b2b-edit-browser.cjs",
     "test:beihuo-category-pages-browser": "node beihuo/tests/category-pages-browser.cjs",
     "test:beihuo-linked-filters-browser": "node beihuo/tests/linked-filters-browser.cjs",
-    "test:funds-manual-batches-browser": "node tests/funds-manual-batches-browser.cjs"
+    "test:funds-manual-batches-browser": "node tests/funds-manual-batches-browser.cjs",
+    "test:udi-browser": "node tests/udi-browser.cjs"
   }
 }
