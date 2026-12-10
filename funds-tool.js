@@ -2,7 +2,10 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const requiredKinds = ['ledger', 'applications', 'negotiated', 'oa'];
-  const kinds = [...requiredKinds, 'supplierDirectory'];
+  const directoryKind = 'supplierDirectory';
+  const directoryInput = $('supplierDirectoryFile'), directoryInfo = $('supplierDirectoryInfo');
+  const directoryCache = window.PaymentCache?.create('gylsjqx-funds-files');
+  let directoryBusy = true, directoryCached = false;
   const inputs = {}, revisions = {}, decisions = {}, dateDrafts = {};
   let result = null, preparedBlob = null, busy = false;
   let sourceRevision = 0, resultRevision = -1;
@@ -31,7 +34,7 @@
     catch (_) {historyWarning('本次日期已确认，但浏览器未能保存历史；刷新后需要重新填写。');}
   }
   const dateNow = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const timeNow = () => new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date());
+  const formatReferenceTime = date => new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(date);
   function nextDownload() {
     const date = dateNow();
     let versions;
@@ -49,10 +52,15 @@
     } catch (_) { return false; }
   }
   function pending() { return result ? result.issues.filter(issue => !issue.resolved).length : 0; }
-  function currentSources() { return requiredKinds.every(kind=>inputs[kind]) && kinds.every(kind => inputs[kind]?.file === $(kind+'File').files[0]); }
+  function currentSources() {
+    return !directoryBusy && inputs[directoryKind]?.file === directoryInput.files[0] &&
+      requiredKinds.every(kind => inputs[kind] && inputs[kind].file === $(kind+'File').files[0]);
+  }
   function controls() {
-    for (const kind of kinds) $(kind+'File').disabled = busy;
-    $('removeSupplierDirectory').disabled = busy || !$('supplierDirectoryFile').files.length;
+    for (const kind of requiredKinds) $(kind+'File').disabled = busy;
+    directoryInput.disabled = busy || directoryBusy;
+    $('removeSupplierDirectory').disabled = directoryInput.disabled ||
+      !(directoryInput.files.length || inputs[directoryKind] || directoryCached);
     $('negotiatedSheet').disabled = busy || !inputs.negotiated;
     $('analyze').disabled = busy || !currentSources() || !$('negotiatedSheet').value;
     $('download').disabled = busy || !result || !preparedBlob || pending() > 0;
@@ -254,25 +262,110 @@
       $('status').textContent = (review?'核对失败：':'整理失败：') + e.message;
     } finally { busy = false; controls(); }
   }
-  for (const kind of kinds) $(kind+'File').addEventListener('change', async event => {
+  function readWorkbook(bytes) {
+    const book = XLSX.read(bytes,{type:'array',cellStyles:true,cellNF:true,cellDates:false});
+    if (!book.SheetNames.length) throw Error('文件没有工作表');
+    return book;
+  }
+
+  function directorySource(entry) {
+    if (typeof entry.name !== 'string' || !/\.xlsx?$/i.test(entry.name)) throw Error('供应商名录请使用 .xlsx 或 .xls 文件');
+    if (!(entry.bytes instanceof ArrayBuffer) || !entry.bytes.byteLength || entry.bytes.byteLength > 50*1024*1024) {
+      throw Error('名录须为非空且不超过 50 MB 的 Excel 文件');
+    }
+    const book = readWorkbook(entry.bytes);
+    FundsCore.supplierDirectoryTable({book, name:entry.name});
+    return {book, name:entry.name, bytes:entry.bytes};
+  }
+
+  function showDirectoryInfo(text, error = false) {
+    directoryInfo.textContent = text;
+    directoryInfo.classList.toggle('file-error', error);
+  }
+
+  function directoryReference(entry, note, error = false) {
+    showDirectoryInfo(entry.name+'\n引用时间：'+formatReferenceTime(new Date(entry.savedAt))+'\n'+note,error);
+  }
+
+  async function restoreDirectory() {
+    showDirectoryInfo('正在恢复供应商名录缓存…');
+    try {
+      const entry = await directoryCache.get(directoryKind);
+      if (!entry) { showDirectoryInfo('尚未引用'); return; }
+      directoryCached = true;
+      if (!Number.isFinite(Date.parse(entry.savedAt))) throw Error('引用时间无法读取');
+      const source = directorySource(entry);
+      try {
+        const files = new DataTransfer();
+        files.items.add(new File([entry.bytes],entry.name,{lastModified:entry.lastModified,type:entry.type}));
+        directoryInput.files = files.files;
+      } catch (_) { /* The loaded workbook remains usable if the browser cannot repopulate the input. */ }
+      inputs[directoryKind] = {...source, file:directoryInput.files[0]};
+      directoryReference(entry, '已从浏览器缓存恢复');
+    } catch (_) {
+      showDirectoryInfo('供应商名录缓存恢复失败，可重新选择文件。',true);
+    } finally { directoryBusy = false; controls(); }
+  }
+
+  async function removeDirectory() {
+    if (busy || directoryBusy) return;
+    directoryBusy = true; controls();
+    try {
+      if (directoryCached) await directoryCache.remove(directoryKind);
+      directoryCached = false;
+      directoryInput.value = '';
+      delete inputs[directoryKind];
+      showDirectoryInfo('尚未引用');
+      $('status').textContent = '供应商名录已移除，账期使用采购付款台账，请重新整理。';
+    } catch (_) {
+      showDirectoryInfo('名录缓存清除失败，原缓存仍保留，请重试。',true);
+    } finally { directoryBusy = false; invalidate(); }
+  }
+
+  directoryInput.addEventListener('change', async () => {
+    if (busy || directoryBusy) return;
+    const file = directoryInput.files[0];
+    if (!file) { await removeDirectory(); return; }
+    directoryBusy = true;
+    delete inputs[directoryKind]; invalidate();
+    showDirectoryInfo('正在读取 '+file.name+'…');
+    try {
+      if (file.size > 50*1024*1024) throw Error('单个文件不能超过 50 MB');
+      const entry = {name:file.name, type:file.type, lastModified:file.lastModified,
+        bytes:await file.arrayBuffer(), savedAt:new Date().toISOString()};
+      inputs[directoryKind] = {...directorySource(entry),file};
+      try {
+        await directoryCache.put(directoryKind,entry);
+        directoryCached = true;
+        directoryReference(entry, '已自动缓存，下次打开自动恢复');
+      } catch (_) {
+        directoryReference(entry, directoryCached ? '新名录未能写入缓存，本次可用，下次会恢复上次缓存的名录。' :
+          '浏览器未能缓存名录，本次可用，下次打开需要重新选择。',true);
+      }
+    } catch (e) {
+      showDirectoryInfo(file.name+'\n读取失败：'+e.message+(directoryCached?'\n上次缓存仍保留，重新打开可恢复。':''),true);
+      $('status').textContent = '请更换或移除无法读取的供应商名录后继续。';
+    } finally { directoryBusy = false; controls(); }
+  });
+  $('removeSupplierDirectory').addEventListener('click',removeDirectory);
+
+  for (const kind of requiredKinds) $(kind+'File').addEventListener('change', async event => {
     const file = event.target.files[0];
     const revision = revisions[kind] = (revisions[kind] || 0)+1;
     delete inputs[kind]; invalidate();
     if (!file) {
       $(kind+'Info').textContent = '尚未引用';$(kind+'Info').classList.remove('file-error');
       if (kind === 'negotiated') $('negotiatedSheet').replaceChildren(new Option('请上传文件',''));
-      $('status').textContent = kind==='supplierDirectory'?'供应商名录已移除，账期使用采购付款台账，请重新整理。':'文件已移除，请上传最新文件后重新整理。'; return;
+      $('status').textContent = '文件已移除，请上传最新文件后重新整理。'; return;
     }
     const info = $(kind+'Info'); info.classList.remove('file-error'); info.textContent = '正在读取 '+file.name+'…';
     if (kind === 'negotiated') $('negotiatedSheet').replaceChildren(new Option('正在读取…',''));
     try {
       if (file.size > 50*1024*1024) throw Error('单个文件不能超过 50 MB');
       if (kind === 'negotiated' && !/\.xlsx$/i.test(file.name)) throw Error('谈判付款汇总请使用 .xlsx，以保留原表结构和格式');
-      if (kind === 'supplierDirectory' && !/\.xlsx?$/i.test(file.name)) throw Error('供应商名录请使用 .xlsx 或 .xls 文件');
       const bytes = await file.arrayBuffer();
       if (revision !== revisions[kind]) return;
-      const book = XLSX.read(bytes,{type:'array',cellStyles:true,cellNF:true,cellDates:false});
-      if (!book.SheetNames.length) throw Error('文件没有工作表');
+      const book = readWorkbook(bytes);
       if (kind === 'negotiated') {
         const candidates = FundsCore.negotiatedSheets(book);
         if (!candidates.length) throw Error('没有找到名称包含“谈判付款”的工作表，请重新选择文件');
@@ -281,7 +374,7 @@
         if (candidates.length === 1) $('negotiatedSheet').value = candidates[0];
       }
       inputs[kind] = {book,name:file.name,bytes,file};
-      info.textContent = file.name+'\n引用时间：'+timeNow();
+      info.textContent = file.name+'\n引用时间：'+formatReferenceTime(new Date());
       $('status').textContent = '文件已读取。上传四份必需文件并确认谈判工作表后，点击“整理并核对”；供应商名录可选，账期优先使用名录。';
     } catch (e) {
       if (revision !== revisions[kind]) return;
@@ -291,7 +384,6 @@
     }
     controls();
   });
-  $('removeSupplierDirectory').addEventListener('click',()=>{$('supplierDirectoryFile').value='';$('supplierDirectoryFile').dispatchEvent(new Event('change'));});
   $('negotiatedSheet').addEventListener('change',()=>{invalidate();$('status').textContent='已更换谈判付款工作表，请重新整理并核对。';});
   $('analyze').addEventListener('click',()=>analyze());
   $('onlyPending').addEventListener('change',()=>{if(result)showIssues();});
@@ -312,5 +404,6 @@
   });
   if (window.XLSX && window.JSZip && window.FundsCore && window.FundsExport) {
     controls(); $('status').textContent = '请上传四份必需文件；供应商名录可选。';
+    void restoreDirectory();
   } else $('status').textContent = '工具未加载完整，请刷新页面重试。';
 })();

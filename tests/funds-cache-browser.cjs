@@ -13,8 +13,14 @@ const X=require('../vendor/xlsx.full.min.js'),{fixtures}=require('./funds-fixtur
   let frame=page.frameLocator('iframe[data-tool="funds"]');await frame.locator('#ledgerFile:not([disabled])').waitFor();
   assert.match(await page.locator('iframe[data-tool="funds"]').getAttribute('src'),/[?&]v=/,'首页传入版本号，避免旧工具页面缓存');
   const upload=async(kind,bytes=data[kind],name=kind+'.xlsx')=>frame.locator('#'+kind+'File').setInputFiles({name,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:bytes});
-  const ready=async()=>{await frame.locator('#analyze:not([disabled])').click();await frame.locator('#download:not([disabled])').waitFor({timeout:60000});};
+  const confirmSummaryHeader=async()=>{
+   await frame.locator('#negotiatedPreview').waitFor();
+   const choice=frame.locator('[data-issue-id^="summary-classification-header:"] [data-decision]');
+   if(await choice.count()&&await choice.inputValue()!=='keep')await choice.selectOption('keep');
+  };
+  const ready=async()=>{await frame.locator('#analyze:not([disabled])').click();await confirmSummaryHeader();await frame.locator('#download:not([disabled])').waitFor({timeout:60000});};
   const downloaded=async()=>{const event=page.waitForEvent('download');await frame.locator('#download').click();const d=await event;return X.read(await fs.readFile(await d.path()),{cellNF:true,cellStyles:true});};
+  const negotiatedRow=book=>X.utils.sheet_to_json(book.Sheets.谈判付款)[0];
   const oaVersion=label=>{const b=X.read(data.oa);for(const row of X.utils.sheet_to_json(b.Sheets.Sheet0,{header:1}).keys())if(row)b.Sheets.Sheet0['B'+(row+1)]={t:'s',v:label};return Buffer.from(X.write(b,{type:'buffer',bookType:'xlsx'}));};
   for(const kind of ['ledger','applications','oa','negotiated'])await upload(kind);
   await frame.locator('#negotiatedSheet').selectOption(data.sheetName);await ready();
@@ -56,7 +62,7 @@ const X=require('../vendor/xlsx.full.min.js'),{fixtures}=require('./funds-fixtur
   const currentReview=await frame.locator('#reviewPreview').innerText();assert.match(currentReview,/V3\.xlsx/);assert.doesNotMatch(currentReview,/V2\.xlsx/);assert.match(await frame.locator('#sourceVersion').innerText(),/V3\.xlsx/);
   saved=await downloaded();let exportedReviews=JSON.stringify(X.utils.sheet_to_json(saved.Sheets.付款申请核对));assert.match(exportedReviews,/V3\.xlsx/);assert.doesNotMatch(exportedReviews,/V2\.xlsx/,'更新来源文件原来已有的核对sheet，不沿用旧说明');
   await readNegotiated(newDate,version3);await ready();saved=await downloaded();
-  assert.equal(saved.Sheets.谈判付款.L2.v,'2026-11-12');assert.equal(saved.Sheets.谈判付款.O2.v,'同名V3最新内容');
+  assert.equal(negotiatedRow(saved)['应付时间'],'2026-11-12');assert.equal(negotiatedRow(saved)['备注'],'同名V3最新内容');
   exportedReviews=JSON.stringify(X.utils.sheet_to_json(saved.Sheets.付款申请核对));assert.doesNotMatch(exportedReviews,/V2\.xlsx|应付时间为空或无法识别/);
   await frame.locator('#negotiatedFile').setInputFiles([]);assert.equal(await frame.locator('#negotiatedInfo').textContent(),'尚未引用');assert(await frame.locator('#download').isDisabled());assert(await frame.locator('#analyze').isDisabled());assert.equal(await frame.locator('#reviewPreview').textContent(),'');
   await readNegotiated(newDate,version3);await ready();
@@ -67,11 +73,11 @@ const X=require('../vendor/xlsx.full.min.js'),{fixtures}=require('./funds-fixtur
   // A replacement event during an in-flight export must not restore the previous result.
   await readNegotiated(missingDate,version2);
   await frame.locator('body').evaluate(()=>{const original=FundsExport;window.__holdExport=true;window.FundsExport=async(...args)=>{const blob=await original(...args);if(window.__holdExport){window.__holdExport=false;return new Promise(resolve=>{window.__releaseExport=()=>resolve(blob);});}return blob;};});
-  await frame.locator('#analyze').click();await frame.locator('body').evaluate(async()=>{while(!window.__releaseExport)await new Promise(resolve=>setTimeout(resolve,10));});
+  await frame.locator('#analyze').click();await confirmSummaryHeader();await frame.locator('body').evaluate(async()=>{while(!window.__releaseExport)await new Promise(resolve=>setTimeout(resolve,10));});
   await frame.locator('#negotiatedFile').evaluate((input,{bytes,name})=>{const transfer=new DataTransfer();transfer.items.add(new File([new Uint8Array(bytes)],name,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));},{bytes:[...newDate],name:version3});
   await frame.locator('#negotiatedInfo').filter({hasText:version3+'\n引用时间'}).waitFor();await frame.locator('body').evaluate(()=>window.__releaseExport());
   await frame.locator('#negotiatedSheet:not([disabled])').waitFor();assert(await frame.locator('#download').isDisabled());assert.equal(await frame.locator('#reviewPreview').textContent(),'');
-  await frame.locator('#negotiatedSheet').selectOption(data.sheetName);await ready();saved=await downloaded();assert.equal(saved.Sheets.谈判付款.O2.v,'同名V3最新内容');assert.doesNotMatch(JSON.stringify(X.utils.sheet_to_json(saved.Sheets.付款申请核对)),/V2\.xlsx/);
+  await frame.locator('#negotiatedSheet').selectOption(data.sheetName);await ready();saved=await downloaded();assert.equal(negotiatedRow(saved)['备注'],'同名V3最新内容');assert.doesNotMatch(JSON.stringify(X.utils.sheet_to_json(saved.Sheets.付款申请核对)),/V2\.xlsx/);
 
   await frame.locator('body').evaluate(()=>{
    const original=FundsCore.build;window.__buildDecisions=[];window.FundsCore={...FundsCore,build:(sources,decisions)=>{
@@ -79,13 +85,13 @@ const X=require('../vendor/xlsx.full.min.js'),{fixtures}=require('./funds-fixtur
     result.issues.push({id:'cache-decision-test',targetLabel:'测试人工核对',message:'请选择本次处理',resolved:Boolean(decisions['cache-decision-test']?.length),choices:[{value:'keep',label:'保留原值'}]});return result;
    }};
   });
-  await frame.locator('#analyze').click();await frame.locator('[data-decision="cache-decision-test"]').selectOption('keep');
+  await frame.locator('#analyze').click();await confirmSummaryHeader();await frame.locator('[data-decision="cache-decision-test"]').selectOption('keep');
   await frame.locator('#download:not([disabled])').waitFor({timeout:60000});
   await upload('oa',oaVersion('换文件清空决定'));
   await frame.locator('#analyze:not([disabled])').click();await frame.locator('[data-decision="cache-decision-test"]').waitFor();
   assert.deepEqual(await frame.locator('body').evaluate(()=>window.__buildDecisions.at(-1)),{},'新文件不得继承旧核对决定');
   assert(await frame.locator('#download').isDisabled());
-  await frame.locator('[data-decision="cache-decision-test"]').selectOption('keep');await frame.locator('#download:not([disabled])').waitFor();
+  await confirmSummaryHeader();await frame.locator('[data-decision="cache-decision-test"]').selectOption('keep');await frame.locator('#download:not([disabled])').waitFor();
 
   await frame.locator('body').evaluate(()=>{const original=File.prototype.arrayBuffer;window.__failNextRead=true;File.prototype.arrayBuffer=function(){if(window.__failNextRead){window.__failNextRead=false;return Promise.reject(Error('测试读取失败'));}return original.call(this);};});
   await upload('oa',oaVersion('失败文件'));
@@ -95,7 +101,50 @@ const X=require('../vendor/xlsx.full.min.js'),{fixtures}=require('./funds-fixtur
   await page.reload({waitUntil:'networkidle'});await page.locator('.tool-tab[data-tool="funds"]').click();frame=page.frameLocator('iframe[data-tool="funds"]');await frame.locator('#ledgerFile:not([disabled])').waitFor();
   for(const kind of ['ledger','applications','oa','negotiated']){assert.equal(await frame.locator('#'+kind+'Info').textContent(),'尚未引用');assert.equal(await frame.locator('#'+kind+'File').evaluate(el=>el.files.length),0);}
   assert(await frame.locator('#analyze').isDisabled());assert(await frame.locator('#download').isDisabled());assert.equal(await frame.locator('#filenameHint').textContent(),'付款节奏跟进-2026-10-27-V10.xlsx');
+  const supplierInfo=()=>frame.locator('#supplierDirectoryInfo');
+  const supplierBook=(headers,row,bookType='xlsx')=>{
+   const book=X.utils.book_new();
+   X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([headers,row]),'供应商名录');
+   return Buffer.from(X.write(book,{type:'buffer',bookType}));
+  };
+  const reloadFunds=async()=>{
+   await page.reload({waitUntil:'networkidle'});await page.locator('.tool-tab[data-tool="funds"]').click();
+   frame=page.frameLocator('iframe[data-tool="funds"]');
+   await frame.locator('#supplierDirectoryFile:not([disabled])').waitFor();
+  };
+  await frame.locator('#supplierDirectoryFile:not([disabled])').waitFor();
+  assert.equal(await supplierInfo().textContent(),'尚未引用','供应商名录初始为可选');
+  const firstName='供应商名录一.xlsx',nextName='供应商名录二.xls';
+  await upload('supplierDirectory',supplierBook(['供应商名称','账期'],['正常供应商1',45]),firstName);
+  await supplierInfo().filter({hasText:'已自动缓存'}).waitFor();
+  await reloadFunds();
+  await supplierInfo().filter({hasText:'已从浏览器缓存恢复'}).waitFor();
+  assert.match(await supplierInfo().textContent(),/供应商名录一\.xlsx/);
+  for(const kind of ['ledger','applications','oa','negotiated']){
+   assert.equal(await frame.locator('#'+kind+'File').evaluate(input=>input.files.length),0);
+   await upload(kind);
+  }
+  await frame.locator('#negotiatedSheet').selectOption(data.sheetName);await ready();
+  saved=await downloaded();
+  const restoredSupplier=X.utils.sheet_to_json(saved.Sheets.正常付款).find(row=>row['供应商全称']==='正常供应商1');
+  assert.equal(restoredSupplier?.账期,'票到45天','刷新恢复的名录实际参与账期导出');
+
+  await upload('supplierDirectory',supplierBook(['供应商全称','账期'],['正常供应商1',60],'biff8'),nextName);
+  await supplierInfo().filter({hasText:'已自动缓存'}).waitFor();
+  await reloadFunds();
+  await supplierInfo().filter({hasText:'已从浏览器缓存恢复'}).waitFor();
+  assert.match(await supplierInfo().textContent(),/供应商名录二\.xls/,'有效替换写入最新缓存');
+  await upload('supplierDirectory',supplierBook(['供应商名称','备注'],['正常供应商1','缺少账期']), '无效名录.xlsx');
+  await supplierInfo().filter({hasText:'读取失败'}).waitFor();
+  await reloadFunds();
+  await supplierInfo().filter({hasText:'已从浏览器缓存恢复'}).waitFor();
+  assert.match(await supplierInfo().textContent(),/供应商名录二\.xls/,'无效文件保留上次成功缓存');
+  await frame.locator('#removeSupplierDirectory').click();
+  await supplierInfo().filter({hasText:/^尚未引用$/}).waitFor();
+  await reloadFunds();
+  assert.equal(await supplierInfo().textContent(),'尚未引用','主动移除的名录刷新后不恢复');
+  assert(await frame.locator('#removeSupplierDirectory').isDisabled());
   assert.deepEqual(errors,[]);
-  console.log('PASS: V2 to V3 review sources and same-name latest contents; original review sheet replaced, remove/silent replacement/in-flight export block stale results; uploads are not persisted, revision and manual-decision reset guards, refresh requires all four files.');
+  console.log('PASS: latest sources and stale-result guards; supplier directory cache survives refresh, supplies exported terms, and handles replacement, invalid files and removal; refresh requires the four source files.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
