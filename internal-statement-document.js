@@ -19,7 +19,7 @@ function layout(group,settings){
    const span=(merged?.[1]??c)-c+1,width=widths.slice(c,c+span).reduce((a,b)=>a+b,0),cell=cells[c];
    const value=cell.t==='n'?XLSX.SSF.format(cell.format||'General',cell.v):cell.v;
    const single=config.detail&&[1,3,4,5].includes(c);let size=font;
-   if(single){measure.font=size+'px '+FONT;size=Math.min(size,(width-8)/Math.max(1,measure.measureText(value).width)*size);if(size<7)throw Error('第 '+(rows.length+1)+' 行的应付单号、物料编码或数值过长，无法完整排版');}
+   if(single){measure.font=size+'px '+FONT;size=Math.min(size,(width-8)/Math.max(1,measure.measureText(value).width)*size);if(size<7)throw Error('第 '+(rows.length+1)+' 行的单据编号、物料编码或数值过长，无法完整排版');}
    const lines=wrap(value,width-8,size);if(value!=='')height=Math.max(height,lines.length*(size*1.25)+4);
    objects.push({c,span,value,lines,font:size,single,bold:!!config.bold,align:config.align||(config.detail?(c===2||c===6?'left':c<=1?'center':'right'):'left'),border:!!config.border||!!config.invoice&&c>=4});
   }
@@ -36,14 +36,14 @@ function layout(group,settings){
   for(const item of group.items.filter(item=>item.isReturn===isReturn))row(6,[item.sourceNo,item.code,item.name,{...number(item.price),format:'0.00'},number(item.quantity),money(C.amountText(item.amount)),item.note],[],{detail:true,border:true});
   const end=rows.length,key=isReturn?'return':'delivery';subtotalRows[key]=end+1;
   const sum=col=>start<=end?`SUM(${col}${start}:${col}${end})`:'0';
-  row(6,[isReturn?'退货合计':'送货合计','','','/',{...number(group[key+'Quantity']),f:sum('E')},{...money(C.amountText(group[key+'Amount'])),f:sum('F')}],[[0,2]],{bold:true,border:true});
+  row(6,[isReturn?'采购退料合计':'采购入库合计','','','/',{...number(group[key+'Quantity']),f:sum('E')},{...money(C.amountText(group[key+'Amount'])),f:sum('F')}],[[0,2]],{bold:true,border:true});
  }
  const footerStart=rows.length,totalRow=footerStart+4;
  const val=s=>s===''?'':money(s),footerFormulaRow=footerStart+1;
  const invoiceAt=index=>{const a=f.invoices[index];return [a.month?a.month.replace('-','年')+'月':'',a.status,val(a.amount)];};
  row(44,['上期余额：',val(f.balance)],[[1,3]]);
- row(45,['加：本期发货金额：',{...money(f.delivery),f:`F${subtotalRows.delivery}`},'','','货款汇总表'],[[1,3],[4,6]],{invoice:true});
- row(46,['减：本期退货金额：',{...money(f.returns),f:`F${subtotalRows.return}`},'','','月份','是否开票','开具金额'],[[1,3]],{invoice:true});
+ row(45,['加：本期入库金额：',{...money(f.delivery),f:`F${subtotalRows.delivery}`},'','','货款汇总表'],[[1,3],[4,6]],{invoice:true});
+ row(46,['加：本期退料金额：',{...money(f.returns),f:`F${subtotalRows.return}`},'','','月份','是否开票','开具金额'],[[1,3]],{invoice:true});
  const r=footerFormulaRow;
  row(47,['合计：',{...money(f.total),f:`B${r+1}+B${r+2}`},'','',...invoiceAt(0)],[[1,3]],{bold:true,invoice:true});
  row(48,['','','','',...invoiceAt(1)],[],{invoice:true});

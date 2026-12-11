@@ -1,5 +1,5 @@
 const tools = [
-  { id: 'internal-statement', icon: '对', title: '内部交易对账单', status: '可用', desc: '按采购组织整理内部交易，填充内置模板，分别下载 Excel 和 PDF。', href: 'internal-statement.html' },
+  { id: 'internal-statement', icon: '对', title: '内部交易对账单', status: '可用', desc: '合并采购入库与退料，按采购组织、供应商和月份生成对账单，下载 Excel 和 PDF。', href: 'internal-statement.html' },
   { id: 'funds', icon: '账', title: '付款节奏跟进', navLabel: '付款节奏跟进（可用）-柱', status: '可用', desc: '整理谈判付款、正常付款及申请核对记录，补充 OA 审批进度。', href: 'funds.html' },
   { id: 'funds-ledger', icon: '台', title: '资金台账整理', navLabel: '资金台账整理-是否已付&申请纸质单', status: '可用', desc: '汇总全部月份的正常付款，匹配 OA 流程进度，已结清记录也保留。', href: 'funds-ledger.html' },
   { id: 'table-compare', icon: '比', title: '付款台账表格比对', status: '可用', desc: '逐笔比较两版付款台账，查看金额增减并填写差异原因。', href: 'table-compare.html' },
