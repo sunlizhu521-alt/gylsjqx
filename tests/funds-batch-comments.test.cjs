@@ -92,7 +92,7 @@ test('年份冲突必须核对，确认仅改变排序年月，原表头与五�
  const r=C.build(i,{[q.id]:['year:2027']});assert.equal(r.issues.find(x=>x.id===q.id).resolved,true);assert.deepEqual(r.negotiated.batchPlans[0].cells.map(b=>b.address),['N2','M2']);assert.equal(r.batchComments.M2[0],P[0]+'共2批，第2批');assert.deepEqual(r.negotiated.batchYearAdjustments,[{address:'M1',originalYear:2026,year:2027,date:'2027-04-12'}]);assert.equal(JSON.stringify(i),before);
  const keep=C.build(i,{[q.id]:['keep']});assert.deepEqual(keep.negotiated.batchPlans[0].cells.map(b=>b.address),['M2','N2']);
 });
-test('付款来源列紧跟申请日期，旧文件缺新列待核对，工具历史付款行不补判',()=>{
- const i=fixture(),s=source(i);s.M2.c=[{a:'人工',t:P[3]+'2026年11月3日'}];const r=C.build(i);
+test('付款来源列紧跟申请日期，旧文件缺新列且无出纳依据时历史付款行不补判',()=>{
+ const i=fixture(),s=source(i);s.M2.c=[{a:'人工',t:P[3]+'2026年11月3日'}];for(const row of [2,6])set(i,'oa','签字意见',row,'');const r=C.build(i);
  assert.equal(r.progressHeaders.length,13);assert.deepEqual(r.progressHeaders.slice(0,2),['申请日期','付款来源']);assert.deepEqual(r.progressRows.map(row=>row[1].v),['谈判付款表','资金台账','谈判付款表','资金台账']);assert.equal(states(r)[0],'待核对');assert.equal(r.totalValidation.headers.length,C.TOTAL_VALIDATION_HEADERS.length);assert.equal(C.OUTPUT_SHEETS.includes('总额校验核对'),false);
 });

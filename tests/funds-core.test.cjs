@@ -213,7 +213,7 @@ test('已确认的荣杰两种名称跨四份来源匹配，保留原名称且�
   const names=Array.from({length:4},(_,j)=>RONGJIE_NAMES[(mask>>j)&1]),i=rongjieFixture(names),before=JSON.stringify(i),r=C.build(i);
   assert.deepEqual(financial(r),[[79500,0,'是']]);assert.equal(r.negotiated.rows[0][0].v,names[0]);
   assert.equal(negotiatedValue(r,'对公付款0A流程号'),'MDST-DGFK20261021013');assert.equal(negotiatedValue(r,'是否提交付款申请单'),'已经提交全部');
-  assert.equal(r.negotiated.rows[0][10].f,'G2-E2');assert.equal(r.reviewRows.length,0,JSON.stringify(r.reviewRows));assert.equal(r.stats.pending,0);
+  assert.equal(r.negotiated.rows[0][10].f,'G2-E2');assert.equal(r.reviewRows.filter(row=>!row[5].v.startsWith('付款进度核对：')).length,0,JSON.stringify(r.reviewRows));assert.equal(r.stats.pending,0);
   assert.equal(r.progressRows[0][r.progressHeaders.indexOf('供应商名称')].v,names[2]);assert.equal(JSON.stringify(i),before);
  }
 });

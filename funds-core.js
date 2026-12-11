@@ -1110,7 +1110,7 @@ function build(inputs,decisions={}){
  for(const r of flow.records)if(r.values['流程编号']?.t!=='e'){const id=flowId(r);if(!progressFlows.has(id))progressFlows.set(id,[]);progressFlows.get(id).push(r);}
  const sourcePosition=r=>r.source.file+' / '+r.source.sheet+' 第 '+r.source.row+' 行';
  const sourceText=c=>c?.t==='e'?c.w||'Excel错误':c?.f&&(c.v==null||c.v==='')?'公式结果不可用':str(c?.v);
- const progressEvidence=[],progressApplications=new Map(),paymentContexts=new Map();
+ const progressEvidence=[],progressApplications=new Map(),paymentContexts=new Map(),oaPaidApplications=new Set();
  const batchText=r=>['核对说明','备注'].map(h=>usable(r.values[h])?str(value(r,h)):'').join('\n');
  const batchKey=r=>JSON.stringify([classification(r).name,entity(value(r,'付款主体')),classification(r).cents?.toString()??r.id,applicationTypes.get(r)||'',applicationBatch(batchText(r))]);
  for(const r of applications.records){
@@ -1123,29 +1123,32 @@ function build(inputs,decisions={}){
   const text=records.map(r=>sourceText(r.values['签字意见'])).join('\n');
   paymentContexts.set(id,{records,apps,events,batch:/分批|部分支付|部分付款/.test(text)||apps.some(r=>/分批|第[0-9零〇一二两三四五六七八九十百]+批/.test(norm(batchText(r))))||new Set(apps.map(batchKey)).size>1});
  }
- function batchPayment(application,id){
+ function batchPayment(application,id,oaFallback=false){
   const context=paymentContexts.get(id),info=classification(application);
   if(!context)return null;
   const smaller=info.cents>0n&&context.records.some(r=>money(r.values['付款金额']).cents>info.cents);
-  if(!context.batch&&!smaller)return null;
+  if(!context.batch&&!smaller&&!oaFallback)return null;
   const {events,records,apps}=context,amount=info.cents;
   const exact=events.filter(e=>e.cents===amount&&amount>0n);
   const candidateApps=apps.filter(r=>classification(r).name===info.name&&compatible(application,r,'付款主体')&&classification(r).cents===amount);
   const groups=new Set(candidateApps.map(batchKey));
   const identityConflict=!info.name||records.some(r=>payee(r)!==info.name||!compatible(application,{values:{付款主体:r.values['业务所属公司']}},'付款主体'));
   const oaAmounts=records.map(r=>money(r.values['付款金额']).cents);
+  const archivedFullPayment=oaFallback&&!context.batch&&amount>0n&&oaAmounts.every(n=>n===amount)&&!events.some(e=>e.cents!==undefined&&e.cents!==amount)&&records.every(r=>norm(value(r,'流程状态'))==='归档');
   const amountConflict=oaAmounts.some(n=>n===undefined||n<=0n)||new Set(oaAmounts).size!==1;
   const excessAmount=amount>oaAmounts[0]||events.some(e=>e.cents>oaAmounts[0]);
   const conflictingEvent=events.some(e=>e.cents===undefined&&/撤销|撤回|退款|退回|退汇|冲正|作废|失败|未支付|未付款|未付|未完成|取消|未成功|不成功|未到账/.test(e.opinion));
   const comment=sourceBatchComments.get(application);
-  const reason=identityConflict?'OA收款单位与申请供应商不一致，或付款主体冲突':amountConflict?'同一OA付款金额为空、异常或存在冲突':amount===undefined||amount<=0n?'申请金额为空、异常或非正数':excessAmount?'申请或出纳支付金额超过OA付款金额':groups.size!==1?'同一金额对应多个申请批次，无法唯一归属':conflictingEvent?'出纳意见含未付、撤回或退汇等信息，需要确认支付是否有效':comment?.conflict?'谈判批注存在未支付、部分支付、退回或金额不一致的信息，请核实本批付款情况':exact.length>1?'存在多条同额出纳支付记录，无法唯一对应':!exact.length?'未找到与本笔申请金额相等的明确出纳支付记录':'';
+  if(oaFallback&&records.some(r=>{const c=r.values['签字意见'];return c?.t==='e'||c?.f&&(c.t==='z'||c.v==null||c.v==='');}))return {paid:false,evidence:'OA签字意见异常，无法核实付款依据',review:'OA签字意见异常，请重算并重新导出后核对本次付款。'};
+  const reason=identityConflict?'OA收款单位与申请供应商不一致，或付款主体冲突':amountConflict?'同一OA付款金额为空、异常或存在冲突':amount===undefined||amount<=0n?'申请金额为空、异常或非正数':excessAmount?'申请或出纳支付金额超过OA付款金额':groups.size!==1?'同一金额对应多个申请批次，无法唯一归属':conflictingEvent?'出纳意见含未付、撤回或退汇等信息，需要确认支付是否有效':comment?.conflict?'谈判批注存在未支付、部分支付、退回或金额不一致的信息，请核实本批付款情况':exact.length>1?'存在多条同额出纳支付记录，无法唯一对应':!exact.length&&!archivedFullPayment?'未找到与本笔申请金额相等的明确出纳支付记录':'';
   const eventLabel=e=>e.time+'｜'+e.operator+'｜'+e.opinion+'｜'+sourcePosition({source:e.source});
-  if(comment?.paid&&(!reason||reason==='未找到与本笔申请金额相等的明确出纳支付记录'))return {paid:true,evidence:'谈判批注付款依据：'+comment.text+'｜'+comment.source};
-  if(!reason)return {paid:true,evidence:'出纳支付依据：'+eventLabel(exact[0])};
+  if(!oaFallback&&comment?.paid&&(!reason||reason==='未找到与本笔申请金额相等的明确出纳支付记录'))return {paid:true,evidence:'谈判批注付款依据：'+comment.text+'｜'+comment.source};
+  if(!reason)return {paid:true,evidence:exact.length?'出纳支付依据：'+eventLabel(exact[0]):'OA归档整笔付款依据：'+id+'；申请与OA付款金额均为 '+centsText(amount)+'｜'+sourcePosition(records[0])};
   if(reason==='未找到与本笔申请金额相等的明确出纳支付记录'&&sourceRedApplications.has(application))return {paid:false,evidence:'谈判表对应分批金额已标红，付款申请汇总有对应申请；缺少本批出纳支付依据，付款状态仍待核对。'};
   const evidence=(events.length?events.map(eventLabel).join('\n'):'无可明确识别金额和时间的出纳支付记录；OA来源：'+sourcePosition(records[0]))+(comment?.conflict?'\n谈判批注：'+comment.text+'｜'+comment.source:'');
   const action=comment?.conflict?'核实谈判表 '+comment.source+' 的人工批注及本批实际支付金额；批注有误请修正后重新上传，存在退汇等情况时同步核对出纳记录。':'请先确认是否为分批付款，再确认本次申请对应的批次及是否实际支付；核对该批出纳付款金额、时间，记录不完整时重新导出OA签字意见。';
-  return {paid:false,evidence:'分批付款待核对：'+reason,review:'分批付款核对：申请金额 '+amountText(application.values['申请付款金额'])+(applicationBatch(batchText(application))?'；第'+applicationBatch(batchText(application))+'批':'')+'。\n'+reason+'。\n出纳记录：'+evidence+'。\n需要处理：'+action};
+  const label=oaFallback&&!context.batch&&!smaller?'OA付款':'分批付款';
+  return {paid:false,evidence:label+'待核对：'+reason,review:label+'核对：申请金额 '+amountText(application.values['申请付款金额'])+(applicationBatch(batchText(application))?'；第'+applicationBatch(batchText(application))+'批':'')+'。\n'+reason+'。\n出纳记录：'+evidence+'。\n需要处理：'+(label==='OA付款'?'核实对应OA的供应商、付款主体、金额和实际付款情况；没有明确付款依据时保留待核对。':action)};
  }
  // Application classification is authoritative; the new payable-date source starts on 2026-11-19.
  const progressRows=applications.records.map(application=>{
@@ -1185,6 +1188,7 @@ function build(inputs,decisions={}){
    type=negotiatedMatch||norm(value(ledgerMatch||{values:{}},'是否谈判付款'))==='是'?'谈判付款':ledgerMatch?'正常付款':'';
   }
   const category=applicationClass(type),fromNegotiated=category?.source==='谈判付款表';
+  const applicationPayment=fromNegotiated?applicationEvent(application,'是否已付款'):null,oaFallback=applicationPayment?.state==='unknown';
   values['付款来源']=cell(category?(fromNegotiated&&category.label.includes('-')?'谈判付款表-'+category.kind:category.source):'');
   if(!category)notes.push('申请汇总付款分类为空或异常，请修正来源分类后重新上传');
   if(values['申请日期'].t==='n'){
@@ -1208,18 +1212,19 @@ function build(inputs,decisions={}){
    const matched=versions[0],invalid=FLOW_FIELDS.filter(h=>matched.values[h]?.t==='e'||(matched.values[h]?.f&&(matched.values[h].v==null||matched.values[h].v==='')));
    for(const h of FLOW_FIELDS)flowValues[h].push(prefix+sourceText(matched.values[h]));
    const status=norm(value(matched,'流程状态')),executing=norm(value(matched,'当前节点'))==='办理人执行';
-   const payment=category&&!fromNegotiated&&ids.length===1&&!isReapplication(application)?batchPayment(application,id):null;
+   const payment=category&&(!fromNegotiated||oaFallback)&&ids.length===1&&!isReapplication(application)?batchPayment(application,id,oaFallback):null;
    if(invalid.length)notes.push('流程 '+id+' 的'+invalid.join('、')+'为空或异常，请核实 '+sourcePosition(matched));
    else if(payment){
     paymentStatus=payment.paid?'已付款':'待核对';paymentEvidence=payment.evidence;
     if(payment.review)notes.push(payment.review);
    }else if(!executing&&!['归档','未归档'].includes(status))notes.push('流程 '+id+' 的流程状态为空或异常，请核实 '+sourcePosition(matched));
-   else if(ids.length===1)paymentStatus=executing||status==='归档'?'已付款':'未付款';
+   else if(ids.length===1&&!fromNegotiated)paymentStatus=executing||status==='归档'?'已付款':'未付款';
   }
   if(fromNegotiated){
-   const event=applicationEvent(application,'是否已付款');
-   paymentStatus=event.state==='done'?'已付款':event.state==='no'?'未付款':'待核对';
-   paymentEvidence='申请汇总是否已付款：'+event.text+'｜'+sourcePosition(application);
+   const event=applicationPayment;
+   if(!oaFallback)paymentStatus=event.state==='done'?'已付款':event.state==='no'?'未付款':'待核对';
+   if(!paymentEvidence)paymentEvidence='申请汇总是否已付款：'+event.text+'｜'+sourcePosition(application);
+   if(oaFallback&&paymentStatus==='已付款')oaPaidApplications.add(application);
    if(event.state==='invalid')notes.push('申请汇总“是否已付款”无法识别，请核实 '+sourcePosition(application)+' 的原值：'+event.text);
   }
   if(!category)paymentStatus='待核对';
@@ -1288,7 +1293,7 @@ function build(inputs,decisions={}){
  function summaryBatchStates(batch){
   const linked=applications.records.filter(r=>applicationBatchMatches[r.id]?.address===batch.address);
   if(!linked.length||linked.some(r=>!applicationBatchMatches[r.id].unique))return ['待核对','待核对'];
-  const paid=linked.filter(r=>!isReapplication(r)).map(r=>applicationEvent(r,'是否已付款').state);
+  const paid=linked.filter(r=>!isReapplication(r)).map(r=>oaPaidApplications.has(r)?'done':applicationEvent(r,'是否已付款').state);
   return ['是',paid.length&&paid.every(s=>s==='no')?'否':paid.includes('done')&&!paid.some(s=>s==='no'||s==='invalid')?'是':'待核对'];
  }
  const negotiatedSummaryRows=summaryTargets.flatMap(target=>{

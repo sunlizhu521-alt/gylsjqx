@@ -15,18 +15,19 @@ const states=r=>r.progressRows.map(row=>row[r.progressHeaders.indexOf('是否已
 const progressReviews=r=>r.reviewRows.filter(row=>String(row[r.reviewHeaders.indexOf('核对说明')]?.v||'').startsWith('付款进度核对：'));
 const reviewText=r=>progressReviews(r).map(row=>row[r.reviewHeaders.indexOf('核对说明')].v).join('\n');
 
-test('谈判付款的新申请列是唯一付款来源，历史已付批注和出纳记录不补判',()=>{
+test('谈判付款申请状态空白可由唯一出纳证据补判，旧批注单独不能补判',()=>{
  const i=fixture(),sheet=i.negotiated.book.Sheets[i.negotiated.book.SheetNames[0]];
  sheet.M2.c=[{a:'人工',t:'11月5日核实-已支付\n申请日期（付款节奏跟进）：2026年11月1日'}];sheet.M2.s={patternType:'solid',fgColor:{rgb:'FF0000'}};
  const before=JSON.stringify(i),r=C.build(i);
- assert.equal(states(r)[0],'待核对');assert.equal(states(r)[2],'待核对');assert.equal(r.highlights.negotiatedPaidCells.length,0);
- assert.equal(r.progressRows[0][r.progressHeaders.indexOf('付款来源')].v,'谈判付款表');assert.match(r.progressEvidence[0],/申请汇总是否已付款：未记录/);assert.equal(JSON.stringify(i),before);
+ assert.equal(states(r)[0],'已付款');assert.equal(states(r)[2],'已付款');assert.equal(r.highlights.negotiatedPaidCells.length,0);
+ assert.equal(r.progressRows[0][r.progressHeaders.indexOf('付款来源')].v,'谈判付款表');assert.match(r.progressEvidence[0],/出纳支付依据/);assert.equal(JSON.stringify(i),before);
+ for(const row of [2,6])set(i,'oa','签字意见',row,'');assert.equal(states(C.build(i))[0],'待核对','仅旧批注不能证明本批付款');
 });
 test('谈判来源付款字段逐行判断是日期否空白异常，重新申请优先，正常来源忽略此列',()=>{
- for(const [value,wanted]of [['是','已付款'],['2026-11-16','已付款'],[46342,'已付款'],['否','未付款'],['','待核对'],['待确认','待核对'],[0,'待核对'],[{t:'e',v:23,w:'#REF!'},'待核对'],[{t:'n',f:'A99'},'待核对']]){
+ for(const [value,wanted]of [['是','已付款'],['2026-11-16','已付款'],[46342,'已付款'],['否','未付款'],['','已付款'],['待确认','待核对'],[0,'待核对'],[{t:'e',v:23,w:'#REF!'},'待核对'],[{t:'n',f:'A99'},'待核对']]){
   const i=fixture(),s=i.applications.book.Sheets.付款申请汇总;
   X.utils.sheet_add_aoa(s,[['是否已付款'],[value],['是'],['']],{origin:'H1'});
-  const before=JSON.stringify(i),r=C.build(i);assert.equal(states(r)[0],wanted,JSON.stringify(value));assert.equal(states(r)[1],'未付款','正常付款仍按原OA判断');assert.equal(states(r)[2],'待核对','不借同批另一申请状态');assert.equal(JSON.stringify(i),before);
+  const before=JSON.stringify(i),r=C.build(i);assert.equal(states(r)[0],wanted,JSON.stringify(value));assert.equal(states(r)[1],'未付款','正常付款仍按原OA判断');assert.equal(states(r)[2],'已付款','空白申请独立读取本批出纳证据');assert.equal(JSON.stringify(i),before);
   X.utils.sheet_add_aoa(s,[['核对说明'],['重新申请']],{origin:'G1'});assert.equal(states(C.build(i))[0],'重新申请');
  }
 });
