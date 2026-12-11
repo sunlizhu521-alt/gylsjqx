@@ -18,6 +18,9 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
     const page = await browser.newPage({ viewport: { width: 1500, height: 1000 }, acceptDownloads: true });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(base + 'beihuo/index.html');
+    const exportDate = await page.evaluate(() => getBeijingToday());
+    const fixedBase = `DATE(${exportDate.split('-').map(Number).join(',')})`;
+    const exportSerial = (Date.parse(exportDate + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000;
     const upload = async (slot, source) => {
       await page.locator(`[data-upload="${slot}"]`).setInputFiles(source);
       await page.waitForFunction(({ slot, name }) => state.records.get(slot)?.name === name && !libraryPending && !state.loading, { slot, name: source.name });
@@ -34,12 +37,12 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
       await page.locator(`#category-tab-${category}`).click();
       await page.waitForFunction(category => state.activeCategory === category && !state.loading, category);
       await upload(slot, file(category + '.xlsx', [
-        ['物料编码', '数量', '申请人', '流程号', '采购主体', '要求货好时间', '事业部'],
-        ['A', 2, '运营甲', 'OA-A', '主体甲', '2026-12-01', '来源旧部门'],
-        ['A', 3, '运营甲', 'OA-A', '主体甲', '2026年12月1日', '来源旧部门'],
-        ['A', 7, '运营甲', 'OA-A', '主体甲', '2026-12-08', '来源旧部门'],
-        ['A', 0, '运营甲', 'OA-A', '主体甲', '', '来源旧部门'],
-        ['B', 11, '运营甲', 'OA-B', '主体甲', '2026-12-15', '来源旧部门'],
+        ['物料编码', '数量', '申请人', '流程号', '采购主体', '要求货好时间', '事业部', '交付天数', '供应商反馈交期'],
+        ['A', 2, '运营甲', 'OA-A', '主体甲', '2026-12-01', '来源旧部门', 7, ''],
+        ['A', 3, '运营甲', 'OA-A', '主体甲', '2026年12月1日', '来源旧部门', 7, ''],
+        ['A', 7, '运营甲', 'OA-A', '主体甲', '2026-12-08', '来源旧部门', 0, ''],
+        ['A', 0, '运营甲', 'OA-A', '主体甲', '', '来源旧部门', '', ''],
+        ['B', 11, '运营甲', 'OA-B', '主体甲', '2026-12-15', '来源旧部门', 5, '2026-12-25'],
       ]));
       const editor = ['b2b', 'electronic'].includes(category);
       const expected = [
@@ -60,9 +63,33 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
         values.slice(1).forEach((row, i) => {
           assert(!String(row[date]).includes('、'));
           assert.equal(sheet[X.utils.encode_cell({ r: i + 1, c: qty })].z, '0');
+          const daysCol = headers.indexOf('交付天数'), feedbackCol = headers.indexOf('供应商反馈交期');
+          assert.equal(X.utils.encode_col(daysCol), category === 'electronic' ? 'N' : 'L');
+          const feedback = sheet[X.utils.encode_cell({ r: i + 1, c: feedbackCol })];
+          assert.equal(feedback.z, 'yyyy"年"mm"月"dd"日"');
+          if (row[buyer] === '采购乙') {
+            assert.equal(feedback.f, undefined, 'source date must remain fixed');
+            assert.equal(feedback.t, 'n');
+            assert.equal(X.utils.format_cell(feedback), '2026年12月25日');
+          } else {
+            const daysAddress = X.utils.encode_cell({ r: i + 1, c: daysCol });
+            assert(feedback.f.includes(fixedBase + '+' + daysAddress));
+            assert.doesNotMatch(feedback.f, /TODAY|TEXT|!/);
+            assert.equal(feedback.v, row[daysCol] === '' ? '' : exportSerial + row[daysCol]);
+            if (row[daysCol] !== '') {
+              assert.equal(feedback.t, 'n');
+              assert.match(X.utils.format_cell(feedback), /^\d{4}年\d{2}月\d{2}日$/);
+            }
+          }
         });
       };
       const combined = await download('#downloadBuyerWorkbookButton');
+      const xml = await page.evaluate(async bytes => {
+        const zip = await JSZip.loadAsync(new Uint8Array(bytes));
+        return { workbook: await zip.file('xl/workbook.xml').async('string'), styles: await zip.file('xl/styles.xml').async('string') };
+      }, [...combined.bytes]);
+      assert.match(xml.workbook, /<calcPr[^>]*calcMode="auto"[^>]*fullCalcOnLoad="1"/);
+      assert.match(xml.styles, /formatCode="yyyy&quot;年&quot;mm&quot;月&quot;dd&quot;日&quot;"/);
       const book = X.read(combined.bytes, { type: 'buffer', cellNF: true });
       assert.deepEqual(book.SheetNames, ['汇总', '采购甲', '采购乙']);
       checkSheet(book.Sheets['汇总'], expected);
@@ -81,6 +108,6 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
       }
     }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ status: 'PASS', base, categories: 4, rosterDepartmentPriority: true, formalDateColumn: true, separateDates: true, sameDateSum: true, blankAndZeroPreserved: true, buyerZipAndCombinedWorkbook: true, noMergedCells: true }));
+    console.log(JSON.stringify({ status: 'PASS', base, categories: 4, rosterDepartmentPriority: true, formalDateColumn: true, separateDates: true, sameDateSum: true, blankAndZeroPreserved: true, buyerZipAndCombinedWorkbook: true, noMergedCells: true, fixedDownloadDateFormula: true, nativeChineseDates: true, sourceDatePreserved: true, automaticRecalculation: true }));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

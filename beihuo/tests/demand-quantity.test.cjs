@@ -415,6 +415,8 @@ test('preview and export table headers, rendered values and exported cells follo
   await run('downloadDetailWorkbook()');
   const output = XLSX.utils.sheet_to_json(exported.Sheets[exported.SheetNames[0]], { header: 1 });
   assert.deepEqual(output[0], expected.filter(item => item[1] !== "materialCodeValid").map(item => item[0]));
+  assert.equal(XLSX.utils.format_cell(exported.Sheets[exported.SheetNames[0]].M2),'2026年12月15日');
+  output[1][12]=context.row.supplierDeliveryDate;
   assert.deepEqual(output[1], expected.filter(([, key]) => key !== 'materialCodeValid').map(([, key]) => key === 'quantity' ? '' : key === 'deliveryDays' ? 14 : context.row[key]));
 });
 
@@ -424,7 +426,7 @@ test('per-buyer workbooks preserve rows, reasons, manual feedback and WPS highli
  const output=run('buildDetailWorkbook(rows)');
  const w=XLSX.read(XLSX.write(output.workbook,{type:'buffer',bookType:'xlsx'}),{type:'buffer'});
  assert.equal(w.Sheets.备货需求分配明细['!autofilter'].ref, 'A1:T3');
- assert.equal(w.Custprops.KSOReadingLayout,true);assert.equal(w.Sheets.备货需求分配明细.T2.v,'需要保留');assert.equal(w.Sheets.备货需求分配明细.J2.v,0);assert.equal(w.Sheets.备货需求分配明细.M2.v,'2026-10-23');assert.equal(w.Sheets.备货需求分配明细.M2.f,undefined);assert.equal(w.Sheets.备货需求分配明细.N2.v,'已确认交货');assert.equal(w.Sheets.备货需求分配明细['!ref'],'A1:T3');
+ assert.equal(w.Custprops.KSOReadingLayout,true);assert.equal(w.Sheets.备货需求分配明细.T2.v,'需要保留');assert.equal(w.Sheets.备货需求分配明细.J2.v,0);assert.equal(XLSX.SSF.format('yyyy-mm-dd',w.Sheets.备货需求分配明细.M2.v),'2026-10-23');assert.equal(w.Sheets.备货需求分配明细.M2.f,undefined);assert.equal(w.Sheets.备货需求分配明细.N2.v,'已确认交货');assert.equal(w.Sheets.备货需求分配明细['!ref'],'A1:T3');
 });
 
 test('all exported sheets use single-line text, full-text widths and no-wrap centered styles', () => {
@@ -451,7 +453,7 @@ test('all exported sheets use single-line text, full-text widths and no-wrap cen
   }
   assert.equal(context.rows[0].stockReason, reason, 'source values remain unchanged');
   const alignments = [...run('buildDetailWorkbookStylesXml()').matchAll(/<alignment\b[^>]*\/>/g)].map(match => match[0]);
-  assert.equal(alignments.length, 11);
+  assert.equal(alignments.length, 13);
   for (const alignment of alignments) {
     assert.match(alignment, /wrapText="0"/);
     assert.match(alignment, /horizontal="center"/);
@@ -471,7 +473,7 @@ test('all exported sheets use single-line text, full-text widths and no-wrap cen
 
 test('export borders cover active row/column intersections, including blank cells, but skip empty axes',()=>{
   const {context,run}=loadApp();
-  for(const [key,contentStyle,emptyStyle] of [['supplierShortName','2','6'],['stockReason','3','7'],['quantity','4','8'],['supplierDeliveryDate','5','9']]) {
+  for(const [key,contentStyle,emptyStyle] of [['supplierShortName','2','6'],['stockReason','3','7'],['quantity','4','8'],['supplierDeliveryDate','12','13']]) {
     context.key=key;
     assert.equal(run('detailExportStyle(2,key,false)'),emptyStyle);
     assert.equal(run('detailExportStyle(2,key,true)'),contentStyle);
@@ -488,11 +490,11 @@ test('export borders cover active row/column intersections, including blank cell
   assert(!axes.rows.has(6)&&!axes.columns.has(6),'no range expansion');
   context.rows=[{buyer:'甲',supplierDeliveryDate:'',supplierRemarks:''}];
   const {workbook}=run('buildDetailWorkbook(rows)'),cell=workbook.Sheets.备货需求分配明细.M2;
-  assert.equal(cell.v,'');assert.equal(cell.t,'s');assert.equal(cell.f,undefined);
+  assert.equal(cell.v,'');assert.equal(cell.t,'s');assert.match(cell.f,/ISNUMBER\(L2\)/);
   context.values=Object.fromEntries(Object.entries(workbook.Sheets.备货需求分配明细).filter(([address])=>/^[A-Z]+\d+$/.test(address)).map(([address,cell])=>[address,cell.v]));
   const workbookAxes=run('detailExportContentAxes(values,{rowCount:2,columnCount:20})');
   assert(workbookAxes.rows.has(2)&&workbookAxes.columns.has(13),'blank manual date is within the active row/header column intersection');
-  assert.equal(run('detailExportStyle(2,"supplierDeliveryDate",true)'),'5');
+  assert.equal(run('detailExportStyle(2,"supplierDeliveryDate",true)'),'12');
 });
 
 test('combined workbook starts with all summary rows then buyer sheets with unchanged manual feedback', () => {
@@ -510,15 +512,15 @@ test('combined workbook starts with all summary rows then buyer sheets with unch
   const summary = reopened.Sheets.汇总;
   const summaryData = XLSX.utils.sheet_to_json(summary, { header: 1, defval: '' });
   assert.deepEqual(summaryData.slice(1).map(row => [row[0], row[6], row[9]]), [['李奇', '0001', 0], ['徐英', '0002', 1.5], ['李奇', '0003', ''], ['', '0004', 4]]);
-  assert.equal(summary.M4.f, undefined);
+  assert.match(summary.M4.f, /ISNUMBER\(L4\)/);
   const li = reopened.Sheets.李奇, xu = reopened.Sheets.徐英;
   assert.equal(reopened.Custprops.KSOReadingLayout, true);
   assert.deepEqual([li.G2.v, li.G3.v, xu.G2.v, reopened.Sheets.未填写下单人.G2.v], ['0001', '0003', '0002', '0004']);
   assert.equal(li.H2.v, '001');
   assert.deepEqual([li.J2.t, li.J2.v, li.J2.z, xu.J2.v, li.J3.v], ['n', 0, '0', 1.5, '']);
   assert.equal(li.U3.v, '原因三');
-  assert.deepEqual([li.M2.v,li.M2.f,li.M3.v,xu.M2.v,xu.M2.f],['2026-11-07',undefined,'','2026-11-05',undefined]);
-  assert.equal(xu.M2.t, 's');assert.equal(li.M2.t, 's');
+  assert.deepEqual([XLSX.SSF.format('yyyy-mm-dd',li.M2.v),li.M2.f,li.M3.v,XLSX.SSF.format('yyyy-mm-dd',xu.M2.v),xu.M2.f],['2026-11-07',undefined,'','2026-11-05',undefined]);
+  assert.equal(xu.M2.t, 'n');assert.equal(li.M2.t, 'n');
   assert.deepEqual([li.N2.v,xu.N2.v],['甲确认','乙确认']);
   reopened.SheetNames.forEach((name, index) => {
     const sheet = reopened.Sheets[name];
@@ -945,8 +947,8 @@ test('下载文件名日期按北京时间计算，覆盖跨日跨月跨年及�
  assert.equal(calculate('2028-02-28T16:00:00Z'),'2028-02-29');
 });
 
-test('手填交期备注导出为原值，交付天数为数值且不生成今天日期或公式',()=>{
- const {context,run}=loadApp();
+test('手填交期备注保留，空白交期导出固定基准公式，不增加今天日期列',()=>{
+ const {context,run}=loadApp();run('getBeijingToday=()=>"2026-12-01"');
  context.rows=[{buyer:'甲',quantityNumber:0,todayDate:'2026-10-15',deliveryDays:20,supplierDeliveryDate:'2026-11-04',supplierRemarks:'已确认'},{buyer:'乙',quantityNumber:1,todayDate:'2026-10-15',deliveryDays:7,supplierDeliveryDate:'',supplierRemarks:''}];
  const {workbook}=run('buildDetailWorkbook(rows)');
  const book=XLSX.read(XLSX.write(workbook,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellNF:true}),sheet=book.Sheets[book.SheetNames[0]];
@@ -955,8 +957,8 @@ test('手填交期备注导出为原值，交付天数为数值且不生成今�
  assert.equal(headers.indexOf('交付天数'),headers.indexOf('供应商反馈交期')-1);
  assert.equal(sheet.L2.v,20);assert.equal(sheet.L2.t,'n');assert.equal(sheet.L2.z,'0.00');
  assert.equal(headers.indexOf('供应商备注'),headers.indexOf('供应商反馈交期')+1);
- assert.equal(sheet.M2.v,'2026-11-04');assert.equal(sheet.M2.t,'s');assert.equal(sheet.M3.v,'');assert.equal(sheet.N2.v,'已确认');
- for(const [address,cell]of Object.entries(sheet))if(!address.startsWith('!'))assert.equal(cell.f,undefined);
+ assert.equal(XLSX.SSF.format('yyyy-mm-dd',sheet.M2.v),'2026-11-04');assert.equal(sheet.M2.t,'n');assert.equal(XLSX.SSF.format('yyyy-mm-dd',sheet.M3.v),'2026-12-08');assert.equal(sheet.N2.v,'已确认');
+ for(const [address,cell]of Object.entries(sheet))if(!address.startsWith('!')){if(address==='M3')assert.match(cell.f,/DATE\(2026,12,1\)\+L3/);else assert.equal(cell.f,undefined);}
 });
 
 test('常规备货手填交期和备注跟随来源行，筛选排序后不串行且无效日期阻止下载',async()=>{

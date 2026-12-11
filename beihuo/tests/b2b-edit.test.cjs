@@ -265,13 +265,14 @@ test('both 2B workbook modes have the same 19 columns and manual feedback dates 
       assert.match(sheet.F2.v, /^0/);
       assert.equal(sheet.I2.t, 'n');
       for (const [address, cell] of Object.entries(sheet)) {
-        if (!address.startsWith('!')) assert.equal(cell.f, undefined, `${name}!${address} must not generate date arithmetic`);
+        if (cell.f) { assert.match(address,/^M/); assert.doesNotMatch(cell.f,/TODAY/); }
+        if (address.startsWith('M') && sheet['I'+address.slice(1)]?.v===2.5) assert.equal(cell.f,undefined,'手选交期保留');
       }
       if (name !== '汇总') rows.push(...table.slice(1));
     }
     assert.equal(rows.length, 3);
     assert.equal(rows.reduce((total, row) => total + row[8], 0), 5.5);
-    assert.equal(rows.find(row => row[8] === 2.5)[12], '2026-12-03');
+    assert.equal(XLSX.SSF.format('yyyy-mm-dd',rows.find(row => row[8] === 2.5)[12]), '2026-12-03');
     assert.equal(rows.find(row => row[8] === 2.5)[13], '供应商确认分两次交货');
   }
 });
@@ -293,7 +294,7 @@ test('2B reads native Excel dates independently of their two-digit-year display 
   const { workbook } = app.run('buildDetailWorkbook(exportRows, false, B2B_COLUMNS)');
   const output = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
   assert.equal(output.Sheets[output.SheetNames[0]].O2.v, '2026-12-01');
-  assert.equal(output.Sheets[output.SheetNames[0]].M2.v, '2026-12-02');
+  assert.equal(XLSX.SSF.format('yyyy-mm-dd',output.Sheets[output.SheetNames[0]].M2.v), '2026-12-02');
   assert.equal(output.Sheets[output.SheetNames[0]].M2.f, undefined);
 });
 

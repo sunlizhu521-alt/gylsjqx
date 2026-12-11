@@ -21,6 +21,7 @@ const slots = [
 
 const TABLE_FILE_ACCEPT = ".xlsx,.xls,.xlsm,.csv";
 const DETAIL_PAGE_SIZE = 20;
+const SUPPLIER_DELIVERY_DATE_FORMAT = 'yyyy"年"mm"月"dd"日"';
 const SLOT_IDS = {
   category: "file-1",
   purchaseDivision: "file-2",
@@ -605,6 +606,9 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
             const values = [...new Set(previous.filter(edit => Object.hasOwn(edit, key)).map(edit => edit[key]))];
             if (values.length) row.supplierOverrides[key] = values.join(key === "supplierRemarks" ? "\n" : "、");
           }
+          if (previous.some(edit => Object.hasOwn(edit, "supplierDeliveryDateCalculated"))) {
+            row.supplierOverrides.supplierDeliveryDateCalculated = previous.every(edit => edit.supplierDeliveryDateCalculated === true);
+          }
           Object.assign(row, row.supplierOverrides);
         });
       }
@@ -971,7 +975,9 @@ function supplierEditValues(key, value) {
   if (key === "deliveryDays") {
     const date = calculateSupplierDeliveryDate(text);
     if (date) values.supplierDeliveryDate = date;
+    values.supplierDeliveryDateCalculated = !!date;
   }
+  if (key === "supplierDeliveryDate") values.supplierDeliveryDateCalculated = false;
   return values;
 }
 
@@ -1020,9 +1026,6 @@ function applyB2bEdit(rowId, key, value, render = true) {
   if (!row) return;
   const text = String(value ?? "").trim();
   Object.assign(row.overrides, key === "requiredReadyDate" ? { [key]: b2bDate(text) || text } : supplierEditValues(key, text));
-  if (state.activeCategory === "electronic" && ["deliveryDays", "supplierDeliveryDate"].includes(key)) {
-    row.overrides.supplierDeliveryDateCalculated = key === "deliveryDays" && !!calculateSupplierDeliveryDate(text);
-  }
   refreshB2bRow(row);
   saveCurrentDraft();
   if (render) { rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard(); }
@@ -2033,6 +2036,7 @@ function allocationFileName(rows, category, today, shortName = "备货") {
 
 function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS) {
   const workbook = window.XLSX.utils.book_new();
+  const exportDate = getBeijingToday(), baseDate = `DATE(${exportDate.split("-").map(Number).join(",")})`;
   const electronic = columns === ELECTRONIC_COLUMNS, b2b = columns === B2B_COLUMNS || electronic;
   const regular = !b2b && state.activeCategory === "regular";
   if (electronic) columns = columns.flatMap(column => column.key === "supplierDeliveryDate"
@@ -2073,26 +2077,32 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
     const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
     const daysColumn = columns.findIndex(column => column.key === "deliveryDays");
     const orderNoColumn = columns.findIndex(column => column.key === "purchaseOrderNo");
+    let hasDeliveryFormula = false;
     for (let r = 1; deliveryColumn >= 0 && r < sheetRows.length; r++) {
       const address = window.XLSX.utils.encode_cell({ r, c: deliveryColumn });
       const row = buyerRows[r - 1];
       // 手填或来源已有的交期保留；空白或由天数计算的交期才使用联动公式。
-      if (electronic && (row.supplierDeliveryDateCalculated === true
-        || (!row.supplierDeliveryDate && !Object.hasOwn(row.overrides || {}, "supplierDeliveryDate")))) {
+      const dateCell = value => {
+        const date = b2bDate(value);
+        return date ? { t: "n", v: (Date.parse(date + "T00:00:00Z") - Date.UTC(1899, 11, 30)) / 86400000 } : { t: "s", v: value || "" };
+      };
+      if (daysColumn >= 0 && (row.supplierDeliveryDateCalculated === true
+        || (!row.supplierDeliveryDate && !Object.hasOwn(row.overrides || row.supplierOverrides || {}, "supplierDeliveryDate")))) {
         const days = window.XLSX.utils.encode_cell({ r, c: daysColumn });
         worksheet[address] = {
-          t: "s", v: calculateSupplierDeliveryDate(row.deliveryDays),
-          f: `IFERROR(IF(AND(ISNUMBER(${days}),${days}>=0,MOD(${days},1)=0,${days}<=DATE(9999,12,31)-TODAY()),TEXT(TODAY()+${days},"yyyy-mm-dd"),""),"")`,
+          ...dateCell(calculateSupplierDeliveryDate(row.deliveryDays, exportDate)),
+          f: `IFERROR(IF(AND(ISNUMBER(${days}),${days}>=0,MOD(${days},1)=0,${days}<=DATE(9999,12,31)-${baseDate}),${baseDate}+${days},""),"")`,
         };
-      }
+        hasDeliveryFormula = true;
+      } else worksheet[address] = dateCell(row.supplierDeliveryDate);
       const cell = worksheet[address];
-      if (cell) cell.z = "@";
+      if (cell) cell.z = SUPPLIER_DELIVERY_DATE_FORMAT;
       if (electronic) worksheet[window.XLSX.utils.encode_cell({ r, c: orderNoColumn })].z = "@";
     }
     worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
     worksheet["!autofilter"] = { ref: worksheet["!ref"] };
     window.XLSX.utils.book_append_sheet(workbook, worksheet, makeUniqueSheetName(name, usedSheetNames));
-    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b, electronic, regular });
+    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b, electronic, regular, hasDeliveryFormula });
   }
 
   return { workbook, sheetShapes };
@@ -2106,7 +2116,7 @@ async function writeStyledDetailWorkbook(workbook, sheetShapes, fileName) {
   const zip = await window.JSZip.loadAsync(workbookArray);
   const styles = buildDetailWorkbookStylesXml();
   zip.file("xl/styles.xml", sheetShapes.some(shape => shape.review) ? styles.replaceAll('wrapText="0"', 'wrapText="1"') : styles);
-  if (sheetShapes.some(shape => shape.electronic)) {
+  if (sheetShapes.some(shape => shape.hasDeliveryFormula)) {
     // 当前 Excel 库不写出 CalcPr，需在实际文件中启用公式自动重算。
     const path = "xl/workbook.xml", xml = await zip.file(path).async("string");
     const calcPr = '<calcPr calcMode="auto" fullCalcOnLoad="1" forceFullCalc="1"/>';
@@ -2133,6 +2143,7 @@ async function writeStyledDetailWorkbook(workbook, sheetShapes, fileName) {
 function buildDetailWorkbookStylesXml() {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy&quot;年&quot;mm&quot;月&quot;dd&quot;日&quot;"/></numFmts>
   <fonts count="2">
     <font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/></font>
     <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>
@@ -2160,7 +2171,7 @@ function buildDetailWorkbookStylesXml() {
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="12">
+  <cellXfs count="14">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
@@ -2173,6 +2184,8 @@ function buildDetailWorkbookStylesXml() {
     <xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
     <xf numFmtId="2" fontId="0" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
     <xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
   <dxfs count="0"/>
@@ -2194,8 +2207,9 @@ function detailExportContentAxes(values, shape) {
 
 function detailExportStyle(rowIndex, key, hasBorder) {
   if (rowIndex === 1) return "1";
+  if (key === "supplierDeliveryDate") return hasBorder ? "12" : "13";
   if (key === "electronicNumber") return hasBorder ? "10" : "11";
-  const style = ["quantity", "deliveryDays"].includes(key) ? 4 : ["supplierDeliveryDate", "electronicOrderNo"].includes(key) ? 5 : key === "stockReason" ? 3 : 2;
+  const style = ["quantity", "deliveryDays"].includes(key) ? 4 : key === "electronicOrderNo" ? 5 : key === "stockReason" ? 3 : 2;
   return String(style + (hasBorder ? 0 : 4));
 }
 
@@ -2221,7 +2235,7 @@ function styleDetailWorksheetXml(xml, shape) {
       const numeric = (!cell.getAttribute("t") || cell.getAttribute("t") === "n") && cell.querySelector("v")?.textContent;
       const field = columns[columnIndex-1]?.key;
       const key = shape.electronic && field === "purchaseOrderNo" ? "electronicOrderNo"
-        : numeric && (shape.regular && field !== "quantity" || shape.electronic && !["quantity", "deliveryDays"].includes(field)) ? "electronicNumber" : field;
+        : numeric && field !== "supplierDeliveryDate" && (shape.regular && field !== "quantity" || shape.electronic && !["quantity", "deliveryDays"].includes(field)) ? "electronicNumber" : field;
       cell.setAttribute("s", detailExportStyle(rowIndex, key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
     }
   }

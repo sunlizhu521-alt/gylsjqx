@@ -124,7 +124,7 @@ test('电控导出均22列且交期后订单号为空白文本，预览不增列
         if(sheet[`F${r}`].v==='0001'){
           assert.equal(sheet[`I${r}`].v,'14.8V');assert.equal(sheet[`K${r}`].v,'pcs');
           assert.equal(sheet[`J${r}`].v,1.2345);assert.equal(sheet[`T${r}`].v,30);assert.equal(sheet[`T${r}`].z,'0.00');
-          assert.equal(sheet[`O${r}`].v,'2026-12-20');assert.equal(sheet[`O${r}`].t,'s');assert.equal(sheet[`O${r}`].f,undefined);
+          assert.equal(X.SSF.format('yyyy-mm-dd',sheet[`O${r}`].v),'2026-12-20');assert.equal(sheet[`O${r}`].t,'n');assert.equal(sheet[`O${r}`].f,undefined);
         }else{
           assert.equal(sheet[`J${r}`].v,0);assert.equal(sheet[`T${r}`].v,'20天');
           assert(sheet[`O${r}`].f.includes(`N${r}`));assert(!sheet[`O${r}`].f.includes('!'));

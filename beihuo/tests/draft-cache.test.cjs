@@ -268,7 +268,9 @@ function feedbackEntries(book) {
   });
 }
 
-test('仅电控导出交期公式；空白、零、正数和异常天数缓存正确，公式有整数及日期范围保护', () => {
+const iso = cell => cell?.t === 'n' ? X.SSF.format('yyyy-mm-dd', cell.v) : cell?.v ?? '';
+
+test('电控导出固定下载日期公式；空白、零、正数和异常天数缓存正确，公式有整数及日期范围保护', () => {
   const app = loadApp(storage());
   app.run('getBeijingToday=()=>"2026-12-01"');
   app.context.rows = ['', 0, 7, -1, 1.5, '异常', 999999999].map((days, index) => ({
@@ -277,18 +279,18 @@ test('仅电控导出交期公式；空白、零、正数和异常天数缓存�
   const result = app.run('buildDetailWorkbook(rows,false,ELECTRONIC_COLUMNS)');
   const exported = X.read(X.write(result.workbook, { type: 'buffer', bookType: 'xlsx' }), { cellNF: true });
   for (const [index, entry] of feedbackEntries(exported).entries()) {
-    assert.equal(entry.date.v, ['', '2026-12-01', '2026-12-08', '', '', '', ''][index]);
-    assert.equal(entry.date.t, 's'); assert.equal(entry.date.z, '@');
+    assert.equal(iso(entry.date), ['', '2026-12-01', '2026-12-08', '', '', '', ''][index]);
+    assert.equal(entry.date.t, [1,2].includes(index) ? 'n' : 's'); assert.equal(entry.date.z, 'yyyy"年"mm"月"dd"日"');
     const formula = entry.date.f;
     assert.match(formula, /IFERROR\(/); assert.match(formula, /ISNUMBER\(/);
     assert.match(formula, /(?:MOD\([^,]+,1\)=0|INT\()/); assert.match(formula, />=0/);
     assert.match(formula, /DATE\(9999,12,31\)/);
-    assert.match(formula, /TEXT\(TODAY\(\)\+/); assert.match(formula, /"yyyy-mm-dd"/);
+    assert.match(formula, /DATE\(2026,12,1\)\+/); assert.doesNotMatch(formula, /TODAY|TEXT/);
     assert(formula.includes(entry.daysAddress)); assert(!formula.includes('!'));
   }
 });
 
-test('电控汇总、按人sheet及单表公式都引用本sheet本行天数，缓存值及文本日期一致', () => {
+test('电控汇总、按人sheet及单表公式都引用本sheet本行天数，缓存值及原生日期一致', () => {
   const app = loadApp(storage()); app.run('getBeijingToday=()=>"2026-12-01"');
   app.context.rows = [{ buyer: '采购甲', deliveryDays: 7, quantityNumber: 1 }, { buyer: '采购乙', deliveryDays: 0, quantityNumber: 2 }];
   for (const split of [false, true]) {
@@ -297,9 +299,9 @@ test('电控汇总、按人sheet及单表公式都引用本sheet本行天数，�
     assert.equal(result.workbook.SheetNames.length, split ? 3 : 1);
     const exported = X.read(X.write(result.workbook, { type: 'buffer', bookType: 'xlsx' }), { cellNF: true });
     for (const { date, days, daysAddress } of feedbackEntries(exported)) {
-      assert.equal(date.v, days.v === 7 ? '2026-12-08' : '2026-12-01');
+      assert.equal(iso(date), days.v === 7 ? '2026-12-08' : '2026-12-01');
       assert(date.f.includes(daysAddress)); assert(!date.f.includes('!'));
-      assert.equal(date.t, 's'); assert.equal(date.z, '@');
+      assert.equal(date.t, 'n'); assert.equal(date.z, 'yyyy"年"mm"月"dd"日"');
     }
   }
 });
@@ -310,17 +312,17 @@ test('电控源交期及手选日期含清空保持原值，网页天数生成�
   app.run('getBeijingToday=()=>"2026-12-01"');
   await start(app, records);
   const dates = () => feedbackEntries(app.run('buildDetailWorkbook(state.demandRows,false,ELECTRONIC_COLUMNS)').workbook).map(entry => entry.date);
-  assert.equal(dates()[0].v, '2026-12-20'); assert.equal(dates()[0].f, undefined);
+  assert.equal(iso(dates()[0]), '2026-12-20'); assert.equal(dates()[0].f, undefined);
   app.run('applyB2bEdit(state.demandRows[0].rowId,"deliveryDays","7")');
   assert.equal(app.run('state.demandRows[0].overrides.supplierDeliveryDateCalculated'), true);
-  assert.equal(dates()[0].v, '2026-12-08'); assert(dates()[0].f);
+  assert.equal(iso(dates()[0]), '2026-12-08'); assert(dates()[0].f);
   const restored = loadApp(cache); restored.run('getBeijingToday=()=>"2026-12-02"'); await start(restored, records);
   assert.equal(restored.run('state.demandRows[0].overrides.supplierDeliveryDateCalculated'), true);
   const restoredDate = feedbackEntries(restored.run('buildDetailWorkbook(state.demandRows,false,ELECTRONIC_COLUMNS)').workbook)[0].date;
-  assert.equal(restoredDate.v, '2026-12-09'); assert(restoredDate.f);
+  assert.equal(iso(restoredDate), '2026-12-09'); assert(restoredDate.f);
   app.run('applyB2bEdit(state.demandRows[0].rowId,"supplierDeliveryDate","2026-12-25")');
   assert.equal(app.run('state.demandRows[0].overrides.supplierDeliveryDateCalculated'), false);
-  assert.equal(dates()[0].v, '2026-12-25'); assert.equal(dates()[0].f, undefined);
+  assert.equal(iso(dates()[0]), '2026-12-25'); assert.equal(dates()[0].f, undefined);
   app.run('applyB2bEdit(state.demandRows[0].rowId,"supplierDeliveryDate","")');
   assert.equal(dates()[0]?.v ?? '', ''); assert.equal(dates()[0]?.f, undefined);
   const cleared = loadApp(cache); await start(cleared, records);
@@ -328,20 +330,25 @@ test('电控源交期及手选日期含清空保持原值，网页天数生成�
   assert.equal(clearedDate?.v ?? '', ''); assert.equal(clearedDate?.f, undefined);
   app.run('applyB2bEdit(state.demandRows[0].rowId,"deliveryDays","7");applyB2bEdit(state.demandRows[0].rowId,"deliveryDays","")');
   assert.equal(app.run('state.demandRows[0].overrides.supplierDeliveryDateCalculated'), false);
-  assert.equal(dates()[0].v, '2026-12-08'); assert.equal(dates()[0].f, undefined);
+  assert.equal(iso(dates()[0]), '2026-12-08'); assert.equal(dates()[0].f, undefined);
 });
 
-test('四类上传已有天数不补算网页交期，其他三类导出保持日期值且无公式', async () => {
+test('四类上传已有天数不补算网页交期，导出空白交期含固定基准公式，保留已有交期', async () => {
   for (const category of ['regular', 'parts', 'b2b', 'electronic']) {
     const app = loadApp(storage()), records = fixtures(category);
     records[3] = record(records[3].id, [['物料编码', '数量', '交付天数', '供应商反馈交期'], ['0001', 1, 7, ''], ['0002', 2, 0, '2026-12-20']], '需求');
     await start(app, records, category);
     assert.deepEqual(plain(app.run('state.demandRows.map(row=>row.supplierDeliveryDate)')), ['', '2026-12-20']);
-    if (category === 'electronic') continue;
     const result = app.run('buildDetailWorkbook(state.demandRows,true,usesRowEditor()?getEditorColumns():COMBINED_EXPORT_COLUMNS)');
-    for (const entry of feedbackEntries(result.workbook)) assert.equal(entry.date?.f, undefined);
+    for (const entry of feedbackEntries(result.workbook)) {
+      if (entry.days.v === 7) { assert(entry.date.f); assert.doesNotMatch(entry.date.f,/TODAY/); }
+      else { assert.equal(entry.date.f,undefined); assert.equal(iso(entry.date),'2026-12-20'); }
+    }
     app.run('usesRowEditor()?applyB2bEdit(state.demandRows[0].rowId,"deliveryDays","7"):applySupplierEdit(getSupplierRowId(state.demandRows[0]),"deliveryDays","7")');
     const edited = app.run('buildDetailWorkbook(state.demandRows,true,usesRowEditor()?getEditorColumns():COMBINED_EXPORT_COLUMNS)');
-    for (const entry of feedbackEntries(edited.workbook)) assert.equal(entry.date?.f, undefined);
+    for (const entry of feedbackEntries(edited.workbook)) assert.equal(!!entry.date.f,entry.days.v===7);
+    const restored=loadApp(app.context.window.localStorage);await start(restored,records,category);
+    const cached=restored.run('buildDetailWorkbook(state.demandRows,true,usesRowEditor()?getEditorColumns():COMBINED_EXPORT_COLUMNS)');
+    for (const entry of feedbackEntries(cached.workbook)) assert.equal(!!entry.date.f,entry.days.v===7,'刷新后保留交期来源标记');
   }
 });
