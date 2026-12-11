@@ -43,7 +43,7 @@ const X = require('../../vendor/xlsx.full.min.js');
       assert.equal(await page.locator('#downloadBuyerWorkbookButton').isEnabled(), true, category);
       const pending = page.waitForEvent('download'); await page.locator('#downloadBuyerWorkbookButton').click();
       const book = X.read(await fs.readFile(await (await pending).path()));
-      assert.deepEqual(book.SheetNames, ['汇总', '李奇']);
+      assert.deepEqual(book.SheetNames, ['汇总']);
       assert.equal(X.utils.sheet_to_json(book.Sheets.汇总).length, 1);
       await page.locator('#clearFiltersButton').click();
       assert.equal(await page.evaluate(() => state.filteredRows.length), 3);

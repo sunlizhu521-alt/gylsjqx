@@ -83,7 +83,7 @@
             </div>
             <div class="detail-actions">
               <button id="downloadDetailButton" class="secondary-button" type="button" disabled>按采购下单人下载</button>
-              <button id="downloadBuyerWorkbookButton" class="secondary-button" type="button" disabled>下载合并工作簿（汇总＋按人分sheet）</button>
+              <button id="downloadBuyerWorkbookButton" class="secondary-button" type="button" disabled>下载合并工作簿（仅汇总）</button>
               <button id="downloadReviewButton" class="secondary-button" type="button" disabled>导出本类全部待核对（0）</button>
               <span class="upload-state" id="detailState">暂无数据</span>
             </div>
@@ -122,7 +122,7 @@
           <p class="source-note">交付天数填写非负整数，按填写当天（北京时间）＋天数计算供应商反馈交期；计算结果自动保存，刷新不顺延。交期也可用日历修改；清空天数保留已有交期。供应商备注紧随交期。四类正式下载：空白或由天数生成的交期使用“下载当天＋交付天数”公式，重新打开不顺延，显示为2026年12月18日；已有来源或手选交期保留。</p>
           <details id="materialCodeWarnings" class="source-note" hidden></details>
           <details id="electronicImportNotes" class="source-note" hidden></details>
-          <p class="source-note">筛选器相互联动，可多选；按人下载和合并工作簿仅包含筛选后的明细。“导出本类全部待核对”包含当前类别全部“采购分工明细是否存在＝待核对”的记录，不受筛选和分页影响，仅导出流程编号、申请人、识别码、SKU、品名、数量。</p>
+          <p class="source-note">筛选器相互联动，可多选；按人下载和合并工作簿仅包含筛选后的明细；合并工作簿仅保留汇总工作表，文件名为“日期-合并-备货类别+申请人”。“导出本类全部待核对”包含当前类别全部“采购分工明细是否存在＝待核对”的记录，不受筛选和分页影响，仅导出流程编号、申请人、识别码、SKU、品名、数量。</p>
           <div class="detail-filter-row" aria-label="明细筛选器">
             <div class="filter-toolbar" id="filterToolbar">
               <div class="multi-filter" data-filter="businessUnit"></div>

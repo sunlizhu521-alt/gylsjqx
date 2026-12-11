@@ -108,7 +108,7 @@ test('电控导出均22列且交期后订单号为空白文本，预览不增列
   for(const split of [false,true]){
     const {workbook,sheetShapes}=app.run(`buildDetailWorkbook(rows,${split},ELECTRONIC_COLUMNS)`);
     const book=X.read(X.write(workbook,{type:'buffer',bookType:'xlsx'}),{cellNF:true});
-    assert.equal(book.SheetNames.length,split?3:1);
+    assert.equal(book.SheetNames.length,1);
     for(const [index,name] of book.SheetNames.entries()){
       const sheet=book.Sheets[name],data=X.utils.sheet_to_json(sheet,{header:1,defval:''});
       assert.equal(data[0].length,22);assert.equal(data[0][8],'规格型号');assert.equal(data[0][10],'单位');

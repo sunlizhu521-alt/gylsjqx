@@ -141,10 +141,10 @@ const demand = (name, count = 43) => file(name, [
       return { name: result.suggestedFilename(), bytes: await fs.readFile(await result.path()) };
     }
     const combined = await download('#downloadBuyerWorkbookButton');
-    assert.equal(combined.name, '2026-11-30-合成西班牙订单-2B订单+手工申请人&批量申请人.xlsx');
+    assert.equal(combined.name, '2026-11-30-合并-2B订单+手工申请人&批量申请人.xlsx');
     const book = X.read(combined.bytes, { cellNF: true, cellStyles: true });
     assert.equal(book.SheetNames[0], '汇总');
-    assert(book.SheetNames.includes('手工采购人'));
+    assert.deepEqual(book.SheetNames, ['汇总']);
     const exported = X.utils.sheet_to_json(book.Sheets.汇总, { header: 1 });
     assert.deepEqual(exported[0], HEADERS);
     assert.equal(exported.length, 44);

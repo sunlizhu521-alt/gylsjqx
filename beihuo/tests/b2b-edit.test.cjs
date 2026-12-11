@@ -240,7 +240,7 @@ test('edited buyer and applicant drive grouping and export naming instead of sta
   const name = app.run('allocationFileName(exportRows, "2B订单", "2026-11-30")');
   assert.match(name, /2B订单\+新申请人$/);
   const { workbook } = app.run('buildDetailWorkbook(exportRows, true, B2B_COLUMNS)');
-  assert.deepEqual(Array.from(workbook.SheetNames), ['汇总', '新采购人']);
+  assert.deepEqual(Array.from(workbook.SheetNames), ['汇总']);
 });
 
 test('both 2B workbook modes have the same 19 columns and manual feedback dates without TODAY formulas', async () => {
@@ -268,7 +268,7 @@ test('both 2B workbook modes have the same 19 columns and manual feedback dates 
         if (cell.f) { assert.match(address,/^M/); assert.doesNotMatch(cell.f,/TODAY/); }
         if (address.startsWith('M') && sheet['I'+address.slice(1)]?.v===2.5) assert.equal(cell.f,undefined,'手选交期保留');
       }
-      if (name !== '汇总') rows.push(...table.slice(1));
+      rows.push(...table.slice(1));
     }
     assert.equal(rows.length, 3);
     assert.equal(rows.reduce((total, row) => total + row[8], 0), 5.5);

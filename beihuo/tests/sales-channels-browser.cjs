@@ -45,7 +45,7 @@ function channels(name, unique = '英国组') {
       await note.fill('人工备注-' + category); await note.press('Tab'); await idle();
       const event = page.waitForEvent('download'); await page.locator('#downloadBuyerWorkbookButton').click();
       const book = X.read(await fs.readFile(await (await event).path()), {type:'buffer', cellNF:true});
-      assert.deepEqual(book.SheetNames, ['汇总','采购甲']);
+      assert.deepEqual(book.SheetNames, ['汇总']);
       for (const sheet of Object.values(book.Sheets)) {
         const rows = X.utils.sheet_to_json(sheet, {header:1, defval:''}), department = rows[0].indexOf('事业部'), qty = rows[0].indexOf('数量');
         assert.deepEqual(rows.slice(1).map(row=>row[department]), ['英国组','欧盟组','补录渠道','国内事业部']);

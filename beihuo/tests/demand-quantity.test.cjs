@@ -214,7 +214,7 @@ test('division OA-to-correct mapping drives allocation and exports without mixin
     for (const combined of [false, true]) {
       const { workbook } = run(`buildDetailWorkbook(rows, ${combined})`);
       const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
-      const output = reopened.SheetNames.filter(name => name !== '汇总').flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1 }).slice(1));
+      const output = reopened.SheetNames.flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1 }).slice(1));
       assert.deepEqual(output.map(row => [row[6], row[9]]).sort(), [['0002', 1], ['1935010018', 5.5]]);
       for (const sheet of Object.values(reopened.Sheets)) {
         assert.equal(sheet.G2.t, 's');
@@ -256,7 +256,7 @@ test('missing, blank, conflicting division mappings retain rows and report deman
   assert.match(warnings.innerHTML, /产品线明细.xlsx \/ 产品线明细 第 4 行/);
   assert.match(warnings.innerHTML, /3 条物料编码待核对/);
   const { workbook } = run('buildDetailWorkbook(rows, true)');
-  assert.equal(XLSX.utils.decode_range(workbook.Sheets.未填写下单人['!ref']).e.r, 3);
+  assert.equal(XLSX.utils.decode_range(workbook.Sheets.汇总['!ref']).e.r, 3);
   context.records.purchaseDivision = allocationRecord([['备货OA物料编码', '采购下单人'], ['0099', '采购甲']], '产品线明细');
   rows = await run('buildDemandAllocationRows(records)');
   assert.equal(rows[0].materialCode, '');
@@ -384,7 +384,7 @@ test('新加坡判定读取分工全称和商品系列，合并及两种导出�
   for (const split of [false, true]) {
     const { workbook } = run(`buildDetailWorkbook(getFilteredDemandRows(), ${split})`);
     const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
-    const data = reopened.SheetNames.filter(name => name !== '汇总').flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1 }).slice(1));
+    const data = reopened.SheetNames.flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1 }).slice(1));
     assert.deepEqual(data.map(row => [row[6], row[4], row[1]]), [['001', '原采购主体', '是'], ['002', '原采购主体', '否']]);
   }
   context.records.singapore = null;
@@ -440,7 +440,7 @@ test('all exported sheets use single-line text, full-text widths and no-wrap cen
     const { workbook } = run(`buildDetailWorkbook(rows, ${split})`);
     assert.equal(workbook.Sheets[workbook.SheetNames[0]]['!cols'][split ? 20 : 19].wch, 223);
     const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer', cellStyles: true });
-    const data = reopened.SheetNames.filter(name => name !== '汇总').flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1 }).slice(1));
+    const data = reopened.SheetNames.flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1 }).slice(1));
     assert.deepEqual(data.map(row => [row[6], row[7], row[8], row[9], row[split ? 20 : 19]]), [
       ['0001', 'SKU 型号', '第一段 第二段', 0, reason.replace(/\r\n/, ' ')],
       ['0002', '', '一 二 三', 1.5, ''],
@@ -497,7 +497,7 @@ test('export borders cover active row/column intersections, including blank cell
   assert.equal(run('detailExportStyle(2,"supplierDeliveryDate",true)'),'12');
 });
 
-test('combined workbook starts with all summary rows then buyer sheets with unchanged manual feedback', () => {
+test('combined workbook contains only summary rows with unchanged manual feedback', () => {
   const { context, run } = loadApp();
   context.rows = [
     { buyer: '李奇', materialCode: '0001', sku: '001', quantityNumber: 0, stockReason: '原因一', supplierRemarks:'甲确认', supplierDeliveryDate: '2026-11-07' },
@@ -507,21 +507,19 @@ test('combined workbook starts with all summary rows then buyer sheets with unch
   ];
   const { workbook, sheetShapes } = run('buildDetailWorkbook(rows, true)');
   const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer', cellNF: true, cellStyles: true });
-  assert.equal(reopened.SheetNames.length, 4);
+  assert.deepEqual(reopened.SheetNames, ['汇总']);
   assert.equal(reopened.SheetNames[0], '汇总');
   const summary = reopened.Sheets.汇总;
   const summaryData = XLSX.utils.sheet_to_json(summary, { header: 1, defval: '' });
   assert.deepEqual(summaryData.slice(1).map(row => [row[0], row[6], row[9]]), [['李奇', '0001', 0], ['徐英', '0002', 1.5], ['李奇', '0003', ''], ['', '0004', 4]]);
   assert.match(summary.M4.f, /ISNUMBER\(L4\)/);
-  const li = reopened.Sheets.李奇, xu = reopened.Sheets.徐英;
   assert.equal(reopened.Custprops.KSOReadingLayout, true);
-  assert.deepEqual([li.G2.v, li.G3.v, xu.G2.v, reopened.Sheets.未填写下单人.G2.v], ['0001', '0003', '0002', '0004']);
-  assert.equal(li.H2.v, '001');
-  assert.deepEqual([li.J2.t, li.J2.v, li.J2.z, xu.J2.v, li.J3.v], ['n', 0, '0', 1.5, '']);
-  assert.equal(li.U3.v, '原因三');
-  assert.deepEqual([XLSX.SSF.format('yyyy-mm-dd',li.M2.v),li.M2.f,li.M3.v,XLSX.SSF.format('yyyy-mm-dd',xu.M2.v),xu.M2.f],['2026-11-07',undefined,'','2026-11-05',undefined]);
-  assert.equal(xu.M2.t, 'n');assert.equal(li.M2.t, 'n');
-  assert.deepEqual([li.N2.v,xu.N2.v],['甲确认','乙确认']);
+  assert.equal(summary.H2.v, '001');
+  assert.deepEqual([summary.J2.t, summary.J2.v, summary.J2.z, summary.J3.v, summary.J4.v], ['n', 0, '0', 1.5, '']);
+  assert.equal(summary.U4.v, '原因三');
+  assert.deepEqual([XLSX.SSF.format('yyyy-mm-dd',summary.M2.v),summary.M2.f,summary.M4.v,XLSX.SSF.format('yyyy-mm-dd',summary.M3.v),summary.M3.f],['2026-11-07',undefined,'','2026-11-05',undefined]);
+  assert.equal(summary.M3.t, 'n');assert.equal(summary.M2.t, 'n');
+  assert.deepEqual([summary.N2.v,summary.N3.v],['甲确认','乙确认']);
   reopened.SheetNames.forEach((name, index) => {
     const sheet = reopened.Sheets[name];
     assert.equal(sheet['!autofilter'].ref, sheet['!ref']);
@@ -531,20 +529,14 @@ test('combined workbook starts with all summary rows then buyer sheets with unch
   });
 });
 
-test('buyer sheet names stay valid and unique without merging distinct buyers', () => {
+test('combined workbook preserves distinct buyer names as data without creating extra sheets', () => {
   const { context, run } = loadApp();
   context.rows = ['汇总', '', '未填写下单人', '甲/乙', '甲:乙', 'Buyer', 'buyer', '长'.repeat(40) + '甲', '长'.repeat(40) + '乙', "'名字'", '[]:?*\\/'].map((buyer, index) => ({ buyer, materialCode: String(index) }));
   const output = run('buildDetailWorkbook(rows, true)');
   const reopened = XLSX.read(XLSX.write(output.workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
-  assert.equal(reopened.SheetNames.length, context.rows.length + 1);
-  assert.equal(new Set(reopened.SheetNames.map(name => name.toLowerCase())).size, context.rows.length + 1);
-  for (const name of reopened.SheetNames) {
-    assert(name.length <= 31);
-    assert(!/[\[\]:*?/\\\x00-\x1f']/.test(name));
-  }
-  assert.equal(reopened.SheetNames[0], '汇总');
-  assert.equal(reopened.Sheets.汇总_2.A2.v, '汇总');
-  assert.deepEqual(reopened.SheetNames.slice(1).map(name => reopened.Sheets[name].G2.v).sort(), context.rows.map(row => row.materialCode).sort());
+  assert.deepEqual(reopened.SheetNames, ['汇总']);
+  const rows = XLSX.utils.sheet_to_json(reopened.Sheets.汇总, { header: 1, defval: '' }).slice(1);
+  assert.deepEqual(rows.map(row => [row[0], row[6]]), context.rows.map(row => [row.buyer, row.materialCode]));
 });
 
 test('combined download exports only filtered rows and guards empty selection', async () => {
@@ -558,10 +550,14 @@ test('combined download exports only filtered rows and guards empty selection', 
   context.rows = [{ buyer: '李奇', materialCode: '保留' }, { buyer: '徐英', materialCode: '排除' }];
   run('state.demandRows = rows; state.filteredRows = rows.slice(0, 1)');
   await run('downloadDetailWorkbook(true)');
-  assert.deepEqual(exported.SheetNames, ['汇总', '李奇']);
-  assert.deepEqual(XLSX.utils.sheet_to_json(exported.Sheets.汇总, { header: 1 }), XLSX.utils.sheet_to_json(exported.Sheets.李奇, { header: 1 }));
-  assert.equal(exported.Sheets.李奇.G2.v, '保留');
-  assert.match(fileName, /^\d{4}-\d{2}-\d{2}-备货-常规备货\+未填写申请人\.xlsx$/);
+  assert.deepEqual(exported.SheetNames, ['汇总']);
+  assert.equal(exported.Sheets.汇总.G2.v, '保留');
+  assert.match(fileName, /^\d{4}-\d{2}-\d{2}-合并-常规备货\+未填写申请人\.xlsx$/);
+  run('getBeijingToday=()=>"2026-12-11"; state.filenameShortName="12月11日导出合并"; state.filteredRows=[{buyer:"甲",applicant:"倪芷涵",quantityNumber:1},{buyer:"乙",applicant:"薛文乐",quantityNumber:2},{buyer:"",applicant:"赵恬幸",quantityNumber:3},{buyer:"甲",applicant:"倪芷涵",quantityNumber:4}]');
+  await run('downloadDetailWorkbook(true)');
+  assert.equal(fileName, '2026-12-11-合并-常规备货+倪芷涵&薛文乐&赵恬幸.xlsx');
+  assert.deepEqual(exported.SheetNames, ['汇总']);
+  assert.equal(XLSX.utils.decode_range(exported.Sheets.汇总['!ref']).e.r, 4);
 });
 
 test('missing ZIP exporter blocks every download mode instead of emitting an unstyled workbook',async()=>{
@@ -687,7 +683,7 @@ test('business unit and corrected code jointly determine rows, quantities, MOQ a
   for (const combined of [false, true]) {
     const { workbook } = run(`buildDetailWorkbook(rows, ${combined})`);
     const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
-    const data = reopened.SheetNames.filter(name => name !== '汇总').flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1, defval: '' }).slice(1));
+    const data = reopened.SheetNames.flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1, defval: '' }).slice(1));
     assert.deepEqual(data.map(r => [r[2], r[6], r[9]]), expected);
   }
   run('state.demandRows = rows; state.filters.set("businessUnit", new Set(["国内事业部"]))');
@@ -716,7 +712,7 @@ test('常规备货空白及占位OA逐行保留，编号内部符号不合并，
   for (const combined of [false, true]) {
     const { workbook } = run(`buildDetailWorkbook(rows, ${combined})`);
     const saved = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer', cellNF: true });
-    const details = saved.SheetNames.filter(name => name !== '汇总').flatMap(name => {
+    const details = saved.SheetNames.flatMap(name => {
       const sheet = saved.Sheets[name], [headers, ...data] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
       const quantity = headers.indexOf('数量'), oa = headers.indexOf('OA备货流程号');
       for (let row = 1; row <= data.length; row++) {

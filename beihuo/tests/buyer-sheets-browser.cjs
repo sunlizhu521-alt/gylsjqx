@@ -17,7 +17,7 @@ function uploadFile(rows, sheetName, name) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto((process.env.QA_URL || 'http://127.0.0.1:8940/') + 'beihuo/index.html');
-    await page.waitForFunction(() => document.querySelectorAll('[data-upload]').length === 5);
+    await page.waitForFunction(() => !!document.querySelector('[data-upload="file-4"]'));
     assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(), true);
 
     const longPrefix = '非常长的采购下单人名称用于验证工作表名称截断后仍然不会发生重名';
@@ -59,7 +59,7 @@ function uploadFile(rows, sheetName, name) {
       const event = page.waitForEvent('download');
       await page.locator('#downloadBuyerWorkbookButton').click();
       const download = await event;
-      assert.equal(download.suggestedFilename(), '2026-11-06-合成备货需求-常规备货+测试申请人.xlsx');
+      assert.equal(download.suggestedFilename(), '2026-11-06-合并-常规备货+测试申请人.xlsx');
       const bytes = await fs.readFile(await download.path());
       const workbook = XLSX.read(bytes, { type: 'buffer', cellNF: true, cellStyles: true });
       const { xmls, styles } = await page.evaluate(async bytes => {
@@ -68,7 +68,7 @@ function uploadFile(rows, sheetName, name) {
         return { xmls, styles: await zip.file('xl/styles.xml').async('string') };
       }, [...bytes]);
       const alignments = [...styles.matchAll(/<alignment\b[^>]*\/>/g)].map(match => match[0]);
-      assert.equal(alignments.length, 11);
+      assert.equal(alignments.length, 13);
       assert(alignments.every(style => style.includes('wrapText="0"') && style.includes('horizontal="center"') && style.includes('vertical="center"')));
       assert.equal((styles.match(/style="thin"><color rgb="FF404040"/g)||[]).length,4);
       assert.equal((styles.match(/style="hair"><color rgb="FF404040"/g)||[]).length,4);
@@ -96,12 +96,11 @@ function uploadFile(rows, sheetName, name) {
     }
 
     const { workbook, xmls } = await downloadCombined();
-    assert.equal(workbook.SheetNames.length, 8);
+    assert.equal(workbook.SheetNames.length, 1);
     assert.equal(workbook.SheetNames[0], '汇总');
     const summaryRows = XLSX.utils.sheet_to_json(workbook.Sheets.汇总, { header: 1, defval: '' });
     assert.deepEqual(summaryRows.slice(1).map(row => row[6]), await page.evaluate(() => state.filteredRows.map(row => row.materialCode)));
-    assert.equal(new Set(workbook.SheetNames.map(name => name.toLowerCase())).size, 8);
-    assert(workbook.SheetNames.includes('未填写下单人'));
+    assert.deepEqual(workbook.SheetNames, ['汇总']);
     assert(workbook.SheetNames.every(name => name.length <= 31 && !/[\[\]:*?/\\]/.test(name)));
     assert.equal(workbook.Custprops.KSOReadingLayout, true);
     const seen = [];
@@ -118,7 +117,6 @@ function uploadFile(rows, sheetName, name) {
       assert.equal(rows[0].at(-1), '备货原因');
       assert.equal(rows[0][col('采购单订单号') + 1], '备货OA的物料编码');
       assert(!rows[0].includes('采购分工明细是否存在'));
-      if (name !== '汇总') assert.equal(new Set(rows.slice(1).map(row => row[0])).size, 1, `one buyer per sheet: ${name}`);
       assert(sheet['!cols'].every(column => column.width > 0));
       for (const [index, row] of rows.slice(1).entries()) {
         const source = records.find(record => record.code === row[6]);
@@ -134,19 +132,19 @@ function uploadFile(rows, sheetName, name) {
         assert(row.every(value => typeof value !== 'string' || !/[\r\n\u2028\u2029]/.test(value)));
         assert.equal(row[1], '', 'optional Singapore source is not uploaded');
         const r = index + 2;
-        assert.equal(row[col('供应商反馈交期')], source === records[0] ? '2026-11-08' : '');
+        assert.equal(source === records[0] ? XLSX.SSF.format('yyyy-mm-dd',sheet[`M${r}`].v) : sheet[`M${r}`].v, source === records[0] ? '2026-11-08' : '');
         assert.equal(row[col('供应商备注')], source === records[0] ? '供应商已确认' : '');
-        assert(!Object.values(sheet).some(cell => cell?.f));
+        assert.equal(!!sheet[`M${r}`].f, source !== records[0]);
         assert.equal(sheet[`J${r}`].z, '0');
         if (source.quantity !== '') assert.equal(sheet[`J${r}`].t, 'n');
-        if (name !== '汇总') seen.push(row[6]);
+        seen.push(row[6]);
       }
     }
     assert.deepEqual([...seen].sort(), records.map(record => record.code).sort());
-    assert.equal(XLSX.utils.decode_range(workbook.Sheets['李奇']['!ref']).e.r, 23, 'include rows beyond the first preview page');
-    assert.equal(workbook.Sheets['李奇'].M2.v, '2026-11-08');
-    assert.equal(workbook.Sheets['李奇'].N2.v, '供应商已确认');
-    assert.equal(xmls.length, 8);
+    assert.equal(summaryRows.length - 1, records.length, 'include rows beyond the first preview page');
+    assert.equal(XLSX.SSF.format('yyyy-mm-dd',workbook.Sheets.汇总.M2.v), '2026-11-08');
+    assert.equal(workbook.Sheets.汇总.N2.v, '供应商已确认');
+    assert.equal(xmls.length, 1);
     for (const { text } of xmls) {
       assert.match(text, /<c[^>]*r="A1"[^>]*s="1"/);
       assert.match(text, /<c[^>]*r="U2"[^>]*s="3"/);
@@ -179,13 +177,13 @@ function uploadFile(rows, sheetName, name) {
     await page.locator('[data-filter-key="buyer"][value="徐英"]').check();
     await page.waitForFunction(() => state.filteredRows.length === 1);
     const filtered = await downloadCombined();
-    assert.deepEqual(filtered.workbook.SheetNames, ['汇总', '徐英']);
-    assert.deepEqual(XLSX.utils.sheet_to_json(filtered.workbook.Sheets.汇总, { header: 1 }), XLSX.utils.sheet_to_json(filtered.workbook.Sheets.徐英, { header: 1 }));
-    assert.equal(filtered.workbook.Sheets['徐英'].G2.v, records[23].code);
+    assert.deepEqual(filtered.workbook.SheetNames, ['汇总']);
+    assert.equal(XLSX.utils.decode_range(filtered.workbook.Sheets.汇总['!ref']).e.r, 1);
+    assert.equal(filtered.workbook.Sheets.汇总.G2.v, records[23].code);
     await page.locator('#clearFiltersButton').click();
     await page.reload();
     await page.waitForFunction(count => state.filteredRows.length === count, records.length);
-    assert.deepEqual(await page.evaluate(() => state.filteredRows.map(row => row.purchaseEntity)), records.map(record => record.purchaseEntity));
+    assert.deepEqual(await page.evaluate(() => state.filteredRows.map(row => row.purchaseEntity)), records.map(record => record.purchaseEntity || '手填采购主体'));
     assert.deepEqual(await page.evaluate(() => state.filteredRows.map(row => row.productionCycle)), records.map(record => String(record.productionCycle)));
     assert.equal(await page.locator('#downloadBuyerWorkbookButton').isDisabled(), false);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -202,7 +200,7 @@ function uploadFile(rows, sheetName, name) {
     await embeddedButton.click();
     const homepageDownload = await homepageEvent;
     const homepageWorkbook = XLSX.read(await fs.readFile(await homepageDownload.path()), { type: 'buffer' });
-    assert.equal(homepageWorkbook.SheetNames.length, 8);
+    assert.equal(homepageWorkbook.SheetNames.length, 1);
     assert.equal(homepageWorkbook.SheetNames[0], '汇总');
     assert.equal(XLSX.utils.decode_range(homepageWorkbook.Sheets.汇总['!ref']).e.r, records.length);
     for (const sheet of Object.values(homepageWorkbook.Sheets)) {
@@ -210,13 +208,13 @@ function uploadFile(rows, sheetName, name) {
       assert.deepEqual(rows[0].slice(4, 6), ['采购主体', '供应商简称']);
       for (const row of rows.slice(1)) {
         const source = records.find(record => record.code === row[6]);
-        assert.equal(row[4], source.purchaseEntity);
+        assert.equal(row[4], source.purchaseEntity || '手填采购主体');
         assert.equal(row[rows[0].indexOf('生产周期')], String(source.productionCycle));
       }
     }
-    assert.equal(homepageWorkbook.SheetNames.slice(1).reduce((count, name) => count + XLSX.utils.decode_range(homepageWorkbook.Sheets[name]['!ref']).e.r, 0), records.length);
+    assert.equal(homepageWorkbook.SheetNames.reduce((count, name) => count + XLSX.utils.decode_range(homepageWorkbook.Sheets[name]['!ref']).e.r, 0), records.length);
     assert.deepEqual(errors, []);
-    console.log('PASS four uploads, one XLSX with summary plus seven buyer sheets, 29 rows beyond pagination, blank/invalid/long names, production cycle/manual delivery/remarks/styles/MOQ/reasons, manual entity, filtering, cache restoration, phone buttons and homepage embedded download');
+    console.log('PASS four uploads, one XLSX with only the summary sheet, 29 rows beyond pagination, blank/invalid/long names, production cycle/manual delivery/remarks/styles/MOQ/reasons, manual entity, filtering, cache restoration, phone buttons and homepage embedded download');
   } finally {
     await browser.close();
   }

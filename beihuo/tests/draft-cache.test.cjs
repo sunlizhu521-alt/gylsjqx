@@ -290,13 +290,13 @@ test('电控导出固定下载日期公式；空白、零、正数和异常天�
   }
 });
 
-test('电控汇总、按人sheet及单表公式都引用本sheet本行天数，缓存值及原生日期一致', () => {
+test('电控汇总及单表公式都引用本sheet本行天数，缓存值及原生日期一致', () => {
   const app = loadApp(storage()); app.run('getBeijingToday=()=>"2026-12-01"');
   app.context.rows = [{ buyer: '采购甲', deliveryDays: 7, quantityNumber: 1 }, { buyer: '采购乙', deliveryDays: 0, quantityNumber: 2 }];
   for (const split of [false, true]) {
     app.context.split = split;
     const result = app.run('buildDetailWorkbook(rows,split,ELECTRONIC_COLUMNS)');
-    assert.equal(result.workbook.SheetNames.length, split ? 3 : 1);
+    assert.equal(result.workbook.SheetNames.length, 1);
     const exported = X.read(X.write(result.workbook, { type: 'buffer', bookType: 'xlsx' }), { cellNF: true });
     for (const { date, days, daysAddress } of feedbackEntries(exported)) {
       assert.equal(iso(date), days.v === 7 ? '2026-12-08' : '2026-12-01');

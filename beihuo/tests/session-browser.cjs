@@ -214,9 +214,9 @@ function fileForSlot(slot, value) {
     await page.locator('#downloadBuyerWorkbookButton').click();
     const blankDownload = await blankDownloadEvent;
     const blankWorkbook = X.read(await fs.readFile(await blankDownload.path()), { type: 'buffer' });
-    const blanks = X.utils.sheet_to_json(blankWorkbook.Sheets.未填写下单人, { header: 1, defval: '' });
-    assert.deepEqual(blanks.slice(1).map(row => ['正确物料编码', '数量', '备货OA的物料编码'].map(label => row[blanks[0].indexOf(label)])), [['', 0, '0002'], ['', 1.5, '0002']]);
-    assert.equal(blankWorkbook.Sheets.采购甲.G2.v, 'TEST-001');
+    const blanks = X.utils.sheet_to_json(blankWorkbook.Sheets.汇总, { header: 1, defval: '' });
+    assert.deepEqual(blanks.slice(1).filter(row => !row[0]).map(row => ['正确物料编码', '数量', '备货OA的物料编码'].map(label => row[blanks[0].indexOf(label)])), [['', 0, '0002'], ['', 1.5, '0002']]);
+    assert.equal(blankWorkbook.Sheets.汇总.G2.v, 'TEST-001');
     await page.locator('[data-upload="file-2"]').setInputFiles(missingMappingFile(false));
     await page.waitForFunction(() => state.demandRows.length === 3 && state.demandRows.every(row => !row.materialCode && row.materialCodeIssue.includes('缺少')));
     assert.match(await page.locator('#materialCodeWarnings').textContent(), /分工表缺少“正确物料编码”列/);

@@ -1965,7 +1965,7 @@ async function downloadReviewWorkbook() {
   }
 }
 
-async function downloadDetailWorkbook(splitIntoSheets = false) {
+async function downloadDetailWorkbook(combined = false) {
   if (state.exporting || state.loading || state.dirty || libraryPending) return;
   if (allocationValidationIssues().length) { renderDemandDashboard(); return; }
   if (state.filteredRows.some(row => row.allocationRowIndex !== undefined)) {
@@ -1984,20 +1984,20 @@ async function downloadDetailWorkbook(splitIntoSheets = false) {
   const exportRows = state.filteredRows.map(row => ({ ...row, sourceRows: row.sourceRows?.map(source => ({ ...source })) }));
   const category = currentCategory().label, today = getBeijingToday();
   const shortName = state.filenameShortName || defaultAllocationName(state.records.get(currentCategory().slotId)?.name);
-  const columns = usesRowEditor() ? getEditorColumns() : splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS;
-  const groups = new Map();
-  for (const row of exportRows) {
-    const buyer = String(row.buyer ?? '').trim();
-    if (!groups.has(buyer)) groups.set(buyer, []);
-    groups.get(buyer).push(row);
-  }
+  const columns = usesRowEditor() ? getEditorColumns() : combined ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS;
   state.exporting = true; updateDemandMetrics();
   try {
-    if (splitIntoSheets) {
+    if (combined) {
       const { workbook, sheetShapes } = buildDetailWorkbook(exportRows, true, columns);
-      const fileName = allocationFileName(exportRows, category, today, shortName) + '.xlsx';
+      const fileName = allocationFileName(exportRows, category, today, '合并') + '.xlsx';
       await writeStyledDetailWorkbook(workbook, sheetShapes, fileName);
       return;
+    }
+    const groups = new Map();
+    for (const row of exportRows) {
+      const buyer = String(row.buyer ?? '').trim();
+      if (!groups.has(buyer)) groups.set(buyer, []);
+      groups.get(buyer).push(row);
     }
     const archive = groups.size > 1 ? new window.JSZip() : null;
     let index = 0;
@@ -2034,7 +2034,7 @@ function allocationFileName(rows, category, today, shortName = "备货") {
   return `${today}-${shortName}-${category}+${applicants.join('&')}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
 }
 
-function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoSheets ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS) {
+function buildDetailWorkbook(rows, combined = false, columns = combined ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS) {
   const workbook = window.XLSX.utils.book_new();
   const exportDate = getBeijingToday(), baseDate = `DATE(${exportDate.split("-").map(Number).join(",")})`;
   const electronic = columns === ELECTRONIC_COLUMNS, b2b = columns === B2B_COLUMNS || electronic;
@@ -2044,66 +2044,61 @@ function buildDetailWorkbook(rows, splitIntoSheets = false, columns = splitIntoS
   // WPS saves its native row/column reading highlight in this boolean custom property.
   workbook.Custprops = { KSOReadingLayout: true };
   workbook.Workbook = { CalcPr: { calcMode: "auto", fullCalcOnLoad: true, forceFullCalc: true } };
-  const groups = splitIntoSheets ? [["汇总", rows], ...groupRowsByBuyer(rows)] : [["备货需求分配明细", rows]];
-  const usedSheetNames = new Set();
-  const sheetShapes = [];
-  for (const [name, buyerRows] of groups) {
-    const sheetRows = [
-      columns.map((column) => column.label),
-      ...buyerRows.map((row) => columns.map((column) => {
-        if (column.key === "deliveryDays") return String(row.deliveryDays ?? "").trim() && calculateSupplierDeliveryDate(row.deliveryDays) ? Number(row.deliveryDays) : "";
-        if (b2b && column.key === "minimumOrderQuantity" || electronic && column.key === "productionCycle") {
-          const value = getDemandRowQuantity([row[column.key]], { quantity: 0 });
-          return Number.isFinite(value) ? value : column.key === "productionCycle" ? row[column.key] || "" : "";
-        }
-        if (column.key !== "quantity") {
-          const value = row[column.key] ?? "";
-          return typeof value === "string" ? value.replace(/[\r\n\u2028\u2029]+/g, " ") : value;
-        }
-        const quantity = Number.isFinite(row.quantityNumber)
-          ? row.quantityNumber : getDemandRowQuantity([row.quantity], { quantity: 0 });
-        return Number.isFinite(quantity) ? quantity : "";
-      })),
-    ];
-    const worksheet = window.XLSX.utils.aoa_to_sheet(sheetRows);
-    for (const [address, cell] of Object.entries(worksheet)) {
-      if (address.startsWith("!") || cell?.t !== "n") continue;
-      const key = columns[window.XLSX.utils.decode_cell(address).c]?.key;
-      if (key === "quantity") cell.z = "0";
-      else if (regular) cell.z = "0.00";
-      else if (key === "deliveryDays") cell.z = "0";
-      else if (electronic) cell.z = "0.00";
-    }
-    const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
-    const daysColumn = columns.findIndex(column => column.key === "deliveryDays");
-    const orderNoColumn = columns.findIndex(column => column.key === "purchaseOrderNo");
-    let hasDeliveryFormula = false;
-    for (let r = 1; deliveryColumn >= 0 && r < sheetRows.length; r++) {
-      const address = window.XLSX.utils.encode_cell({ r, c: deliveryColumn });
-      const row = buyerRows[r - 1];
-      // 手填或来源已有的交期保留；空白或由天数计算的交期才使用联动公式。
-      const dateCell = value => {
-        const date = b2bDate(value);
-        return date ? { t: "n", v: (Date.parse(date + "T00:00:00Z") - Date.UTC(1899, 11, 30)) / 86400000 } : { t: "s", v: value || "" };
-      };
-      if (daysColumn >= 0 && (row.supplierDeliveryDateCalculated === true
-        || (!row.supplierDeliveryDate && !Object.hasOwn(row.overrides || row.supplierOverrides || {}, "supplierDeliveryDate")))) {
-        const days = window.XLSX.utils.encode_cell({ r, c: daysColumn });
-        worksheet[address] = {
-          ...dateCell(calculateSupplierDeliveryDate(row.deliveryDays, exportDate)),
-          f: `IFERROR(IF(AND(ISNUMBER(${days}),${days}>=0,MOD(${days},1)=0,${days}<=DATE(9999,12,31)-${baseDate}),${baseDate}+${days},""),"")`,
-        };
-        hasDeliveryFormula = true;
-      } else worksheet[address] = dateCell(row.supplierDeliveryDate);
-      const cell = worksheet[address];
-      if (cell) cell.z = SUPPLIER_DELIVERY_DATE_FORMAT;
-      if (electronic) worksheet[window.XLSX.utils.encode_cell({ r, c: orderNoColumn })].z = "@";
-    }
-    worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
-    worksheet["!autofilter"] = { ref: worksheet["!ref"] };
-    window.XLSX.utils.book_append_sheet(workbook, worksheet, makeUniqueSheetName(name, usedSheetNames));
-    sheetShapes.push({ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b, electronic, regular, hasDeliveryFormula });
+  const sheetRows = [
+    columns.map((column) => column.label),
+    ...rows.map((row) => columns.map((column) => {
+      if (column.key === "deliveryDays") return String(row.deliveryDays ?? "").trim() && calculateSupplierDeliveryDate(row.deliveryDays) ? Number(row.deliveryDays) : "";
+      if (b2b && column.key === "minimumOrderQuantity" || electronic && column.key === "productionCycle") {
+        const value = getDemandRowQuantity([row[column.key]], { quantity: 0 });
+        return Number.isFinite(value) ? value : column.key === "productionCycle" ? row[column.key] || "" : "";
+      }
+      if (column.key !== "quantity") {
+        const value = row[column.key] ?? "";
+        return typeof value === "string" ? value.replace(/[\r\n\u2028\u2029]+/g, " ") : value;
+      }
+      const quantity = Number.isFinite(row.quantityNumber)
+        ? row.quantityNumber : getDemandRowQuantity([row.quantity], { quantity: 0 });
+      return Number.isFinite(quantity) ? quantity : "";
+    })),
+  ];
+  const worksheet = window.XLSX.utils.aoa_to_sheet(sheetRows);
+  for (const [address, cell] of Object.entries(worksheet)) {
+    if (address.startsWith("!") || cell?.t !== "n") continue;
+    const key = columns[window.XLSX.utils.decode_cell(address).c]?.key;
+    if (key === "quantity") cell.z = "0";
+    else if (regular) cell.z = "0.00";
+    else if (key === "deliveryDays") cell.z = "0";
+    else if (electronic) cell.z = "0.00";
   }
+  const deliveryColumn = columns.findIndex(column => column.key === "supplierDeliveryDate");
+  const daysColumn = columns.findIndex(column => column.key === "deliveryDays");
+  const orderNoColumn = columns.findIndex(column => column.key === "purchaseOrderNo");
+  let hasDeliveryFormula = false;
+  for (let r = 1; deliveryColumn >= 0 && r < sheetRows.length; r++) {
+    const address = window.XLSX.utils.encode_cell({ r, c: deliveryColumn });
+    const row = rows[r - 1];
+    // 手填或来源已有的交期保留；空白或由天数计算的交期才使用联动公式。
+    const dateCell = value => {
+      const date = b2bDate(value);
+      return date ? { t: "n", v: (Date.parse(date + "T00:00:00Z") - Date.UTC(1899, 11, 30)) / 86400000 } : { t: "s", v: value || "" };
+    };
+    if (daysColumn >= 0 && (row.supplierDeliveryDateCalculated === true
+      || (!row.supplierDeliveryDate && !Object.hasOwn(row.overrides || row.supplierOverrides || {}, "supplierDeliveryDate")))) {
+      const days = window.XLSX.utils.encode_cell({ r, c: daysColumn });
+      worksheet[address] = {
+        ...dateCell(calculateSupplierDeliveryDate(row.deliveryDays, exportDate)),
+        f: `IFERROR(IF(AND(ISNUMBER(${days}),${days}>=0,MOD(${days},1)=0,${days}<=DATE(9999,12,31)-${baseDate}),${baseDate}+${days},""),"")`,
+      };
+      hasDeliveryFormula = true;
+    } else worksheet[address] = dateCell(row.supplierDeliveryDate);
+    const cell = worksheet[address];
+    if (cell) cell.z = SUPPLIER_DELIVERY_DATE_FORMAT;
+    if (electronic) worksheet[window.XLSX.utils.encode_cell({ r, c: orderNoColumn })].z = "@";
+  }
+  worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
+  worksheet["!autofilter"] = { ref: worksheet["!ref"] };
+  window.XLSX.utils.book_append_sheet(workbook, worksheet, combined ? "汇总" : "备货需求分配明细");
+  const sheetShapes = [{ rowCount: sheetRows.length, columnCount: columns.length, columns, b2b, electronic, regular, hasDeliveryFormula }];
 
   return { workbook, sheetShapes };
 }
@@ -2291,36 +2286,6 @@ function downloadBlob(blob, fileName) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-function groupRowsByBuyer(rows) {
-  const groups = new Map();
-  rows.forEach((row) => {
-    const buyer = String(row.buyer ?? "").trim();
-    if (!groups.has(buyer)) groups.set(buyer, []);
-    groups.get(buyer).push(row);
-  });
-  return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right, "zh-CN", { numeric: true }));
-}
-
-function makeUniqueSheetName(rawName, usedSheetNames) {
-  const baseName = sanitizeSheetName(rawName) || "未填写下单人";
-  let sheetName = baseName.slice(0, 31);
-  let index = 2;
-  while (usedSheetNames.has(sheetName.toLowerCase())) {
-    const suffix = `_${index}`;
-    sheetName = `${baseName.slice(0, 31 - suffix.length)}${suffix}`;
-    index += 1;
-  }
-  usedSheetNames.add(sheetName.toLowerCase());
-  return sheetName;
-}
-
-function sanitizeSheetName(value) {
-  return String(value || "")
-    .replace(/[\[\]:*?/\\\x00-\x1f']/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function getExportColumnWidth(key) {

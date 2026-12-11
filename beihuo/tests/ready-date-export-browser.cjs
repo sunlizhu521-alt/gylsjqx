@@ -91,9 +91,9 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
       assert.match(xml.workbook, /<calcPr[^>]*calcMode="auto"[^>]*fullCalcOnLoad="1"/);
       assert.match(xml.styles, /formatCode="yyyy&quot;年&quot;mm&quot;月&quot;dd&quot;日&quot;"/);
       const book = X.read(combined.bytes, { type: 'buffer', cellNF: true });
-      assert.deepEqual(book.SheetNames, ['汇总', '采购甲', '采购乙']);
+      assert.deepEqual(book.SheetNames, ['汇总']);
+      assert.equal(combined.name, `${exportDate}-合并-${{ regular: '常规备货', parts: '配件需求', b2b: '2B订单', electronic: '电控部门订单' }[category]}+运营甲.xlsx`);
       checkSheet(book.Sheets['汇总'], expected);
-      for (const buyer of ['采购甲', '采购乙']) checkSheet(book.Sheets[buyer], expected.filter(row => row[0] === buyer));
       const zip = await download('#downloadDetailButton'); assert.match(zip.name, /\.zip$/);
       const files = await page.evaluate(async bytes => {
         const zip = await JSZip.loadAsync(new Uint8Array(bytes));
