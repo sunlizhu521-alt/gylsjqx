@@ -3,7 +3,7 @@ const JSZip=require('../vendor/jszip.min.js'),{PDFDocument}=require('../vendor/p
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const expectedDate=month=>new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),10)).toISOString().slice(0,10);
 const headers=['供应商','采购组织','单据编号','业务日期','物料编码','物料名称','计价数量','含税单价','价税合计','金额','备注','源单编号','实收数量'];
-const workbook=rows=>{const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([headers,...rows]),'Sheet1');return Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}));};
+const workbook=(rows,columns=headers)=>{const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([columns,...rows]),'Sheet1');return Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}));};
 function synthetic(kind){
  const rows=[];
  if(kind==='receipt'){
@@ -20,7 +20,10 @@ function synthetic(kind){
   rows.push(['合成供应商乙','合成采购组织甲','CGTL4','2026/6/29','00001','另一个供应商退料',1,1.23,1.23,1,'']);
   rows.push(['合成供应商丙','合成采购组织甲','CGTL5','2026/7/1','00002','仅退料分组',1,10,10,10,'']);
  }
- return workbook(rows);
+ const aliases=kind==='receipt'?{业务日期:'入库日期',计价数量:'实收数量',实收数量:'应收数量'}:
+  {业务日期:'申请日期',采购组织:'申请组织',计价数量:'申请退料数量',价税合计:'退料含税金额'};
+ if(kind==='return')rows.push(['','','合计','','','',1,undefined,11.06]);
+ return workbook(rows,headers.map(h=>aliases[h]||h));
 }
 const descriptor=(kind,bytes,name)=>({kind,book:X.read(bytes),fileName:name||({receipt:'采购入库单.xlsx',return:'采购退料单.xlsx'}[kind])});
 (async()=>{

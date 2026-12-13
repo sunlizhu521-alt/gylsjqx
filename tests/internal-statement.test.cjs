@@ -115,11 +115,28 @@ test('业务日期和实际单据编号优先；不能用另一槽位日期或�
   assert.throws(()=>parse(renameHeader(book([row()]),'单据编号','源单编号'),kind),/表头|缺少/);
  }
 });
-test('计价数量不以实收数量应收数量或退料数量替代，重复必需表头阻止处理',()=>{
- const b=book([row({实收数量:12,应收数量:99,退料数量:7})],[...headers,'实收数量','应收数量','退料数量']);
- assert.equal(parse(b).quantity,'2');assert.equal(parse(b,'return').quantity,'-2');
- const missing=book([row({实收数量:12,退料数量:7})],[...headers.filter(h=>h!=='计价数量'),'实收数量','退料数量']);assert.throws(()=>parse(missing),/表头|缺少/);
+test('计价数量优先，只有缺列时才按槽位使用实收数量或申请退料数量',()=>{
+ const hs=[...headers,'实收数量','申请退料数量'],record=row({实收数量:12,申请退料数量:7});
+ for(const [kind,expected,fallback]of [['receipt','2','12'],['return','-2','-7']]){
+  assert.equal(parse(book([record],hs),kind).quantity,expected);
+  assert.equal(parse(book([record],hs.filter(h=>h!=='计价数量')),kind).quantity,fallback);
+  assert.throws(()=>parse(book([{...record,计价数量:''}],hs),kind),/计价数量.*为空/);
+ }
  const duplicate=book([row()],[...headers,'计价数量']);assert.throws(()=>parse(duplicate),/重复/);
+});
+test('退料申请单按申请月份归组，原行金额与单价独立，单据编号列合计只用于校验',()=>{
+ for(const gross of ['退料含税金额','退料含税价格']){
+  const hs=['单据编号','申请组织','申请日期','供应商','物料编码','物料名称','申请退料数量',gross,'含税单价'];
+  const detail=row({申请组织:'甲',申请日期:'2026/5/27',申请退料数量:3,[gross]:1.02,含税单价:0.3425});
+  const total={单据编号:'合计',申请退料数量:3,[gross]:1.02};
+  const result=parse(book([detail,total],hs),'return'),g=result.groups[0];
+  assert.equal(result.count,1);assert.equal(g.buyer,'甲');assert.equal(g.month,'2026-05');
+  assert.equal(g.returnQuantity,'-3');assert.equal(g.returnAmount,'-102');assert.equal(g.items[0].price,'0.3425');
+  assert.throws(()=>parse(book([detail,{...total,[gross]:1.03}],hs),'return'),new RegExp(gross+'合计不一致'));
+  assert.throws(()=>parse(book([{...detail,[gross]:''}],hs),'return'),new RegExp(gross+'）为空'));
+  assert.throws(()=>parse(book([detail],[...hs,gross]),'return'),new RegExp('重复.*'+gross));
+  assert.throws(()=>parse(book([detail],hs.filter(h=>h!=='含税单价')),'return'),/Sheet1 第 1 行.*缺少：含税单价$/);
+ }
 });
 test('每份文件独立要求有效表头，空数据表可用且不生成空对账单',()=>{
  const empty=book([]);for(const kind of ['receipt','return']){const r=parse(empty,kind);assert.deepEqual(r.groups,[]);assert.equal(r.count,0);assert.equal(r.quantity,'0');assert.equal(r.amount,'0');}
