@@ -112,7 +112,7 @@ const MATERIAL_SERIES_COLUMNS=[...SERIES_COLUMNS.slice(0,5),'物料编码',...SE
 function seriesLabels(row,byMaterial){
  return (byMaterial?[0,1,2,4,6,7]:[0,1,2,4,6]).map(c=>String(row[c]?.v??'').trim());
 }
-function seriesComparison(previous,current,byMaterial=false){
+function seriesComparison(previous,current,byMaterial=false,includeUnchanged=false){
  const year=currentYear();
  const orderMonth=row=>{
   const cell=defaultCell('下单月份',row[20]);
@@ -212,7 +212,7 @@ function seriesComparison(previous,current,byMaterial=false){
   const a=before.get(key),b=after.get(key),scale=Math.max(a?.scale||0,b?.scale||0);
   const units=(b?b.units*10n**BigInt(scale-b.scale):0n)-(a?a.units*10n**BigInt(scale-a.scale):0n);
   const previousQuantity=previous?numeric(a):{t:'s',v:'',z:'@'},currentQuantity=numeric(b),difference=previous?numeric({units,scale}):{t:'s',v:'',z:'@'};
-  if(previous&&units===0n)return [];
+  if(previous&&!includeUnchanged&&units===0n)return [];
   return [{units,scale,row:[...(b||a).labels.map(v=>({t:'s',v,z:'@'})),previousQuantity,currentQuantity,difference,
    {t:'s',v:'',z:'@'},{t:'s',v:previous&&units>0n?judgment(a,b,scale,units):'',z:'@'}]}];
  });

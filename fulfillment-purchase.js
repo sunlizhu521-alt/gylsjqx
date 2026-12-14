@@ -12,13 +12,22 @@ function dateRange(filename){
 }
 const fields={date:['采购日期','下单日期'],order:['单据编号','采购订单号'],supplier:['供应商','供应商全称','供应商名称'],code:['物料编码'],qty:['采购数量'],department:['事业部'],buyer:['采购下单人'],channel:['销售分渠道','销售分渠道部'],short:['供应商简称'],series:['系列','销售系列']};
 const receiptFields={...fields,date:['入库日期'],order:['订单单号','采购订单号'],document:['单据编号','入库单号'],qty:['实收数量','入库数量']};
-function tables(input,aliases,required){
+const noticeFields={...fields,date:['收料日期','业务日期','单据日期','日期'],order:['采购订单号','源单单号','源单编号','订单单号'],document:['收料通知单号','收料通知单编号','单据编号'],qty:['通知数量','收料数量']};
+const sources={
+ purchase:{fields,date:'采购日期',quantity:'采购数量',name:'采购订单',column:'新增采购订单'},
+ receipt:{fields:receiptFields,date:'入库日期',quantity:'实收数量',name:'采购入库单',column:'采购入库单数量'},
+ notice:{fields:noticeFields,date:'收料日期',quantity:'通知数量',name:'收料通知单',column:'新增收料通知单数量'}
+};
+function tables(input,aliases,required,preferAlias=false){
  const found=[];
  for(const name of input.book.SheetNames){
   const sheet=input.book.Sheets[name],rows=new Map();
   for(const [address,c]of Object.entries(sheet))if(/^[A-Z]+[1-9]\d*$/.test(address)&&(c.v!=null&&c.v!==''||c.f)){const p=X.utils.decode_cell(address);if(!rows.has(p.r))rows.set(p.r,[]);rows.get(p.r).push([p.c,c]);}
   for(const r of [...rows.keys()].filter(r=>r<30).sort((a,b)=>a-b)){
-   const map={};for(const [field,names]of Object.entries(aliases)){const columns=rows.get(r).filter(([,c])=>names.includes(norm(c.v)));if(columns.length)map[field]=columns.map(([col])=>col);}
+   const map={};for(const [field,names]of Object.entries(aliases)){const columns=rows.get(r).filter(([,c])=>names.includes(norm(c.v)));if(!columns.length)continue;
+    const preferred=preferAlias&&names.find(name=>columns.some(([,c])=>norm(c.v)===name));
+    map[field]=columns.filter(([,c])=>!preferred||norm(c.v)===preferred).map(([col])=>col);
+   }
    if(!required.every(f=>map[f]))continue;
    for(const [field,columns]of Object.entries(map))if(columns.length>1)throw Error(`${input.filename} / ${name}：${aliases[field].join('／')}表头重复`);
    found.push({name,sheet,header:r,map:Object.fromEntries(Object.entries(map).map(([k,v])=>[k,v[0]])),rows:[...rows.keys()].filter(n=>n>r).sort((a,b)=>a-b)});break;
@@ -39,9 +48,10 @@ function reader(input){
  };
 }
 function parse(input,kind='purchase'){
- const receipt=kind==='receipt',aliases=receipt?receiptFields:fields,quantity=receipt?'实收数量':'采购数量',dateLabel=receipt?'入库日期':'采购日期';
- const selected=tables(input,aliases,['date','order','supplier','code','qty']);
- if(!selected.length)throw Error(receipt?'采购入库单缺少入库日期、订单单号、供应商、物料编码或实收数量表头':'采购订单缺少采购日期、单据编号、供应商、物料编码或采购数量表头');
+ const {fields:aliases,date:dateLabel,quantity,name}=sources[kind];
+ const required=kind==='notice'?['date','supplier','code','qty']:['date','order','supplier','code','qty'];
+ const selected=tables(input,aliases,required,kind==='notice');
+ if(!selected.length)throw Error(name+'缺少必要表头：'+required.map(f=>aliases[f].join('／')).join('、'));
  const records=[],read=reader(input),date1904=!!input.book.Workbook?.WBProps?.date1904;
  for(const table of selected)for(const r of table.rows){
   const values={},issues=[];
@@ -49,25 +59,29 @@ function parse(input,kind='purchase'){
   if(!Object.values(values).some(v=>norm(v))&&!issues.length)continue;
   if(!norm(values.code)&&!norm(values.order)&&[values.supplier,values.date,values.buyer].some(v=>/^(合计|总计|小计)$/.test(norm(v))))continue;
   const source=input.filename+' / '+table.name+'!'+X.utils.encode_cell({r,c:table.map.qty});
-  const date=C.dateCell({v:values.date},date1904);if(date.t!=='n'||!norm(values.date))issues.push(dateLabel+'为空或无效');
+  const date=C.dateCell({v:values.date},date1904);
+  let day=date.t==='n'?Math.floor(date.v):null;
+  if(kind==='notice'&&(date.z!==C.DATE_FORMAT||/陆续交货/.test(String(values.date))))day=null;
+  if(day===null||!norm(values.date))issues.push(dateLabel+'为空或无效，请核实具体日期');
   let qty=null;try{
    qty=Check.number(values.qty);if(qty<0)throw Error(quantity+'为负数');
    if(typeof values.qty==='string'){
     const a=decimal(values.qty.normalize('NFKC').trim().replace(/(?<=\d),(?=\d{3}(?:\D|$))/g,'')),b=decimal(qty),scale=Math.max(a.scale,b.scale);
     if(a.units*10n**BigInt(scale-a.scale)!==b.units*10n**BigInt(scale-b.scale))throw Error(quantity+'超出精确计算范围');
    }
-  }catch(e){issues.push(e.message);qty=null;}
+  }catch(e){issues.push(quantity+'：'+e.message);qty=null;}
   if(!norm(values.code))issues.push('物料编码为空');if(!norm(values.supplier))issues.push('供应商为空');
-  records.push({...Object.fromEntries(Object.entries(values).map(([k,v])=>[k,text(v)])),qty,date:date.t==='n'?Math.floor(date.v):null,source,issues});
+  records.push({...Object.fromEntries(Object.entries(values).map(([k,v])=>[k,text(v)])),qty,date:day,source,issues});
  }
  return {filename:input.filename,records};
 }
-function enrich({filename,comparison=[],current,previous,purchase,directory,seriesByCode,byMaterial=false,kind='purchase'}){
- const receipt=kind==='receipt',range=dateRange(filename),label=receipt?'采购入库单数量':'新增采购订单';
- if(receipt&&range)range.label=range.label.replace(/新增采购订单$/,label);
+function enrich({filename,comparison=[],current,previous,purchase,directory,seriesByCode,byMaterial=false,kind='purchase',showPeriodColumns=false}){
+ const receipt=kind==='receipt',linkedDocument=kind!=='purchase',range=dateRange(filename),source=sources[kind];
+ const label=source.column;
+ if(range)range.label=range.label.replace(/新增采购订单$/,label);
  const base=byMaterial?C.MATERIAL_SERIES_COLUMNS:C.SERIES_COLUMNS;
  const quantityAt=base.indexOf('备注'),groupSize=base.indexOf('上期未交付数据');
- if(!range&&!purchase)return {columns:base,rows:comparison,issues:[],reviewIssues:[],stats:{},range};
+ if(!range&&!purchase&&!showPeriodColumns)return {columns:base,rows:comparison,issues:[],reviewIssues:[],stats:{},range};
  const columns=[...base.slice(0,quantityAt),range?.label||label+'（日期待确认）',...base.slice(quantityAt)];
  const issues=[],stats={periodRows:0,matchedRows:0,unmatchedRows:0,uncertainRows:0},totals=new Map(),uncertain=new Set(),receiptIssues=new Map();
  const currentLinkedIssues=new Set();let includeReview=()=>true;
@@ -94,8 +108,8 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
   return [...row.slice(0,quantityAt),placeholder?cell(placeholder):uncertain.has(k)?cell('待核对'):numeric(totals.get(k)),...tail];
  }),issues,reviewIssues:issues.filter(includeReview),stats,range});
  if(!range){issues.push({source:filename,reason:'文件名中没有唯一有效日期区间，请使用例如2026.11.13-11.19'});return finish('日期待确认');}
- if(!purchase)return finish(receipt?'未上传采购入库单':'未上传采购订单');
- if(purchase.error){issues.push({source:purchase.filename,reason:purchase.error});return finish(receipt?'入库文件待核对':'采购文件待核对');}
+ if(!purchase)return finish('未上传'+source.name);
+ if(purchase.error){issues.push({source:purchase.filename,reason:purchase.error});return finish(kind==='notice'?'收料通知单待核对':receipt?'入库文件待核对':'采购文件待核对');}
  let catalog,owners=new Map();
  try{
   catalog=Check.supplierDirectory(directory);
@@ -129,16 +143,18 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
    if(matches.some(e=>!sameSupplier(record.supplier,e.labels[3])||record.department&&norm(record.department)!=='NA'&&!department(record.department,e.labels)||record.buyer&&norm(record.buyer)!==norm(e.labels[0])||record.channel&&norm(record.channel)!==norm(e.labels[2])||series&&norm(series)!==norm(e.labels[4])||supplierOwners&&!supplierOwners.has(e.labels[0]))){reason='同单号和物料的供应商、采购下单人、事业部／渠道或系列信息冲突或对应关系未确认，请核实分工明细';}
   }else{
    const complete=record.buyer&&record.channel&&record.series;
-   matches=all.filter(e=>(!byMaterial&&!receipt&&complete||e.code===norm(record.code))&&consistent(e)&&(receipt&&!record.department||department(record.department,e.labels)));
+   matches=all.filter(e=>(!byMaterial&&!linkedDocument&&complete||e.code===norm(record.code))&&consistent(e)&&(linkedDocument&&!record.department||department(record.department,e.labels)));
    if(supplierOwners?.size>1)reason='供应商分工明细对应多个采购下单人，归属待核对';
   }
   const candidates=[...new Set(matches.map(e=>key(e.labels)))];
   if(candidates.length!==1||record.issues.length||reason){
    if(candidates.length)stats.uncertainRows++;else stats.unmatchedRows++;
-   recordIssue({source:record.source,order:record.order,...(receipt?{document:record.document}:{}),code:record.code,supplier:record.supplier,qty:record.qty,reason:[...record.issues,reason||(!candidates.length?'未找到供应商、物料和事业部／渠道一致的系列分组':'对应多个系列分组，未分配数量')].filter(Boolean).join('；')},candidates,currentMatches.length>0);continue;
+   if(!reason&&!candidates.length)reason='未找到供应商、物料和事业部／渠道一致的系列分组';
+   if(!reason&&candidates.length>1)reason='对应多个系列分组，未分配数量';
+   recordIssue({source:record.source,order:record.order,...(linkedDocument?{document:record.document}:{}),code:record.code,supplier:record.supplier,qty:record.qty,reason:[...record.issues,reason].filter(Boolean).join('；')},candidates,currentMatches.length>0);continue;
   }
   const k=candidates[0],beforeTotal=totals.get(k);
-  try{add(totals,k,record.qty);numeric(totals.get(k));stats.matchedRows++;}catch(e){if(beforeTotal)totals.set(k,beforeTotal);else totals.delete(k);stats.uncertainRows++;recordIssue({source:record.source,...(receipt?{document:record.document,order:record.order,supplier:record.supplier,qty:record.qty}:{}),code:record.code,reason:e.message},[k],currentMatches.length>0);}
+  try{add(totals,k,record.qty);numeric(totals.get(k));stats.matchedRows++;}catch(e){if(beforeTotal)totals.set(k,beforeTotal);else totals.delete(k);stats.uncertainRows++;recordIssue({source:record.source,...(linkedDocument?{document:record.document,order:record.order,supplier:record.supplier,qty:record.qty}:{}),code:record.code,reason:e.message},[k],currentMatches.length>0);}
  }
  return finish();
 }
@@ -153,8 +169,23 @@ function add(totals,key,value){
 }
 function numeric(value){
  let {units=0n,scale=0}=value||{};while(scale&&units%10n===0n){units/=10n;scale--;}
- if(units>BigInt(Number.MAX_SAFE_INTEGER))throw Error('数量合计超出精确计算范围');
+ if(units>BigInt(Number.MAX_SAFE_INTEGER)||units< -BigInt(Number.MAX_SAFE_INTEGER))throw Error('数量合计超出精确计算范围');
  return {t:'n',v:Number(units.toString()+'e-'+scale),z:'0'};
+}
+function documentDifference(purchase,receipt,notice){
+ const cells=[purchase,receipt,notice];
+ const missing=cells.filter(c=>c.t!=='n');
+ if(missing.length){
+  if(missing.every(c=>c.v.startsWith('未上传')))return cell([...new Set(missing.map(c=>c.v))].join('、'));
+  return cell('待核对');
+ }
+ const totals=new Map();
+ try{
+  add(totals,'difference',purchase.v);
+  add(totals,'difference',-receipt.v);
+  add(totals,'difference',-notice.v);
+  return numeric(totals.get('difference'));
+ }catch(e){return cell(e.message);}
 }
 function explainedDifference(difference,purchase,receipt){
  const numeric=cell=>cell?.t==='n'&&typeof cell.v==='number'&&Number.isFinite(cell.v);
@@ -162,5 +193,5 @@ function explainedDifference(difference,purchase,receipt){
  const quantity=difference.v>0?purchase:receipt;
  return numeric(quantity)&&quantity.v===Math.abs(difference.v);
 }
-return {dateRange,parse,enrich,explainedDifference};
+return {dateRange,parse,enrich,documentDifference,explainedDifference};
 });

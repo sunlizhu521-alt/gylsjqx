@@ -150,3 +150,24 @@ test('采购订单待核对仍保持原判断，不混入采购入库核对说�
  const result=P.enrich({filename:FILENAME,current:now,comparison,purchase:P.parse(source)});
  assert.equal(result.rows[0][8].v,'待核对');assert.equal(result.rows[0][10].v,'原采购差异原因');
 });
+
+test('收料通知按源采购单和物料归组；同一物料的多个归属、异常日期或数量可追溯',()=>{
+ const now=current([{}, {'系列':'AX35','采购订单号':'CGDD000002'}]),comparison=C.seriesComparison(null,now,true);
+ function calculate(order,qty=8,date='2026-11-19 23:59:59'){
+  const headers=['业务日期','源单编号','单据编号','供应商','物料编码','收料数量','未入库数量'];
+  const source=input([Object.fromEntries(headers.map((h,i)=>[h,[date,order,'CGDD000002','迈锐','001',qty,2][i]]))],headers);
+  return P.enrich({kind:'notice',filename:FILENAME,current:now,comparison,byMaterial:true,purchase:P.parse(source,'notice')});
+ }
+ const assigned=calculate('CGDD015712');assert.equal(assigned.columns[9],'11.13-11.19新增收料通知单数量');assert.deepEqual(assigned.rows.map(row=>row[9].v),[8,0]);
+ const ambiguous=calculate('');assert.deepEqual(ambiguous.rows.map(row=>row[9].v),['待核对','待核对']);assert.match(ambiguous.reviewIssues[0].reason,/多个系列分组/);
+ for(const [qty,date]of [[null,'2026-11-19'],[-1,'2026-11-19'],[2,'无日期'],[2,'2026-11']]){
+  const result=calculate('CGDD015712',qty,date);assert.equal(result.rows[0][9].v,'待核对');assert.match(result.reviewIssues[0].source,/!F2$/);
+ }
+});
+
+test('单据差异按精确数量计算，未上传和异常状态不参与减法',()=>{
+ const n=v=>({t:'n',v});
+ for(const [p,r,s,d]of [[150,60,100,-10],[0.3,0.1,0.2,0],[0,0,0,0],[0,0.11,0.01,-0.12]])assert.deepEqual(P.documentDifference(n(p),n(r),n(s)),{t:'n',v:d,z:'0'});
+ assert.equal(P.documentDifference(n(1),n(0),cell('未上传收料通知单')).v,'未上传收料通知单');
+ assert.equal(P.documentDifference(n(1),cell('待核对'),n(9)).v,'待核对');
+});

@@ -5,44 +5,27 @@ function showFileReference(name,message,savedAt){
  $('file-reference').textContent=(name?'当前文件：'+name+'\n':'')+message+(savedAt?'\n处理时间：'+new Date(savedAt).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',hour12:false}):'');
 }
 $('choose-file').onclick=()=>{if(!$('file').disabled&&!busy)$('file').click();};
-const purchaseInput=$('purchase-file'),purchaseReference=$('purchase-reference'),purchaseClear=$('purchase-clear');
-let purchaseData=null,purchaseBusy=false,seriesBase=[],seriesPrevious=null,rawCurrent=null,rawPrevious=null;
-purchaseInput.disabled=false;
-purchaseInput.onchange=async()=>{
- const file=purchaseInput.files[0];if(!file)return;
- purchaseBusy=true;updateDownloads();purchaseClear.hidden=true;purchaseReference.textContent='正在读取采购订单：'+file.name;
- try{
-  if(!/\.(xlsx|xls)$/i.test(file.name))throw Error('请选择 .xlsx 或 .xls 文件');
-  if(!file.size)throw Error('文件为空');
-  if(file.size>60*1024*1024)throw Error('文件超过60MB，请缩小后重试');
-  const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellNF:true,cellFormula:true});
-  if(!book.SheetNames?.length)throw Error('文件中没有工作表');
-  purchaseData=FulfillmentPurchase.parse({filename:file.name,book});
-  purchaseReference.textContent=file.name+'\n引用时间：'+new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',hour12:false})+'\n已读取 '+purchaseData.records.length+' 条采购明细。';
-  purchaseClear.hidden=false;
- }catch(e){purchaseData={filename:file.name,error:e.message,records:[]};purchaseInput.value='';purchaseReference.textContent='采购订单读取失败：'+file.name+'；'+e.message;purchaseClear.hidden=false;}
- finally{purchaseBusy=false;if(result)render();updateDownloads();}
-};
-purchaseClear.onclick=()=>{purchaseData=null;purchaseInput.value='';purchaseReference.textContent='尚未选择采购订单';purchaseClear.hidden=true;if(result)render();};
-const receiptInput=$('receipt-file'),receiptReference=$('receipt-reference'),receiptClear=$('receipt-clear');
-let receiptData=null,receiptBusy=false;
-receiptInput.disabled=false;
-receiptInput.onchange=async()=>{
- const file=receiptInput.files[0];if(!file)return;
- receiptBusy=true;updateDownloads();receiptClear.hidden=true;receiptReference.textContent='正在读取采购入库单：'+file.name;
- try{
-  if(!/\.(xlsx|xls)$/i.test(file.name))throw Error('请选择 .xlsx 或 .xls 文件');
-  if(!file.size)throw Error('文件为空');
-  if(file.size>60*1024*1024)throw Error('文件超过60MB，请缩小后重试');
-  const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellNF:true,cellFormula:true});
-  if(!book.SheetNames?.length)throw Error('文件中没有工作表');
-  receiptData=FulfillmentPurchase.parse({filename:file.name,book},'receipt');
-  receiptReference.textContent=file.name+'\n引用时间：'+new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',hour12:false})+'\n已读取 '+receiptData.records.length+' 条入库明细。';
-  receiptClear.hidden=false;
- }catch(e){receiptData={filename:file.name,error:e.message,records:[]};receiptInput.value='';receiptReference.textContent='采购入库单读取失败：'+file.name+'；'+e.message;receiptClear.hidden=false;}
- finally{receiptBusy=false;if(result)render();updateDownloads();}
-};
-receiptClear.onclick=()=>{receiptData=null;receiptInput.value='';receiptReference.textContent='尚未选择采购入库单';receiptClear.hidden=true;if(result)render();};
+let seriesBase=[],seriesPrevious=null,rawCurrent=null,rawPrevious=null;
+const periodSources=[['purchase','采购订单','采购'],['receipt','采购入库单','入库'],['notice','收料通知单','收料通知']].map(([kind,name,detail])=>{
+ const input=$(kind+'-file'),reference=$(kind+'-reference'),clear=$(kind+'-clear');
+ const slot={kind,input,clear,data:null,busy:false};
+ input.onchange=async()=>{
+  const file=input.files[0];if(!file)return;
+  slot.busy=true;updateDownloads();clear.hidden=true;reference.textContent='正在读取'+name+'：'+file.name;
+  try{
+   if(!/\.(xlsx|xls)$/i.test(file.name))throw Error('请选择 .xlsx 或 .xls 文件');
+   if(!file.size)throw Error('文件为空');
+   if(file.size>60*1024*1024)throw Error('文件超过60MB，请缩小后重试');
+   const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellNF:true,cellFormula:true});
+   if(!book.SheetNames?.length)throw Error('文件中没有工作表');
+   slot.data=FulfillmentPurchase.parse({filename:file.name,book},kind);
+   reference.textContent=file.name+'\n引用时间：'+new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',hour12:false})+'\n已读取 '+slot.data.records.length+' 条'+detail+'明细。';
+  }catch(e){slot.data={filename:file.name,error:e.message,records:[]};input.value='';reference.textContent=name+'读取失败：'+file.name+'；'+e.message;}
+  finally{slot.busy=false;clear.hidden=false;if(result)render();updateDownloads();}
+ };
+ clear.onclick=()=>{slot.data=null;input.value='';reference.textContent='尚未选择'+name;clear.hidden=true;if(result)render();};
+ return slot;
+});
 const divisionInput=$('supplier-division-file'),divisionReference=$('supplier-division-reference'),divisionClear=$('supplier-division-clear');
 let supplierDivision=null,divisionCachePresent=false,divisionBusy=true;
 function checkDivisionFile(file){
@@ -137,10 +120,9 @@ function rememberDownload({base,version}){
 }
 const divisionResult=division=>{const rows=[],sources=[];for(const [i,row]of(result?.rows||[]).entries())if(String(row[C.COLUMNS.indexOf('事业部')]?.v??'').trim()===division){rows.push(row);sources.push(result.sources?.[i]);}return {rows,sources};};
 function updateDownloads(){
- const loading=busy||$('file').disabled||purchaseBusy||receiptBusy||divisionBusy||dimensionSlots.some(slot=>slot.busy),blocked=loading||!validation?.passed;
+ const loading=busy||$('file').disabled||periodSources.some(slot=>slot.busy)||divisionBusy||dimensionSlots.some(slot=>slot.busy),blocked=loading||!validation?.passed;
  $('choose-file').disabled=loading;
- purchaseInput.disabled=loading;purchaseClear.disabled=loading;
- receiptInput.disabled=loading;receiptClear.disabled=loading;
+ for(const slot of periodSources){slot.input.disabled=loading;slot.clear.disabled=loading;}
  divisionInput.disabled=loading;divisionClear.disabled=loading;
  for(const slot of dimensionSlots){slot.input.disabled=loading;slot.clear.disabled=loading;}
  $('download').disabled=blocked||!result||!sourceBytes;
@@ -156,28 +138,34 @@ function render(){
  // Reclassify both comparison views consistently without changing either stored source snapshot.
  result={...FulfillmentDimensions.apply(rawCurrent,dimensions)};
  seriesPrevious=FulfillmentDimensions.apply(rawPrevious,dimensions);
- seriesBase=validation?.passed?C.seriesComparison(seriesPrevious,result,true):[];
+ seriesBase=validation?.passed?C.seriesComparison(seriesPrevious,result,true,periodSources.every(slot=>slot.data&&!slot.data.error)):[];
  result.differences=validation?.passed?C.difference(seriesPrevious,result):[];
  result.seriesComparison=seriesBase;
  result.review=C.reviewRows(result,validation);
- const directory=supplierDivision&&(purchaseData||receiptData)?{filename:supplierDivision.name,book:XLSX.read(supplierDivision.bytes,{type:'array',cellNF:true,cellFormula:true})}:null;
- const purchase=validation?.passed?FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:purchaseData,directory,byMaterial:true,seriesByCode:dimensions.product?.seriesByCode}):null;
- const receipt=validation?.passed?FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:receiptData,directory,byMaterial:true,seriesByCode:dimensions.product?.seriesByCode,kind:'receipt'}):null;
- const purchaseReview=purchase?.reviewIssues||[],receiptReview=receipt?.reviewIssues||[];
+ const hasPeriodSource=periodSources.some(slot=>slot.data);
+ const directory=supplierDivision&&hasPeriodSource?{filename:supplierDivision.name,book:XLSX.read(supplierDivision.bytes,{type:'array',cellNF:true,cellFormula:true})}:null;
+ const comparisons=validation?.passed?periodSources.map(slot=>FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:slot.data,directory,byMaterial:true,seriesByCode:dimensions.product?.seriesByCode,kind:slot.kind,showPeriodColumns:hasPeriodSource})):[];
+ const [purchase,receipt,notice]=comparisons;
+ const purchaseReview=purchase?.reviewIssues||[],receiptReview=receipt?.reviewIssues||[],noticeReview=notice?.reviewIssues||[];
  if(purchase){
   const base=C.MATERIAL_SERIES_COLUMNS,quantityAt=base.indexOf('备注'),afterCode=base.indexOf('物料编码')+1;
-  const additions=[purchase,receipt].filter(source=>source.columns.length>base.length);
-  result.seriesColumns=[...base.slice(0,afterCode),'SKU','名称',...base.slice(afterCode,quantityAt),...additions.map(source=>source.columns[quantityAt]),...base.slice(quantityAt)];
+  const hasColumns=purchase.columns.length>base.length;
+  const headings=hasColumns?[...comparisons.map(source=>source.columns[quantityAt]),'单据差异数量']:[];
+  result.seriesColumns=[...base.slice(0,afterCode),'SKU','名称',...base.slice(afterCode,quantityAt),...headings,...base.slice(quantityAt)];
   result.seriesComparison=seriesBase.flatMap((row,i)=>{
-   const purchaseQty=additions.includes(purchase)?purchase.rows[i][quantityAt]:null;
-   const receiptQty=additions.includes(receipt)?receipt.rows[i][quantityAt]:null;
-   if(FulfillmentPurchase.explainedDifference(row[base.indexOf('差异数量')],purchaseQty,receiptQty))return [];
+   const quantities=hasColumns?comparisons.map(source=>source.rows[i][quantityAt]):[];
+   const docDiff=hasColumns?FulfillmentPurchase.documentDifference(...quantities):null;
+   const delta=row[base.indexOf('差异数量')];
+   const hiddenByFulfillment=delta.v===0||FulfillmentPurchase.explainedDifference(delta,quantities[0],quantities[1]);
+   if(hiddenByFulfillment&&!(docDiff?.t==='n'&&docDiff.v!==0))return [];
    const item=dimensions.product?.detailsByCode.get(row[afterCode-1].v);
    const details=[item?.sku,item?.name].map(value=>({t:'s',v:value||'',z:'@'}));
-   return [[...row.slice(0,afterCode),...details,...row.slice(afterCode,quantityAt),...additions.map(source=>source.rows[i][quantityAt]),row[quantityAt],receipt.rows[i].at(-1)]];
+   if(docDiff)quantities.push(docDiff);
+   return [[...row.slice(0,afterCode),...details,...row.slice(afterCode,quantityAt),...quantities,row[quantityAt],receipt.rows[i].at(-1)]];
   });
   result.review.push(...purchaseReview.map(issue=>C.REVIEW_COLUMNS.map(column=>({t:'s',v:({'核对类型':'新增采购数量','来源工作表':'采购订单','来源位置':issue.source,'物料编码':issue.code,'核对字段':'采购日期／采购数量／系列归属','原值':[issue.supplier,issue.order,issue.qty==null?'':'采购数量 '+issue.qty].filter(Boolean).join('；'),'结果':'待核对','需要处理':issue.reason})[column]||'',z:'@'}))));
   result.review.push(...receiptReview.map(issue=>C.REVIEW_COLUMNS.map(column=>({t:'s',v:({'核对类型':'采购入库数量','来源工作表':'采购入库单','来源位置':issue.source,'物料编码':issue.code,'核对字段':'入库日期／实收数量／系列归属','原值':[issue.supplier,issue.document,issue.order,issue.qty==null?'':'实收数量 '+issue.qty].filter(Boolean).join('；'),'结果':'待核对','需要处理':issue.reason})[column]||'',z:'@'}))));
+  result.review.push(...noticeReview.map(issue=>C.REVIEW_COLUMNS.map(column=>({t:'s',v:({'核对类型':'收料通知数量','来源工作表':'收料通知单','来源位置':issue.source,'物料编码':issue.code,'核对字段':'收料日期／通知数量／系列归属','原值':[issue.supplier,issue.document,issue.order,issue.qty==null?'':'通知数量 '+issue.qty].filter(Boolean).join('；'),'结果':'待核对','需要处理':issue.reason})[column]||'',z:'@'}))));
  }
  const number=value=>value==null?'待核验':C.formatCell({t:'n',v:Number(value),z:'0'});
  const groupedIssues=new Map();
@@ -195,14 +183,17 @@ function render(){
  const table=(columns,rows)=>'<table><thead><tr>'+columns.map(v=>'<th>'+esc(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(0,100).map(row=>'<tr>'+row.map(c=>'<td>'+esc(C.formatCell(c))+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
  $('seriesComparisonSection').hidden=!purchase;
  if(purchase){
-  $('series-filter-status').textContent=`已隐藏 ${seriesBase.length-result.seriesComparison.length} 条差异与采购或入库数量一致的记录，剩余 ${result.seriesComparison.length} 条。数量按原始精确值比较，整数格式仅用于显示。`;
+  $('series-filter-status').textContent=`已隐藏 ${seriesBase.length-result.seriesComparison.length} 条未交付数量无变化或已由采购、入库数量解释的记录，显示 ${result.seriesComparison.length} 条。数量按原始精确值比较，整数格式仅用于显示。`;
   $('series-preview').innerHTML=table(result.seriesColumns,result.seriesComparison);
-  $('purchase-status').textContent=(purchase.range?`采购日期范围：${purchase.range.start} 至 ${purchase.range.end}（含首尾）。`:'履约文件名需要包含日期区间，例如2026.11.13-11.19。')+(purchaseData?`已对应 ${purchase.stats.matchedRows||0} 条采购明细；${purchaseReview.length} 项待核对，来源见下方。`:'请上传采购订单后统计新增采购数量；刷新后需重新选择采购订单。');
+  $('purchase-status').textContent=(purchase.range?`采购日期范围：${purchase.range.start} 至 ${purchase.range.end}（含首尾）。`:'履约文件名需要包含日期区间，例如2026.11.13-11.19。')+(periodSources[0].data?`已对应 ${purchase.stats.matchedRows||0} 条采购明细；${purchaseReview.length} 项待核对，来源见下方。`:'请上传采购订单后统计新增采购数量；刷新后需重新选择采购订单。');
   $('purchase-issues').innerHTML=table(['来源','单据编号','物料编码','供应商','采购数量','需要处理'],purchaseReview.map(i=>[i.source,i.order,i.code,i.supplier,i.qty,i.reason].map(v=>typeof v==='number'?{t:'n',v,z:'0'}:{v:v??''})));
   $('purchase-issues-details').hidden=!purchaseReview.length;
-  $('receipt-status').textContent=(receipt.range?`入库日期范围：${receipt.range.start} 至 ${receipt.range.end}（含首尾）。`:'履约文件名需要包含日期区间，例如2026.11.13-11.19。')+(receiptData?`已对应 ${receipt.stats.matchedRows||0} 条入库明细；${receiptReview.length} 项待核对，来源见下方。`:'请上传采购入库单后统计本期实收数量；刷新后需重新选择采购入库单。');
+  $('receipt-status').textContent=(receipt.range?`入库日期范围：${receipt.range.start} 至 ${receipt.range.end}（含首尾）。`:'履约文件名需要包含日期区间，例如2026.11.13-11.19。')+(periodSources[1].data?`已对应 ${receipt.stats.matchedRows||0} 条入库明细；${receiptReview.length} 项待核对，来源见下方。`:'请上传采购入库单后统计本期实收数量；刷新后需重新选择采购入库单。');
   $('receipt-issues').innerHTML=table(['来源','入库单号','采购订单号','物料编码','供应商','实收数量','需要处理'],receiptReview.map(i=>[i.source,i.document,i.order,i.code,i.supplier,i.qty,i.reason].map(v=>typeof v==='number'?{t:'n',v,z:'0'}:{v:v??''})));
   $('receipt-issues-details').hidden=!receiptReview.length;
+  $('notice-status').textContent=periodSources[2].data?'收料通知单已对应 '+(notice.stats.matchedRows||0)+' 条明细，'+noticeReview.length+' 项待核对。':'尚未上传收料通知单。';
+  $('notice-issues').innerHTML=table(['来源','收料通知单号','采购订单号','物料编码','供应商','通知数量','需要处理'],noticeReview.map(i=>[i.source,i.document,i.order,i.code,i.supplier,i.qty,i.reason].map(v=>typeof v==='number'?{t:'n',v,z:'0'}:{v:v??''})));
+  $('notice-issues-details').hidden=!noticeReview.length;
  }
  $('preview').innerHTML=table(C.SUMMARY_COLUMNS,C.summaryRows(result.rows,result.sources));$('diff-preview').innerHTML=validation?.passed?table(C.DIFF_COLUMNS,result.differences):'<p>本次数量未通过校验，未更新历史和差异。</p>';
  $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)&&row[12].v==='需核对').length} 项；${result.dimensionReview?'已按上传维度表更新可确定的归属，离职人员及归属不唯一的记录保留原值。':'沿用履约表的事业部和渠道。'}${result.productReview?'商品系列需核对 '+result.productReview.length+' 项。':''}核对表包含更新依据和全部数量校验结果，页面预览前 100 条。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
