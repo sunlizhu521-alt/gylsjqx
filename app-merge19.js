@@ -12,7 +12,7 @@ const tools = [
   { id: 'kingdee-purchase', icon: '采', title: '金蝶采购订单和采购入库单', status: '可用', desc: '按月汇总采购和入库数量，关联订单核对交货日期，维度文件可缓存。', href: 'kingdee-purchase.html' },
   { id: 'supplier-balances', icon: '往', title: '供应商往来款分析', status: '可用', desc: '汇总供应商采购应付金额和入库数量，按金额分档并追溯来源。', href: 'supplier-balances.html' },
   { id: 'product-dimension', icon: '维', title: '维护商品维度表', status: '可用', desc: '学习已有商品资料，补全空白分类并更新日期公式；可选追加新物料。', href: 'product-dimension.html' },
-  { id: 'fulfillment-check', icon: '核', title: '订单履约表核对', status: '可用', desc: '核对采购订单与四位跟单员的未交付数量，导出差异并保留原表。', href: 'fulfillment-check.html' },
+  { id: 'fulfillment-check', icon: '核', title: '金蝶与订单履约比对', status: '可用', desc: '核对采购订单与四位跟单员的未交付数量，导出差异并保留原表。', href: 'fulfillment-check.html' },
   { id: 'fulfillment', icon: '履', title: '订单履约表整理', status: '可用', desc: '合并徐英、操思敏、邢芳芳、李奇的履约明细，校验六项数量并统一日期格式。', href: 'fulfillment.html' },
   { id: 'contract', icon: '合', title: '合同生成', status: '可用', desc: '上传订单与合同模板，确认字段映射后在浏览器本地生成合同。', href: 'contract.html' },
   { id: 'payment', icon: '付', title: '每周付款申请单整理', status: '可用', desc: '按付款主体整理明细，优先一页 A4，明细较多时清晰分页，导出 Word 和 PDF。' },

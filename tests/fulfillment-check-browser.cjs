@@ -6,7 +6,7 @@ function fixture(kind){const b=X.utils.book_new();if(kind==='purchase'){X.utils.
 const purchase=fixture('purchase'),fulfillment=fixture('fulfillment');
 async function upload(scope,kind,data=kind==='purchase'?purchase:fulfillment){await scope.locator('#'+kind+'File:not([disabled])').setInputFiles({name:kind+'.xlsx',mimeType:mime,buffer:data});}
 async function ready(scope){await scope.locator('#download:not([disabled])').waitFor();}
-async function download(page,scope,version){const wait=page.waitForEvent('download');await scope.locator('#download').click();const file=await wait,chunks=[];for await(const chunk of await file.createReadStream())chunks.push(chunk);assert.match(file.suggestedFilename(),new RegExp('^订单履约表核对-\\d{4}-\\d{2}-\\d{2}-V'+version+'\\.xlsx$'));return Buffer.concat(chunks);}
+async function download(page,scope,version){const wait=page.waitForEvent('download');await scope.locator('#download').click();const file=await wait,chunks=[];for await(const chunk of await file.createReadStream())chunks.push(chunk);assert.match(file.suggestedFilename(),new RegExp('^金蝶与订单履约比对-\\d{4}-\\d{2}-\\d{2}-V'+version+'\\.xlsx$'));return Buffer.concat(chunks);}
 (async()=>{
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
 try{

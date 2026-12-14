@@ -55,7 +55,7 @@ $('download').onclick=async()=>{
   const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());let versions={};
   try{const saved=JSON.parse(localStorage.getItem(versionKey)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))versions=saved;}catch(_){}
   const old=Number(versions[date]),version=Math.max(Number.isSafeInteger(old)&&old>=0?old:0,memoryVersions[date]||0)+1;if(!Number.isSafeInteger(version))throw Error('版本号无效，请核实浏览器保存的版本');
-  const name=`订单履约表核对-${date}-V${version}.xlsx`;url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();memoryVersions[date]=version;
+  const name=`金蝶与订单履约比对-${date}-V${version}.xlsx`;url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();memoryVersions[date]=version;
   let saved=true;try{localStorage.setItem(versionKey,JSON.stringify({...versions,[date]:version}));}catch(_){saved=false;}
   $('status').textContent='已生成：'+name+(saved?'':'。版本号仅在本页保存。');
  }catch(e){$('status').textContent='导出失败：'+e.message;}finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);busy=false;controls();}
