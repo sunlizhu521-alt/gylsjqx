@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { inflateSync } = require('node:zlib');
 const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const JSZip = require('../vendor/jszip.min.js');
+const { PDFDocument, PDFName, PDFDict, PDFRawStream, PDFNumber, PrintScaling } = require('../vendor/pdf-lib.min.js');
 const UdiCore = require('../udi-core.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -45,6 +46,33 @@ function startStaticServer(dir) {
       const { port } = server.address();
       resolve({ server, url: `http://127.0.0.1:${port}/` });
     });
+  });
+}
+
+async function verifyPdf(filename, sizeIds) {
+  const doc = await PDFDocument.load(await fs.readFile(filename));
+  assert.equal(doc.getPageCount(), sizeIds.length, '每个标签只占一页，所有标签均包含在同一个 PDF 中');
+  assert.equal(doc.catalog.getOrCreateViewerPreferences().getPrintScaling(), PrintScaling.None);
+  return doc.getPages().map((page, i) => {
+    const preset = UdiCore.getSizePreset(sizeIds[i]);
+    assert.ok(Math.abs(page.getWidth() * 25.4 / 72 - preset.widthMm) < 0.00001);
+    assert.ok(Math.abs(page.getHeight() * 25.4 / 72 - preset.heightMm) < 0.00001);
+    const images = page.node.Resources().lookup(PDFName.of('XObject'), PDFDict);
+    assert.equal(images.keys().length, 1, '每页只放置对应的单张标签');
+    const image = images.lookup(images.keys()[0], PDFRawStream);
+    assert.equal(image.dict.lookup(PDFName.of('Width'), PDFNumber).asNumber(), preset.widthPx);
+    assert.equal(image.dict.lookup(PDFName.of('Height'), PDFNumber).asNumber(), preset.heightPx);
+    const pixels = inflateSync(image.contents);
+    const corners = new Set();
+    for (let offset = 0; offset < pixels.length; offset += 3) {
+      if (pixels[offset] < 220 || pixels[offset + 1] > 50 || pixels[offset + 2] > 50) continue;
+      const index = offset / 3;
+      const x = index % preset.widthPx;
+      const y = Math.floor(index / preset.widthPx);
+      corners.add((x < preset.widthPx / 2 ? 'L' : 'R') + (y < preset.heightPx / 2 ? 'T' : 'B'));
+    }
+    assert.equal(corners.size, 4, '下载后每一页都保留该标签四角的标记');
+    return Buffer.from(image.contents);
   });
 }
 
@@ -100,6 +128,13 @@ async function buildSampleUdiPdf(page, { includeText = true } = {}) {
       pdfPage.drawRectangle({ x, y: y + 20, width: 11, height: 7, borderWidth: 0.7, borderColor: rgb(0, 0, 0) });
       pdfPage.drawRectangle({ x: x + 48, y: y + 44, width: 10, height: 7, borderWidth: 0.7, borderColor: rgb(0, 0, 0) });
 
+      // Four red marks surround all the label text and the code, including the outer edges.
+      for (const dx of [-2, 122]) {
+        for (const dy of [0, 65]) {
+          pdfPage.drawRectangle({ x: x + dx, y: y + dy, width: 2, height: 2, color: rgb(1, 0, 0) });
+        }
+      }
+
       if (includeText) {
         pdfPage.drawText('AY05', { x, y: y + 56, size: 8, font: bold, color: rgb(0, 0, 0) });
         pdfPage.drawText('RLD', { x: x + 104, y: y + 57, size: 6, font: bold, color: rgb(0, 0, 0) });
@@ -149,6 +184,8 @@ async function buildSampleUdiPdf(page, { includeText = true } = {}) {
 
     // 1. Test via homepage iframe and tool switching retention
     const page = await context.newPage();
+    const downloads = [];
+    page.on('download', (download) => downloads.push(download.suggestedFilename()));
     page.on('pageerror', (err) => errors.push(err.message));
     await page.route('**/*', (route) => (
       new URL(route.request().url()).origin === new URL(baseUrl).origin
@@ -202,50 +239,40 @@ async function buildSampleUdiPdf(page, { includeText = true } = {}) {
     assert.equal(await frame.locator('#previewGrid .label-card').count(), 5);
     assert.equal(await frame.locator('#archiveName').inputValue(), 'AY05-20260117');
 
-    // Download combined ZIP (both sizes)
+    // Download one PDF containing every label in both exact physical sizes.
     const bothDownloadPromise = page.waitForEvent('download');
     await frame.locator('#downloadBoth').click();
     const bothDownload = await bothDownloadPromise;
-    assert.equal(bothDownload.suggestedFilename(), 'AY05-20260117.zip');
-    const bothZipPath = path.join(outDir, 'AY05-20260117.zip');
-    await bothDownload.saveAs(bothZipPath);
+    assert.equal(bothDownload.suggestedFilename(), 'AY05-20260117.pdf');
+    const bothPath = path.join(outDir, 'AY05-20260117.pdf');
+    await bothDownload.saveAs(bothPath);
+    const combinedImages = await verifyPdf(bothPath, [...Array(5).fill('50x30'), ...Array(5).fill('80x60')]);
+    assert.notDeepEqual(combinedImages[0], combinedImages[1], '各页包含各自的二维码与 SN');
 
-    const bothZip = await JSZip.loadAsync(await fs.readFile(bothZipPath));
-    const entries = Object.keys(bothZip.files).filter((name) => !bothZip.files[name].dir).sort();
-    assert.equal(entries.length, 10, '双尺寸压缩包应包含 2×5 = 10 张 PNG');
-    for (const sn of expectedSns) {
-      const png50 = await bothZip.file(`50×30mm/${sn}.png`).async('uint8array');
-      const info50 = UdiCore.readPngInfo(png50);
-      assert.equal(info50.width, 591);
-      assert.equal(info50.height, 354);
-      assert.equal(info50.dpiX, 300);
-      assert.equal(info50.dpiY, 300);
-
-      const png80 = await bothZip.file(`80×60mm/${sn}.png`).async('uint8array');
-      const info80 = UdiCore.readPngInfo(png80);
-      assert.equal(info80.width, 945);
-      assert.equal(info80.height, 709);
-      assert.equal(info80.dpiX, 300);
-      assert.equal(info80.dpiY, 300);
-    }
-
-    // Verify exported PNG pixels are distinct per SN (each label has its own DataMatrix + SN)
-    const first50 = await bothZip.file(`50×30mm/${expectedSns[0]}.png`).async('uint8array');
-    const second50 = await bothZip.file(`50×30mm/${expectedSns[1]}.png`).async('uint8array');
-    assert.notDeepEqual(Buffer.from(first50), Buffer.from(second50));
-
-    // Download single size 50x30mm ZIP
+    // Each single-size download still includes all labels, in their original order.
     const single50Promise = page.waitForEvent('download');
     await frame.locator('#download50x30').click();
     const single50 = await single50Promise;
-    assert.equal(single50.suggestedFilename(), 'AY05-20260117-50×30mm.zip');
-    const single50Path = path.join(outDir, 'single-50x30.zip');
+    assert.equal(single50.suggestedFilename(), 'AY05-20260117-50×30mm.pdf');
+    const single50Path = path.join(outDir, 'single-50x30.pdf');
     await single50.saveAs(single50Path);
-    const zip50 = await JSZip.loadAsync(await fs.readFile(single50Path));
-    assert.deepEqual(
-      Object.keys(zip50.files).filter((n) => !zip50.files[n].dir).sort(),
-      expectedSns.map((sn) => `${sn}.png`),
-    );
+    assert.deepEqual(await verifyPdf(single50Path, Array(5).fill('50x30')), combinedImages.slice(0, 5));
+
+    const single80Promise = page.waitForEvent('download');
+    await frame.locator('#download80x60').click();
+    const single80 = await single80Promise;
+    assert.equal(single80.suggestedFilename(), 'AY05-20260117-80×60mm.pdf');
+    const single80Path = path.join(outDir, 'single-80x60.pdf');
+    await single80.saveAs(single80Path);
+    assert.deepEqual(await verifyPdf(single80Path, Array(5).fill('80x60')), combinedImages.slice(5));
+
+    const onePromise = page.waitForEvent('download');
+    await frame.locator('#previewGrid .label-card').first().getByRole('button', { name: '下载此标签 PDF' }).click();
+    const one = await onePromise;
+    assert.equal(one.suggestedFilename(), expectedSns[0] + '.pdf');
+    const onePath = path.join(outDir, 'single-label.pdf');
+    await one.saveAs(onePath);
+    assert.deepEqual(await verifyPdf(onePath, ['80x60']), [combinedImages[5]]);
 
     // 2. Test vector-only (outlined/scanned) fallback PDF + batch SN fill
     await frame.locator('#clearFiles').click();
@@ -275,8 +302,41 @@ async function buildSampleUdiPdf(page, { includeText = true } = {}) {
       '261122C0157930015',
     ]);
 
+    const vectorPromise = page.waitForEvent('download');
+    await frame.locator('#downloadBoth').click();
+    const vectorDownload = await vectorPromise;
+    const vectorPath = path.join(outDir, 'outlined-labels.pdf');
+    await vectorDownload.saveAs(vectorPath);
+    await verifyPdf(vectorPath, [...Array(5).fill('50x30'), ...Array(5).fill('80x60')]);
+
+    // Multiple source files share the same output PDF; matching names never remove labels.
+    await frame.locator('#pdfFile').setInputFiles([
+      { name: '合成标签一.pdf', mimeType: 'application/pdf', buffer: textPdfBytes },
+      { name: '合成标签二.pdf', mimeType: 'application/pdf', buffer: textPdfBytes },
+    ]);
+    await frame.locator('#downloadBoth:not([disabled])').waitFor({ timeout: 20000 });
+    assert.equal(await frame.locator('#previewGrid .label-card').count(), 10);
+    const multiPromise = page.waitForEvent('download');
+    await frame.locator('#download50x30').click();
+    const multi = await multiPromise;
+    const multiPath = path.join(outDir, 'multiple-files.pdf');
+    await multi.saveAs(multiPath);
+    const multiImages = await verifyPdf(multiPath, Array(10).fill('50x30'));
+    assert.deepEqual(multiImages.slice(0, 5), multiImages.slice(5));
+
+    await frame.locator('body').evaluate(() => {
+      window.savedPdfLib = window.PDFLib;
+      window.PDFLib = null;
+    });
+    await frame.locator('#downloadBoth').click();
+    await frame.locator('#status').filter({ hasText: 'PDF 导出组件未加载' }).waitFor();
+    assert.equal(await frame.locator('#downloadBoth').isEnabled(), true);
+    await frame.locator('body').evaluate(() => { window.PDFLib = window.savedPdfLib; });
+
+    assert.equal(downloads.length, 6, '六次成功下载应各生成一个文件');
+    assert.ok(downloads.every((name) => name.endsWith('.pdf')));
     assert.deepEqual(errors, [], '运行过程不得出现未捕获页面错误');
-    console.log('PASS UDI tool browser E2E: 4+1 multi-label split, AY05-20260117 zip naming, SN filenames, 50x30mm (591x354@300DPI) & 80x60mm (945x709@300DPI), single-size zip, tab state retention, and outlined-PDF fallback + batch SN fill');
+    console.log('PASS UDI PDF: exact 50x30mm/80x60mm pages, 10-page combined PDF, both single sizes, single-label PDF, image/order preservation, multi-file labels, missing-component recovery, tab retention and outlined-PDF fallback.');
   } finally {
     await browser.close();
     if (ownServer) ownServer.server.close();

@@ -57,7 +57,7 @@
   <main>
     <a href="index.html">← 返回工具箱</a>
     <h1>UDI工具</h1>
-    <p>上传 UDI 多标签 PDF，自动识别切分每张标签，等比适配 50×30mm 与 80×60mm（300 DPI 无损 PNG），保留原二维码不重生成、不变形，按 SN 命名并打包 ZIP 下载。</p>
+    <p>上传 UDI 标签 PDF，选择 50×30mm 或 80×60mm。工具逐张提取完整标签，每页放一张，每次下载生成一个 PDF。</p>
 
     <section>
       <h2>1. 上传 UDI PDF 文件</h2>
@@ -69,7 +69,7 @@
 
       <div class="controls-grid">
         <label class="field">
-          <span>压缩包名称（自动取左上角型号-日期）</span>
+          <span>PDF 文件名称（自动取左上角型号-日期）</span>
           <input id="archiveName" type="text" placeholder="例如：AY05-20260117" disabled>
         </label>
         <div class="field">
@@ -86,9 +86,9 @@
       </div>
 
       <div class="actions">
-        <button id="downloadBoth" class="primary" disabled>一键下载两种尺寸压缩包（ZIP）</button>
-        <button id="download50x30" disabled>仅下载 50×30mm（ZIP）</button>
-        <button id="download80x60" disabled>仅下载 80×60mm（ZIP）</button>
+        <button id="downloadBoth" class="primary" disabled>合并下载两种尺寸（一个 PDF）</button>
+        <button id="download50x30" disabled>下载全部 50×30mm（一个 PDF）</button>
+        <button id="download80x60" disabled>下载全部 80×60mm（一个 PDF）</button>
         <button id="clearFiles" disabled>清空文件</button>
       </div>
 
@@ -96,9 +96,9 @@
 
       <details>
         <summary>查看输出规范与使用说明</summary>
-        <p>1. 输出尺寸均按 <strong>300 DPI</strong> 无损 PNG 生成，并写入 PNG 物理打印尺寸（pHYs 元数据）：<strong>50×30mm = 591×354 px</strong>，<strong>80×60mm = 945×709 px</strong>。</p>
+        <p>1. PDF 每页一张标签，页面物理尺寸为 <strong>50×30mm</strong> 或 <strong>80×60mm</strong>。图片按约300 DPI生成并无损嵌入，分别为591×354 px、945×709 px；打印请选择<strong>实际大小／100%</strong>，不要适应纸张缩放。</p>
         <p>2. 每个标签直接从原 PDF 高分辨率渲染并裁切，严格等比居中放置，<strong>原始二维码完全保留、不重新生成、不拉伸变形</strong>。</p>
-        <p>3. 单张图片自动命名为 SN 后的序列号（如 <code>261122C0157930001.png</code>），可在下方核对或修改；一键下载两种尺寸的压缩包默认为 <code>型号-日期.zip</code>（如 <code>AY05-20260117.zip</code>），内含 <code>50×30mm/</code> 和 <code>80×60mm/</code> 两个文件夹。</p>
+        <p>3. 合并文件默认为 <code>型号-日期.pdf</code>（如 <code>AY05-20260117.pdf</code>）。例如原稿有 5 张标签，选一种尺寸会生成 5 页。两种尺寸一起下载时，同一文件先放 5 页 50×30mm，再放 5 页 80×60mm。各组按上传文件和标签的原顺序排列。也可只下载一种尺寸的全部标签，或按SN名称下载单张PDF。修改名称只影响文件名，不改原标签内容。</p>
         <p>4. 全程仅在当前浏览器本地处理，不上传服务器；原 PDF 文件不会被修改。</p>
       </details>
     </section>
@@ -122,8 +122,8 @@
     </section>
   </main>
 
-  <script src="vendor/jszip.min.js"></script>
-  <script src="udi-core.js?v=udi-20261210"></script>
-  <script src="udi-tool.js?v=udi-20261210" onerror="document.getElementById('status').textContent='UDI 工具加载失败，请刷新页面重试。'"></script>
+  <script src="vendor/pdf-lib.min.js"></script>
+  <script src="udi-core.js?v=udi-20261214"></script>
+  <script src="udi-tool.js?v=udi-20261214" onerror="document.getElementById('status').textContent='UDI 工具加载失败，请刷新页面重试。'"></script>
 </body>
 </html>

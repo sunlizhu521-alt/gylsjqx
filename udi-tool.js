@@ -187,15 +187,14 @@
     return out;
   }
 
-  async function canvasToDpiPngBytes(canvas) {
+  async function canvasToPngBytes(canvas) {
     const blob = await new Promise((resolve, reject) => {
       canvas.toBlob((result) => {
         if (result) resolve(result);
         else reject(new Error('PNG 图像生成失败'));
       }, 'image/png');
     });
-    const raw = new Uint8Array(await blob.arrayBuffer());
-    return C.injectPngDpi(raw, C.DPI);
+    return blob.arrayBuffer();
   }
 
   function triggerBlobDownload(blob, filename) {
@@ -222,8 +221,8 @@
 
     const archive = C.sanitizeFilename($('archiveName').value || state.archiveName, 'UDI标签');
     $('downloadBoth').textContent = hasLabels
-      ? `一键下载两种尺寸压缩包（${archive}.zip）`
-      : '一键下载两种尺寸压缩包（ZIP）';
+      ? `合并下载两种尺寸（${archive}.pdf）`
+      : '合并下载两种尺寸（一个 PDF）';
 
     const preset = C.getSizePreset(state.activeSize);
     $('sizeSpecPill').textContent = `当前预览：${preset.label}（${preset.widthPx}×${preset.heightPx} px · ${C.DPI} DPI）`;
@@ -233,7 +232,9 @@
       const active = btn.dataset.size === state.activeSize;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
+      btn.disabled = state.busy;
     });
+    document.querySelectorAll('#previewGrid input, #previewGrid button, #batchSnBar input, #batchSnBar button').forEach((el) => { el.disabled = state.busy; });
   }
 
   function renderPreviewCards() {
@@ -278,7 +279,7 @@
       });
       const ext = document.createElement('span');
       ext.className = 'ext';
-      ext.textContent = '.png';
+      ext.textContent = '.pdf';
       nameRow.append(input, ext);
 
       const meta = document.createElement('div');
@@ -286,13 +287,13 @@
       const hint = document.createElement('span');
       hint.className = 'dup-hint';
       hint.textContent = resolved[idx].duplicated
-        ? `重名将自动导出为 ${resolved[idx].unique}.png`
-        : `导出名：${resolved[idx].unique}.png`;
+        ? `单张下载名：${resolved[idx].unique}.pdf（已区分重名）`
+        : `单张下载名：${resolved[idx].unique}.pdf`;
 
       const singleBtn = document.createElement('button');
       singleBtn.type = 'button';
-      singleBtn.textContent = '下载此图';
-      singleBtn.addEventListener('click', () => downloadSingleLabel(idx));
+      singleBtn.textContent = '下载此标签 PDF';
+      singleBtn.addEventListener('click', () => downloadPdf(state.activeSize, idx));
 
       meta.append(hint, singleBtn);
       card.append(head, box, nameRow, meta);
@@ -306,8 +307,8 @@
       const hint = card.querySelector('.dup-hint');
       if (!hint || !resolved[idx]) return;
       hint.textContent = resolved[idx].duplicated
-        ? `重名将自动导出为 ${resolved[idx].unique}.png`
-        : `导出名：${resolved[idx].unique}.png`;
+        ? `单张下载名：${resolved[idx].unique}.pdf（已区分重名）`
+        : `单张下载名：${resolved[idx].unique}.pdf`;
     });
   }
 
@@ -441,7 +442,7 @@
 
       const summaryParts = [
         `共解析 ${totalPages} 页，识别 ${allLabels.length} 张 UDI 标签`,
-        `压缩包名：${state.archiveName}.zip`,
+        `合并 PDF 名称：${state.archiveName}.pdf`,
       ];
       if (missingSnCount > 0) {
         summaryParts.push(`其中 ${missingSnCount} 张未识别到 SN 文本（可能为图片/转曲 PDF），可在下方手工修改或批量填充文件名`);
@@ -458,76 +459,69 @@
     }
   }
 
-  async function downloadSingleLabel(idx) {
-    const label = state.labels[idx];
-    if (!label || state.busy) return;
-    try {
-      const resolved = C.resolveUniqueFilenames(state.labels.map((item) => item.filename));
-      const name = `${resolved[idx].unique}.png`;
-      const marginMm = state.margins[state.activeSize];
-      const canvas = renderSizedCanvas(label.cropCanvas, state.activeSize, marginMm);
-      const pngBytes = await canvasToDpiPngBytes(canvas);
-      triggerBlobDownload(new Blob([pngBytes], { type: 'image/png' }), name);
-      setStatus(`已导出单张标签：${name}（${C.getSizePreset(state.activeSize).label} · ${C.DPI} DPI）。`);
-    } catch (error) {
-      setStatus(`单张导出失败：${error && error.message ? error.message : String(error)}`, 'error');
-    }
-  }
-
-  async function downloadZip(mode) {
+  async function downloadPdf(mode, labelIndex = null) {
     if (!state.labels.length || state.busy) return;
-    if (typeof window.JSZip !== 'function') {
-      setStatus('压缩组件未加载，请刷新页面后重试。', 'error');
+    if (!window.PDFLib?.PDFDocument) {
+      setStatus('PDF 导出组件未加载，请刷新页面后重试。', 'error');
       return;
     }
 
     const version = uploadVersion;
+    const labels = labelIndex === null ? [...state.labels] : [state.labels[labelIndex]];
+    if (labels.some((label) => !label)) return;
+    const margins = { ...state.margins };
+    const baseName = C.sanitizeFilename($('archiveName').value || state.archiveName, 'UDI标签');
+    const singleName = labelIndex === null ? '' : C.resolveUniqueFilenames(state.labels.map((item) => item.filename))[labelIndex].unique;
     state.busy = true;
     updateControls();
 
     try {
-      const zip = new window.JSZip();
-      const baseArchive = C.sanitizeFilename($('archiveName').value || state.archiveName, 'UDI标签');
-      const resolved = C.resolveUniqueFilenames(state.labels.map((item) => item.filename));
+      const pdf = await window.PDFLib.PDFDocument.create();
+      pdf.setTitle(singleName || baseName);
+      pdf.catalog.getOrCreateViewerPreferences().setPrintScaling(window.PDFLib.PrintScaling.None);
       const presets = mode === 'both' ? C.SIZE_PRESETS : [C.getSizePreset(mode)];
-      const totalSteps = presets.length * state.labels.length;
+      const totalSteps = presets.length * labels.length;
       let done = 0;
 
       for (const preset of presets) {
-        const marginMm = state.margins[preset.id];
-        const folder = mode === 'both' ? zip.folder(preset.folder) : zip;
-        for (let i = 0; i < state.labels.length; i += 1) {
+        const marginMm = margins[preset.id];
+        const width = preset.widthMm * 72 / C.MM_PER_INCH;
+        const height = preset.heightMm * 72 / C.MM_PER_INCH;
+        for (const label of labels) {
           if (version !== uploadVersion) return;
-          const label = state.labels[i];
           const canvas = renderSizedCanvas(label.cropCanvas, preset.id, marginMm);
-          const pngBytes = await canvasToDpiPngBytes(canvas);
-          folder.file(`${resolved[i].unique}.png`, pngBytes);
+          const pngBytes = await canvasToPngBytes(canvas);
+          canvas.width = 0;
+          canvas.height = 0;
+          if (version !== uploadVersion) return;
+          const image = await pdf.embedPng(pngBytes);
+          const page = pdf.addPage([width, height]);
+          page.drawImage(image, { x: 0, y: 0, width, height });
           done += 1;
-          setStatus(`正在生成高清 PNG（${done} / ${totalSteps}）…`);
+          setStatus(`正在合并 PDF（${done} / ${totalSteps} 页）…`);
         }
       }
 
       if (version !== uploadVersion) return;
-      setStatus('正在打包 ZIP 压缩包…');
-      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+      setStatus('正在生成 PDF 文件…');
+      const bytes = await pdf.save();
       if (version !== uploadVersion) return;
 
-      const zipFilename = mode === 'both'
-        ? `${baseArchive}.zip`
-        : `${baseArchive}-${presets[0].label}.zip`;
-      triggerBlobDownload(blob, zipFilename);
+      const filename = singleName ? `${singleName}.pdf`
+        : mode === 'both' ? `${baseName}.pdf` : `${baseName}-${presets[0].label}.pdf`;
+      triggerBlobDownload(new Blob([bytes], { type: 'application/pdf' }), filename);
 
       state.busy = false;
       updateControls();
       const detail = mode === 'both'
-        ? `含 50×30mm 和 80×60mm 两个文件夹，各 ${state.labels.length} 张 300 DPI PNG`
-        : `含 ${state.labels.length} 张 ${presets[0].label}（300 DPI PNG）`;
-      setStatus(`已开始下载：${zipFilename}（${detail}）。`);
+        ? `50×30mm、80×60mm 各 ${labels.length} 页，共 ${totalSteps} 页`
+        : `${presets[0].label}，共 ${labels.length} 页`;
+      setStatus(`已开始下载：${filename}（${detail}；每页一张标签，打印请选择实际大小／100%）。`);
     } catch (error) {
       if (version !== uploadVersion) return;
       state.busy = false;
       updateControls();
-      setStatus(`打包下载失败：${error && error.message ? error.message : String(error)}`, 'error');
+      setStatus(`PDF 下载失败：${error && error.message ? error.message : String(error)}`, 'error');
     }
   }
 
@@ -607,9 +601,9 @@
       setStatus(`已按起始 SN「${start}」依次填充 ${state.labels.length} 张标签名称。`);
     });
 
-    $('downloadBoth').addEventListener('click', () => downloadZip('both'));
-    $('download50x30').addEventListener('click', () => downloadZip('50x30'));
-    $('download80x60').addEventListener('click', () => downloadZip('80x60'));
+    $('downloadBoth').addEventListener('click', () => downloadPdf('both'));
+    $('download50x30').addEventListener('click', () => downloadPdf('50x30'));
+    $('download80x60').addEventListener('click', () => downloadPdf('80x60'));
     $('clearFiles').addEventListener('click', clearAll);
 
     updateControls();

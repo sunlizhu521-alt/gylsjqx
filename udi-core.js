@@ -489,9 +489,9 @@
 
   function detectFallbackRegionsFromImage(rgba, width, height, whiteThreshold = 244) {
     const { rowCounts } = computeProjections(rgba, width, height, whiteThreshold);
-    // Estimate reasonable gap thresholds proportional to page size (~1.4% height for rows, ~1.8% width for cols)
+    // Keep short gaps within a label while separating narrow gutters on multi-label sheets.
     const rowGapThreshold = Math.max(6, Math.round(height * 0.015));
-    const colGapThreshold = Math.max(6, Math.round(width * 0.018));
+    const colGapThreshold = Math.max(6, Math.round(width * 0.014));
 
     const rowRuns = splitRunsByGaps(rowCounts, 1, rowGapThreshold);
     const regions = [];
