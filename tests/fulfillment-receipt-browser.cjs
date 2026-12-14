@@ -47,26 +47,26 @@ function uncertainReceipt(){
    const upload=async(id,name,buffer)=>{await frame.locator('#'+id).setInputFiles({name,mimeType,buffer});await ready();};
    const snapshot=()=>frame.evaluate(async()=>JSON.stringify(await FulfillmentCache.get(),(_,value)=>value instanceof ArrayBuffer?Array.from(new Uint8Array(value)):value));
    const preview=()=>frame.locator('#series-preview').evaluate(el=>({headers:[...el.querySelectorAll('thead th')].map(c=>c.textContent),rows:[...el.querySelectorAll('tbody tr')].map(tr=>[...tr.cells].map(c=>c.textContent))}));
-   const quantities=async()=>{const view=await preview();assert.equal(view.rows.length,1);return view.rows[0].slice(8,10);};
+   const quantities=async()=>{const view=await preview();assert.equal(view.rows.length,1);return view.rows[0].slice(11,13);};
    async function download(expected,period='11.13-11.19',receiptNote=''){
-    const view=await preview();assert.equal(view.headers[7],'差异数量');assert.deepEqual(view.headers.slice(8),[period+'新增采购订单',period+'采购入库单数量','备注','判断']);assert.deepEqual(view.rows[0].slice(8,10),expected.map(v=>typeof v==='number'?C.formatCell({t:'n',v,z:'0'}):String(v)));
+    const view=await preview();assert.equal(view.headers[10],'差异数量');assert.deepEqual(view.headers.slice(11),[period+'新增采购订单',period+'采购入库单数量','备注','判断']);assert.deepEqual(view.rows[0].slice(11,13),expected.map(v=>typeof v==='number'?C.formatCell({t:'n',v,z:'0'}):String(v)));
     const pending=page.waitForEvent('download');await frame.locator('#download').click();const saved=await pending;await ready();assert.match(saved.suggestedFilename(),/_V\d+\.xlsx$/);
     const book=X.read(await fs.readFile(await saved.path()),{type:'buffer',cellNF:true}),sheet=book.Sheets.系列对比,grid=X.utils.sheet_to_json(sheet,{header:1,defval:''});
     assert.deepEqual(grid[0],view.headers);assert.equal(grid.length-1,view.rows.length);
     for(let r=0;r<view.rows.length;r++)for(let c=0;c<view.headers.length;c++)assert.equal(X.utils.format_cell(sheet[X.utils.encode_cell({r:r+1,c})]),view.rows[r][c],'预览与实际下载一致');
-    for(const [index,col]of ['I','J'].entries()){assert.equal(sheet[col+'2'].v,expected[index]);if(typeof expected[index]==='number')assert.equal(sheet[col+'2'].t,'n');}
-    assert.equal(sheet['!autofilter'].ref,'A1:L2');assert.equal(sheet.K2?.v??'','');
+    for(const [index,col]of ['L','M'].entries()){assert.equal(sheet[col+'2'].v,expected[index]);if(typeof expected[index]==='number')assert.equal(sheet[col+'2'].t,'n');}
+    assert.equal(sheet['!autofilter'].ref,'A1:O2');assert.equal(sheet.N2?.v??'','');
     for(const data of Object.values(book.Sheets))for(const [address,cell]of Object.entries(data))if(/^[A-Z]+\d+$/.test(address))assert.equal(cell.f,undefined,'下载工作簿不保留公式');
     const original=await frame.evaluate(async()=>{const h=await FulfillmentCache.get();return FulfillmentCore.seriesComparison(h.previous?.result,h.current.result).map(row=>row.map(c=>c.v));});
-    assert.deepEqual(grid[1].slice(0,8),original[0].slice(0,8));assert.equal(grid[1][10],original[0][8],'备注原样保留');
-    if(receiptNote){assert(String(grid[1][11]).startsWith(original[0][9]));assert(String(grid[1][11]).includes(receiptNote));assert.equal((String(grid[1][11]).match(/入库核对：/g)||[]).length,1);}
-    else assert.equal(grid[1][11],original[0][9],'没有入库待核对时保持原判断');
+    assert.deepEqual([...grid[1].slice(0,5),...grid[1].slice(8,11)],original[0].slice(0,8));assert.equal(grid[1][13],original[0][8],'备注原样保留');
+    if(receiptNote){assert(String(grid[1][14]).startsWith(original[0][9]));assert(String(grid[1][14]).includes(receiptNote));assert.equal((String(grid[1][14]).match(/入库核对：/g)||[]).length,1);}
+    else assert.equal(grid[1][14],original[0][9],'没有入库待核对时保持原判断');
     return {book,name:saved.suggestedFilename()};
    }
    await open();return {context,page,get frame(){return frame;},open,ready,upload,snapshot,preview,quantities,download};
   }
   const s=await session(),po=purchase(),received=receipt(),catalog=directory();
-  assert.equal(await s.frame.locator('.upload-slot').count(),6);
+  assert.equal(await s.frame.locator('.upload-slot').count(),7);
   await s.upload('file','订单履约明细跟进表截止2026.11.6-11.12更新版.xlsx',fulfillment(8));
   await s.upload('file',currentName,fulfillment(10));assert.deepEqual(await s.quantities(),['未上传采购订单','未上传采购入库单']);const stable=await s.snapshot();
   await s.upload('supplier-division-file','供应商分工.xlsx',catalog);await s.upload('purchase-file','采购订单.xlsx',po);
@@ -78,11 +78,11 @@ function uncertainReceipt(){
   const first=await s.download([350,80.4]),reviews=X.utils.sheet_to_json(first.book.Sheets.合并核对).filter(row=>row.核对类型==='采购入库数量');assert.equal(reviews.length,1);assert(String(reviews[0].原值).includes('CGDD099998'),'相关供应商的未匹配物料保留');assert(!reviews.some(row=>String(row.原值).includes('未匹配供应商有限公司')),'不涉及的供应商不进入合并核对');
   const second=await s.download([350,80.4]);assert.equal(Number(/_V(\d+)\.xlsx$/.exec(second.name)[1]),Number(/_V(\d+)\.xlsx$/.exec(first.name)[1])+1);
   await s.upload('receipt-file','待核对入库.xlsx',uncertainReceipt());assert.deepEqual(await s.quantities(),['350','待核对']);
-  const pendingJudgment=(await s.preview()).rows[0][11];
+  const pendingJudgment=(await s.preview()).rows[0].at(-1);
   for(const text of ['已确认入库数量：20','待核对候选数量：30','实收数量：30','CGRK-REVIEW','CGDD000001','入库核对!F3','冲突','不能计作本组入库'])assert(pendingJudgment.includes(text),text);
   const conflict=await s.download([350,'待核对'],'11.13-11.19','待核对候选数量：30');assert(X.utils.sheet_to_json(conflict.book.Sheets.合并核对).some(row=>row.核对类型==='采购入库数量'&&String(row.原值).includes('供应商冲突')),'当前订单物料的供应商冲突仍需核对');
-  await s.upload('supplier-division-file','供应商分工.xlsx',catalog);assert.equal((await s.preview()).rows[0][11],pendingJudgment,'重新渲染不重复追加判断');assert.deepEqual(await s.snapshot(),stable);
-  await s.upload('receipt-file','采购入库单.xlsx',received);assert.deepEqual(await s.quantities(),['350','80']);assert(!(await s.preview()).rows[0][11].includes('入库核对：'),'替换来源后清除旧核对说明');
+  await s.upload('supplier-division-file','供应商分工.xlsx',catalog);assert.equal((await s.preview()).rows[0].at(-1),pendingJudgment,'重新渲染不重复追加判断');assert.deepEqual(await s.snapshot(),stable);
+  await s.upload('receipt-file','采购入库单.xlsx',received);assert.deepEqual(await s.quantities(),['350','80']);assert(!(await s.preview()).rows[0].at(-1).includes('入库核对：'),'替换来源后清除旧核对说明');
   await s.page.locator('button[data-tool="payment"]').click();await s.page.locator('button[data-tool="fulfillment"]').click();assert.deepEqual(await s.quantities(),['350','80'],'切换工具保留入库和采购来源');
   await s.frame.locator('#receipt-clear').click();await s.ready();assert.deepEqual(await s.quantities(),['350','未上传采购入库单']);
   await s.upload('receipt-file','采购入库单.xlsx',received);assert.deepEqual(await s.quantities(),['350','80']);
@@ -96,7 +96,7 @@ function uncertainReceipt(){
   await s.upload('purchase-file','采购订单.xlsx',po);await s.upload('file',nextName,fulfillment(10));assert.deepEqual(await s.quantities(),['55','31']);await s.download([55,30.5],'11.20-11.26');
   const after=JSON.parse(await s.snapshot()),before=JSON.parse(stable);assert.deepEqual(after.previous,before.previous,'更换统计期间不变更固定上期');
   const s2=await session();await s2.upload('receipt-file','采购入库单.xlsx',received);await s2.upload('supplier-division-file','供应商分工.xlsx',catalog);await s2.upload('file',currentName,fulfillment(10));assert.deepEqual(await s2.quantities(),['未上传采购订单','80'],'先上传入库单后上传履约也可统计');await s2.download(['未上传采购订单',80.4]);
-  assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',base,periodPurchase:350,periodReceipt:80.4,nextPeriodReceipt:30.5,actualReceiptQuantity:true,sourceOrderNotReceiptNumber:true,independentInputs:true,previewDownloadMatch:true,columns:12,historyPreserved:true,refreshRequiresReferenceReupload:true}));
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',base,periodPurchase:350,periodReceipt:80.4,nextPeriodReceipt:30.5,actualReceiptQuantity:true,sourceOrderNotReceiptNumber:true,independentInputs:true,previewDownloadMatch:true,columns:15,historyPreserved:true,refreshRequiresReferenceReupload:true}));
   await s2.context.close();await s.context.close();
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -52,10 +52,10 @@ function fixture() {
     const book = read(first);
     assert.deepEqual(book.SheetNames, ['汇总表', '合并核对', '系列对比', ...C.SHEETS]);
     assert.equal(X.utils.sheet_to_json(book.Sheets.汇总表).length, 4);
-    assert.deepEqual(X.utils.sheet_to_json(book.Sheets.系列对比, {header: 1})[0], C.SERIES_COLUMNS);
+    assert.deepEqual(X.utils.sheet_to_json(book.Sheets.系列对比, {header: 1})[0], [...C.SERIES_COLUMNS.slice(0,5),'物料编码','SKU','名称',...C.SERIES_COLUMNS.slice(5)]);
     const firstSeries = X.utils.sheet_to_json(book.Sheets.系列对比, {header: 1, defval: ''}).slice(1);
     assert.equal(firstSeries.length, 4, '无上期时含零数量的全部分组保留');
-    assert(firstSeries.every(row => row[8] === '' && row[9] === ''), '无上期时备注和判断均为空');
+    assert(firstSeries.every(row => row[11] === '' && row[12] === ''), '无上期时备注和判断均为空');
     for (const sheet of book.SheetNames) assert.deepEqual(X.utils.sheet_to_json(read(second).Sheets[sheet], {header: 1}), X.utils.sheet_to_json(book.Sheets[sheet], {header: 1}));
     await download(page, '版本测试汇总版-国内事业部_V1.xlsx', '[data-download-division="国内事业部"]');
     await download(page, '版本测试汇总版-国内事业部_V2.xlsx', '[data-download-division="国内事业部"]');

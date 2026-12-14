@@ -54,3 +54,21 @@ test('系列对比随采购和入库上传隐藏已对应行，移除来源恢�
  await h.get('receipt-clear').onclick();assert.equal(rowCount(),1);await h.upload('receipt',file('错误入库.xlsx',['错误表头'],[[2]]));assert.equal(rowCount(),1);
  assert.equal(database.records.get('history').previous.result.rows[0][10].v,10);assert.equal(h.get('download').disabled,false);
 });
+
+test('商品维度缓存恢复、替换及移除同步两张表，采购和入库数量仍归入同一系列',async()=>{
+ const database=db(),h=harness(database);await flush();await h.uploadCurrent(10);await h.uploadCurrent(12);
+ const history=structuredClone(database.records.get('history'));
+ const product=series=>file('商品维度.xlsx',['物料编码','销售系列','SKU','金蝶名称'],[['001',series,'TEST-1','样品一']]);
+ await h.upload('product',product('映射一'));assert.match(h.get('series-preview').innerHTML,/<th>系列<\/th><th>物料编码<\/th><th>SKU<\/th><th>名称<\/th>/);
+ assert.match(h.get('series-preview').innerHTML,/<td>映射一<\/td><td>001<\/td><td>TEST-1<\/td><td>样品一<\/td>/);
+ const restored=harness(database);await flush();
+ assert.match(restored.get('product-reference').textContent,/缓存恢复/);assert.match(restored.get('preview').innerHTML,/映射一/);
+ await restored.upload('product',product('映射二'));await restored.upload('product',file('错误表.xlsx',['SKU'],[['001']]));
+ assert.match(restored.get('product-reference').textContent,/新文件未保存/);assert.match(restored.get('series-preview').innerHTML,/映射二/);
+ await restored.upload('purchase',file('采购订单.xlsx',['采购日期','单据编号','供应商','物料编码','采购数量','事业部','系列'],[['2026-11-15','CGDD001','甲供应商','001',5,'旧部门','A']]));
+ await restored.upload('receipt',file('采购入库单.xlsx',['入库日期','订单单号','供应商','物料编码','实收数量','系列'],[['2026-11-15','CGDD001','甲供应商','001',3,'A']]));
+ assert.match(restored.get('series-preview').innerHTML,/<td>5<\/td><td>3<\/td>/);
+ await restored.get('product-clear').onclick();assert.equal(database.records.has('dimension-product'),false);
+ assert.match(restored.get('preview').innerHTML,/<td>A<\/td>/);assert.match(restored.get('series-preview').innerHTML,/<td>A<\/td>/);
+ assert.deepEqual(structuredClone(database.records.get('history')),history);
+});

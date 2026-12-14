@@ -197,20 +197,20 @@ async function checkGeneratedBorders(bytes, sheetPaths) {
     assert.deepEqual(await page.locator('#preview tbody tr td:nth-child(5)').allTextContents(), current.expected.map(r => r.month));
     for (const field of quantities) {
       const column = C.SUMMARY_COLUMNS.indexOf(field) + 1;
-      assert.deepEqual(await page.locator('#preview tbody tr td:nth-child(' + column + ')').allTextContents(), current.expected.map(r => r[field] === '' ? '' : Number(r[field]).toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 12 })));
+      assert.deepEqual(await page.locator('#preview tbody tr td:nth-child(' + column + ')').allTextContents(), current.expected.map(r => r[field] === '' ? '' : C.formatCell({t:'n',v:r[field],z:'0'})));
     }
     const full = await download('#download', '完整汇总.xlsx');
     checkSummary(full.book.Sheets.汇总表, current.expected);
     assert.deepEqual(full.book.SheetNames, ['汇总表', '合并核对', '系列对比', '徐英', '操思敏', '邢芳芳1017', '李奇']);
     const series = full.book.Sheets.系列对比;
-    assert.deepEqual(X.utils.sheet_to_json(series, { header: 1 })[0], C.SERIES_COLUMNS);
+    assert.deepEqual(X.utils.sheet_to_json(series, { header: 1 })[0], [...C.SERIES_COLUMNS.slice(0,5),'物料编码','SKU','名称',...C.SERIES_COLUMNS.slice(5)]);
     const seriesRows = X.utils.sheet_to_json(series, {header: 1, defval: ''});
     const seriesRow = seriesRows.findIndex(row => row[0] === '徐英' && row[3] === '合成供应商0') + 1;
     assert(seriesRow > 1);assert.equal(series.D1.v, '供应商简称');
-    assert.equal(series['H' + seriesRow].v, 1);
-    assert.equal(series['H' + seriesRow].t, 'n');assert.equal(series['H' + seriesRow].z, '0', '系列差异使用明确的数量格式');
-    assert.equal(series['I' + seriesRow]?.v ?? '', '');assert.equal(series.J1.v, '判断');assert.equal(series['J' + seriesRow].t, 's');assert.equal(series['J' + seriesRow].z, '@');
-    assert.match(series['J' + seriesRow].v, /(?=.*数量调增1行)(?=.*数量影响\+1)/);
+    assert.equal(series['K' + seriesRow].v, 1);
+    assert.equal(series['K' + seriesRow].t, 'n');assert.equal(series['K' + seriesRow].z, '0', '系列差异使用明确的数量格式');
+    assert.equal(series['L' + seriesRow]?.v ?? '', '');assert.equal(series.M1.v, '判断');assert.equal(series['M' + seriesRow].t, 's');assert.equal(series['M' + seriesRow].z, '@');
+    assert.match(series['M' + seriesRow].v, /(?=.*数量调增1行)(?=.*数量影响\+1)/);
     assert.equal(series.A1.s.fgColor.rgb, '315B9D');
     assert.equal(await page.locator('#diff-preview tbody tr td:nth-child(6)').first().innerText(), '1', '物料差异预览不因去掉下载sheet而改变');
     checkSourceSheets(current.bytes, full.book, current.expected);

@@ -82,7 +82,7 @@ FulfillmentCache.getSupplierDivision().then(file=>{
 }).catch(e=>{
  divisionInput.value='';divisionReference.textContent='分工明细缓存恢复失败：'+e.message+'。请重新上传或清除缓存。';divisionClear.hidden=!divisionCachePresent;supplierDivision=null;
 }).finally(()=>{divisionBusy=false;if(result)render();updateDownloads();});
-const dimensionSlots=['roster','channels'].map(kind=>({kind,input:$(kind+'-file'),reference:$(kind+'-reference'),clear:$(kind+'-clear'),file:null,data:null,cached:false,busy:true}));
+const dimensionSlots=['roster','channels','product'].map(kind=>({kind,input:$(kind+'-file'),reference:$(kind+'-reference'),clear:$(kind+'-clear'),file:null,data:null,cached:false,busy:true}));
 function parseDimension(file,kind){
  checkDivisionFile(file);
  return FulfillmentDimensions.parse(XLSX.read(file.bytes,{type:'array',cellFormula:true}),kind,file.name);
@@ -156,19 +156,26 @@ function render(){
  // Reclassify both comparison views consistently without changing either stored source snapshot.
  result={...FulfillmentDimensions.apply(rawCurrent,dimensions)};
  seriesPrevious=FulfillmentDimensions.apply(rawPrevious,dimensions);
- seriesBase=validation?.passed?C.seriesComparison(seriesPrevious,result):[];
+ seriesBase=validation?.passed?C.seriesComparison(seriesPrevious,result,true):[];
  result.differences=validation?.passed?C.difference(seriesPrevious,result):[];
  result.seriesComparison=seriesBase;
  result.review=C.reviewRows(result,validation);
  const directory=supplierDivision&&(purchaseData||receiptData)?{filename:supplierDivision.name,book:XLSX.read(supplierDivision.bytes,{type:'array',cellNF:true,cellFormula:true})}:null;
- const purchase=validation?.passed?FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:purchaseData,directory}):null;
- const receipt=validation?.passed?FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:receiptData,directory,kind:'receipt'}):null;
+ const purchase=validation?.passed?FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:purchaseData,directory,byMaterial:true,seriesByCode:dimensions.product?.seriesByCode}):null;
+ const receipt=validation?.passed?FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:receiptData,directory,byMaterial:true,seriesByCode:dimensions.product?.seriesByCode,kind:'receipt'}):null;
  const purchaseReview=purchase?.reviewIssues||[],receiptReview=receipt?.reviewIssues||[];
  if(purchase){
-  const additions=[purchase,receipt].filter(source=>source.columns.length>C.SERIES_COLUMNS.length);
-  result.seriesColumns=[...C.SERIES_COLUMNS.slice(0,8),...additions.map(source=>source.columns[8]),...C.SERIES_COLUMNS.slice(8)];
-  result.seriesComparison=seriesBase.map((row,i)=>[...row.slice(0,8),...additions.map(source=>source.rows[i][8]),row[8],receipt.rows[i].at(-1)])
-   .filter((row,i)=>!FulfillmentPurchase.explainedDifference(row[7],purchase.rows[i][8],receipt.rows[i][8]));
+  const base=C.MATERIAL_SERIES_COLUMNS,quantityAt=base.indexOf('备注'),afterCode=base.indexOf('物料编码')+1;
+  const additions=[purchase,receipt].filter(source=>source.columns.length>base.length);
+  result.seriesColumns=[...base.slice(0,afterCode),'SKU','名称',...base.slice(afterCode,quantityAt),...additions.map(source=>source.columns[quantityAt]),...base.slice(quantityAt)];
+  result.seriesComparison=seriesBase.flatMap((row,i)=>{
+   const purchaseQty=additions.includes(purchase)?purchase.rows[i][quantityAt]:null;
+   const receiptQty=additions.includes(receipt)?receipt.rows[i][quantityAt]:null;
+   if(FulfillmentPurchase.explainedDifference(row[base.indexOf('差异数量')],purchaseQty,receiptQty))return [];
+   const item=dimensions.product?.detailsByCode.get(row[afterCode-1].v);
+   const details=[item?.sku,item?.name].map(value=>({t:'s',v:value||'',z:'@'}));
+   return [[...row.slice(0,afterCode),...details,...row.slice(afterCode,quantityAt),...additions.map(source=>source.rows[i][quantityAt]),row[quantityAt],receipt.rows[i].at(-1)]];
+  });
   result.review.push(...purchaseReview.map(issue=>C.REVIEW_COLUMNS.map(column=>({t:'s',v:({'核对类型':'新增采购数量','来源工作表':'采购订单','来源位置':issue.source,'物料编码':issue.code,'核对字段':'采购日期／采购数量／系列归属','原值':[issue.supplier,issue.order,issue.qty==null?'':'采购数量 '+issue.qty].filter(Boolean).join('；'),'结果':'待核对','需要处理':issue.reason})[column]||'',z:'@'}))));
   result.review.push(...receiptReview.map(issue=>C.REVIEW_COLUMNS.map(column=>({t:'s',v:({'核对类型':'采购入库数量','来源工作表':'采购入库单','来源位置':issue.source,'物料编码':issue.code,'核对字段':'入库日期／实收数量／系列归属','原值':[issue.supplier,issue.document,issue.order,issue.qty==null?'':'实收数量 '+issue.qty].filter(Boolean).join('；'),'结果':'待核对','需要处理':issue.reason})[column]||'',z:'@'}))));
  }
@@ -198,7 +205,7 @@ function render(){
   $('receipt-issues-details').hidden=!receiptReview.length;
  }
  $('preview').innerHTML=table(C.SUMMARY_COLUMNS,C.summaryRows(result.rows,result.sources));$('diff-preview').innerHTML=validation?.passed?table(C.DIFF_COLUMNS,result.differences):'<p>本次数量未通过校验，未更新历史和差异。</p>';
- $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)&&row[12].v==='需核对').length} 项；${result.dimensionReview?'已按上传维度表更新可确定的归属，离职人员及归属不唯一的记录保留原值。':'原值未修改。'}核对表包含更新依据和全部数量校验结果，页面预览前 100 条。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
+ $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)&&row[12].v==='需核对').length} 项；${result.dimensionReview?'已按上传维度表更新可确定的归属，离职人员及归属不唯一的记录保留原值。':'沿用履约表的事业部和渠道。'}${result.productReview?'商品系列需核对 '+result.productReview.length+' 项。':''}核对表包含更新依据和全部数量校验结果，页面预览前 100 条。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
  $('result').hidden=false;updateDownloads();
 }
 async function show(history,restored=false){

@@ -99,7 +99,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     assert.equal(full.book.Sheets.合并核对['J' + totals].t, 'n');
     assert.equal(full.book.Sheets.合并核对['J' + totals].z, '0'); // 1.25 + 1.25 = 2.5
     const preview = await tool().locator('#review-preview tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
-    assert.deepEqual(preview, audit.slice(1).map(row => row.map(String)), '预览和完整汇总中的核对工作表一致');
+    assert.deepEqual(preview, audit.slice(1).map(row => row.map(v => typeof v==='number' ? C.formatCell({t:'n',v,z:'0'}) : String(v))), '预览和完整汇总中的核对工作表一致');
     assert(!preview.some(row => row.some(value => /下单月份：\s*-/.test(value))), '页面核对不展示占位月份');
     for (const division of divisions) {
       const split = await download('[data-download-division="' + division + '"]');
@@ -146,7 +146,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     const boundary = await download('#download', '占位月份边界核对.xlsx');
     const boundaryAudit = X.utils.sheet_to_json(boundary.book.Sheets.合并核对, {header: 1, defval: ''});
     const boundaryPreview = await tool().locator('#review-preview tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
-    assert.deepEqual(boundaryPreview, boundaryAudit.slice(1).map(row => row.map(String)), '边界日期的页面核对与导出一致');
+    assert.deepEqual(boundaryPreview, boundaryAudit.slice(1).map(row => row.map(v => typeof v==='number' ? C.formatCell({t:'n',v,z:'0'}) : String(v))), '边界日期的页面核对与导出一致');
     assert(!boundaryAudit.some(row => row.some(value => /下单月份：\s*-/.test(String(value)))), '空日期和异常日期均不带出占位月份');
     assert(!boundaryAudit.some(row => row[0] === '日期范围' && ['00000', '00011'].includes(row[3])), '日期为空且月份为占位符时不新增日期核对');
     assert(boundaryAudit.some(row => row[0] === '事业部／渠道' && row[3] === '00011' && row[13].includes('为空')), '占位月份不隐藏空事业部或渠道');

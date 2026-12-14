@@ -84,7 +84,7 @@ function merge(book,filename=''){
  for(const name of selected){const sheet=book.Sheets[name],{rows:contentRows,range}=sheetContent(sheet);let hr=-1,map;
  for(const [r,cells] of contentRows){if(r>range.s.r+29)break;const h={};for(const [c,cell] of cells){let key=norm(cell.v);if(['OA备货流程号','OA流程号'].includes(key))key='OA备货单号';if(key==='为生产预计交付时间')key='未生产预计交付时间';if(key==='销售分渠道部')key='销售分渠道';if(key)(h[key]??=[]).push(c);}if(h['物料编码']&&h['事业部']){hr=r;map=h;break;}}
  if(hr<0)throw Error(name+'：找不到明细表头');
- for(const key of COLUMNS){if(!map[key]){if(COLUMNS.indexOf(key)>=20){if(key!=='下单日期')warnings.push(name+'：缺少列“'+key+'”，'+(key==='OA备货单号'?'已填“无”':'已留空'));continue;}throw Error(name+'：缺少列“'+key+'”');}if(map[key].length!==1)throw Error(name+'：重复列“'+key+'”');}
+ for(const key of COLUMNS){if(!map[key]){if(key==='系列'){warnings.push(name+'：缺少列“系列”，可上传商品维度表按物料编码匹配。');continue;}if(COLUMNS.indexOf(key)>=20){if(key!=='下单日期')warnings.push(name+'：缺少列“'+key+'”，'+(key==='OA备货单号'?'已填“无”':'已留空'));continue;}throw Error(name+'：缺少列“'+key+'”');}if(map[key].length!==1)throw Error(name+'：重复列“'+key+'”');}
  let count=0;
  for(const r of contentRows.keys()){if(r<=hr)continue;
  const record=COLUMNS.map((key,i)=>{if(!map[key])return defaultCell(key);const address=X.utils.encode_cell({r,c:map[key][0]}),cell=sheet[address];let output;
@@ -108,7 +108,11 @@ function currentScope(result){
 }
 const DIFF_COLUMNS=['采购下单人','供应商','物料编码','SKU','物料名称','未交付数量'];
 const SERIES_COLUMNS=['采购下单人','事业部','销售分渠道','供应商简称','系列','上期未交付数据','本期未交付数据','差异数量','备注','判断'];
-function seriesComparison(previous,current){
+const MATERIAL_SERIES_COLUMNS=[...SERIES_COLUMNS.slice(0,5),'物料编码',...SERIES_COLUMNS.slice(5)];
+function seriesLabels(row,byMaterial){
+ return (byMaterial?[0,1,2,4,6,7]:[0,1,2,4,6]).map(c=>String(row[c]?.v??'').trim());
+}
+function seriesComparison(previous,current,byMaterial=false){
  const year=currentYear();
  const orderMonth=row=>{
   const cell=defaultCell('下单月份',row[20]);
@@ -185,7 +189,7 @@ function seriesComparison(previous,current){
   for(const [i,row] of (result?.rows||[]).entries()){
    const source=result.sources?.[i];
    if(source?.sheet&&!SHEETS.some(name=>new RegExp('^'+name+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(source.sheet))))continue;
-   const labels=[0,1,2,4,6].map(c=>String(row[c]?.v??'').trim()),key=JSON.stringify(labels),cell=row[10];
+   const labels=seriesLabels(row,byMaterial),key=JSON.stringify(labels),cell=row[10];
    const where=source?`${source.sheet}第 ${source.row} 行`:`第 ${i+1} 条`;
    const raw=typeof cell?.v==='number'?quantityText(cell.v):String(cell?.v??'').trim(),value=raw||'0';
    if(cell?.t==='e'||cell?.f&&(cell.v==null||raw==='')||!/^[+-]?\d+(?:\.\d+)?$/.test(value))throw Error(`${where}：系列对比的未交付数量“${raw}”不是有效数字，未更新历史数据`);
@@ -283,7 +287,7 @@ const OPERATOR_CHANNELS=Object.fromEntries([
 ].flatMap(([names,channel])=>names.split(' ').map(name=>[name,channel])));
 const OVERSEAS_CHANNELS=new Set(Object.values(OPERATOR_CHANNELS).filter(channel=>channel.startsWith('海外事业一部*')));
 function reviewRows(result,validation){
- const records=[...(result.dimensionReview||[])],contexts=new Map(),cutoff=dateCell({v:'2026-10-01'}).v;
+ const records=[...(result.dimensionReview||[]),...(result.productReview||[])],contexts=new Map(),cutoff=dateCell({v:'2026-10-01'}).v;
  const text=(row,key)=>formatCell(row[COLUMNS.indexOf(key)]);
  for(const [index,row] of result.rows.entries()){
   const source=result.sources?.[index]||{},date=row[COLUMNS.indexOf('下单日期')],month=defaultCell('下单月份',row[COLUMNS.indexOf('下单月份')]);
@@ -341,5 +345,5 @@ function workbook(result){const rows=summaryRows(result.rows,result.sources);con
  }
  return w;
 }
-return {sheetContent,REVIEW_COLUMNS,reviewRows,reviewSheet,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
+return {sheetContent,REVIEW_COLUMNS,reviewRows,reviewSheet,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
 });

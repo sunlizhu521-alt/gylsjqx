@@ -53,3 +53,30 @@ test('表头缺失、重复、公式错误和空文件显式报错；公式保�
  b.Sheets.维度.B2={t:'s',f:'A1',v:'国内事业部'};b.Sheets.维度['!ref']='A1:XFD1048576';assert.equal(D.parse(b,'roster').byName.get('员工甲')[0].values[0],'国内事业部');
  delete b.Sheets.维度.B2.v;assert.throws(()=>D.parse(b,'roster'),/公式结果/);
 });
+
+test('商品系列按物料编码映射两期，共用汇总与系列分组；冲突、空白和未匹配保留原值',()=>{
+ const b=book(['系列','物料编码','销售系列'],[['旧','001','新系列'],['旧','001','新系列'],['旧','1','另一个系列'],['旧','003','甲'],['旧','003','乙'],['旧','004','']]);
+ const product=D.parse(b,'product','商品.xlsx'),input=source('',{'事业部':'','系列':'履约旧系列','未交付数量':12}),before=structuredClone(input);
+ const output=D.apply(input,{product}),prior=D.apply(source('甲',{'事业部':'','系列':'上周系列','未交付数量':10}),{product});
+ assert.equal(val(output,'系列'),'新系列');assert.deepEqual(input,before);assert.equal(product.seriesByCode.get('1'),'另一个系列');
+ assert.deepEqual(output.productReview,[]);assert.equal(output.dimensionReview,undefined);
+ assert.equal(C.reviewRows(output,{checks:[],issues:[]}).some(row=>row[0].v==='事业部／渠道'),true,'仅传商品表也保留原有归属核验');
+ output.seriesComparison=C.seriesComparison(prior,output);assert.equal(output.seriesComparison.length,1);
+ const saved=X.read(X.write(C.workbook(output),{type:'buffer',bookType:'xlsx'}));
+ assert.equal(saved.Sheets.汇总表.J2.v,'新系列');assert.equal(saved.Sheets.系列对比.E2.v,'新系列');assert.equal(saved.Sheets.系列对比.H2.v,2);
+ for(const [code,reason] of [['003',/多个/],['004',/空白/],['005',/未找到/],['',/编码为空/]]){
+  const row=D.apply(source('甲',{'系列':'保留','物料编码':code}),{product});
+  assert.equal(val(row,'系列'),'保留');assert.match(row.productReview[0].需要处理,reason);
+ }
+ const alias=book(['物料编码','系列'],[[1,'系列A']]);alias.Sheets.维度.A2.w='0001';
+ assert.equal(D.parse(alias,'product').seriesByCode.get('0001'),'系列A');
+});
+
+test('同系列两物料等量增减分别列出，数字编码保留前导零并读取维度表 SKU 和金蝶名称',()=>{
+ const d=D.parse(book(['物料编码','销售系列','领星SKU','SKU','金蝶名称'],[['001','系列A','其他SKU','TEST-1','样品甲'],['002','系列A','忽略','TEST-2','样品乙']]),'product');
+ const period=(a,b)=>({rows:[['001',a],['002',b]].map(([code,qty])=>source('甲',{'物料编码':code,'未交付数量':qty}).rows[0])});
+ const before=D.apply(period(5,8),{product:d}),now=D.apply(period(8,5),{product:d});
+ const comparison=C.seriesComparison(before,now,true);
+ assert.deepEqual(comparison.map(row=>row.slice(4,9).map(cell=>cell.v)),[['系列A','001',5,8,3],['系列A','002',8,5,-3]]);
+ assert.deepEqual(d.detailsByCode.get('001'),{code:'001',sku:'TEST-1',name:'样品甲'});
+});

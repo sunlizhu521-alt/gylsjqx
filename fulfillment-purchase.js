@@ -62,11 +62,13 @@ function parse(input,kind='purchase'){
  }
  return {filename:input.filename,records};
 }
-function enrich({filename,comparison=[],current,previous,purchase,directory,kind='purchase'}){
+function enrich({filename,comparison=[],current,previous,purchase,directory,seriesByCode,byMaterial=false,kind='purchase'}){
  const receipt=kind==='receipt',range=dateRange(filename),label=receipt?'采购入库单数量':'新增采购订单';
  if(receipt&&range)range.label=range.label.replace(/新增采购订单$/,label);
- if(!range&&!purchase)return {columns:C.SERIES_COLUMNS,rows:comparison,issues:[],reviewIssues:[],stats:{},range};
- const columns=[...C.SERIES_COLUMNS.slice(0,8),range?.label||label+'（日期待确认）',...C.SERIES_COLUMNS.slice(8)];
+ const base=byMaterial?C.MATERIAL_SERIES_COLUMNS:C.SERIES_COLUMNS;
+ const quantityAt=base.indexOf('备注'),groupSize=base.indexOf('上期未交付数据');
+ if(!range&&!purchase)return {columns:base,rows:comparison,issues:[],reviewIssues:[],stats:{},range};
+ const columns=[...base.slice(0,quantityAt),range?.label||label+'（日期待确认）',...base.slice(quantityAt)];
  const issues=[],stats={periodRows:0,matchedRows:0,unmatchedRows:0,uncertainRows:0},totals=new Map(),uncertain=new Set(),receiptIssues=new Map();
  const currentLinkedIssues=new Set();let includeReview=()=>true;
  const recordIssue=(issue,candidates,currentMatch=false)=>{
@@ -86,10 +88,10 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,kind
   return summary+'\n'+pending.map(issue=>[issue.source,issue.document?'入库单号：'+issue.document:'',issue.order?'采购订单号：'+issue.order:'',issue.qty==null?'实收数量无法确定':'实收数量：'+issue.qty,issue.reason].filter(Boolean).join('；')).join('\n');
  };
  const finish=placeholder=>({columns,rows:comparison.map(row=>{
-  const k=key(row.slice(0,5).map(c=>c.v)),tail=row.slice(8);
+  const k=key(row.slice(0,groupSize).map(c=>c.v)),tail=row.slice(quantityAt);
   const note=receipt?(placeholder&&/待核对|日期待确认/.test(placeholder)?'入库核对：实收数量无法确定；'+issues.map(issue=>[issue.source,issue.reason].filter(Boolean).join('：')).join('；'):receiptJudgment(k)):'';
   if(note)tail[1]=cell([String(tail[1]?.v??''),note].filter(Boolean).join('\n'));
-  return [...row.slice(0,8),placeholder?cell(placeholder):uncertain.has(k)?cell('待核对'):numeric(totals.get(k)),...tail];
+  return [...row.slice(0,quantityAt),placeholder?cell(placeholder):uncertain.has(k)?cell('待核对'):numeric(totals.get(k)),...tail];
  }),issues,reviewIssues:issues.filter(includeReview),stats,range});
  if(!range){issues.push({source:filename,reason:'文件名中没有唯一有效日期区间，请使用例如2026.11.13-11.19'});return finish('日期待确认');}
  if(!purchase)return finish(receipt?'未上传采购入库单':'未上传采购订单');
@@ -106,7 +108,7 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,kind
   }
  }catch(e){issues.push({source:directory?.filename||'供应商分工明细',reason:e.message});return finish('供应商分工待核对');}
  const identity=v=>catalog.identity(v)||norm(v),sameSupplier=(a,b)=>identity(a)===identity(b);
- const collect=snapshot=>(snapshot?.rows||[]).map((row,i)=>({labels:[0,1,2,4,6].map(c=>text(row[c]?.v)),code:norm(row[7]?.v),orders:Check.orders(row[22]?.v).ids,source:snapshot.sources?.[i]}));
+ const collect=snapshot=>(snapshot?.rows||[]).map((row,i)=>({labels:C.seriesLabels(row,byMaterial),code:norm(row[7]?.v),orders:Check.orders(row[22]?.v).ids,source:snapshot.sources?.[i]}));
  const now=collect(current),before=collect(previous),all=[...now,...before];
  const currentNames=new Set(now.map(row=>norm(row.labels[3])).filter(Boolean)),reviewNames=new Set(currentNames);
  // Expand only names present in the current workbook; shared aliases do not merge company identities.
@@ -117,16 +119,17 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,kind
   if(record.date!==null&&(record.date<range.startSerial||record.date>range.endSerial))continue;
   stats.periodRows++;
   const supplierOwners=owners.get(key([identity(record.supplier),norm(record.code)]));
-  const consistent=e=>sameSupplier(record.supplier,e.labels[3])&&(!record.buyer||norm(record.buyer)===norm(e.labels[0]))&&(!supplierOwners||supplierOwners.has(e.labels[0]))&&(!record.series||norm(record.series)===norm(e.labels[4]))&&(!record.channel||norm(record.channel)===norm(e.labels[2]));
+  const series=seriesByCode?.get(text(record.code))??record.series;
+  const consistent=e=>sameSupplier(record.supplier,e.labels[3])&&(!record.buyer||norm(record.buyer)===norm(e.labels[0]))&&(!supplierOwners||supplierOwners.has(e.labels[0]))&&(!series||norm(series)===norm(e.labels[4]))&&(!record.channel||norm(record.channel)===norm(e.labels[2]));
   const ids=Check.orders(record.order).ids;
   const exact=scope=>scope.filter(e=>e.code===norm(record.code)&&ids.length===1&&e.orders.includes(ids[0]));
   const currentMatches=exact(now);let matches=currentMatches.length?currentMatches:exact(before);
   let reason='';
   if(matches.length){
-   if(matches.some(e=>!sameSupplier(record.supplier,e.labels[3])||record.department&&norm(record.department)!=='NA'&&!department(record.department,e.labels)||record.buyer&&norm(record.buyer)!==norm(e.labels[0])||record.channel&&norm(record.channel)!==norm(e.labels[2])||record.series&&norm(record.series)!==norm(e.labels[4])||supplierOwners&&!supplierOwners.has(e.labels[0]))){reason='同单号和物料的供应商、采购下单人、事业部／渠道或系列信息冲突或对应关系未确认，请核实分工明细';}
+   if(matches.some(e=>!sameSupplier(record.supplier,e.labels[3])||record.department&&norm(record.department)!=='NA'&&!department(record.department,e.labels)||record.buyer&&norm(record.buyer)!==norm(e.labels[0])||record.channel&&norm(record.channel)!==norm(e.labels[2])||series&&norm(series)!==norm(e.labels[4])||supplierOwners&&!supplierOwners.has(e.labels[0]))){reason='同单号和物料的供应商、采购下单人、事业部／渠道或系列信息冲突或对应关系未确认，请核实分工明细';}
   }else{
    const complete=record.buyer&&record.channel&&record.series;
-   matches=all.filter(e=>(!receipt&&complete||e.code===norm(record.code))&&consistent(e)&&(receipt&&!record.department||department(record.department,e.labels)));
+   matches=all.filter(e=>(!byMaterial&&!receipt&&complete||e.code===norm(record.code))&&consistent(e)&&(receipt&&!record.department||department(record.department,e.labels)));
    if(supplierOwners?.size>1)reason='供应商分工明细对应多个采购下单人，归属待核对';
   }
   const candidates=[...new Set(matches.map(e=>key(e.labels)))];

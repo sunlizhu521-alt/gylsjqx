@@ -4,34 +4,80 @@ const text=value=>String(value??'').trim();
 const valid=value=>!['','/','-','无','待确认','待核对','未匹配'].includes(text(value));
 const overseas='海外事业一部';
 function parse(book,kind,filename=''){
- if(!['roster','channels'].includes(kind))throw Error('未知的归属表类型');
- const nameField=kind==='roster'?'姓名':'运营',valueField=kind==='roster'?'一级部门':'销售分渠道';
- const required=kind==='roster'?[nameField,valueField]:[nameField,valueField,'事业部'];
+ const layouts={roster:['姓名','一级部门'],channels:['运营','销售分渠道','事业部'],product:['物料编码','销售系列']};
+ const required=layouts[kind];
+ if(!required)throw Error('未知的归属表类型');
+ const [nameField,valueField]=required;
  const records=[],byName=new Map();let found=false;
  for(const sheet of book.SheetNames||[]){
   const {rows,range}=C.sheetContent(book.Sheets[sheet]);let header=-1,columns;
   for(const [r,cells] of rows){
    if(r>range.s.r+29)break;
-   const map=new Map();for(const [c,cell] of cells){const key=text(cell.v).replace(/\s/g,'');if(required.includes(key)){if(map.has(key))throw Error(sheet+'：重复列“'+key+'”');map.set(key,c);}}
-   if(required.every(key=>map.has(key))){header=r;columns=map;break;}
+   const headings=new Map();
+   for(const [c,cell] of cells){
+    const key=text(cell.v).replace(/\s/g,'');
+    if(!headings.has(key))headings.set(key,[]);
+    headings.get(key).push(c);
+   }
+   const aliases=kind==='product'?{'销售系列':['销售系列','系列'],'名称':['金蝶名称','物料名称','名称']}:{};
+   const keys=kind==='product'?[...required,'SKU','名称']:required;
+   const names=keys.map(key=>(aliases[key]||[key]).find(candidate=>headings.has(candidate)));
+   if(!required.every((key,i)=>names[i]))continue;
+   columns=new Map();
+   keys.forEach((key,i)=>{
+    if(!names[i])return;
+    const indices=headings.get(names[i]);
+    if(indices.length>1)throw Error(sheet+'：重复列“'+names[i]+'”');
+    columns.set(key,indices[0]);
+   });
+   header=r;break;
   }
   if(header<0)continue;found=true;
   for(const [r,cells] of rows){
    if(r<=header)continue;
    const source=filename+' / '+sheet+' 第 '+(r+1)+' 行';
-   const read=key=>{const cell=cells.get(columns.get(key));if(cell?.t==='e'||cell?.f&&cell.v==null)throw Error(source+'：“'+key+'”公式结果不可用，请重算后上传');return text(cell?.v);};
+   const read=key=>{const cell=cells.get(columns.get(key));if(cell?.t==='e'||cell?.f&&cell.v==null)throw Error(source+'：“'+key+'”公式结果不可用，请重算后上传');return text(['物料编码','SKU'].includes(key)?(cell?.w??cell?.v):cell?.v);};
    const name=read(nameField),value=read(valueField);if(!valid(name))continue;
    if(kind==='channels'&&read('事业部')!==overseas)continue;
    const values=kind==='roster'?value.split(/[/／、;；\n]+/).map(text).filter(valid):(valid(value)?[value]:[]);
-   const record={name,values,source};records.push(record);
+   const record={name,values,source};
+   if(kind==='product'){record.sku=read('SKU');record.itemName=read('名称');}
+   records.push(record);
    if(!byName.has(name))byName.set(name,[]);byName.get(name).push(record);
   }
  }
  if(!found)throw Error('找不到表头：'+required.join('、'));
- if(!records.length)throw Error('没有有效的'+(kind==='roster'?'姓名':'海外事业一部运营')+'记录');
- return {filename,kind,records,byName};
+ if(!records.length)throw Error('没有有效的'+({roster:'姓名',channels:'海外事业一部运营',product:'物料编码'}[kind])+'记录');
+ const data={filename,kind,records,byName};
+ if(kind==='product'){
+  data.seriesByCode=new Map();data.detailsByCode=new Map();
+  for(const [code,entries] of byName){
+   const values=new Set(entries.map(entry=>entry.values[0]));
+   const unique=key=>entries.every(entry=>entry[key]===entries[0][key])?entries[0][key]:'';
+   data.detailsByCode.set(code,{code,sku:unique('sku'),name:unique('itemName')});
+   if(values.size===1&&entries[0].values.length)data.seriesByCode.set(code,entries[0].values[0]);
+  }
+ }
+ return data;
 }
-function apply(result,{roster=null,channels=null}={}){
+function applyProduct(result,product){
+ const seriesCol=C.COLUMNS.indexOf('系列'),codeCol=C.COLUMNS.indexOf('物料编码'),productReview=[];
+ const rows=result.rows.map((row,i)=>{
+  const code=text(row[codeCol]?.v),series=product.seriesByCode.get(code);
+  if(series!==undefined){
+   if(series===text(row[seriesCol]?.v))return row;
+   const mapped=row.slice();mapped[seriesCol]={t:'s',v:series,z:'@'};return mapped;
+  }
+  const entries=product.byName.get(code)||[],candidates=[...new Set(entries.flatMap(entry=>entry.values))];
+  const reason=!code?'履约明细物料编码为空':!entries.length?'商品维度表未找到该物料编码':candidates.length>1?'同一物料编码对应多个销售系列':'商品维度表的销售系列存在空白';
+  const source=result.sources?.[i],positions=entries.map(entry=>entry.source).join('；')||product.filename;
+  productReview.push({'核对类型':'商品系列','来源工作表':source?.sheet||'汇总表','来源位置':'第 '+(source?.row??i+2)+' 行','物料编码':code,'核对字段':'系列','原值':text(row[seriesCol]?.v),'建议值':candidates.join('；'),'结果':'需核对','需要处理':reason+'，已保留履约原系列。请核对物料编码及销售系列。依据：'+positions});
+  return row;
+ });
+ return {...result,rows,productReview};
+}
+function apply(result,{roster=null,channels=null,product=null}={}){
+ if(result&&product)result=applyProduct(result,product);
  if(!result||!roster&&!channels)return result;
  const review=[],col=key=>C.COLUMNS.indexOf(key);
  const rows=result.rows.map((original,index)=>{

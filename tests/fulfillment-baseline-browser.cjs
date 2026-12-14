@@ -14,7 +14,7 @@ function fixture(items, {supplierB = 5, badQuantity = false, badFormula = false}
     const records = entries.map(([code, quantity, supplier = '供应商甲']) => ({
       '采购下单人': person ? sheetName : '共同采购员', '事业部': '国内事业部',
       '销售分渠道': '国内事业部*TEMU业务部', '供应商简称': supplier, '系列': '共同系列',
-      '运营': '王志豪', '物料编码': code, 'SKU': 'SKU-' + code, '物料名称': '物料-' + code,
+      '运营': '王志豪', '物料编码': supplier, 'SKU': 'SKU-' + code, '物料名称': '物料-' + code,
       '采购订单号': 'PO-' + code, 'OA备货单号': 'OA-' + code,
       '下单月份': '2026-11', '下单日期': '2026-11-01', '未交付数量': quantity,
       '已下单未备料未生产': 0, '已备料未生产': 0, '生产中产品': 0, '完工未发产品': 0, '已发货数量': 0
@@ -70,7 +70,7 @@ function fixture(items, {supplierB = 5, badQuantity = false, badFormula = false}
       const pending = page.waitForEvent('download'); await page.locator('#download').click();
       const file = await pending, book = X.read(await fs.readFile(await file.path()), {type: 'buffer', cellNF: true});
       assert.match(file.suggestedFilename(), /_V\d+\.xlsx$/);
-      assert.deepEqual(X.utils.sheet_to_json(book.Sheets.系列对比, {header: 1})[0], C.SERIES_COLUMNS);
+      assert.deepEqual(X.utils.sheet_to_json(book.Sheets.系列对比, {header: 1})[0], [...C.SERIES_COLUMNS.slice(0,5),'物料编码','SKU','名称',...C.SERIES_COLUMNS.slice(5)]);
       const rows = X.utils.sheet_to_json(book.Sheets.系列对比);
       assert.deepEqual(rows.map(row => row.差异数量), rows.map(row => row.差异数量).sort((a, b) => b - a));
       assert(rows.filter(row => row.差异数量 > 0).every(row => String(row.判断 || '').trim()), '正差异判断不留空');
