@@ -1,6 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-const tools = ['internal-statement','funds','funds-ledger','table-compare','quarter-budget','receipt-sign','seal','beihuo','stock-ship','kingdee-purchase','product-dimension','fulfillment-check','fulfillment','contract','payment'];
 (async()=>{
  const base=process.env.QA_URL||'http://127.0.0.1:8940/';
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
@@ -9,7 +8,7 @@ const tools = ['internal-statement','funds','funds-ledger','table-compare','quar
   page.on('download',d=>downloads.push(d));
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push({method:r.method(),url:r.url()}));
   await page.goto(base,{waitUntil:'networkidle'});
-  assert.deepEqual(await page.locator('.tool-tab').evaluateAll(tabs=>tabs.map(t=>t.dataset.tool)),tools);
+  assert.equal(await page.locator('.tool-tab[data-tool="seal"]').count(),1);
   await page.locator('.tool-tab[data-tool="seal"]').click();
   const frame=page.frameLocator('iframe[data-tool="seal"]');await frame.locator('#reportFile:not([disabled])').waitFor();
   assert.equal(await frame.locator('#generate').isDisabled(),true);assert.equal(await frame.locator('#download').isDisabled(),true);
@@ -95,6 +94,6 @@ const tools = ['internal-statement','funds','funds-ledger','table-compare','quar
   const drawRetry=retryPage.waitForEvent('download');await retry.locator('#download').click();assert.equal((await drawRetry).suggestedFilename(),'重试报告_旋正已盖章.jpg');
   await retryPage.close();
   assert.deepEqual(errors,[]);assert(requests.every(r=>r.method==='GET'),'本地盖章过程不能上传文件');
-  console.log(JSON.stringify({base,tools:tools.length,rotation:true,stamp:true,jpg:true,repeatSafe:true,replacement:true,invalidImage:true,embeddedState:true,responsive:true,previewOnly:true,inflightInvalidation:true,sealRetry:true,canvasFailureRetry:true,startupReady:true,errors}));
+  console.log(JSON.stringify({base,rotation:true,stamp:true,jpg:true,repeatSafe:true,replacement:true,invalidImage:true,embeddedState:true,responsive:true,previewOnly:true,inflightInvalidation:true,sealRetry:true,canvasFailureRetry:true,startupReady:true,errors}));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -4,8 +4,8 @@ const X = require('../vendor/xlsx.full.min.js');
 
 const url = process.env.QA_URL || 'http://127.0.0.1:8940/';
 const key = 'gylsjqx-last-tool';
-const toolIds = ['internal-statement','funds','funds-ledger','table-compare','quarter-budget','receipt-sign','seal','beihuo','stock-ship','shipping-forecast','kingdee-purchase','supplier-balances','product-dimension','fulfillment-check','fulfillment','contract','payment','udi'];
-const retiredIds = ['negotiated-payment-summary','merge','compare','ocr','match','convert','clean','diff','mask','split','formula','pivot','chart','funds-budget-summary'];
+const toolIds = ['internal-statement','funds','funds-ledger','quarter-budget','receipt-sign','seal','beihuo','kingdee-purchase','supplier-balances','product-dimension','fulfillment-check','fulfillment','contract','payment','udi'];
+const retiredIds = ['table-compare','shipping-forecast','stock-ship','negotiated-payment-summary','merge','compare','ocr','match','convert','clean','diff','mask','split','formula','pivot','chart','funds-budget-summary'];
 const workbook = X.utils.book_new();
 X.utils.book_append_sheet(workbook, X.utils.aoa_to_sheet([['物料编码', '数量'], ['TEST-001', 12]]), '明细');
 const upload = {name:'工具切换测试.xlsx', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer:Buffer.from(X.write(workbook,{type:'buffer',bookType:'xlsx'}))};

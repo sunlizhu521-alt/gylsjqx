@@ -4,7 +4,7 @@ test('部署仅含运行文件，旧工具和测试不发布，依赖及版本�
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'gyl-site-'));
   try{
     const manifest=buildSite(path.join(tmp,'dist'));
-    assert(!Object.keys(manifest.files).some(f=>/^(tests|scripts|beihuo\/(tests|vendor))\/|funds-budget-summary|shared-library|^README\.md$/.test(f)));
+    assert(!Object.keys(manifest.files).some(f=>/^(tests|scripts|beihuo\/(tests|vendor))\/|^(?:table-compare|stock-ship|shipping-forecast)[.-]|funds-budget-summary|shared-library|^README\.md$/.test(f)));
     for(const name of ['assets/internal-statement-template.xlsx','assets/payment-template.docx','assets/quality-seal.png','vendor/pdf.min.mjs','kingdee-purchase.html'])assert(manifest.files[name],name);
     for(const [name,hash] of Object.entries(manifest.files))assert.equal(createHash('sha256').update(fs.readFileSync(path.join(tmp,'dist',name))).digest('hex'),hash);
     for(const file of Object.keys(manifest.files).filter(f=>/\.html$/.test(f))){
