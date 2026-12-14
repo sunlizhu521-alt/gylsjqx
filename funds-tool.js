@@ -106,7 +106,7 @@
     for (const [r,row] of rows.slice(0,100).entries()) {
       const tr = body.insertRow();
       for (let i=0;i<headers.length;i++){
-        const td=tr.insertCell(),text=valueText(row[i],date1904);td.hidden=hiddenColumns[i];td.textContent=id!=='negotiatedPreview'&&flowColumn[i]?text.replace(/\r\n|[\r\n]/g,'；'):text;if(flowColumn[i])td.className='flow-code';if(headers[i]==='谈判明细')td.className='batch-detail';if(id==='reviewPreview'&&headers[i]==='核对说明')td.className='review-detail';
+        const td=tr.insertCell(),text=valueText(row[i],date1904);td.hidden=hiddenColumns[i];td.textContent=id!=='negotiatedPreview'&&flowColumn[i]?text.replace(/\r\n|[\r\n]/g,'；'):text;if(flowColumn[i])td.className='flow-code';if(headers[i]==='谈判明细')td.className='batch-detail';if(id==='reviewPreview'&&(headers[i]==='核对说明'||headers[i].startsWith('核对说明（续')))td.className='review-detail';
         const address=id==='negotiatedPreview'?XLSX.utils.encode_cell({r:r+result.negotiated.headerRow+1,c:result.negotiated.columnOrder[i]}):'';
         const manualBatch=id==='negotiatedPreview'&&manualBatchCells.has(address);
         const applied=id==='normalPreview'?appliedRows.has(r+2):id==='negotiatedPreview'&&!manualBatch&&appliedCells.has(address);
@@ -238,6 +238,12 @@
         const saved = XLSX.read(bytes,{type:'array',cellNF:true,cellStyles:true});
         const expectedSheets=FundsCore.outputSheetPlan(inputs.negotiated.book.SheetNames,result.negotiated.sheetName).map(item=>item.name);
         if (saved.SheetNames.join('|') !== expectedSheets.join('|')) throw Error('导出工作表检查未通过，原工作表未完整保留');
+        const reviewSheet=saved.Sheets['付款申请核对'],reviewEnd=XLSX.utils.decode_range(reviewSheet['!ref']).e;
+        if(reviewEnd.c>=result.reviewHeaders.length){
+          const reviewHeaders=Array.from({length:reviewEnd.c+1},(_,c)=>reviewSheet[XLSX.utils.encode_cell({r:0,c})].v);
+          const reviewRows=result.reviewRows.slice(0,100).map((_,i)=>reviewHeaders.map((_,c)=>reviewSheet[XLSX.utils.encode_cell({r:i+1,c})]));
+          preview('reviewPreview',reviewHeaders,reviewRows,Boolean(saved.Workbook?.WBProps?.date1904));
+        }
         const summary=saved.Sheets['谈判付款付款表付款节奏'],summaryRange=XLSX.utils.decode_range(summary['!ref']);
         if(summaryRange.e.c!==summaryHeaders.length-1||summaryRange.e.r!==summaryRows.length||summaryHeaders.some((h,c)=>summary[XLSX.utils.encode_cell({r:0,c})]?.v!==h))throw Error('谈判付款付款表付款节奏表头或记录数量检查未通过');
         const exportedSummaryRows=summaryRows.map((_,r)=>summaryHeaders.map((_,c)=>summary[XLSX.utils.encode_cell({r:r+1,c})]));

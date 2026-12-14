@@ -291,7 +291,7 @@ window.FundsExport = async function(sourceBytes, result) {
       const size=Number(first(fonts.children[Number(xf?.getAttribute('fontId')||0)],'sz')?.getAttribute('val')||11),type=c.getAttribute('t'),raw=first(c,'v')?.textContent??'';
       let text=type==='s'?sharedTexts[Number(raw)]||'':type==='inlineStr'?elements(c,'t').map(t=>t.textContent).join(''):raw;
       if((!type||type==='n')&&raw!=='')try{const id=Number(xf?.getAttribute('numFmtId')||0),format=[...formats].find(([,n])=>n===id)?.[0]??id;text=XLSX.SSF.format(format,Number(raw),{date1904});}catch(_){}
-      let width=Math.max(...String(text).split(/\r?\n/).map(line=>[...line].reduce((n,ch)=>n+(/[\u0000-\u00ff]/.test(ch)?1:2),0)))*size/11/(merged.get(address)||1)+3;
+      let width=String(text).split(/\r\n|[\r\n]/).reduce((longest,line)=>Math.max(longest,[...line].reduce((n,ch)=>n+(/[\u0000-\u00ff]/.test(ch)?1:2),0)),0)*size/11/(merged.get(address)||1)+3;
       if(header||flow){const font=fonts.children[Number(xf?.getAttribute('fontId')||0)];if(measure){measure.font=(first(font,'b')?'bold ':'')+size+'pt '+JSON.stringify(first(font,'name')?.getAttribute('val')||'Arial')+', sans-serif';width=Math.max(width,(measure.measureText(String(text)).width*(header?1.2:1.15)+(header?36:20))/7/(merged.get(address)||1));}if(flow)width=Math.max(width,dateColumns.has(point.c)?22:32);}
       widths[point.c]=Math.max(widths[point.c]||12,Math.min(header||flow?255:80,width));
     }
@@ -302,17 +302,75 @@ window.FundsExport = async function(sourceBytes, result) {
         const id=styleId(c);if(!detailStyles.has(id)){const xf=xfs.children[id].cloneNode(true);let alignment=first(xf,'alignment');if(!alignment){alignment=create(styles,'alignment');xf.insertBefore(alignment,first(xf,'protection')||null);}alignment.setAttribute('horizontal','left');alignment.setAttribute('vertical',review?'top':'center');alignment.setAttribute('wrapText','1');alignment.setAttribute('shrinkToFit','0');xf.setAttribute('applyAlignment','1');detailStyles.set(id,append('cellXfs',xf));}c.setAttribute('s',detailStyles.get(id));
       }
     }
-    const reviewHeight=c=>{
-      const point=XLSX.utils.decode_cell(c.getAttribute('r')),xf=xfs.children[styleId(c)],font=fonts.children[Number(xf.getAttribute('fontId')||0)],size=Number(first(font,'sz')?.getAttribute('val')||12);
-      const available=Math.max(1,(widths[point.c]-3)*7);let lines=0;
+    const maxRowHeight=409.5,maxCellLength=32767;
+    const characterWidths=new Map();
+    const reviewHeight=(c,text=cellText(c),columnWidth)=>{
+      const point=XLSX.utils.decode_cell(c.getAttribute('r')),xf=xfs.children[styleId(c)],fontId=Number(xf.getAttribute('fontId')||0),font=fonts.children[fontId];
+      const size=Number(first(font,'sz')?.getAttribute('val')||12),available=Math.max(1,((columnWidth??widths[point.c])-3)*7);
       if(measure)measure.font=size+'pt '+JSON.stringify(first(font,'name')?.getAttribute('val')||'Arial')+', sans-serif';
-      for(const line of cellText(c).split(/\r?\n/)){let used=0;lines++;for(const ch of line){const w=measure?measure.measureText(ch).width:((ch.charCodeAt(0)>255?2:1)*size);if(used&&used+w>available){lines++;used=0;}used+=w;}}
+      if(!characterWidths.has(fontId))characterWidths.set(fontId,new Map());
+      const cache=characterWidths.get(fontId);
+      let lines=0;
+      for(const line of text.split(/\r\n|[\r\n]/)){
+        let used=0;lines++;
+        for(const ch of line){
+          if(!cache.has(ch))cache.set(ch,measure?measure.measureText(ch).width:(ch.charCodeAt(0)>255?2:1)*size);
+          const width=cache.get(ch);
+          if(used&&used+width>available){lines++;used=0;}
+          used+=width;
+        }
+      }
       return lines*(size*1.5+2)+10;
     };
-    if(review)for(const c of cells.values()){
-      const point=XLSX.utils.decode_cell(c.getAttribute('r'));if(point.r<=headerRow)continue;
-      while(reviewHeight(c)>409.5&&widths[point.c]<255)widths[point.c]=Math.min(255,widths[point.c]*1.25);
-      if(reviewHeight(c)>409.5)throw Error('付款申请核对第'+(point.r+1)+'行内容超过单行可完整显示的高度，请精简源说明后重新生成；未导出截断内容');
+    if(review){
+      const originalEnd=end.c;
+      for(let col=0;col<=originalEnd;col++){
+        const columnCells=[...rows.keys()].filter(r=>r>headerRow).map(r=>cells.get(XLSX.utils.encode_cell({r,c:col}))).filter(Boolean);
+        for(const c of columnCells){
+          const text=cellText(c);
+          if(widths[col]>=255||reviewHeight(c,text)<=maxRowHeight)continue;
+          // Explicit line breaks remain even at the largest width.
+          const target=Math.max(maxRowHeight,reviewHeight(c,text,255));
+          while(widths[col]<255&&reviewHeight(c,text)>target)widths[col]=Math.min(255,widths[col]*1.25);
+        }
+        const header=ensureCell(headerRow,col),continuations=[];
+        for(const c of columnCells){
+          const text=cellText(c);
+          if(text.length<=maxCellLength&&reviewHeight(c,text)<=maxRowHeight)continue;
+          // Keep the payment on one row. Fit contiguous pieces of text into columns to its right.
+          const r=XLSX.utils.decode_cell(c.getAttribute('r')).r;
+          let start=0,part=0;
+          while(start<text.length){
+            let low=start,high=Math.min(text.length,start+maxCellLength);
+            while(low<high){
+              const mid=Math.ceil((low+high)/2);
+              if(reviewHeight(c,text.slice(start,mid))<=maxRowHeight)low=mid;
+              else high=mid-1;
+            }
+            let stop=low;
+            if(stop<text.length){
+              // Prefer a complete numbered item, and keep UTF-16 surrogate pairs together.
+              const newline=text.lastIndexOf('\n',stop-1);
+              if(newline>=start)stop=newline+1;
+              else if(/[\uD800-\uDBFF]/.test(text[stop-1]))stop--;
+            }
+            const value=text.slice(start,stop);
+            if(part===0)first(c,'t').textContent=value;
+            else{
+              if(!continuations[part]){
+                const dest=++end.c;
+                continuations[part]=dest;
+                widths[dest]=widths[col];
+                const title=cellText(header)+'（续'+part+'）';
+                rows.get(headerRow).append(writeCell(doc,XLSX.utils.encode_cell({r:headerRow,c:dest}),{t:'s',v:title},styleId(header)));
+              }
+              rows.get(r).append(writeCell(doc,XLSX.utils.encode_cell({r,c:continuations[part]}),{t:'s',v:value},styleId(c)));
+            }
+            start=stop;part++;
+          }
+        }
+      }
+      first(doc,'dimension').setAttribute('ref',XLSX.utils.encode_range({s:{r:0,c:0},e:end}));
     }
     // A populated merged cell also needs borders on its perimeter, without changing the merge.
     for(const range of merges){if(Array.from({length:range.e.c-range.s.c+1},(_,i)=>range.s.c+i).some(c=>!scoped(c)))continue;const anchor=cells.get(XLSX.utils.encode_cell(range.s));if(!cellText(anchor).trim())continue;for(let r=range.s.r;r<=range.e.r;r++)for(let c=range.s.c;c<=range.e.c;c++){const edges=[c===range.s.c&&'left',c===range.e.c&&'right',r===range.s.r&&'top',r===range.e.r&&'bottom'].filter(Boolean);if(edges.length){const cell=ensureCell(r,c);cell.setAttribute('s',layoutStyle(styleId(cell),r===headerRow,flowColumns.has(c),edges));}}}
