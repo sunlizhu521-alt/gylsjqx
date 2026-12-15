@@ -34,8 +34,13 @@ const dateLabel=s=>s?`${Number(s.slice(0,4))}年${Number(s.slice(5,7))}月${Numb
 const SOURCE_LABELS={receipt:'采购入库单',return:'采购退料单'};
 const SOURCE_ALIASES={
  receipt:{业务日期:['入库日期'],计价数量:['实收数量'],单据编号:['入库单号','采购入库号','采购入库单号']},
- return:{采购组织:['申请组织'],业务日期:['退料日期','申请日期'],计价数量:['申请退料数量'],价税合计:['退料含税金额','退料含税价格'],单据编号:['退料单号','采购退料号','采购退料单号']}
+ return:{采购组织:['退料组织','申请组织'],业务日期:['退料日期','申请日期'],计价数量:['实退数量','申请退料数量'],价税合计:['退料含税金额','退料含税价格'],单据编号:['退料单号','采购退料号','采购退料单号']}
 };
+function returnPrice(gross,qty){
+ // Amounts are cents, quantities and prices have eight decimal places.
+ const units=qty<0n?-qty:qty, cents=gross<0n?-gross:gross;
+ return units===0n?null:(cents*10n**14n+units/2n)/units;
+}
 function headerColumns(sheet,r,range,name,aliases){
  const hits=new Map();
  for(let c=range.s.c;c<=range.e.c;c++){
@@ -43,7 +48,9 @@ function headerColumns(sheet,r,range,name,aliases){
   if(h){if(!hits.has(h))hits.set(h,[]);hits.get(h).push(c);}
  }
  const fields=new Map(REQUIRED.map(h=>[h,[h,...(aliases[h]||[])].find(alias=>hits.has(alias))]));
- const missing=REQUIRED.filter(h=>!fields.get(h));
+ // Only the actual-return export can omit the unit-price column.
+ if(fields.get('计价数量')==='实退数量'&&fields.get('价税合计')==='价税合计'&&!fields.get('含税单价'))fields.delete('含税单价');
+ const missing=[...fields.keys()].filter(h=>!fields.get(h));
  if(missing.length)return {missing};
  const map=Object.fromEntries([...hits].map(([h,cols])=>[h,cols[0]]));
  for(const [h,alias]of fields){
@@ -78,29 +85,31 @@ function parse(files){
     if(!closest||candidate.missing.length<closest.missing.length)closest={name,row:r+1,missing:candidate.missing};
    }
    if(header<0){warnings.push(location+'：未识别为'+SOURCE_LABELS[kind]+'明细，未读取');continue;}matchedSheets++;
+   const required=Object.keys(labels),derivePrice=!labels.含税单价;
    let quantity=0n,amount=0n;const totals=[];
    for(let r=header+1;r<=range.e.r;r++){
     const at=h=>sheet[X.utils.encode_cell({r,c:map[h]})],pos=h=>`${location}!${X.utils.encode_cell({r,c:map[h]})}（${labels[h]}）`;
-    if(REQUIRED.every(h=>!text(at(h))))continue;
+    if(required.every(h=>!text(at(h))))continue;
     const totalLabel=['入库单业务类型','退料单业务类型','业务类型','供应商','采购组织'].some(h=>map[h]!==undefined&&/^(合计|总计|小计)[：:]?$/.test(norm(text(at(h)))));
     const number=text(at('单据编号'));
-    const applicationTotal=kind==='return'&&/^(合计|总计|小计)[：:]?$/.test(norm(number))&&
+    const returnTotal=kind==='return'&&/^(合计|总计|小计)[：:]?$/.test(norm(number))&&
      !['供应商','采购组织','业务日期','物料名称'].some(h=>text(at(h)));
-    if(!text(at('物料编码'))&&(totalLabel&&!number||applicationTotal)){totals.push({r,quantity:at('计价数量'),amount:at('价税合计')});continue;}
-    for(const h of REQUIRED)if(!text(at(h))||at(h)?.t==='e')throw Error(pos(h)+'为空或异常，请核实');
+    if(!text(at('物料编码'))&&(totalLabel&&!number||returnTotal)){totals.push({r,quantity:at('计价数量'),amount:at('价税合计')});continue;}
+    for(const h of required)if(!text(at(h))||at(h)?.t==='e')throw Error(pos(h)+'为空或异常，请核实');
     const supplier=text(at('供应商')),buyer=text(at('采购组织')),day=date(at('业务日期'),!!book.Workbook?.WBProps?.date1904,pos('业务日期')),month=day.slice(0,7);
     const code=text(at('物料编码')),sourceNo=text(at('单据编号'));
     for(const h of ['物料编码','单据编号'])if(at(h).t==='n'&&!Number.isSafeInteger(at(h).v))throw Error(pos(h)+'不是完整整数，请将源编码保存为文本');
     let qty=decimal(at('计价数量'),pos('计价数量')),gross=decimal(at('价税合计'),pos('价税合计'),2);
-    const price=decimal(at('含税单价'),pos('含税单价'));
     if(qty>0n&&gross<0n||qty<0n&&gross>0n)throw Error(pos('计价数量')+'与'+labels.价税合计+'正负方向不一致，请核实');
+    const price=derivePrice?returnPrice(gross,qty):decimal(at('含税单价'),pos('含税单价'));
+    if(price===null)warnings.push(pos('计价数量')+'为零，单价留空，金额沿用原表价税合计。');
     // Validate the original source totals before normalizing signs by upload slot.
     quantity+=qty;amount+=gross;
     const isReturn=kind==='return',sign=isReturn?-1n:1n;
     qty=(qty<0n?-qty:qty)*sign;gross=(gross<0n?-gross:gross)*sign;
     const key=JSON.stringify([norm(buyer),norm(supplier),month]);
     if(!groups.has(key))groups.set(key,{key,buyer,supplier,month,items:new Map(),count:0,quantity:0n,amount:0n,deliveryQuantity:0n,deliveryAmount:0n,returnQuantity:0n,returnAmount:0n});
-    const group=groups.get(key),itemKey=JSON.stringify([sourceNo,code,price.toString(),isReturn]);
+    const group=groups.get(key),itemKey=JSON.stringify([sourceNo,code,price?.toString(),isReturn]);
     if(!group.items.has(itemKey))group.items.set(itemKey,{sourceNo,code,price,isReturn,names:new Set(),notes:new Set(),quantity:0n,amount:0n,sources:[]});
     const item=group.items.get(itemKey);item.names.add(text(at('物料名称')));if(map.备注!==undefined&&text(at('备注')))item.notes.add(text(at('备注')));
     item.quantity+=qty;item.amount+=gross;item.sources.push({fileName,kind,sheet:name,row:r+1});group.count++;group.quantity+=qty;group.amount+=gross;
@@ -116,7 +125,7 @@ function parse(files){
    throw Error(position+'：未找到完整'+SOURCE_LABELS[kind]+'表头，缺少：'+missing.map(h=>[h,...(aliases[h]||[])].join('／')).join('、'));
   }
  }
- const result=[...groups.values()].map(g=>({...g,quantity:decimalText(g.quantity),amount:g.amount.toString(),deliveryQuantity:decimalText(g.deliveryQuantity),deliveryAmount:g.deliveryAmount.toString(),returnQuantity:decimalText(g.returnQuantity),returnAmount:g.returnAmount.toString(),items:[...g.items.values()].map(item=>{if(item.names.size>1)warnings.push(g.buyer+' / '+g.supplier+'：物料 '+item.code+' 存在不同名称，已全部保留');return {sourceNo:item.sourceNo,code:item.code,isReturn:item.isReturn,name:[...item.names].join('\n'),price:decimalText(item.price),quantity:decimalText(item.quantity),amount:item.amount.toString(),note:[...item.notes].join('\n'),sources:item.sources};})}));
+ const result=[...groups.values()].map(g=>({...g,quantity:decimalText(g.quantity),amount:g.amount.toString(),deliveryQuantity:decimalText(g.deliveryQuantity),deliveryAmount:g.deliveryAmount.toString(),returnQuantity:decimalText(g.returnQuantity),returnAmount:g.returnAmount.toString(),items:[...g.items.values()].map(item=>{if(item.names.size>1)warnings.push(g.buyer+' / '+g.supplier+'：物料 '+item.code+' 存在不同名称，已全部保留');return {sourceNo:item.sourceNo,code:item.code,isReturn:item.isReturn,name:[...item.names].join('\n'),price:item.price===null?null:decimalText(item.price),quantity:decimalText(item.quantity),amount:item.amount.toString(),note:[...item.notes].join('\n'),sources:item.sources};})}));
  return {groups:result,count,quantity:decimalText(grandQuantity),amount:grandAmount.toString(),warnings};
 }
 function defaults(month){

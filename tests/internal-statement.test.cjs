@@ -138,6 +138,35 @@ test('退料申请单按申请月份归组，原行金额与单价独立，单�
   assert.throws(()=>parse(book([detail],hs.filter(h=>h!=='含税单价')),'return'),/Sheet1 第 1 行.*缺少：含税单价$/);
  }
 });
+const returnColumns=['单据编号','退料日期','供应商','退料组织','单据状态','物料编码','物料名称','库存单位','批号','实退数量','仓库','仓位','仓位.配件仓仓位.编码','仓位.配件仓仓位.名称','开票结束状态','价税合计'];
+const actualReturn={单据编号:'CGTL001',退料日期:'2026/11/26',退料组织:'采购组织甲',供应商:'供应商甲',物料编码:'00123',物料名称:'示例',实退数量:25,价税合计:1149.78};
+test('无单价采购退料按退料组织和日期抵扣，保留原金额，推算单价不按显示值合并',()=>{
+ const rows=[actualReturn,{...actualReturn,实退数量:30,价税合计:1379.73},{...actualReturn,实退数量:-25,价税合计:-1149.78}];
+ const total={单据编号:'合计',实退数量:30,价税合计:1379.73};
+ const b=book([...rows,total],returnColumns),before=JSON.stringify(b);
+ const r=C.parse([file('receipt',book([row({业务日期:'2026/11/1',价税合计:4000})])),file('return',b)]);
+ assert.equal(r.groups.length,1);assert.equal(r.count,4);assert.equal(r.amount,'32071');
+ const g=r.groups[0];assert.equal(g.returnQuantity,'-80');assert.equal(g.returnAmount,'-367929');
+ assert.deepEqual(g.items.filter(i=>i.isReturn).map(i=>[i.price,i.quantity,i.amount]),[['45.9912','-50','-229956'],['45.991','-30','-137973']]);
+ assert.equal(JSON.stringify(b),before);
+ assert.throws(()=>parse(book([...rows,{...total,实退数量:31}],returnColumns),'return'),/实退数量合计不一致/);
+ assert.throws(()=>parse(book([...rows,{...total,价税合计:1379.72}],returnColumns),'return'),/价税合计合计不一致/);
+ assert.throws(()=>parse(b,'receipt'),/缺少/);
+});
+test('实退数量为零时不推算，零金额单价为零，缺失和错误值仍拦截',()=>{
+ const read=(overrides,cols=returnColumns)=>parse(book([{...actualReturn,...overrides}],cols),'return');
+ const zero=read({实退数量:0,价税合计:0});assert.equal(zero.groups[0].items[0].price,null);assert.match(zero.warnings[0],/Sheet1!J2.*单价留空/);
+ assert.equal(read({价税合计:0}).groups[0].items[0].price,'0');
+ assert.equal(read({实退数量:3,价税合计:1}).groups[0].items[0].price,'0.33333333');
+ assert.equal(read({实退数量:0.25,价税合计:1},[...returnColumns].reverse()).groups[0].items[0].price,'4');
+ assert.throws(()=>read({实退数量:''}),/实退数量.*为空/);
+ assert.throws(()=>read({价税合计:''}),/价税合计.*为空/);
+ assert.throws(()=>read({实退数量:-1}),/正负方向不一致/);
+ assert.throws(()=>read({},returnColumns.slice(0,-1)),/缺少.*价税合计/);
+ const priced=[...returnColumns,'含税单价'];
+ assert.equal(read({含税单价:45.99},priced).groups[0].items[0].price,'45.99');
+ assert.throws(()=>read({含税单价:''},priced),/含税单价.*为空/);
+});
 test('每份文件独立要求有效表头，空数据表可用且不生成空对账单',()=>{
  const empty=book([]);for(const kind of ['receipt','return']){const r=parse(empty,kind);assert.deepEqual(r.groups,[]);assert.equal(r.count,0);assert.equal(r.quantity,'0');assert.equal(r.amount,'0');}
  const result=C.parse([file('receipt',empty),file('return',book([]))]);assert.deepEqual(result.groups,[]);assert.equal(result.count,0);

@@ -33,7 +33,7 @@ function layout(group,settings){
  const subtotalRows={};
  for(const isReturn of [false,true]){
   const start=rows.length+1;
-  for(const item of group.items.filter(item=>item.isReturn===isReturn))row(6,[item.sourceNo,item.code,item.name,{...number(item.price),format:'0.00'},number(item.quantity),money(C.amountText(item.amount)),item.note],[],{detail:true,border:true});
+  for(const item of group.items.filter(item=>item.isReturn===isReturn))row(6,[item.sourceNo,item.code,item.name,item.price===null?'':number(item.price),number(item.quantity),money(C.amountText(item.amount)),item.note],[],{detail:true,border:true});
   const end=rows.length,key=isReturn?'return':'delivery';subtotalRows[key]=end+1;
   const sum=col=>start<=end?`SUM(${col}${start}:${col}${end})`:'0';
   row(6,[isReturn?'采购退料合计':'采购入库合计','','','/',{...number(group[key+'Quantity']),f:sum('E')},{...money(C.amountText(group[key+'Amount'])),f:sum('F')}],[[0,2]],{bold:true,border:true});

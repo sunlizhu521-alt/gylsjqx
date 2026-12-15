@@ -60,8 +60,9 @@ for(const [kind,label]of Object.entries(slots))$(kind+'File').onchange=async()=>
  for(const id of ['formSection','downloadSection','previewSection'])$(id).hidden=true;$('warnings').textContent='';info.textContent='正在读取：'+file.name;
  try{
   if(file.size>30*1024*1024)throw Error('文件超过 30 MB');$('status').textContent='正在读取并整理'+label+'…';await new Promise(r=>setTimeout(r,0));
-  const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellNF:true}),entry={kind,book,fileName:file.name};C.parse([entry]);files.set(kind,entry);invalidFiles.delete(kind);
+  const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellNF:true}),entry={kind,book,fileName:file.name},parsed=C.parse([entry]);files.set(kind,entry);invalidFiles.delete(kind);
   info.textContent=file.name+'｜引用时间：'+new Date().toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+  if(kind==='return')info.textContent+='｜退料 '+parsed.count+' 条，数量 '+parsed.quantity+'，金额 ￥'+C.amountText(parsed.amount);
   if(invalidFiles.size){$('status').textContent='请重新上传读取失败的'+[...invalidFiles].map(k=>slots[k]).join('、')+'，完成后生成对账单。';return;}
   source=C.parse([...files.values()]);$('warnings').textContent=[...Object.keys(slots).filter(k=>!files.has(k)).map(k=>slots[k]+'尚未上传，当前对账单仅包含已上传文件。'),...source.warnings].join('\n');
   settings=new Map(source.groups.map(g=>[g.key,settings.get(g.key)||C.defaults(g.month)]));
