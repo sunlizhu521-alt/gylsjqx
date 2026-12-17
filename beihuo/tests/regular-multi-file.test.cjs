@@ -171,6 +171,9 @@ test('电控多选逐文件读取BOM和普通表，分别取文件名备货号�
   const input = { dataset: { upload: id }, files: [bom, other, bom], value: 'selected' };
   await a.elements.get('#demandSlot').events.change({ target: { closest: () => input } });
   assert.equal(a.db.get(id).files.length, 3);
+  assert.equal(a.run('state.filenameShortName'), 'AX10&E61');
+  assert.equal(a.elements.get('#filenameShortNameInput').value, 'AX10&E61');
+  assert.equal(a.run('state.demandRows.quantitySources.size'), 3);
   assert.equal(a.run('state.skippedRows.length'), 2);
   assert.equal(a.run('new Set(state.demandRows.map(r=>r.rowId)).size'), 4);
   const defaults = ['电控部门', '许椿榆', '浙江迈德斯特医疗器械科技有限公司'];
@@ -182,6 +185,7 @@ test('电控多选逐文件读取BOM和普通表，分别取文件名备货号�
   const restored = app(a.cache, a.db);
   restored.run('state.activeCategory="electronic"');
   await restored.run('refresh()');
+  assert.equal(restored.run('currentAllocationName()'), 'AX10&E61');
   restored.run('applyB2bBulk({applicant:"批量更新"})');
   assert.deepEqual(plain(restored.run('state.demandRows.map(r=>[r.applicant,r.oaProcessNo,r.purchaseOrderNo])')), [
     ['批量更新', oa1, '001'], ['手填', oa2, ''], ['指定人员', '表内编号', ''], ['批量更新', oa1, '002'],
@@ -191,6 +195,65 @@ test('电控多选逐文件读取BOM和普通表，分别取文件名备货号�
   const preview = plain(restored.run('state.filteredRows.map(r=>[r.oaProcessNo,r.purchaseOrderNo,r.quantityNumber])'));
   assert.deepEqual([2,3,4,5].map(r=>[sheet['L'+r].v,sheet['Q'+r].v,sheet['J'+r].v]), preview);
   assert.equal(sheet.J3.z,'0');
+});
+
+test('电控旧缓存自动补齐多个简称，手动简称保留，其他类别不变', async () => {
+  const a = app(), files = ['AX10-MDST-DZZPPJ20261217084.xlsx', 'E61电控.xlsx', 'AX10备货.xlsx', 'Z57-PJ备件.xlsx']
+    .map(name => file(name, [['物料编码', '数量'], ['0001', 2]]));
+  const records = fixtures(files, 'electronic');
+  const key = 'gylsjqx-beihuo-draft-v1:electronic:' + records[3].uploadId;
+  a.cache.setItem(key, JSON.stringify({version:1, edits:[], filenameShortName:'AX10-MDST-DZZPPJ20261217084'}));
+  await start(a, records, 'electronic');
+  assert.equal(a.run('state.filenameShortName'), 'AX10&E61&Z57-PJ');
+  a.run('bindEvents()');
+  const input = a.elements.get('#filenameShortNameInput');
+  input.value = '本周电控'; input.events.input();
+  const restored = app(a.cache);
+  await start(restored, records, 'electronic');
+  assert.equal(restored.run('currentAllocationName()'), '本周电控');
+  restored.run('state.filenameShortName=""');
+  assert.equal(restored.run('currentAllocationName()'), 'AX10&E61&Z57-PJ');
+  const regular = app();
+  await start(regular, fixtures(files.slice(1)));
+  assert.equal(regular.run('state.filenameShortName'), 'E61');
+  assert.equal(regular.elements.get('#electronicQuantityCheck').hidden, true);
+});
+
+test('电控按文件和整批核对，原表空白和斜杠单列，筛选不影响总数，等额增减仍逐行提示', async () => {
+  const a = app(), header = ['物料编码', '需求数量'];
+  const records = fixtures([
+    file('AX10.xlsx', [header, ['0001', 3], ['0001', 0], ['0002', '/'], ['0002', ''], ['合计',3]]),
+    file('E61.xlsx', [header, ['0002', 4.125], ['0001', 2]]),
+  ], 'electronic');
+  await start(a, records, 'electronic');
+  const summary = () => a.run('electronicQuantitySummary(state.demandRows,state.filteredRows)');
+  assert.deepEqual(plain(summary().total), {name:'合计',original:9.125,allocated:9.125,filtered:9.125,sourceCount:4,count:4,blank:1,slash:1,problems:0});
+  a.run('state.filters.get("buyer").add("采购乙");renderDemandDashboard()');
+  assert.equal(summary().total.filtered,4.125);
+  assert.equal(summary().total.allocated,9.125);
+  assert.equal(summary().issues.length,0);
+  a.run('applyB2bEdit(state.demandRows[0].rowId,"quantity","1");applyB2bEdit(state.demandRows[3].rowId,"quantity","4")');
+  const check = summary();
+  assert.equal(check.total.original, check.total.allocated);
+  assert.deepEqual(plain(check.files.map(r=>r.allocated-r.original)),[-2,2]);
+  assert.equal(check.issues.length,2);
+  assert.match(check.issues[0],/AX10.xlsx.*第 2 行.*原表数量 3.*分配数量 1/);
+  assert.match(a.elements.get('#electronicQuantityCheck').innerHTML,/待核对 2 项/);
+  a.run('state.demandRows.splice(1,1)');
+  assert.match(summary().issues.join(' '),/第 3 行.*未进入分配明细/);
+});
+
+test('电控原表数量异常、重复来源行不会误报一致，修正明细后仍可看到原始异常', async () => {
+  const a = app();
+  await start(a, fixtures([file('A1.xlsx', [['物料编码','数量'],['0001','异常'],['0002',5]])], 'electronic'), 'electronic');
+  const check = () => a.run('electronicQuantitySummary(state.demandRows,state.filteredRows)');
+  assert(Number.isNaN(check().total.original));
+  assert(Number.isNaN(check().total.allocated));
+  a.run('applyB2bEdit(state.demandRows[0].rowId,"quantity","0")');
+  assert.equal(check().total.allocated,5);
+  assert.match(check().issues[0],/原表需求数量异常/);
+  a.run('state.demandRows.push(state.demandRows[1])');
+  assert.match(check().issues.join(' '),/重复分配/);
 });
 
 test('电控文件名有多个备货号或编号不完整时不猜测，旧单文件可继续填写和清空默认值', async () => {

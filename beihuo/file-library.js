@@ -131,6 +131,7 @@ const els = {
   detailState: document.querySelector("#detailState"),
   materialCodeWarnings: document.querySelector("#materialCodeWarnings"),
   electronicImportNotes: document.querySelector("#electronicImportNotes"),
+  electronicQuantityCheck: document.querySelector("#electronicQuantityCheck"),
   detailTableBody: document.querySelector("#detailTableBody"),
   detailEmpty: document.querySelector("#detailEmpty"),
   paginationControls: document.querySelector("#paginationControls"),
@@ -198,6 +199,7 @@ function saveCurrentDraft() {
     window.localStorage.setItem(draftKey(record), JSON.stringify({
       version: 1, edits: collectDraftEdits(state.demandRows.length ? state.demandRows : state.editRows),
       bulk: state.b2bBulkValues, entity: state.purchaseEntityOverride, filenameShortName: state.filenameShortName,
+      defaultShortName: defaultDemandName(record),
     }));
     state.draftStatus = "本次上传及填写内容已自动保存，重新打开可继续填写。";
   } catch (error) {
@@ -575,7 +577,12 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   );
 
   const draft = readCurrentDraft(records.demand);
-  if (!previousRows.length) state.filenameShortName = draft?.filenameShortName ?? defaultAllocationName(records.demand?.name);
+  if (!previousRows.length) {
+    // 旧版多文件草稿只记录了首份文件的简称。保留自定义值，自动简称按本次整组重算。
+    const oldDefault = draft?.defaultShortName ?? defaultAllocationName(records.demand?.name);
+    state.filenameShortName = draft?.filenameShortName && draft.filenameShortName !== oldDefault
+      ? draft.filenameShortName : defaultDemandName(records.demand);
+  }
   if (els.filenameShortNameInput) els.filenameShortNameInput.value = state.filenameShortName;
   if (!previousRows.length && draft) {
     state.b2bBulkValues = { ...draft.bulk };
@@ -821,10 +828,19 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
   const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables), channels };
   const result = [];
   result.skippedRows = []; result.importNotes = [];
+  if (electronic) result.quantitySources = new Map();
   let foundTable = false;
   for (const { rows, source, totalRows = new Set() } of demandTables) {
+    const slotId = source.slotId || (electronic ? "demand-electronic" : "demand-b2b");
+    if (electronic && !result.quantitySources.has(slotId)) {
+      result.quantitySources.set(slotId, { name: source.fileName, lines: [], blank: 0, slash: 0, unread: [] });
+    }
+    const original = result.quantitySources?.get(slotId);
     const hi = findEditorHeaderIndex(rows, electronic);
-    if (hi < 0) continue;
+    if (hi < 0) {
+      if (original && rows.some(row => row.some(value => String(value ?? "").trim()))) original.unread.push(source.sheetName);
+      continue;
+    }
     foundTable = true;
     const header = rows[hi];
     // 采购订单号不能被 OA 备货号的“单号”别名误匹配。
@@ -874,13 +890,16 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       if ([values.oaMaterialCode, values.correctMaterialCode, values.sku, values.materialName].some(value => totalLabel.test(value))) continue;
       if (electronic && !identity && !values.quantity && !values.specification && !values.unit) continue;
       if (electronic && ["", "/"].includes(String(values.quantity).trim())) {
+        if (values.quantity === "/") original.slash++; else original.blank++;
         result.skippedRows.push({ sourceFile: source.fileName, sourceSheet: source.sheetName, sourceRowNumber: index + 1,
           materialCode: values.oaMaterialCode || values.correctMaterialCode, materialName: values.materialName, quantity: values.quantity });
         continue;
       }
+      const rowId = JSON.stringify([slotId, source.sheetName, index + 1]);
+      // 在分配及恢复草稿前保存原表数量，重算核对时不依赖已编辑的明细。
+      original?.lines.push({ rowId, location: `${source.sheetName} 第 ${index + 1} 行`, quantity: getDemandRowQuantity(raw, cols) });
       const row = {
-        rowId: JSON.stringify([source.slotId || (electronic ? "demand-electronic" : "demand-b2b"), source.sheetName, index + 1]),
-        sourceFile: source.fileName, sourceSheet: source.sheetName, sourceSlotId: source.slotId,
+        rowId, sourceFile: source.fileName, sourceSheet: source.sheetName, sourceSlotId: slotId,
         sourceRowNumber: index + 1, sourceValues: values, overrides: {}, lookup, categoryId,
       };
       refreshB2bRow(row); result.push(row);
@@ -1642,7 +1661,7 @@ function renderShell() {
   if (els.demandSlot) els.demandSlot.innerHTML = renderSlot({ id: currentCategory().slotId, label: currentCategory().label + "备货需求表" });
   if (els.activeCategoryName) els.activeCategoryName.textContent = currentCategory().label;
   if (els.purchaseEntityInput) els.purchaseEntityInput.value = state.purchaseEntityOverride;
-  if (els.filenameShortNameInput) els.filenameShortNameInput.value = state.filenameShortName || defaultAllocationName(state.records.get(currentCategory().slotId)?.name);
+  if (els.filenameShortNameInput) els.filenameShortNameInput.value = currentAllocationName();
   if (els.categoryPanel) {
     els.categoryPanel.setAttribute("aria-labelledby", "category-tab-" + state.activeCategory);
     els.categoryPanel.setAttribute("data-category", state.activeCategory);
@@ -1760,6 +1779,7 @@ function getFilteredDemandRows() {
 }
 
 function updateDemandMetrics() {
+  renderElectronicQuantityCheck();
   const quantityValues = state.filteredRows.map((row) => row.quantityNumber).filter(Number.isFinite);
   const total = quantityValues.reduce((sum, value) => sum + value, 0);
   const unresolvedCount = state.filteredRows.length - quantityValues.length;
@@ -1776,6 +1796,70 @@ function updateDemandMetrics() {
     els.downloadReviewButton.textContent = `导出本类全部待核对（${count}）`;
     els.downloadReviewButton.disabled = state.dirty || state.loading || state.exporting || libraryPending > 0 || !count || !window.XLSX || !window.JSZip;
   }
+}
+
+function electronicQuantitySummary(rows, filteredRows) {
+  const files = [], issues = [];
+  const valid = value => Number.isFinite(value) && value >= 0;
+  const quantities = new Map();
+  for (const row of rows) {
+    if (!quantities.has(row.rowId)) quantities.set(row.rowId, []);
+    quantities.get(row.rowId).push(row.quantityNumber);
+  }
+  const visible = new Set(filteredRows.map(row => row.rowId));
+  for (const source of rows.quantitySources.values()) {
+    const file = { name: source.name, original: 0, allocated: 0, filtered: 0, sourceCount: source.lines.length,
+      count: 0, blank: source.blank, slash: source.slash, problems: 0 };
+    const warn = message => {
+      file.problems++;
+      issues.push(`${files.length + 1}. ${file.name} / ${message}`);
+    };
+    for (const sheet of source.unread) warn(`${sheet} 未识别需求表头，未计入合计，请确认是否有备货明细。`);
+    for (const { rowId, location, quantity } of source.lines) {
+      file.original += valid(quantity) ? quantity : NaN;
+      const matches = quantities.get(rowId) || [];
+      file.count += matches.length;
+      for (const amount of matches) {
+        file.allocated += valid(amount) ? amount : NaN;
+        if (visible.has(rowId)) file.filtered += valid(amount) ? amount : NaN;
+      }
+      if (!valid(quantity)) warn(`${location} 原表需求数量异常，请核实原表。`);
+      else if (!matches.length) warn(`${location} 原表数量 ${quantity}，未进入分配明细。`);
+      else if (matches.length > 1) warn(`${location} 同一来源行重复分配 ${matches.length} 次。`);
+      else if (!valid(matches[0])) warn(`${location} 分配数量无效，请检查明细。`);
+      else if (quantity !== matches[0]) warn(`${location} 原表数量 ${quantity}，分配数量 ${matches[0]}，请核实修改。`);
+    }
+    files.push(file);
+  }
+  const total = { name: "合计" };
+  for (const key of ["original", "allocated", "filtered", "sourceCount", "count", "blank", "slash", "problems"]) {
+    total[key] = files.reduce((sum, file) => sum + file[key], 0);
+  }
+  return { files, total, issues };
+}
+
+function renderElectronicQuantityCheck() {
+  const panel = els.electronicQuantityCheck;
+  if (!panel) return;
+  panel.hidden = state.activeCategory !== "electronic" || !state.demandRows.quantitySources?.size;
+  if (panel.hidden) { panel.innerHTML = ""; return; }
+  const { files, total, issues } = electronicQuantitySummary(state.demandRows, state.filteredRows);
+  const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 });
+  const fmt = n => Number.isFinite(n) ? number.format(n) : "待核对";
+  const row = (file, i) => {
+    const status = file.problems ? `待核对 ${file.problems} 项` : file.sourceCount ? "有效数量一致" : "无有效数量";
+    return `<tr><td>${i == null ? "" : (i + 1) + ". "}${escapeHtml(file.name)}</td>
+      <td>${file.sourceCount}</td><td>${fmt(file.original)}</td><td>${file.count}</td><td>${fmt(file.allocated)}</td>
+      <td>${fmt(file.allocated - file.original)}</td><td>${fmt(file.filtered)}</td>
+      <td>${file.blank} / ${file.slash}</td><td class="${file.problems ? "needs-check" : ""}">${status}</td></tr>`;
+  };
+  panel.innerHTML = `<h3>备货数量核对</h3>
+    <div class="quantity-check-scroll"><table class="field-source-table">
+    <thead><tr><th>来源文件</th><th>原表行数</th><th>原表数量</th><th>明细行数</th><th>分配数量</th>
+    <th>差额</th><th>筛选后数量</th><th>空白 / 斜杠行数</th><th>核对结果</th></tr></thead>
+    <tbody>${files.map(row).join("")}</tbody><tfoot>${row(total)}</tfoot></table></div>
+    <small class="source-note">差额为全部分配数量减原表数量。空白和“/”不计入数量或行数，可展开导入说明查看。筛选后数量为本次下载范围。</small>
+    ${issues.length ? `<details open><summary>查看 ${issues.length} 项差异及异常</summary><ul>${issues.map(issue => `<li>${escapeHtml(issue)}</li>`).join("")}</ul></details>` : ""}`;
 }
 
 function renderFilterControls() {
@@ -1978,7 +2062,7 @@ async function downloadReviewWorkbook() {
   }));
   if (!rows.length) return;
   const category = currentCategory().label;
-  const shortName = state.filenameShortName || defaultAllocationName(state.records.get(currentCategory().slotId)?.name);
+  const shortName = currentAllocationName();
   const columns = [
     { key: "oaProcessNo", label: "流程编号" },
     { key: "applicant", label: "申请人" },
@@ -2028,7 +2112,7 @@ async function downloadDetailWorkbook(combined = false) {
   // Capture the category and rows before ZIP generation can yield to a tab switch.
   const exportRows = state.filteredRows.map(row => ({ ...row, sourceRows: row.sourceRows?.map(source => ({ ...source })) }));
   const category = currentCategory().label, today = getBeijingToday();
-  const shortName = state.filenameShortName || defaultAllocationName(state.records.get(currentCategory().slotId)?.name);
+  const shortName = currentAllocationName();
   const columns = usesRowEditor() ? getEditorColumns() : combined ? COMBINED_EXPORT_COLUMNS : EXPORT_COLUMNS;
   state.exporting = true; updateDemandMetrics();
   try {
@@ -2064,6 +2148,16 @@ async function downloadDetailWorkbook(combined = false) {
   } finally {
     state.exporting = false; updateDemandMetrics();
   }
+}
+
+function currentAllocationName() {
+  return state.filenameShortName || defaultDemandName(state.records.get(currentCategory().slotId));
+}
+
+function defaultDemandName(record) {
+  if (record?.id !== "demand-electronic" || !(record.files?.length > 1)) return defaultAllocationName(record?.name);
+  const names = record.files.map(file => defaultAllocationName(file.name.replace(/[-_ ]?MDST-DZZPPJ\d{11}(?![A-Z0-9])/gi, "")));
+  return [...new Set(names)].join("&");
 }
 
 function defaultAllocationName(filename = "") {

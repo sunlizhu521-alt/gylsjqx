@@ -747,6 +747,44 @@ h2 {
   background: #f8fbff;
 }
 
+#electronicQuantityCheck {
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#electronicQuantityCheck h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.quantity-check-scroll {
+  overflow-x: auto;
+}
+
+#electronicQuantityCheck td {
+  text-align: right;
+  white-space: nowrap;
+}
+
+#electronicQuantityCheck td:first-child {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 170px;
+}
+
+#electronicQuantityCheck tfoot {
+  background: #e8f7f6;
+  font-weight: 800;
+}
+
+#electronicQuantityCheck .needs-check,
+#electronicQuantityCheck details {
+  color: #a64a08;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
 .detail-filter-row {
   position: relative;
   z-index: 70;
