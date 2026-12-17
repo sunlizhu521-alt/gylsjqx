@@ -121,7 +121,7 @@ test('2B和电控事业部优先匹配花名册，未匹配时保留来源，人
     ]);
     app.context.rows = await app.run('buildDemandAllocationRows(records, category)');
     app.run('state.activeCategory = category; state.demandRows = rows');
-    assert.deepEqual(Array.from(effective(app), row => row.businessUnit), ['海外事业一部', '来源保留', '空姓名来源', category === 'electronic' ? '电控部门' : '', '国内事业部']);
+    assert.deepEqual(Array.from(effective(app), row => row.businessUnit), ['海外事业一部', '来源保留', '空姓名来源', category === 'electronic' ? '电控生产部' : '', '国内事业部']);
     edit(app, 0, 'applicant', '申请乙');
     assert.equal(effective(app)[0].businessUnit, '国内事业部');
     edit(app, 0, 'businessUnit', '人工确认部门');

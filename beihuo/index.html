@@ -227,7 +227,7 @@
           <div class="panel-heading"><h2 id="b2bFieldSourceTitle">2B订单字段来源与编辑规则</h2></div>
           <p class="field-source-note">按表头读取需求明细，排除空行、合计行及无数量列的配件说明。相同物料逐行保留，不合并数量或交期。</p>
           <ul class="b2b-source-rules">
-            <li>事业部优先用申请人匹配花名册的一级部门，未匹配时保留原表事业部。两者均为空时，电控部门订单默认填“电控部门”，2B订单留空。人工修改的事业部继续保留。</li>
+            <li>事业部优先用申请人匹配花名册的一级部门，未匹配时保留原表事业部。两者均为空时，电控部门订单默认填“电控生产部”，2B订单留空。人工修改的事业部继续保留。</li>
             <li>四类共用销售渠道表；海外事业一部按申请人匹配“运营”，把明确的销售分渠道填入事业部列。多渠道或未匹配时逐笔确认；替换渠道表后重新匹配，旧渠道选择不自动套用，其他手填内容保留。</li>
             <li>正确物料编码取采购分工的编码映射；采购人、供应商、起订量、生产周期优先取采购分工，SKU和名称优先取商品维度。</li>
             <li>维度信息缺失时，采购人补用“对接采购”，SKU依次补用“下单sku／SKU”，名称补用“产品名称”。两列采购反馈的非空内容按原顺序用分号合入“备注信息”。</li>
@@ -249,6 +249,6 @@
     <script src="../vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="../vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=demand-quantity-20261217"></script>
+    <script src="./file-library.js?v=electronic-production-20261217"></script>
   </body>
 </html>

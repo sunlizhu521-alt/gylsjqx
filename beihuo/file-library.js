@@ -74,7 +74,7 @@ const ELECTRONIC_COLUMNS = B2B_COLUMNS.flatMap(column => column.key === "materia
 const B2B_READONLY = new Set(["materialCodeValid", "minimumOrderStatus"]);
 const B2B_BULK_KEYS = ["businessUnit", "applicant", "purchaseEntity", "oaProcessNo", "requiredReadyDate"];
 const ELECTRONIC_DEFAULTS = {
-  businessUnit: "电控部门",
+  businessUnit: "电控生产部",
   applicant: "许椿榆",
   purchaseEntity: "浙江迈德斯特医疗器械科技有限公司",
 };

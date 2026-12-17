@@ -264,7 +264,7 @@ test('电控多选逐文件读取BOM和普通表，分别取文件名备货号�
   assert.equal(a.run('state.demandRows.quantitySources.size'), 3);
   assert.equal(a.run('state.skippedRows.length'), 2);
   assert.equal(a.run('new Set(state.demandRows.map(r=>r.rowId)).size'), 4);
-  const defaults = ['电控部门', '许椿榆', '浙江迈德斯特医疗器械科技有限公司'];
+  const defaults = ['电控生产部', '许椿榆', '浙江迈德斯特医疗器械科技有限公司'];
   assert.deepEqual(plain(a.run('state.demandRows.map(r=>[r.quantityNumber,r.oaProcessNo,r.businessUnit,r.applicant,r.purchaseEntity])')), [
     [2, oa1, ...defaults], [0, oa2, ...defaults], [4, '表内编号', '指定部门', '指定人员', '指定主体'], [2, oa1, ...defaults],
   ]);
@@ -282,6 +282,7 @@ test('电控多选逐文件读取BOM和普通表，分别取文件名备货号�
   const sheet = X.read(X.write(workbook, { type:'buffer',bookType:'xlsx' }), {cellNF:true}).Sheets['汇总'];
   const preview = plain(restored.run('state.filteredRows.map(r=>[r.oaProcessNo,r.purchaseOrderNo,r.quantityNumber])'));
   assert.deepEqual([2,3,4,5].map(r=>[sheet['L'+r].v,sheet['Q'+r].v,sheet['J'+r].v]), preview);
+  for (const r of [2,3,4,5]) assert.equal(sheet['B'+r].v, sheet['L'+r].v === '表内编号' ? '指定部门' : '电控生产部');
   assert.equal(sheet.J3.z,'0');
 });
 
