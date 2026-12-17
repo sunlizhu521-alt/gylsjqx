@@ -23,14 +23,15 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         return new File([await pdf.save()], 'synthetic-preview.pdf', { type: 'application/pdf' });
       };
     });
-    for (const count of live ? [11] : [1, 11, 50]) {
+    for (const count of live ? [11] : [1, 11, 50, 2]) {
       const files = await page.evaluate(async count => {
         const headers = ['序号', '物料编码', '物料名称', '规格型号', 'SKU', '单位', '数量', '含税运单价（元）', '含税运总金额（元）', '备注'];
         const write = sheet => {
           const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, '合同');
           return XLSX.write(book, { type: 'array', bookType: 'xlsx' });
         };
-        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, `测试控制器连接线${i + 1}`, '/', '/', '根', 20, 10, 200, '2026/12/18',count === 1 ? '' : '测试采购组织有限公司'])]));
+        const buyer = count === 1 ? '' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司';
+        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, `测试控制器连接线${i + 1}`, '/', '/', '根', 20, 10, 200, '2026/12/18',buyer])]));
         const terms = ('乙方应根据甲方要求进行包装，产品所有权及风险转移到甲方。本合同一式二份。\n').repeat(6);
         const sheet = XLSX.utils.aoa_to_sheet([
           ['采购合同'], [], ['', '', '', '', '', '', '', '合同编号：'],
@@ -55,13 +56,21 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         for (const r of [13,14,15,16]) ranges.push(`A${r}:B${r}`, `C${r}:J${r}`);
         for (const r of [17,18,19]) ranges.push(`A${r}:E${r}`, `F${r}:J${r}`);
         sheet['!merges'] = ranges.map(XLSX.utils.decode_range);
+        if (count === 2) {
+          for (const row of [21,45,70,94,109,110]) {
+            const label = row <= 70 ? '通用条款' : row === 94 ? '供应方廉洁诚信承诺书' : row === 109 ? '供应方（盖章）：' : '年   月   日';
+            XLSX.utils.sheet_add_aoa(sheet,[[label]],{origin:'C'+row});
+            sheet['!merges'].push(XLSX.utils.decode_range('C'+row+':J'+row));
+          }
+        }
         const zip = await JSZip.loadAsync(write(sheet));
         zip.file('xl/styles.xml', (await zip.file('xl/styles.xml').async('string')).replace('<sz val="12"/>', '<sz val="10"/>').replace('<name val="Calibri"/>', '<name val="宋体"/>'));
         return { order: Array.from(new Uint8Array(order)), template: Array.from(await zip.generateAsync({ type: 'uint8array' })) };
       }, count);
       for (const key of ['order', 'template']) {
-        await page.locator(`#${key}File`).setInputFiles({ name: `synthetic-${key}-${count}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(files[key]) });
-        await page.waitForFunction(({ key, count }) => document.querySelector(`#${key}FileName`).textContent === `synthetic-${key}-${count}.xlsx`, { key, count });
+        const name = count === 2 && key === 'template' ? '测试&迈德斯特（＞3万）_V2.xlsx' : `synthetic-${key}-${count}.xlsx`;
+        await page.locator(`#${key}File`).setInputFiles({ name, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(files[key]) });
+        await page.waitForFunction(({ key, name }) => document.querySelector(`#${key}FileName`).textContent === name, { key, name });
       }
       await page.locator('[data-manual-key="signDate"]').fill('2026-11-24');
       await page.locator('#confirmGenerate').check();
@@ -81,13 +90,17 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
           firstWidth: Number(all('col')[0].getAttribute('width')), values: Object.values(sheet).map(cell => cell?.v).filter(v => v !== undefined) };
       }, Array.from(await fs.readFile(file)));
       assert.equal(result.setup.paperSize, '9');
-      assert.deepEqual(result.parties, ['采购方（甲方）', count === 1 ? '虚构采购公司' : '测试采购组织有限公司', '虚构供应公司', '测试地址一号楼二层']);
+      assert.deepEqual(result.parties, ['采购方（甲方）', count === 1 ? '虚构采购公司' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司', '虚构供应公司', '测试地址一号楼二层']);
       assert.ok(result.firstWidth > 4.5, '窄模板应自动扩宽');
       for (let i = 1; i <= count; i++) assert.equal(result.values.filter(v => v === `MAT-${i}`).length, 1);
       assert.ok(result.values.some(v => String(v).includes((count * 200).toFixed(2))), '合计金额保持正确');
       assert.ok(result.values.some(v => String(v).includes('9、本合同一式二份')), '九条合同条款保持完整');
       assert.ok(result.values.some(v => String(v).includes('甲方（盖章）')), '签章区保留');
-      if (count <= 11) {
+      if (count === 2) {
+        assert.equal(download.suggestedFilename(),'测试&国源-2026-11-24-400.00.xlsx');
+        assert.equal(result.breaks.length,4);
+        for (const text of ['供应方廉洁诚信承诺书','供应方（盖章）：','年   月   日']) assert.ok(result.values.includes(text));
+      } else if (count <= 11) {
         assert.equal(result.properties.fitToPage, '1'); assert.equal(result.setup.fitToWidth, '1'); assert.equal(result.setup.fitToHeight, '1');
         assert.deepEqual(result.breaks, [], '签章区不得被强制拆页');
       } else {

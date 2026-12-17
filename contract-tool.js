@@ -103,7 +103,14 @@
     });
     $('selectAllOrders').addEventListener('click', () => updatePurchaseSelection(true));
     $('clearSelectedOrders').addEventListener('click', () => updatePurchaseSelection(false));
-    $('templateSheet').addEventListener('change', event => { state.templateSheet = event.target.value; buildExcelModel(); state.mappings = {}; state.detailRow = ''; state.templateBindings = {}; state.mappingSignature = ''; invalidateOutput(); restoreMapping(); updateAll(); });
+    $('templateSheet').addEventListener('change', event => {
+      state.templateSheet = event.target.value;
+      state.templateModel = null; state.mappings = {}; state.detailRow = ''; state.templateBindings = {}; state.mappingSignature = '';
+      invalidateOutput();
+      try { buildExcelModel(); restoreMapping(); status(`已读取合同工作表：${state.templateSheet}`, 'success'); }
+      catch (error) { status(error.message, 'error'); }
+      updateAll();
+    });
     $('resultPrevious').addEventListener('click', () => changePreviewPage(-1));
     $('resultNext').addEventListener('click', () => changePreviewPage(1));
     $('outputName').addEventListener('input', () => { state.customOutputName = true; invalidateOutput(); updateConfirmation(); });
@@ -511,7 +518,8 @@
       if (type === 'docx') { state.templateModel = model; $('templateSheetLabel').hidden = true; }
       else parseXlsx();
       $('templateFileName').textContent = file.name; $('templateDrop').classList.add('loaded');
-      $('outputParties').value = file.name.replace(/\.[^.]+$/, '').replace(/[（(][^）)]*[）)]/g, '').replace(/-生成合同$/, '').trim();
+      state.partiesBuyer = '';
+      $('outputParties').value = C.contractParties(file.name);
       state.customOutputName = false;
       if (state.order) restoreMapping();
       const featureNote = state.templateFeatures.length ? `；已识别并保留${state.templateFeatures.join('、')}` : '';
@@ -520,6 +528,8 @@
     } catch (error) {
       if (version !== uploadVersions.template) return;
       state.templateFile = null; state.templateBytes = null; state.templateModel = null; state.templateType = ''; state.templateFeatures = []; $('templateDrop').classList.remove('loaded');
+      state.templateBook = null; state.templateSheet = ''; $('templateSheetLabel').hidden = true;
+      $('templateFileName').textContent = '点击选择合同模板';
       status(error.message, 'error'); updateAll();
     } finally {
       if (version === uploadVersions.template) { uploadsPending.template = false; updateConfirmation(); }
@@ -669,11 +679,32 @@
     buildExcelModel();
   }
 
+  function excelTemplateSize(sheet) {
+    // Excel 的 !ref 可能包含整行整列的空白格式。只收紧映射范围，不裁剪源工作表。
+    const declared = XLSX.utils.decode_range(sheet['!ref'] || 'A1').e;
+    const hasContent = cell => cell && (cell.f || C.text(cell.v).trim());
+    let rows = 0, columns = 0;
+    function include({ r, c }) {
+      rows = Math.max(rows, r + 1);
+      columns = Math.max(columns, c + 1);
+    }
+    for (const key of Object.keys(sheet)) {
+      if (key[0] !== '!' && hasContent(sheet[key])) include(XLSX.utils.decode_cell(key));
+    }
+    for (const merge of sheet['!merges'] || []) {
+      if (hasContent(sheet[XLSX.utils.encode_cell(merge.s)])) include(merge.e);
+    }
+    // 给末行或末列的标签保留下方明细行和右侧填写位置。
+    if (declared.r >= rows) rows++;
+    if (declared.c >= columns) columns++;
+    rows = Math.max(rows, 12); columns = Math.max(columns, 6);
+    if (rows * columns > 40000) throw new Error(`Excel 模板“${state.templateSheet}”的映射范围为 ${rows} 行 × ${columns} 列，超过 40,000 个单元格。请核对远端数据或合并区域。`);
+    return { rows, columns };
+  }
+
   function buildExcelModel() {
-    const sheet = state.templateBook?.Sheets[state.templateSheet];
-    const range = sheet?.['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : { s: { r: 0, c: 0 }, e: { r: 20, c: 8 } };
-    const rows = Math.max(range.e.r + 1, 12), columns = Math.max(range.e.c + 1, 6);
-    if (rows > 100 || columns > 40) throw new Error('Excel模板范围超过 100 行或 40 列，请移除无关区域后再上传');
+    const sheet = state.templateBook.Sheets[state.templateSheet];
+    const { rows, columns } = excelTemplateSize(sheet);
     const modelRows = [], targets = [];
     for (let r = 0; r < rows; r += 1) {
       const rowKey = `excel:${r + 1}`, cells = [];
@@ -1064,6 +1095,12 @@
   }
 
   function updateAutomaticOutputName() {
+    const buyer = state.order.buyerIssue ? null : state.order.buyer || '';
+    if (state.partiesBuyer !== buyer) {
+      const supplier = $('outputParties').value.split(/[&＆]/)[0].trim();
+      $('outputParties').value = buyer === null ? supplier : C.contractParties(state.templateFile.name, buyer, supplier);
+      state.partiesBuyer = buyer;
+    }
     if (state.customOutputName) return;
     let amount = '', number = '';
     try { amount = contractTotals().lower; } catch (_) { /* Invalid amounts are reported by confirmation validation. */ }

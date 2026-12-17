@@ -58,6 +58,24 @@
     return cleaned || '合同';
   }
 
+  const buyerShortNames = new Map([
+    ['浙江迈德斯特医疗器械科技有限公司', '迈德斯特'],
+    ['杭州国源养老科技有限公司', '国源'],
+    ['河北瑞朗德医疗器械科技有限公司', '瑞朗德'],
+    ['河北瑞朗德医疗器械科技集团有限公司', '瑞朗德'],
+    ['迈德斯特(宁波)医疗器械科技有限公司', '迈德斯特（宁波）'],
+    ['迈德斯特(宁波)医疗科技有限公司', '迈德斯特（宁波）'],
+  ]);
+
+  function contractParties(templateName, buyer, supplierOverride = '') {
+    const base = text(templateName).replace(/\.[^.]+$/, '').replace(/-生成合同$/, '')
+      .replace(/[_-]V\d+$/i, '').replace(/[（(]\s*[＜＞<>≤≥]\s*3万\s*[）)](?:xlsx)?$/i, '').trim();
+    const [supplier, fallback] = base.split(/[&＆]/).map(part => part.trim());
+    const name = text(buyer).trim();
+    const subject = (buyerShortNames.get(name.normalize('NFKC').replace(/\s+/g, '')) || name) || fallback;
+    return [supplierOverride || supplier, subject].filter(Boolean).join('&');
+  }
+
   const HEADER_HINTS = /(?:序号|编码|名称|物料|商品|产品|规格|型号|SKU|单位|数量|单价|金额|合计|备注|交货|供应商|采购方|订单号|合同编号|日期|税率|付款)/i;
   const SECTION_TOTAL_PATTERN = /^(?:含税(?:运)?合计|价税合计|总计|合计)(?:[（(]?[大小]写[）)]?)?[：:]?$/;
   const SECTION_FOOTER_PATTERN = /^(?:合计|总计|小计|创建人|创建日期|审核人|审核日期|制单人|制单日期)[：:]?$/;
@@ -540,6 +558,7 @@
     text,
     cleanHeader,
     sanitizeFileName,
+    contractParties,
     parseCsvMatrix,
     splitOrderSections,
     combineSourceTotals,

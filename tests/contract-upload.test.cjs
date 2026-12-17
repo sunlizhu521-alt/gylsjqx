@@ -20,13 +20,31 @@ function harness(crypto = require('node:crypto').webcrypto) {
     parseXlsx = () => {};
     window.api = {loadOrder, loadTemplate, parsePdfDocument, state, uploadsPending, analyzeOrderSection,
       ensureBusinessMappings, detailValue, mappingPayload, restoreMapping, localStorage,
-      prepareOrderDetails, stockRemarkPlan, contractTotals, resolveMapping, templateValue};
+      prepareOrderDetails, stockRemarkPlan, contractTotals, resolveMapping, templateValue, buildExcelModel};
   })();`);
   vm.runInContext(source,ctx);
   return {...ctx.window.api, element};
 }
 function bytes() { const b=X.utils.book_new(); X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['编码'],['001']]),'明细'); return X.write(b,{type:'array',bookType:'xlsx'}); }
 const file = (name, data) => ({name,size:1024,arrayBuffer:()=>Promise.resolve(data)});
+
+test('长合同按实际内容和合并区域识别，保留零、无缓存公式及填写位置，忽略远处空格式', () => {
+  const h=harness(), {state}=h;
+  const sheet={'!ref':'A1:XFD1048576', A1:{v:'采购合同'}, G110:{v:'年   月   日'}, XFD1048576:{t:'z',s:1},
+    '!merges':[X.utils.decode_range('G110:J110')]};
+  state.templateSheet='采购合同';
+  state.templateBook={Sheets:{采购合同:sheet}};
+  h.buildExcelModel();
+  assert.equal(state.templateModel.rows[109].cells[6].value,'年   月   日');
+  assert.equal(state.templateModel.columns,11);
+  assert.equal(sheet['!ref'],'A1:XFD1048576');
+  sheet.AO111={v:0}; sheet.A112={f:'SUM(AO111)'};
+  h.buildExcelModel();
+  assert.equal(state.templateModel.rows[110].cells[40].value,'0');
+  assert.equal(state.templateModel.rows.length,113);
+  sheet.J10000={v:'有效内容'};
+  assert.throws(()=>h.buildExcelModel(),/采购合同.*40,000/);
+});
 
 test('甲方名称只写入明确位置，保护地址、签署时间和盖章栏', () => {
   const h=harness(), {state}=h;

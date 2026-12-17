@@ -495,10 +495,10 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       };
     }, [...await fs.readFile(xlsxPath)]);
     assert.match(preservedParts.workbook, /_xlnm.Print_Area[^>]*>[^<]*\$J\$33/);
-    assert.match(preservedParts.sheet, /<c r="D1"><f>SUM\(D3:D4\)<\/f><\/c>/);
-    assert.match(preservedParts.sheet, /<c r="D3"><f>C3\*10\+\$C\$1\+参考!A3\+IF\(A3="A1",0,0\)<\/f><\/c>/);
-    assert.match(preservedParts.sheet, /<c r="D4"><f>C4\*10\+\$C\$1\+参考!A4\+IF\(A4="A1",0,0\)<\/f><\/c>/);
-    assert.match(preservedParts.sheet, /<c r="D5"><f>SUM\(D3:D4\)\+参考!A4\+LOG10\(100\)<\/f><\/c>/);
+    assert.match(preservedParts.sheet, /<c r="D1" s="\d+"><f>SUM\(D3:D4\)<\/f><\/c>/);
+    assert.match(preservedParts.sheet, /<c r="D3" s="\d+"><f>C3\*10\+\$C\$1\+参考!A3\+IF\(A3="A1",0,0\)<\/f><\/c>/);
+    assert.match(preservedParts.sheet, /<c r="D4" s="\d+"><f>C4\*10\+\$C\$1\+参考!A4\+IF\(A4="A1",0,0\)<\/f><\/c>/);
+    assert.match(preservedParts.sheet, /<c r="D5" s="\d+"><f>SUM\(D3:D4\)\+参考!A4\+LOG10\(100\)<\/f><\/c>/);
     assert.match(preservedParts.referenceSheet, /<c r="B1"><f>SUM\(合同!D3:D4\)<\/f><\/c>/);
     assert.match(preservedParts.table, /ref="A1:D5"/);
     assert.match(preservedParts.drawing, /DRAWING-MARKER/);
@@ -659,7 +659,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.match(await page.locator('[data-business-key="taxTotalLower"]').innerText(), /原表核对值：1920\.00/);
     assert.doesNotMatch(await page.locator('#contractIssues').innerText(), /不一致/);
     await page.locator('[data-manual-key="signDate"]').fill('2026-12-09');
-    assert.equal(await page.locator('#outputName').inputValue(), '迈康&迈德斯特-2026-12-09-1920.00-CGDD990001、CGDD990002');
+    assert.equal(await page.locator('#outputName').inputValue(), '迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002');
     assert.match(await page.locator('#confirmSummary').innerText(), /识别 4 条物料明细（合并 2 张采购订单）/);
     await page.locator('#confirmGenerate').check();
     await page.evaluate(bytes => { window.__CONTRACT_PDF_CONVERTER__ = async () => new File([new Uint8Array(bytes)], 'multi.pdf', { type: 'application/pdf' }); }, Array.from(previewPdfBytes));
@@ -668,7 +668,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     await page.locator('#confirmExport').check();
     const multiDownloadPromise = page.waitForEvent('download'); await page.locator('#downloadContract').click();
     const multiDownload = await multiDownloadPromise;
-    assert.equal(multiDownload.suggestedFilename(), '迈康&迈德斯特-2026-12-09-1920.00-CGDD990001、CGDD990002.docx');
+    assert.equal(multiDownload.suggestedFilename(), '迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002.docx');
     const multiPath = path.join(out, 'multi-order-csv.docx'); await multiDownload.saveAs(multiPath);
     const multiXml = await page.evaluate(async bytes => (await (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string')), Array.from(await fs.readFile(multiPath)));
     for (const expected of ['>2026/12/21、2027/1/15<', '人民币小写：1920.00元', '人民币大写：壹仟玖佰贰拾圆整', '>384.00<', '>256.00<', '>768.00<', '>512.00<', '>128<', '2250*1250']) {
@@ -702,7 +702,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     await page.waitForFunction(() => document.querySelector('#orderFileName').textContent === '多张采购订单.xlsx');
     assert.match(await page.locator('#orderMeta').innerText(), /2 张订单 · 4 行/);
     assert.equal(await page.locator('[data-strategy-key="deliveryTime"]').inputValue(), 'merge');
-    assert.equal(await page.locator('#outputName').inputValue(), '迈康&迈德斯特-2026-12-09-1920.00-CGDD990001、CGDD990002');
+    assert.equal(await page.locator('#outputName').inputValue(), '迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002');
 
     // GBK-encoded CSV is decoded without garbled Chinese headers.
     const gbkCsvBytes = Buffer.from([
@@ -721,14 +721,24 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
 
     const kingdee = [
       '单据编号,物料编码,物料名称,采购数量,采购单位,含税单价,价税合计,交货日期,OA备货流程号,采购组织',
-      'PO1,M1,商品甲,2,套,1.5,3,2026/12/18,MDST-A,测试甲方有限公司',
+      'PO1,M1,商品甲,2,套,1.5,3,2026/12/18,MDST-A,杭州国源养老科技有限公司',
       'PO1,M2,商品乙,1,件,7,7,2026/12/18,MDST-A,',
-      'PO2,M3,商品丙,1,个,8,8,2026/12/20,MDST-B,测试甲方有限公司',
+      'PO2,M3,商品丙,1,个,8,8,2026/12/20,MDST-B,杭州国源养老科技有限公司',
     ].join('\n');
-    await page.locator('#orderFile').setInputFiles({ name:'跨组织.csv', mimeType:'text/csv', buffer:Buffer.from(kingdee.replace('MDST-B,测试甲方有限公司','MDST-B,另一家公司')) });
+    await page.locator('#orderFile').setInputFiles({ name:'跨组织.csv', mimeType:'text/csv', buffer:Buffer.from(kingdee.replace('MDST-B,杭州国源养老科技有限公司','MDST-B,河北瑞朗德医疗器械科技有限公司')) });
+    await page.locator('#orderOptions input[value="PO2"]').check();
+    assert.equal(await page.locator('#outputParties').inputValue(),'迈康&瑞朗德');
+    await page.locator('#outputParties').fill('改名&自定义');
+    await page.locator('[data-manual-key="signDate"]').fill('2026-12-10');
+    assert.equal(await page.locator('#outputParties').inputValue(),'改名&自定义');
+    await page.locator('#clearSelectedOrders').click();
+    await page.locator('#orderOptions input[value="PO1"]').check();
+    assert.equal(await page.locator('#outputParties').inputValue(),'改名&国源');
+    await page.locator('#outputParties').fill('迈康&国源');
     await page.locator('#selectAllOrders').click();
     await page.locator('#confirmGenerate').check();
     assert.match(await page.locator('#contractIssues').innerText(),/采购组织不同/);
+    assert.equal(await page.locator('#outputParties').inputValue(),'迈康');
     assert.equal(await page.locator('#generateContract').isDisabled(),true);
     await page.locator('#orderFile').setInputFiles({ name:'金蝶采购订单.csv', mimeType:'text/csv', buffer:Buffer.from(kingdee) });
     await page.waitForFunction(()=>document.querySelector('#orderFileName').textContent==='金蝶采购订单.csv');
@@ -746,7 +756,8 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.equal(await page.locator('[data-field-key="remark"]').inputValue(), 'OA备货流程号');
     await page.locator('#selectAllOrders').click();
     assert.match(await page.locator('#fileSummary').innerText(), /3行.*￥18\.00/);
-    assert.match(await page.locator('#confirmSummary').innerText(), /测试甲方有限公司/);
+    assert.match(await page.locator('#confirmSummary').innerText(), /杭州国源养老科技有限公司/);
+    assert.equal(await page.locator('#outputParties').inputValue(),'迈康&国源');
     assert.deepEqual(await page.locator('.order-amount').allTextContents(),['合同总金额：￥10.00（＜3万）','合同总金额：￥8.00（＜3万）']);
     await page.locator('#confirmGenerate').check();
     await page.locator('#generateContract').click();
@@ -756,7 +767,9 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     const kingdeeDownload = page.waitForEvent('download');
     await page.locator('#downloadContract').click();
     const kingdeePath = path.join(out,'kingdee.docx');
-    await (await kingdeeDownload).saveAs(kingdeePath);
+    const sourceDownload = await kingdeeDownload;
+    assert.match(sourceDownload.suggestedFilename(),/^迈康&国源-.*\.docx$/);
+    await sourceDownload.saveAs(kingdeePath);
     assert.equal(await page.locator('.order-progress.downloaded').count(),2);
     assert.equal(await visibleOrders.count(),0);
     assert.equal(await page.locator('#orderOptions input:checked').count(),0);
@@ -764,11 +777,11 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.match(await page.locator('#downloadNotice').innerText(),/已操作.*DOCX/);
     const kingdeePdf = page.waitForEvent('download');
     await page.locator('#downloadPdf').click();
-    await kingdeePdf;
+    assert.equal((await kingdeePdf).suggestedFilename(),sourceDownload.suggestedFilename().replace(/\.docx$/, '.pdf'));
     assert.match(await page.locator('.order-progress').first().innerText(),/已操作.*DOCX、PDF/);
     const xml = await page.evaluate(async bytes => (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string'), Array.from(await fs.readFile(kingdeePath)));
     assert.equal((xml.match(/MDST-A/g) || []).length, 1);
-    assert.match(xml, />甲方<.*?>测试甲方有限公司<.*?>乙方</s);
+    assert.match(xml, />甲方<.*?>杭州国源养老科技有限公司<.*?>乙方</s);
     assert.match(xml, /<w:vMerge w:val="restart"[^>]*>.*MDST-A.*<w:vMerge w:val="continue"[^>]*>.*MDST-B/s);
     await page.locator('#clearSelectedOrders').click();
     assert.equal(await page.locator('#resultStage').isHidden(), true);
