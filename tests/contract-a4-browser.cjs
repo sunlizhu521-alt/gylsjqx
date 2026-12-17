@@ -31,7 +31,8 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
           return XLSX.write(book, { type: 'array', bookType: 'xlsx' });
         };
         const buyer = count === 1 ? '' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司';
-        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, `测试控制器连接线${i + 1}`, '/', '/', '根', 20, 10, 200, '2026/12/18',buyer])]));
+        const product = i => count === 3 && i === 1 ? '2芯2.5m测试线带方形插头 螺旋形尾卡' : `测试控制器连接线${i + 1}`;
+        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, product(i), '/', '/', '根', 20, 10, 200, '2026/12/18',buyer])]));
         const terms = ('乙方应根据甲方要求进行包装，产品所有权及风险转移到甲方。本合同一式二份。\n').repeat(6);
         const sheet = XLSX.utils.aoa_to_sheet([
           ['采购合同'], [], ['', '', '', '', '', '', '', '合同编号：'],
@@ -109,6 +110,7 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         const border = address => formats[Number(all('c').find(c => c.getAttribute('r') === address)?.getAttribute('s'))].getAttribute('borderId');
         return { parties: [sheet.A4.v, sheet.C4.v, sheet.H4.v, sheet.C5.v], setup: attrs(all('pageSetup')[0]), properties: attrs(all('pageSetUpPr')[0]), breaks: all('brk').map(attrs),
           longForm: sheet.A2?.v === '采购合同' ? {
+            heights: all('row').filter(row => ['8', '9'].includes(row.getAttribute('r'))).map(row => Number(row.getAttribute('ht'))),
             borders: ['A2','A4','J10','A17','A22','A91','F91','A95','A96','A109'].map(border),
             footer: all('oddFooter')[0]?.textContent, appendix: [sheet.A95?.v, sheet.A96?.v],
           } : null,
@@ -122,6 +124,8 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
       if (count !== 3) assert.ok(result.values.some(v => String(v).includes('9、本合同一式二份')), '九条合同条款保持完整');
       assert.ok(result.values.some(v => String(v).includes('甲方（盖章）')), '签章区保留');
       if (count === 3) {
+        const [shortHeight, longHeight] = result.longForm.heights;
+        assert.ok(longHeight >= 49 && longHeight > shortHeight, `三行物料名称须留足高度，实际 ${longHeight} 磅`);
         assert.deepEqual(result.breaks.map(b => Number(b.id)), [18, 42, 67, 93]);
         assert.deepEqual(result.longForm.borders.map(Number).map(Boolean), [false,true,true,true,false,false,false,false,false,false]);
         assert.match(result.longForm.footer, /&P/);
@@ -130,7 +134,9 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         assert.ok(result.values.includes('测试产品条件。'.repeat(38)));
         assert.ok(!result.values.some(v => /^\d \/ 5$/.test(v)));
       } else if (count === 2) {
-        assert.equal(download.suggestedFilename(),'测试&国源-2026-11-24-400.00.xlsx');
+        assert.equal(download.suggestedFilename(),'合同-测试&国源-2026-11-24-400.00.xlsx');
+        pending = page.waitForEvent('download'); await page.locator('#downloadPdf').click();
+        assert.equal((await pending).suggestedFilename(), '合同-测试&国源-2026-11-24-400.00.pdf');
         assert.equal(result.breaks.length,4);
         for (const text of ['供应方廉洁诚信承诺书','供应方（盖章）：','年   月   日']) assert.ok(result.values.includes(text));
       } else if (count <= 11) {
@@ -154,6 +160,7 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
           await doc.destroy(); return texts;
         }, Array.from(await fs.readFile(pdf)));
         assert.equal(pages.length, 5);
+        assert.ok(pages[0].includes('2芯2.5m测试线带方形插头螺旋形尾卡'), '物料名称应完整显示');
         ['MAT-3', '通用条款', '五、售后服务', '乙方（盖章）', '供应方（盖章）'].forEach((label, i) => assert.ok(pages[i].includes(label), label));
         for (let r = 45; r <= 64; r++) assert.ok(pages[2].includes('段末' + r), '长段落不能截断');
       } else if (live) {

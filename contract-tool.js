@@ -1111,7 +1111,8 @@
     } else if (field) {
       try { number = C.resolveField(state.order.rows, field, state.fieldStrategies.contractNumber || 'merge', ''); } catch (_) { /* No fabricated number on conflicting records. */ }
     }
-    const parts = [$('outputParties').value.trim(), state.manualValues.signDate || '', amount, number];
+    const parties = $('outputParties').value.trim().replace(/^(?:合同-)+/, '');
+    const parts = ['合同', parties, state.manualValues.signDate || '', amount, number];
     $('outputName').value = parts.map(value => C.text(value).trim()).filter(Boolean).join('-');
   }
 
@@ -2052,6 +2053,28 @@
     }
   }
 
+  // 转 PDF 时英文型号可能整段换行，不能只用总字宽除以列宽。
+  function contractTableLines(canvas, value, width, size) {
+    const limit = Math.max(1, width * 0.96); // 预留边框和不同字体的字宽差
+    const measure = token => Math.max(canvas.measureText(token).width * 0.75,
+      size * (/^[ -~]+$/.test(token) ? token.length * 0.58 : 1));
+    let lines = 0;
+    for (const line of value.split(/\r\n?|\n/)) {
+      lines++;
+      let used = 0;
+      const place = length => {
+        if (used && used + length > limit) { lines++; used = 0; }
+        used += length;
+      };
+      for (const token of line.match(/[A-Za-z0-9]+(?:[._][A-Za-z0-9]+)*|./gu) || []) {
+        const length = measure(token);
+        if (length <= limit) place(length);
+        else for (const ch of token) place(measure(ch));
+      }
+    }
+    return lines;
+  }
+
   function formatWordContract(doc, styles, pages, cellText, columnList, margins, setup) {
     const firstTerms = pages[1].r, appendix = pages[4].r;
     const mergeList = pages[0].heading.parentNode;
@@ -2125,6 +2148,8 @@
     const ranges = new Map(all(doc, 'mergeCell', S).map(node => {
       const range = XLSX.utils.decode_range(node.getAttribute('ref')); return [XLSX.utils.encode_cell(range.s), range.e];
     }));
+    const canvas = document.createElement('canvas').getContext('2d'), mergedMinimum = new Map();
+    canvas.font = '12px "宋体", "Songti SC", "Noto Serif SC", serif'; // 首页表格为 9 磅
     for (const row of direct(sheetData(doc), 'row', S)) {
       const r = rowNumberOf(row), grid = r >= 4 && r <= firstTerms - 2;
       const logo = pages.some(p => p.r === r), title = r === 2 || r === firstTerms + 1 || r === appendix + 2;
@@ -2147,13 +2172,18 @@
         if (!value || logo || title || shrink) continue;
         // Calibri 11 的列宽单位约为 7 像素。正文按中英文宽度估行，跨行备注分摊到明细行。
         const width = widths.slice(c, (end?.c ?? c) + 1).reduce((a, b) => a + b, 0) * 5.25 - 5 - indent * size * 1.5;
-        const lines = value.split(/\r?\n/).reduce((sum, line) => {
+        const lines = grid ? contractTableLines(canvas, value, width, size) : value.split(/\r?\n/).reduce((sum, line) => {
           const units = line.replace(/[ -~]/g, '').length + line.length + (line.match(/[A-Z]/g)?.length || 0) * 0.5;
           return sum + Math.max(1, Math.ceil(units * size / 2 / Math.max(1, width)));
         }, 0);
         const span = (end?.r ?? r - 1) - r + 2;
-        height = Math.max(height, Math.ceil(lines * (r > appendix ? 19 : 15.5) / span));
+        const required = Math.ceil((lines * (r > appendix ? 19 : 15.5) + (grid ? 4 : 0)) / span);
+        height = Math.max(height, required);
+        for (let next = r + 1; next < r + span; next++) {
+          mergedMinimum.set(next, Math.max(mergedMinimum.get(next) || 0, required));
+        }
       }
+      height = Math.max(height, mergedMinimum.get(r) || 0);
       if (height > 409) throw new Error(`合同第${r}行内容过长，请分行后生成，以免打印时截断。`);
       row.setAttribute('ht', String(height)); row.setAttribute('customHeight', '1');
     }

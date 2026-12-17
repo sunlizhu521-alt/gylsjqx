@@ -163,9 +163,10 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.match(await page.locator('#contractIssues').innerText(), /原表含税合计 0.00 与明细计算合计 81.00 不一致/);
     assert.equal(await page.locator('#outputName').inputValue(), '虚构采购合同', '手动文件名应保留');
     await page.locator('#outputParties').fill('亿恒&迈德斯特');
-    assert.equal(await page.locator('#outputName').inputValue(), '亿恒&迈德斯特-2026-09-24-81.00-HT-TEST-001');
+    assert.equal(await page.locator('#outputName').inputValue(), '合同-亿恒&迈德斯特-2026-09-24-81.00-HT-TEST-001');
+    await page.locator('#outputParties').fill('合同-亿恒&迈德斯特');
     await page.locator('[data-manual-key="signDate"]').fill('2026-09-29');
-    assert.equal(await page.locator('#outputName').inputValue(), '亿恒&迈德斯特-2026-09-29-81.00-HT-TEST-001');
+    assert.equal(await page.locator('#outputName').inputValue(), '合同-亿恒&迈德斯特-2026-09-29-81.00-HT-TEST-001');
     await page.locator('[data-manual-key="signDate"]').fill('2026-09-24');
     await page.locator('#outputName').fill('虚构采购合同');
     await page.locator('[data-field-key="unit"]').selectOption('');
@@ -659,7 +660,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.match(await page.locator('[data-business-key="taxTotalLower"]').innerText(), /原表核对值：1920\.00/);
     assert.doesNotMatch(await page.locator('#contractIssues').innerText(), /不一致/);
     await page.locator('[data-manual-key="signDate"]').fill('2026-12-09');
-    assert.equal(await page.locator('#outputName').inputValue(), '迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002');
+    assert.equal(await page.locator('#outputName').inputValue(), '合同-迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002');
     assert.match(await page.locator('#confirmSummary').innerText(), /识别 4 条物料明细（合并 2 张采购订单）/);
     await page.locator('#confirmGenerate').check();
     await page.evaluate(bytes => { window.__CONTRACT_PDF_CONVERTER__ = async () => new File([new Uint8Array(bytes)], 'multi.pdf', { type: 'application/pdf' }); }, Array.from(previewPdfBytes));
@@ -668,7 +669,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     await page.locator('#confirmExport').check();
     const multiDownloadPromise = page.waitForEvent('download'); await page.locator('#downloadContract').click();
     const multiDownload = await multiDownloadPromise;
-    assert.equal(multiDownload.suggestedFilename(), '迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002.docx');
+    assert.equal(multiDownload.suggestedFilename(), '合同-迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002.docx');
     const multiPath = path.join(out, 'multi-order-csv.docx'); await multiDownload.saveAs(multiPath);
     const multiXml = await page.evaluate(async bytes => (await (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string')), Array.from(await fs.readFile(multiPath)));
     for (const expected of ['>2026/12/21、2027/1/15<', '人民币小写：1920.00元', '人民币大写：壹仟玖佰贰拾圆整', '>384.00<', '>256.00<', '>768.00<', '>512.00<', '>128<', '2250*1250']) {
@@ -702,7 +703,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     await page.waitForFunction(() => document.querySelector('#orderFileName').textContent === '多张采购订单.xlsx');
     assert.match(await page.locator('#orderMeta').innerText(), /2 张订单 · 4 行/);
     assert.equal(await page.locator('[data-strategy-key="deliveryTime"]').inputValue(), 'merge');
-    assert.equal(await page.locator('#outputName').inputValue(), '迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002');
+    assert.equal(await page.locator('#outputName').inputValue(), '合同-迈康&虚构采购公司-2026-12-09-1920.00-CGDD990001、CGDD990002');
 
     // GBK-encoded CSV is decoded without garbled Chinese headers.
     const gbkCsvBytes = Buffer.from([
@@ -768,7 +769,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     await page.locator('#downloadContract').click();
     const kingdeePath = path.join(out,'kingdee.docx');
     const sourceDownload = await kingdeeDownload;
-    assert.match(sourceDownload.suggestedFilename(),/^迈康&国源-.*\.docx$/);
+    assert.match(sourceDownload.suggestedFilename(),/^合同-迈康&国源-.*\.docx$/);
     await sourceDownload.saveAs(kingdeePath);
     assert.equal(await page.locator('.order-progress.downloaded').count(),2);
     assert.equal(await visibleOrders.count(),0);
