@@ -23,7 +23,7 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         return new File([await pdf.save()], 'synthetic-preview.pdf', { type: 'application/pdf' });
       };
     });
-    for (const count of live ? [11] : [1, 11, 50, 2]) {
+    for (const count of live ? [11, 3] : [1, 11, 50, 2, 3]) {
       const files = await page.evaluate(async count => {
         const headers = ['序号', '物料编码', '物料名称', '规格型号', 'SKU', '单位', '数量', '含税运单价（元）', '含税运总金额（元）', '备注'];
         const write = sheet => {
@@ -63,6 +63,24 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
             sheet['!merges'].push(XLSX.utils.decode_range('C'+row+':J'+row));
           }
         }
+        if (count === 3) {
+          // 五页长版预留一条明细，生成时标题、正文、签章应一起下移两行。
+          delete sheet.A1;
+          for (const address of Object.keys(sheet)) if (!address.startsWith('!') && XLSX.utils.decode_cell(address).r >= 15) delete sheet[address];
+          sheet['!merges'] = sheet['!merges'].filter(m => m.s.r > 0 && m.s.r < 15);
+          const add = (origin, text, end) => {
+            XLSX.utils.sheet_add_aoa(sheet, [[text]], { origin });
+            sheet['!merges'].push(XLSX.utils.decode_range(origin + ':' + end));
+          };
+          [1, 17, 41, 66, 92].forEach((r, i) => {
+            add('C' + r, i === 0 ? '采购合同' : i === 4 ? '供应方廉洁诚信承诺书' : '通用条款', 'H' + (r + 1));
+            add('I' + r, (i + 1) + ' / 5', 'J' + (r + 1));
+          });
+          for (const [r, text] of [[20, '一、产品信息'], [21, '测试产品条件。'.repeat(38)], [44, '五、售后服务'], [69, '八、其他'],
+            [94, '附件一：供应方廉洁诚信承诺书'], [95, '供应方承诺遵守约定。'], [107, '供应方（盖章）：'], [108, '年   月   日']]) add('A' + r, text, 'J' + r);
+          for (let r = 45; r <= 64; r++) add('A' + r, '合成测试正文。'.repeat(13) + '段末' + r, 'J' + r);
+          add('A89', '甲方（盖章）：', 'E89'); add('F89', '乙方（盖章）：', 'J89');
+        }
         const zip = await JSZip.loadAsync(write(sheet));
         zip.file('xl/styles.xml', (await zip.file('xl/styles.xml').async('string')).replace('<sz val="12"/>', '<sz val="10"/>').replace('<name val="Calibri"/>', '<name val="宋体"/>'));
         return { order: Array.from(new Uint8Array(order)), template: Array.from(await zip.generateAsync({ type: 'uint8array' })) };
@@ -86,17 +104,32 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         const doc = new DOMParser().parseFromString(xml, 'application/xml'), ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
         const all = tag => [...doc.getElementsByTagNameNS(ns, tag)], attrs = node => Object.fromEntries([...node.attributes].map(a => [a.name, a.value]));
         const sheet = XLSX.read(new Uint8Array(bytes), { type: 'array' }).Sheets['合同'];
+        const styles = new DOMParser().parseFromString(await zip.file('xl/styles.xml').async('string'), 'application/xml');
+        const formats = styles.getElementsByTagNameNS(ns, 'cellXfs')[0].children;
+        const border = address => formats[Number(all('c').find(c => c.getAttribute('r') === address)?.getAttribute('s'))].getAttribute('borderId');
         return { parties: [sheet.A4.v, sheet.C4.v, sheet.H4.v, sheet.C5.v], setup: attrs(all('pageSetup')[0]), properties: attrs(all('pageSetUpPr')[0]), breaks: all('brk').map(attrs),
+          longForm: sheet.A2?.v === '采购合同' ? {
+            borders: ['A2','A4','J10','A17','A22','A91','F91','A95','A96','A109'].map(border),
+            footer: all('oddFooter')[0]?.textContent, appendix: [sheet.A95?.v, sheet.A96?.v],
+          } : null,
           firstWidth: Number(all('col')[0].getAttribute('width')), values: Object.values(sheet).map(cell => cell?.v).filter(v => v !== undefined) };
       }, Array.from(await fs.readFile(file)));
       assert.equal(result.setup.paperSize, '9');
       assert.deepEqual(result.parties, ['采购方（甲方）', count === 1 ? '虚构采购公司' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司', '虚构供应公司', '测试地址一号楼二层']);
-      assert.ok(result.firstWidth > 4.5, '窄模板应自动扩宽');
+      if (count !== 3) assert.ok(result.firstWidth > 4.5, '窄模板应自动扩宽');
       for (let i = 1; i <= count; i++) assert.equal(result.values.filter(v => v === `MAT-${i}`).length, 1);
       assert.ok(result.values.some(v => String(v).includes((count * 200).toFixed(2))), '合计金额保持正确');
-      assert.ok(result.values.some(v => String(v).includes('9、本合同一式二份')), '九条合同条款保持完整');
+      if (count !== 3) assert.ok(result.values.some(v => String(v).includes('9、本合同一式二份')), '九条合同条款保持完整');
       assert.ok(result.values.some(v => String(v).includes('甲方（盖章）')), '签章区保留');
-      if (count === 2) {
+      if (count === 3) {
+        assert.deepEqual(result.breaks.map(b => Number(b.id)), [18, 42, 67, 93]);
+        assert.deepEqual(result.longForm.borders.map(Number).map(Boolean), [false,true,true,true,false,false,false,false,false,false]);
+        assert.match(result.longForm.footer, /&P/);
+        assert.deepEqual(result.longForm.appendix, ['附件一：供应方廉洁诚信承诺书', '供应方廉洁诚信承诺书']);
+        assert.equal(result.values.filter(v => v === '通用条款').length, 1);
+        assert.ok(result.values.includes('测试产品条件。'.repeat(38)));
+        assert.ok(!result.values.some(v => /^\d \/ 5$/.test(v)));
+      } else if (count === 2) {
         assert.equal(download.suggestedFilename(),'测试&国源-2026-11-24-400.00.xlsx');
         assert.equal(result.breaks.length,4);
         for (const text of ['供应方廉洁诚信承诺书','供应方（盖章）：','年   月   日']) assert.ok(result.values.includes(text));
@@ -106,12 +139,31 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
       } else {
         assert.equal(result.properties.fitToPage, '0'); assert.ok(Number(result.setup.scale) >= 60, '大订单保持可读分页');
       }
-      if (live) {
+      if (live && count === 3) {
+        pending = page.waitForEvent('download'); await page.locator('#downloadPdf').click();
+        const pdf = path.join(out, 'contract-3.pdf'); await (await pending).saveAs(pdf);
+        const pages = await page.evaluate(async bytes => {
+          const pdfjs = await import('./vendor/pdf.min.mjs');
+          pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', location.href).href;
+          const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise;
+          const texts = [];
+          for (let i = 1; i <= doc.numPages; i++) {
+            const page = await doc.getPage(i);
+            texts.push((await page.getTextContent()).items.map(t => t.str).join('').replace(/\s/g, ''));
+          }
+          await doc.destroy(); return texts;
+        }, Array.from(await fs.readFile(pdf)));
+        assert.equal(pages.length, 5);
+        ['MAT-3', '通用条款', '五、售后服务', '乙方（盖章）', '供应方（盖章）'].forEach((label, i) => assert.ok(pages[i].includes(label), label));
+        for (let r = 45; r <= 64; r++) assert.ok(pages[2].includes('段末' + r), '长段落不能截断');
+      } else if (live) {
         assert.match(await page.locator('#contractStatus').innerText(), /（1页/);
         pending = page.waitForEvent('download'); await page.locator('#downloadPdf').click();
         const pdf = path.join(out, 'contract-11.pdf'); await (await pending).saveAs(pdf);
         const geometry = await page.evaluate(async bytes => {
-          const pdfjs = await import('./vendor/pdf.min.mjs'); const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise;
+          const pdfjs = await import('./vendor/pdf.min.mjs');
+          pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', location.href).href;
+          const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise;
           const page = await doc.getPage(1), items = (await page.getTextContent()).items.filter(item => item.str.trim());
           const result = { pages: doc.numPages, width: page.view[2], span: Math.max(...items.map(i => i.transform[4] + i.width)) - Math.min(...items.map(i => i.transform[4])), text: items.map(i => i.str).join('') };
           await doc.destroy(); return result;

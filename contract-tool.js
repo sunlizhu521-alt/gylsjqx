@@ -1950,10 +1950,9 @@
   }
 
   // 只追加样式，避免修改共用这些样式的参考工作表。
-  function borderExcelContract(doc, styles, usedCells, merges, lastColumn) {
-    const borders = all(styles, 'borders', S)[0], formats = all(styles, 'cellXfs', S)[0];
-    const originals = direct(formats, 'xf', S);
-    if (!borders || !originals.length) throw new Error('合同模板缺少 Excel 样式，无法设置单元格边框');
+  function appendContractBorder(styles) {
+    const borders = all(styles, 'borders', S)[0];
+    if (!borders) throw new Error('合同模板缺少 Excel 样式，无法设置单元格边框');
     const border = styles.createElementNS(S, 'border'), borderId = direct(borders, 'border', S).length;
     for (const side of ['left', 'right', 'top', 'bottom']) {
       const edge = styles.createElementNS(S, side), color = styles.createElementNS(S, 'color');
@@ -1961,7 +1960,13 @@
       edge.append(color); border.append(edge);
     }
     borders.append(border); borders.setAttribute('count', String(borderId + 1));
+    return borderId;
+  }
 
+  function borderExcelContract(doc, styles, usedCells, merges, lastColumn) {
+    const formats = all(styles, 'cellXfs', S)[0], originals = direct(formats, 'xf', S);
+    if (!originals.length) throw new Error('合同模板缺少 Excel 样式，无法设置单元格边框');
+    const borderId = appendContractBorder(styles);
     const spans = new Map(), columns = all(doc, 'col', S);
     function include(r, c) {
       const span = spans.get(r);
@@ -2004,6 +2009,157 @@
     formats.setAttribute('count', String(originals.length + cache.size));
   }
 
+  // 五页长版模板。明细扩展后重新定位页眉，避免套用到普通合同或覆盖自定义内容。
+  function wordContractPages(doc, boundaries, usedCells, cellText) {
+    if (boundaries.length !== 4) return null;
+    const starts = [1, ...boundaries.map(id => id + 1)];
+    const titles = ['采购合同', '通用条款', '通用条款', '通用条款', '供应方廉洁诚信承诺书'];
+    const values = new Map(usedCells.map(cell => [cellAddressOf(cell), cellText(cell)]));
+    const merges = new Map(all(doc, 'mergeCell', S).map(node => [node.getAttribute('ref'), node]));
+    const pages = starts.map((r, i) => ({
+      r, title: values.get('C' + r), heading: merges.get(`C${r}:H${r + 1}`), counter: merges.get(`I${r}:J${r + 1}`),
+      valid: compactText(values.get('I' + r)) === `${i + 1}/5` && compactText(values.get('C' + r)) === titles[i],
+    }));
+    const appendix = starts[4] + 2;
+    if (!pages.every(p => p.valid && p.heading && p.counter) ||
+        !merges.has(`A${appendix}:J${appendix}`) || !/^附件[一1]供应方廉洁诚信承诺书$/.test(normalizeBusinessLabel(values.get('A' + appendix))) ||
+        normalizeBusinessLabel(values.get('A4')) !== '采购方甲方' || normalizeBusinessLabel(values.get('A' + (starts[1] - 2))) !== '乙方收款信息') return null;
+    for (const cell of usedCells) {
+      const { r, c } = XLSX.utils.decode_cell(cellAddressOf(cell));
+      const row = r + 1;
+      if (starts.includes(row - 1)) return null; // 标题下方一行必须为空
+      if (starts.includes(row) && (![2, 8].includes(c) || direct(cell, 'f', S).length)) return null;
+      if (row === appendix && direct(cell, 'f', S).length) return null;
+    }
+    if ([...merges.values()].some(node => {
+      const { s, e } = XLSX.utils.decode_range(node.getAttribute('ref'));
+      return starts.some(r => s.r <= r && e.r >= r - 1) && !pages.some(p => p.heading === node || p.counter === node);
+    })) return null;
+    return pages;
+  }
+
+  function resizeContractLogos(drawing, pages) {
+    const ns = drawing.documentElement.namespaceURI;
+    for (const anchor of all(drawing, 'oneCellAnchor', ns)) {
+      const start = direct(anchor, 'from', ns)[0], size = direct(anchor, 'ext', ns)[0];
+      if (!size || !direct(anchor, 'pic', ns).length || direct(start, 'col', ns)[0]?.textContent !== '0' ||
+          !pages.some(p => p.r === Number(direct(start, 'row', ns)[0]?.textContent) + 1)) continue;
+      const ratio = Number(size.getAttribute('cy')) / Number(size.getAttribute('cx'));
+      if (ratio > 0 && ratio < 0.4) {
+        const width = Math.min(151, 53 / ratio) * 12700; // 磅转 EMU，保留原图比例
+        size.setAttribute('cx', String(Math.round(width))); size.setAttribute('cy', String(Math.round(width * ratio)));
+      }
+    }
+  }
+
+  function formatWordContract(doc, styles, pages, cellText, columnList, margins, setup) {
+    const firstTerms = pages[1].r, appendix = pages[4].r;
+    const mergeList = pages[0].heading.parentNode;
+    for (const [i, { r, title, heading, counter }] of pages.entries()) {
+      // 首行留给标志，续页省去重复标题。附件说明在大标题上方。
+      writeSheetCell(doc, 'C' + r, ''); writeSheetCell(doc, 'I' + r, '');
+      counter.remove();
+      if (i === 2 || i === 3) { heading.remove(); continue; }
+      heading.setAttribute('ref', `A${r + 1}:J${r + 1}`);
+      if (r === appendix) {
+        const label = all(doc, 'c', S).find(cell => cellAddressOf(cell) === 'A' + (r + 2));
+        writeSheetCell(doc, 'A' + (r + 1), cellText(label));
+        writeCellValue(label, title);
+      } else writeSheetCell(doc, 'A' + (r + 1), title);
+    }
+    mergeList.setAttribute('count', String(mergeList.children.length));
+    const widths = [4.2, 12.6, 16, 10.8, 5, 6, 8, 10.6, 14, 9.4];
+    const oldColumns = direct(columnList, 'col', S);
+    const cols = widths.map((width, i) => {
+      const col = oldColumns.find(n => +n.getAttribute('min') <= i + 1 && +n.getAttribute('max') >= i + 1)?.cloneNode(true) || doc.createElementNS(S, 'col');
+      col.setAttribute('min', String(i + 1)); col.setAttribute('max', String(i + 1));
+      col.setAttribute('width', String(width)); col.setAttribute('customWidth', '1'); return col;
+    });
+    const trailing = oldColumns.filter(n => +n.getAttribute('max') > widths.length);
+    for (const col of trailing) col.setAttribute('min', String(Math.max(widths.length + 1, +col.getAttribute('min'))));
+    columnList.replaceChildren(...cols, ...trailing);
+    setup.setAttribute('orientation', 'portrait'); setup.setAttribute('scale', '98');
+    for (const [key, value] of Object.entries({ left: 0.4, right: 0.4, top: 0.5, bottom: 0.69, footer: 0.58 })) margins.setAttribute(key, String(value));
+    for (const view of all(doc, 'sheetView', S)) view.setAttribute('showGridLines', '0');
+    for (const options of all(doc, 'printOptions', S)) { options.setAttribute('gridLines', '0'); options.setAttribute('horizontalCentered', '1'); }
+    let footer = all(doc, 'headerFooter', S)[0];
+    if (!footer) { footer = doc.createElementNS(S, 'headerFooter'); setup.after(footer); }
+    if (!direct(footer, 'oddFooter', S).length) {
+      const number = doc.createElementNS(S, 'oddFooter'); number.textContent = '&C&9&P'; footer.append(number);
+    }
+
+    const fonts = all(styles, 'fonts', S)[0], formats = all(styles, 'cellXfs', S)[0];
+    const border = appendContractBorder(styles), fontIds = new Map(), styleIds = new Map();
+    function styleCell(cell, { grid, size, bold, horizontal, vertical, indent }) {
+      const source = formats.children[Number(cell.getAttribute('s'))] || formats.children[0];
+      const original = direct(source, 'alignment', S)[0];
+      const shrink = (grid && (cell.getAttribute('t') || 'n') === 'n') || original?.getAttribute('shrinkToFit') === '1';
+      const font = fonts.children[Number(source.getAttribute('fontId'))] || fonts.children[0];
+      const color = direct(font, 'color', S)[0];
+      const fontKey = [size, bold, color?.outerHTML].join();
+      if (!fontIds.has(fontKey)) {
+        const next = styles.createElementNS(S, 'font');
+        if (bold) next.append(styles.createElementNS(S, 'b'));
+        if (color) next.append(color.cloneNode(true));
+        for (const [key, value] of Object.entries({ sz: size, name: '宋体' })) {
+          const prop = styles.createElementNS(S, key); prop.setAttribute('val', String(value)); next.append(prop);
+        }
+        fontIds.set(fontKey, fonts.children.length); fonts.append(next);
+      }
+      const key = [cell.getAttribute('s'), grid, fontKey, horizontal, vertical, indent, shrink].join('|');
+      if (!styleIds.has(key)) {
+        const xf = source.cloneNode(true);
+        xf.setAttribute('fontId', String(fontIds.get(fontKey))); xf.setAttribute('applyFont', '1');
+        xf.setAttribute('borderId', String(grid ? border : 0)); xf.setAttribute('applyBorder', '1');
+        const align = styles.createElementNS(S, 'alignment');
+        align.setAttribute('horizontal', horizontal); align.setAttribute('vertical', vertical);
+        if (indent) align.setAttribute('indent', String(indent));
+        align.setAttribute(shrink ? 'shrinkToFit' : 'wrapText', '1');
+        direct(xf, 'alignment', S)[0]?.remove(); xf.prepend(align); xf.setAttribute('applyAlignment', '1');
+        styleIds.set(key, formats.children.length); formats.append(xf);
+      }
+      cell.setAttribute('s', String(styleIds.get(key)));
+      return shrink;
+    }
+
+    const ranges = new Map(all(doc, 'mergeCell', S).map(node => {
+      const range = XLSX.utils.decode_range(node.getAttribute('ref')); return [XLSX.utils.encode_cell(range.s), range.e];
+    }));
+    for (const row of direct(sheetData(doc), 'row', S)) {
+      const r = rowNumberOf(row), grid = r >= 4 && r <= firstTerms - 2;
+      const logo = pages.some(p => p.r === r), title = r === 2 || r === firstTerms + 1 || r === appendix + 2;
+      const label = r === appendix + 1;
+      const rowValue = direct(row, 'c', S).map(cellText).join('').trim();
+      const chapter = /^[一二三四五六七八九十]+、/.test(rowValue);
+      const signature = /^(?:[甲乙]方（盖章）|签署日期)/.test(rowValue);
+      const size = title ? (r === 2 ? 12 : 14) : 9;
+      let height = logo ? 55 : title ? 22 : !rowValue ? 2 : signature ? 35 : 16;
+      if (grid) for (let c = 0; c < widths.length; c++) ensureRowCell(row, XLSX.utils.encode_cell({ r: r - 1, c }));
+      for (const cell of direct(row, 'c', S)) {
+        const address = cellAddressOf(cell), { c } = XLSX.utils.decode_cell(address);
+        if (c >= widths.length) continue;
+        const value = cellText(cell), end = ranges.get(address);
+        const left = grid ? c === 2 && r >= firstTerms - 4 : r >= firstTerms && !title && !(r > appendix && c >= 6);
+        const horizontal = r === 3 ? (c < 7 ? 'right' : 'left') : left ? 'left' : 'center';
+        const paragraph = r > firstTerms && !title && !signature && !label && !chapter;
+        const indent = r > appendix + 2 && left && /^（\d+）/.test(value) ? 2 : 0;
+        const shrink = styleCell(cell, { grid, size, bold: title || chapter, horizontal, vertical: paragraph ? 'distributed' : 'center', indent });
+        if (!value || logo || title || shrink) continue;
+        // Calibri 11 的列宽单位约为 7 像素。正文按中英文宽度估行，跨行备注分摊到明细行。
+        const width = widths.slice(c, (end?.c ?? c) + 1).reduce((a, b) => a + b, 0) * 5.25 - 5 - indent * size * 1.5;
+        const lines = value.split(/\r?\n/).reduce((sum, line) => {
+          const units = line.replace(/[ -~]/g, '').length + line.length + (line.match(/[A-Z]/g)?.length || 0) * 0.5;
+          return sum + Math.max(1, Math.ceil(units * size / 2 / Math.max(1, width)));
+        }, 0);
+        const span = (end?.r ?? r - 1) - r + 2;
+        height = Math.max(height, Math.ceil(lines * (r > appendix ? 19 : 15.5) / span));
+      }
+      if (height > 409) throw new Error(`合同第${r}行内容过长，请分行后生成，以免打印时截断。`);
+      row.setAttribute('ht', String(height)); row.setAttribute('customHeight', '1');
+    }
+    fonts.setAttribute('count', String(fonts.children.length)); formats.setAttribute('count', String(formats.children.length));
+  }
+
   async function fitExcelContractMainPage(zip, context) {
     const doc = context.sheetDoc, worksheet = doc.documentElement;
     const shared = zip.file('xl/sharedStrings.xml') ? parseXml(await zip.file('xl/sharedStrings.xml').async('string')) : null;
@@ -2011,9 +2167,10 @@
     const { path: stylePath, doc: styleDoc } = await contractStyles(zip, context);
     const digitWidth = excelColumnDigitWidth(styleDoc);
     const rows = direct(sheetData(doc), 'row', S), boundaries = [];
+    const cellText = cell => cell.getAttribute('t') === 's' ? strings[Number(direct(cell, 'v', S)[0]?.textContent)] || '' : cell.getAttribute('t') === 'inlineStr' ? all(cell, 't', S).map(n => n.textContent).join('') : direct(cell, 'v', S)[0]?.textContent || '';
     let appendixStarted = false;
     for (const row of rows) for (const cell of direct(row, 'c', S)) {
-      const value = cell.getAttribute('t') === 's' ? strings[Number(direct(cell, 'v', S)[0]?.textContent)] : cell.getAttribute('t') === 'inlineStr' ? all(cell, 't', S).map(n => n.textContent).join('') : direct(cell, 'v', S)[0]?.textContent || '';
+      const value = cellText(cell);
       if (!isSeparateContractHeading(value)) continue;
       const appendix = normalizeBusinessLabel(value) !== '通用条款';
       if (!appendix || !appendixStarted) boundaries.push(Number(row.getAttribute('r')) - 1);
@@ -2033,16 +2190,19 @@
     const usableWidth = (landscape ? 841.89 : 595.28) - (Number(margins.getAttribute('left')) + Number(margins.getAttribute('right'))) * 72 - 12;
     // Match the main form's aspect ratio to the printable page before print scaling.
     // Widen columns rather than enlarging a tall, narrow form uniformly off the page.
-    const usedCells = rows.flatMap(row => direct(row, 'c', S)).filter(cell => direct(cell, 'f', S).length || (cell.getAttribute('t') === 's' ? strings[Number(direct(cell, 'v', S)[0]?.textContent)] : cell.getAttribute('t') === 'inlineStr' ? all(cell, 't', S).map(n => n.textContent).join('') : direct(cell, 'v', S)[0]?.textContent || '').trim());
+    const usedCells = rows.flatMap(row => direct(row, 'c', S)).filter(cell => direct(cell, 'f', S).length || cellText(cell).trim());
     const usedAddresses = new Set(usedCells.map(cellAddressOf));
     const contentMerges = all(doc, 'mergeCell', S).map(n => XLSX.utils.decode_range(n.getAttribute('ref'))).filter(range => usedAddresses.has(XLSX.utils.encode_cell(range.s)));
     let lastUsedColumn = Math.max(0, ...usedCells.map(cell => XLSX.utils.decode_cell(cellAddressOf(cell)).c), ...contentMerges.map(range => range.e.c));
     let lastUsedRow = Math.max(0, ...usedCells.map(cell => XLSX.utils.decode_cell(cellAddressOf(cell)).r), ...contentMerges.map(range => range.e.r));
-    borderExcelContract(doc, styleDoc, usedCells, contentMerges, lastUsedColumn);
-    zip.file(stylePath, new XMLSerializer().serializeToString(styleDoc));
+    const pages = lastUsedColumn === 9 && wordContractPages(doc, boundaries, usedCells, cellText);
     for (const relation of await loadSheetRelationships(zip, context.sheetPath)) {
       if (!/\/drawing$/i.test(relation.type) || !zip.file(relation.path)) continue;
       const drawing = parseXml(await zip.file(relation.path).async('string'));
+      if (pages) {
+        resizeContractLogos(drawing, pages);
+        zip.file(relation.path, new XMLSerializer().serializeToString(drawing));
+      }
       for (const marker of [...drawing.getElementsByTagNameNS('*', 'col')]) lastUsedColumn = Math.max(lastUsedColumn, Number(marker.textContent) || 0);
       for (const marker of [...drawing.getElementsByTagNameNS('*', 'row')]) lastUsedRow = Math.max(lastUsedRow, Number(marker.textContent) || 0);
     }
@@ -2055,11 +2215,17 @@
     let columnList = direct(worksheet, 'cols', S)[0];
     if (!columnList) { columnList = doc.createElementNS(S, 'cols'); worksheet.insertBefore(columnList, sheetData(doc)); }
     const oldColumns = direct(columnList, 'col', S);
+    if (pages) {
+      formatWordContract(doc, styleDoc, pages, cellText, columnList, margins, setup);
+    } else {
+      borderExcelContract(doc, styleDoc, usedCells, contentMerges, lastUsedColumn);
+    }
+    zip.file(stylePath, new XMLSerializer().serializeToString(styleDoc));
     const widths = Array.from({ length: lastUsedColumn + 1 }, (_, i) => Number(oldColumns.find(n => i + 1 >= Number(n.getAttribute('min')) && i + 1 <= Number(n.getAttribute('max')))?.getAttribute('width') || 8.43));
     const formWidth = widths.reduce((sum, width) => sum + (width * digitWidth + 5) * 0.75, 0);
     // Tall forms also need the page width; cap widening at the readable print scale.
     const expand = Math.max(1, Math.min(2.5, usableWidth / (0.65 * formWidth), height * usableWidth / Math.max(1, usableHeight * formWidth)));
-    if (expand > 1.02) {
+    if (!pages && expand > 1.02) {
       const newColumns = widths.map((width, i) => {
         const original = oldColumns.find(n => i + 1 >= Number(n.getAttribute('min')) && i + 1 <= Number(n.getAttribute('max')));
         const column = original?.cloneNode(true) || doc.createElementNS(S, 'col');
@@ -2093,6 +2259,8 @@
     breaks.setAttribute('count', String(ids.size)); breaks.setAttribute('manualBreakCount', String(ids.size));
     // Excel ignores manual section breaks in fit-to-page mode; use explicit print scale.
     direct(direct(worksheet, 'sheetPr', S)[0], 'pageSetUpPr', S)[0].setAttribute('fitToPage', '0');
+    setup.removeAttribute('fitToWidth'); setup.removeAttribute('fitToHeight');
+    if (pages) return;
     const lastColumn = lastUsedColumn;
     const columns = all(doc, 'col', S);
     let width = 0;
@@ -2100,10 +2268,9 @@
       const column = columns.find(n => c >= Number(n.getAttribute('min')) && c <= Number(n.getAttribute('max')));
       width += (Number(column?.getAttribute('width') || 8.43) * digitWidth + 5) * 0.75;
     }
-    setup.removeAttribute('fitToWidth'); setup.removeAttribute('fitToHeight');
     const printScale = Math.max(10, Math.floor(Math.min(1, usableWidth / width * 0.96, Math.max(0.65, usableHeight / Math.max(1, height))) * 100));
     setup.setAttribute('scale', String(printScale));
-    const rowText = row => direct(row, 'c', S).map(cell => cell.getAttribute('t') === 's' ? strings[Number(direct(cell, 'v', S)[0]?.textContent)] : cell.getAttribute('t') === 'inlineStr' ? all(cell, 't', S).map(n => n.textContent).join('') : direct(cell, 'v', S)[0]?.textContent || '').join('');
+    const rowText = row => direct(row, 'c', S).map(cellText).join('');
     const signature = rows.find(row => Number(row.getAttribute('r')) <= firstBoundary && /[甲乙]方盖章/.test(normalizeBusinessLabel(rowText(row))));
     if (signature) {
       const start = Number(signature.getAttribute('r'));
