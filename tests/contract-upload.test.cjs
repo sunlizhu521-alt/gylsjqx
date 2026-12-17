@@ -20,13 +20,32 @@ function harness(crypto = require('node:crypto').webcrypto) {
     parseXlsx = () => {};
     window.api = {loadOrder, loadTemplate, parsePdfDocument, state, uploadsPending, analyzeOrderSection,
       ensureBusinessMappings, detailValue, mappingPayload, restoreMapping, localStorage,
-      prepareOrderDetails, stockRemarkPlan, contractTotals};
+      prepareOrderDetails, stockRemarkPlan, contractTotals, resolveMapping, templateValue};
   })();`);
   vm.runInContext(source,ctx);
   return {...ctx.window.api, element};
 }
 function bytes() { const b=X.utils.book_new(); X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['编码'],['001']]),'明细'); return X.write(b,{type:'array',bookType:'xlsx'}); }
 const file = (name, data) => ({name,size:1024,arrayBuffer:()=>Promise.resolve(data)});
+
+test('甲方名称只写入明确位置，保护地址、签署时间和盖章栏', () => {
+  const h=harness(), {state}=h;
+  state.order={headers:['物料编码'],rows:[{物料编码:'M1'}],buyer:'测试采购公司'};
+  const rows=[['甲方公司名称：旧公司','乙方公司名称：原供应商公司'],['采购方（甲方）','地址'],['甲方（盖章）：',''],['甲方签署日期',''],['序号','物料编码'],['1','']].map((values,i)=>({
+    rowKey:'x:'+i,cells:values.map((value,cellIndex)=>({id:i+'-'+cellIndex,rowKey:'x:'+i,cellIndex,value})),
+  }));
+  state.templateModel={type:'xlsx',rows,targets:rows.flatMap(r=>r.cells)};
+  state.templateType='xlsx'; state.fingerprint='test';
+  h.ensureBusinessMappings();
+  const mapping=state.mappings['0-0'];
+  assert.equal(h.templateValue(mapping,h.resolveMapping(mapping)),'甲方公司名称：测试采购公司');
+  assert.equal(state.mappings['1-1'],undefined);
+  assert.equal(state.mappings['2-1'],undefined);
+  assert.equal(state.mappings['3-1'].businessKey,'signDate');
+  state.order.buyer='';
+  h.ensureBusinessMappings();
+  assert.equal(state.mappings['0-0'],undefined);
+});
 
 test('金蝶明细默认使用备货 OA 号作为备注，单位默认 /，兼容旧缓存及手动选择采购单位', () => {
   const C=require('../contract-core.js'), h=harness(), {state}=h;

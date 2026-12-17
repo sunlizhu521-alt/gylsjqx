@@ -20,11 +20,30 @@ test('金蝶采购订单按单据编号多选，原序保留明细，仅核对�
   assert.deepEqual(selected.ids,['001','003']);
   assert.deepEqual(selected.rows.map(r=>r._row),[3,5,6]);
   assert.equal(selected.sourceTotals.lower,'6.00');
+  assert.equal(selected.buyer,'A');
+  assert.match(C.selectPurchaseOrders(list,new Set(['001','002'])).buyerIssue,/分别生成/);
   assert.deepEqual(selected.warnings,[]);
   selected.rows[0].采购数量=50;
   assert.equal(list.table.rows[0].采购数量,2);
   assert.match(C.selectPurchaseOrders(list,new Set(['001','002'])).warnings[0],/供应商或采购组织/);
   assert.equal(C.purchaseOrderList([['单据编号','CGDD1'],['物料编码','数量'],['001',1]]),null);
+});
+
+test('采购组织优先于采购主体，允许同单空白续行，不从另一张单借用甲方', () => {
+  const list = C.purchaseOrderList([
+    ['单据编号','采购主体','采购组织','物料编码','采购数量'],
+    ['A','旧主体','  甲公司  ','M1',1], ['A','旧主体','','M2',2],
+    ['B','旧主体','/','M3',1], ['C','旧主体','甲公司','M4',1], ['C','旧主体','乙公司','M5',1],
+  ]);
+  const select = (...ids) => C.selectPurchaseOrders(list,new Set(ids));
+  assert.equal(select('A').buyer,'甲公司');
+  assert.equal(select('B').buyer,'');
+  assert.equal(select('A','B').buyer,'');
+  assert.match(select('A','B').buyerIssue,/部分订单缺少采购组织/);
+  assert.match(select('C').buyerIssue,/分别生成/);
+  assert.equal(C.orderBuyer([['0','#N/A','#VALUE!','-','结算币别：',' ']]).buyer,'');
+  const legacy = C.purchaseOrderList([['采购单号','采购主体','物料编码','数量'], ['D','旧主体','M6',2]]);
+  assert.equal(C.selectPurchaseOrders(legacy,new Set(['D'])).buyer,'旧主体');
 });
 
 test('采购订单只限制所选明细行数，异常核对金额提示来源行', () => {

@@ -247,6 +247,16 @@
     return { table, items, groups, missing, number, quantity, amount, supplier, buyer };
   }
 
+  // 空白明细可以沿用同一张单的组织，但不能借用另一张订单的甲方。
+  function orderBuyer(groups) {
+    const names = groups.map(values => values.map(cleanHeader).filter(value =>
+      value && !/^(?:[/／—-]+|待确认|待填写|无|0|#N\/A|#\S+!)$|[：:]$/i.test(value)));
+    const distinct = [...new Set(names.flat())];
+    if (distinct.length > 1) return { buyer: '', buyerIssue: '所选订单的采购组织不同，请按采购组织分别生成合同。' };
+    if (distinct.length && names.some(values => !values.length)) return { buyer: '', buyerIssue: '部分订单缺少采购组织，请补充后再合并生成合同。' };
+    return { buyer: distinct[0] || '', buyerIssue: '' };
+  }
+
   function selectPurchaseOrders(list, selected) {
     const { table, number, quantity, amount, supplier, buyer } = list;
     // The picker calculates each card separately. Reuse the index for single orders.
@@ -266,6 +276,7 @@
       catch (error) { warnings.push(error.message); }
     }
     return { headers: table.headers.slice(), rows: rows.map(row => ({...row})), ids, sectionCount: ids.length,
+      ...orderBuyer(ids.map(id => distinctValues(list.groups.get(id), buyer))),
       sourceTotals, warnings, rightSideFields: { contractNumber: number, quantity } };
   }
 
@@ -535,6 +546,7 @@
     analyzeMatrix,
     isStockOa,
     purchaseOrderList,
+    orderBuyer,
     selectPurchaseOrders,
     stockOaRuns,
     extractAdjacentLabelValues,

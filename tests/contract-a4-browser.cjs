@@ -30,7 +30,7 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
           const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, '合同');
           return XLSX.write(book, { type: 'array', bookType: 'xlsx' });
         };
-        const order = write(XLSX.utils.aoa_to_sheet([headers, ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, `测试控制器连接线${i + 1}`, '/', '/', '根', 20, 10, 200, '2026/12/18'])]));
+        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, `测试控制器连接线${i + 1}`, '/', '/', '根', 20, 10, 200, '2026/12/18',count === 1 ? '' : '测试采购组织有限公司'])]));
         const terms = ('乙方应根据甲方要求进行包装，产品所有权及风险转移到甲方。本合同一式二份。\n').repeat(6);
         const sheet = XLSX.utils.aoa_to_sheet([
           ['采购合同'], [], ['', '', '', '', '', '', '', '合同编号：'],
@@ -77,10 +77,11 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         const doc = new DOMParser().parseFromString(xml, 'application/xml'), ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
         const all = tag => [...doc.getElementsByTagNameNS(ns, tag)], attrs = node => Object.fromEntries([...node.attributes].map(a => [a.name, a.value]));
         const sheet = XLSX.read(new Uint8Array(bytes), { type: 'array' }).Sheets['合同'];
-        return { setup: attrs(all('pageSetup')[0]), properties: attrs(all('pageSetUpPr')[0]), breaks: all('brk').map(attrs),
+        return { parties: [sheet.A4.v, sheet.C4.v, sheet.H4.v, sheet.C5.v], setup: attrs(all('pageSetup')[0]), properties: attrs(all('pageSetUpPr')[0]), breaks: all('brk').map(attrs),
           firstWidth: Number(all('col')[0].getAttribute('width')), values: Object.values(sheet).map(cell => cell?.v).filter(v => v !== undefined) };
       }, Array.from(await fs.readFile(file)));
       assert.equal(result.setup.paperSize, '9');
+      assert.deepEqual(result.parties, ['采购方（甲方）', count === 1 ? '虚构采购公司' : '测试采购组织有限公司', '虚构供应公司', '测试地址一号楼二层']);
       assert.ok(result.firstWidth > 4.5, '窄模板应自动扩宽');
       for (let i = 1; i <= count; i++) assert.equal(result.values.filter(v => v === `MAT-${i}`).length, 1);
       assert.ok(result.values.some(v => String(v).includes((count * 200).toFixed(2))), '合计金额保持正确');

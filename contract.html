@@ -6,7 +6,7 @@
   <title>合同生成｜供应链数据清洗</title>
   <meta name="description" content="在浏览器本地解析订单并填写用户上传的 Word 或 Excel 合同模板。" />
   <link rel="stylesheet" href="styles-merge14.css?v=tools-cleanup-20261027-38" />
-  <link rel="stylesheet" href="contract.css?v=16" />
+  <link rel="stylesheet" href="contract.css?v=17" />
 </head>
 <body>
   <header class="app-header">
@@ -80,12 +80,17 @@
         <section class="order-picker" id="orderPicker" aria-labelledby="orderPickerTitle" hidden>
           <div class="order-picker-bar">
             <strong id="orderPickerTitle">采购订单号</strong>
+            <select id="orderStatusFilter" aria-label="按采购订单操作状态筛选">
+              <option value="all">全部</option>
+              <option value="done">已操作</option>
+              <option value="pending" selected>未操作</option>
+            </select>
             <span id="orderSelectionCount" aria-live="polite"></span>
             <button class="ghost-button" type="button" id="selectAllOrders">全选</button>
             <button class="ghost-button" type="button" id="clearSelectedOrders">清空选择</button>
           </div>
           <div class="order-options" id="orderOptions"></div>
-          <small>可多选，所选订单按原表顺序生成一份合同。单位默认填 /，相邻相同的备货 OA 号在备注列合并显示。下载记录仅保存在当前浏览器。</small>
+          <small>全选仅勾选当前显示的订单。发起合同或 PDF 下载后记为已操作，记录仅保存在当前浏览器。所选订单按原表顺序生成一份合同，甲方名称取采购组织。单位默认填 /，相邻相同的备货 OA 号在备注列合并显示。</small>
           <div id="orderSelectionNote" role="status"></div>
         </section>
         <div class="contract-status" id="contractStatus" role="status" aria-live="polite"></div>
@@ -150,7 +155,7 @@
   <script src="vendor/xlsx.full.min.js"></script>
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/pdf-lib.min.js"></script>
-  <script src="contract-core.js?v=11"></script>
-  <script src="contract-tool.js?v=53"></script>
+  <script src="contract-core.js?v=12"></script>
+  <script src="contract-tool.js?v=54"></script>
 </body>
 </html>
