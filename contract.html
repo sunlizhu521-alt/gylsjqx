@@ -6,7 +6,7 @@
   <title>合同生成｜供应链数据清洗</title>
   <meta name="description" content="在浏览器本地解析订单并填写用户上传的 Word 或 Excel 合同模板。" />
   <link rel="stylesheet" href="styles-merge14.css?v=tools-cleanup-20261027-38" />
-  <link rel="stylesheet" href="contract.css?v=15" />
+  <link rel="stylesheet" href="contract.css?v=16" />
 </head>
 <body>
   <header class="app-header">
@@ -85,7 +85,7 @@
             <button class="ghost-button" type="button" id="clearSelectedOrders">清空选择</button>
           </div>
           <div class="order-options" id="orderOptions"></div>
-          <small>可多选，所选订单按原表顺序生成一份合同。单位默认填 /，相邻相同的备货 OA 号在备注列合并显示。</small>
+          <small>可多选，所选订单按原表顺序生成一份合同。单位默认填 /，相邻相同的备货 OA 号在备注列合并显示。下载记录仅保存在当前浏览器。</small>
           <div id="orderSelectionNote" role="status"></div>
         </section>
         <div class="contract-status" id="contractStatus" role="status" aria-live="polite"></div>
@@ -120,6 +120,7 @@
           <dl class="confirm-summary" id="confirmSummary"></dl>
         </div>
         <div class="contract-issues" id="contractIssues"></div>
+        <div id="orderHistoryHint" role="status"></div>
         <label class="confirm-check"><input id="confirmGenerate" type="checkbox" /> 我已核对订单 Sheet、合同字段映射及冲突处理规则</label>
         <div class="contract-action-row"><button class="primary-button" id="generateContract" type="button" disabled>生成PDF预览</button></div>
       </section>
@@ -139,6 +140,7 @@
           <button class="secondary-button" id="downloadContract" type="button" disabled>下载合同</button>
           <button class="primary-button" id="downloadPdf" type="button" disabled>下载PDF</button>
         </div>
+        <div id="downloadNotice" role="status"></div>
         <p class="contract-limit-note">PDF由浏览器内的 ONLYOFFICE WebAssembly 转换组件生成；文件不上传到本项目服务器。不同于 Microsoft Office 的字体环境时，分页和字形可能略有差异。</p>
       </section>
     </section>
@@ -148,7 +150,7 @@
   <script src="vendor/xlsx.full.min.js"></script>
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/pdf-lib.min.js"></script>
-  <script src="contract-core.js?v=10"></script>
-  <script src="contract-tool.js?v=52"></script>
+  <script src="contract-core.js?v=11"></script>
+  <script src="contract-tool.js?v=53"></script>
 </body>
 </html>

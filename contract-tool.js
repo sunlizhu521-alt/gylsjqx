@@ -64,6 +64,7 @@
   const converterRequests = new Map();
   const uploadVersions = { order: 0, template: 0 };
   const uploadsPending = { order: false, template: false };
+  const DOWNLOAD_HISTORY = 'gylsjqx-contract-order-downloads-v1';
   const state = {
     orderFile: null, orderBytes: null, orderBook: null, orderSheet: '', order: null, purchaseList: null,
     templateFile: null, templateBytes: null, templateType: '', templateBook: null, templateSheet: '', templateModel: null, templateFeatures: [], fingerprint: '',
@@ -124,12 +125,12 @@
   }
 
   function initTheme() {
-    if (localStorage.getItem('dpc-theme') === 'dark') document.documentElement.dataset.theme = 'dark';
+    try { if (localStorage.getItem('dpc-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (_) {}
     $('themeToggle').addEventListener('click', () => {
       const dark = document.documentElement.dataset.theme !== 'dark';
       if (dark) document.documentElement.dataset.theme = 'dark';
       else delete document.documentElement.dataset.theme;
-      localStorage.setItem('dpc-theme', dark ? 'dark' : 'light');
+      try { localStorage.setItem('dpc-theme', dark ? 'dark' : 'light'); } catch (_) {}
     });
   }
 
@@ -160,6 +161,7 @@
     releasePreviewDocument(); state.previewPageCount = 0; state.previewPage = 0;
     $('confirmExport').checked = false; $('resultStage').hidden = true; $('resultPagination').hidden = true;
     $('downloadContract').disabled = true; $('downloadPdf').disabled = true; $('generatedPreview').replaceChildren();
+    $('downloadNotice').textContent = '';
   }
 
   function decodeCsvBytes(bytes) {
@@ -217,6 +219,7 @@
     state.order = null; state.purchaseList = null; state.mappings = {};
     state.fieldSelections = {}; state.fieldStrategies = {}; state.mappingSignature = '';
     $('orderPicker').hidden = true; $('orderOptions').innerHTML = '';
+    $('orderHistoryHint').textContent = '';
     $('confirmGenerate').checked = false;
     invalidateOutput();
   }
@@ -244,6 +247,61 @@
     if (list.missing.length) notes.push(`第 ${list.missing.join('、')} 行缺少采购订单号，未纳入合同。`);
     $('orderSelectionNote').textContent = notes.join(' ');
     $('orderSelectionCount').textContent = `已选 ${ids.size} / ${list.items.length} 个单号，共 ${state.order?.rows.length || 0} 行`;
+    showOrderProgress();
+  }
+
+  function downloadHistory() {
+    try { return new Map(JSON.parse(localStorage.getItem(DOWNLOAD_HISTORY) || '[]')); }
+    catch (_) { return new Map(); }
+  }
+
+  async function restoreOrderProgress(list) {
+    const history = downloadHistory();
+    // Keep a digest per order. Moving a row or choosing a different batch does not change it.
+    await Promise.all(list.items.map(async item => {
+      const source = JSON.stringify(list.groups.get(item.id), (key, value) => key === '_row' ? undefined : value);
+      try { item.key = await sha256(new TextEncoder().encode(source)); }
+      catch (_) { return; }
+      const record = history.get(item.key);
+      if (Number.isFinite(record?.time) && Array.isArray(record.formats)) item.download = record;
+    }));
+    if (state.purchaseList === list) showOrderProgress();
+  }
+
+  function showOrderProgress() {
+    const selected = new Set(state.order?.ids), done = [];
+    const labels = $('orderOptions').querySelectorAll('.order-progress');
+    state.purchaseList.items.forEach((item, index) => {
+      const record = item.download, label = labels[index];
+      if (record && selected.has(item.id)) done.push(item.id);
+      label.classList.toggle('downloaded', !!record);
+      label.textContent = record
+        ? `已操作 · 已发起 ${record.formats.join('、')} 下载 · ${new Date(record.time).toLocaleString('zh-CN', { hour12: false })}`
+        : item.previewed ? '已生成预览，尚未下载' : '';
+    });
+    $('orderHistoryHint').textContent = done.length
+      ? `${done.join('、')} 已操作，曾发起合同或 PDF 下载。请核对后再生成，避免重复。` : '';
+  }
+
+  function recordDownload(format) {
+    const list = state.purchaseList, ids = new Set(state.order?.ids);
+    const history = downloadHistory(), time = Date.now();
+    let saved = true;
+    for (const item of list?.items || []) {
+      if (!ids.has(item.id)) continue;
+      const formats = new Set(item.download?.formats || []);
+      formats.add(format);
+      item.download = { time, formats: [...formats] };
+      if (!item.key) { saved = false; continue; }
+      history.delete(item.key);
+      history.set(item.key, item.download);
+    }
+    if (list) {
+      try { localStorage.setItem(DOWNLOAD_HISTORY, JSON.stringify([...history].slice(-2000))); }
+      catch (_) { saved = false; }
+      showOrderProgress();
+    }
+    $('downloadNotice').textContent = `已操作，已发起 ${format} 下载。请在浏览器下载列表中查看。${saved ? '' : '本次操作记录仅在当前页面有效。'}`;
   }
 
   function updatePurchaseSelection(checkAll) {
@@ -326,13 +384,15 @@
         })();
     state.purchaseList = C.purchaseOrderList(matrix);
     if (state.purchaseList) {
-      const { items } = state.purchaseList;
+      const list = state.purchaseList, { items } = list;
       $('orderPicker').hidden = false;
       $('orderOptions').innerHTML = items.map(item => `<label>
         <input type="checkbox" value="${esc(item.id)}" ${items.length === 1 ? 'checked' : ''}>
         <strong>${esc(item.id)}</strong><span>${item.count} 行</span>
-        <small>${esc([item.supplier, item.buyer].filter(Boolean).join(' · '))}</small></label>`).join('');
+        <small>${esc(item.supplier)}</small>
+        <small class="order-amount"></small><small class="order-progress"></small></label>`).join('');
       applyPurchaseSelection();
+      list.historyReady = restoreOrderProgress(list);
       return;
     }
     const maxRows = 1000;
@@ -582,6 +642,32 @@
     select.innerHTML = values.map(value => `<option ${value === selected ? 'selected' : ''}>${esc(value)}</option>`).join('');
   }
 
+  function amountLabel(selections, rows) {
+    try {
+      const total = contractTotals(selections, rows);
+      const band = total.cents > 3000000n ? '＞3万' : total.cents < 3000000n ? '＜3万' : '＝3万';
+      return `合同总金额：￥${total.lower.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}（${band}）`;
+    } catch (_) { return '合同总金额：待核对'; }
+  }
+
+  function updateOrderAmounts(selections) {
+    const list = state.purchaseList;
+    const key = JSON.stringify([selections?.quantity, selections?.taxUnitPrice]);
+    if (!list || list.amountKey === key) return;
+    list.amountKey = key;
+    const labels = $('orderOptions').querySelectorAll('.order-amount');
+    list.items.forEach((item, index) => {
+      try {
+        const order = prepareOrderDetails(C.selectPurchaseOrders(list, new Set([item.id])));
+        const fields = selections || {
+          quantity: list.quantity,
+          taxUnitPrice: bestOrderHeaderFrom(BUSINESS_FIELDS.find(field => field.key === 'taxUnitPrice'), order.headers)
+        };
+        labels[index].textContent = amountLabel(fields, order.rows);
+      } catch (_) { labels[index].textContent = '合同总金额：待核对'; }
+    });
+  }
+
   function updateAll() {
     const ready = !!(state.order && state.templateModel);
     $('mappingStage').hidden = !ready; $('confirmStage').hidden = !ready;
@@ -589,19 +675,14 @@
       ? `${state.order.sectionCount > 1 ? `${state.order.sectionCount} 张订单 · ` : ''}${state.order.rows.length} 行 · ${state.order.headers.length} 个字段`
       : state.purchaseList ? '请选择采购订单号' : '尚未读取订单';
     if (ready) { ensureBusinessMappings(); renderBusinessMappings(); }
+    updateOrderAmounts(ready ? state.fieldSelections : null);
     const summary = [];
     if (state.orderFile && state.order) {
-      let amountLabel = '合同总金额：待核对';
-      try {
-        const selections = ready ? state.fieldSelections : Object.fromEntries(
-          ACTIVE_FIELDS.map(field => [field.key, field.automatic || bestOrderHeader(field)])
-        );
-        const total = contractTotals(selections);
-        const band = total.cents > 3000000n ? '＞3万' : total.cents < 3000000n ? '＜3万' : '＝3万';
-        amountLabel = `合同总金额：￥${total.lower.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}（${band}）`;
-      } catch (_) { /* Invalid quantity or price must not appear as a valid total. */ }
+      const selections = ready ? state.fieldSelections : Object.fromEntries(
+        ACTIVE_FIELDS.map(field => [field.key, field.automatic || bestOrderHeader(field)])
+      );
       const countText = state.order.sectionCount > 1 ? `${state.order.sectionCount}张单，${state.order.rows.length}行` : `${state.order.rows.length}行`;
-      summary.push(`订单：${state.orderFile.name}（${countText}）｜${amountLabel}`);
+      summary.push(`订单：${state.orderFile.name}（${countText}）｜${amountLabel(selections)}`);
     } else if (state.orderFile && state.purchaseList) summary.push(`订单：${state.orderFile.name}（请选择采购订单号）`);
     if (state.templateFile) summary.push(`模板：${state.templateFile.name}`);
     $('fileSummary').textContent = summary.join('；') || '等待上传订单和合同模板';
@@ -985,6 +1066,10 @@
     const controls = [...document.querySelectorAll('input,select,button')].map(element => [element, element.disabled]);
     for (const [element] of controls) element.disabled = true;
     try {
+      if (state.purchaseList) {
+        await state.purchaseList.historyReady;
+        if ($('orderHistoryHint').textContent) toast($('orderHistoryHint').textContent);
+      }
       const blob = state.templateType === 'docx' ? await generateDocx() : await generateXlsx();
       state.output = blob; state.outputFileName = `${C.sanitizeFileName($('outputName').value)}.${state.templateType}`;
       $('generateContract').textContent = '正在转换PDF…';
@@ -998,6 +1083,11 @@
         state.outputPdf = await preparePdfPreview(pdfFile, true);
       }
       state.outputPdfFileName = `${C.sanitizeFileName($('outputName').value)}.pdf`;
+      if (state.purchaseList) {
+        const selected = new Set(state.order.ids);
+        for (const item of state.purchaseList.items) if (selected.has(item.id)) item.previewed = true;
+        showOrderProgress();
+      }
       $('resultStage').hidden = false;
       $('downloadContract').textContent = `下载 ${state.templateType.toUpperCase()}`;
       $('downloadPdf').textContent = '下载 PDF';
@@ -2218,8 +2308,7 @@
     try { return C.formatAmountCents(C.lineAmountCents(record[selections.quantity], record[selections.taxUnitPrice])); }
     catch (e) { throw new Error(`订单第 ${record._row} 行：${e.message}`); }
   }
-  function contractTotals(selections = state.fieldSelections) {
-    const rows = detailRecords(selections);
+  function contractTotals(selections = state.fieldSelections, rows = detailRecords(selections)) {
     return C.sumAmountField(rows.map(record => ({ _row: record._row, calculated: calculatedAmount(record, selections) })), 'calculated');
   }
   function resolveMapping(mapping) {
@@ -2260,11 +2349,13 @@
   function downloadOutput() {
     if (!state.output || !$('confirmExport').checked) return;
     downloadBlob(state.output, state.outputFileName);
+    recordDownload(state.templateType.toUpperCase());
   }
 
   function downloadPdf() {
     if (!state.outputPdf || !$('confirmExport').checked) return;
     downloadBlob(state.outputPdf, state.outputPdfFileName);
+    recordDownload('PDF');
   }
 
   function updateExportButtons() {

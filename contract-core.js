@@ -244,15 +244,17 @@
       id, count: rows.length, supplier: distinctValues(rows, supplier).join('、'),
       buyer: distinctValues(rows, buyer).join('、'),
     }));
-    return { table, items, missing, number, quantity, amount, supplier, buyer };
+    return { table, items, groups, missing, number, quantity, amount, supplier, buyer };
   }
 
   function selectPurchaseOrders(list, selected) {
     const { table, number, quantity, amount, supplier, buyer } = list;
-    const ids = list.items.map(item => item.id).filter(id => selected.has(id));
+    // The picker calculates each card separately. Reuse the index for single orders.
+    const ids = selected.size === 1 ? [...selected].filter(id => list.groups.has(id))
+      : list.items.map(item => item.id).filter(id => selected.has(id));
     if (!ids.length) return null;
-    const included = new Set(ids);
-    const rows = table.rows.filter(row => included.has(text(row[number]).trim()));
+    const rows = ids.length === 1 ? list.groups.get(ids[0])
+      : table.rows.filter(row => selected.has(text(row[number]).trim()));
     if (rows.length > 1000) throw new Error('所选订单明细超过 1000 行，请减少勾选的订单。');
     const warnings = [];
     if (distinctValues(rows, supplier).length > 1 || distinctValues(rows, buyer).length > 1) {
