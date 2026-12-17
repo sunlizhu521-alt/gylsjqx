@@ -73,6 +73,11 @@ const ELECTRONIC_COLUMNS = B2B_COLUMNS.flatMap(column => column.key === "materia
   : column.key === "supplierRemarks" ? [column, { key: "purchaseOrderNo", label: "采购订单号" }] : [column]);
 const B2B_READONLY = new Set(["materialCodeValid", "minimumOrderStatus"]);
 const B2B_BULK_KEYS = ["businessUnit", "applicant", "purchaseEntity", "oaProcessNo", "requiredReadyDate"];
+const ELECTRONIC_DEFAULTS = {
+  businessUnit: "电控部门",
+  applicant: "许椿榆",
+  purchaseEntity: "浙江迈德斯特医疗器械科技有限公司",
+};
 const TABLE_FIELD_ALIASES = {
   productLine: ["销售产品线", "产品线", "一级产品线", "销售线"],
   salesSeries: ["销售系列", "系列", "产品系列", "销售产品系列"],
@@ -158,6 +163,7 @@ const state = {
   ...newCategoryView(),
 };
 function currentCategory() { return DEMAND_CATEGORIES.find(category => category.id === state.activeCategory); }
+function acceptsMultipleFiles(slotId) { return slotId === SLOT_IDS.demand || slotId === "demand-electronic"; }
 function usesRowEditor(categoryId = state.activeCategory) { return categoryId === "b2b" || categoryId === "electronic"; }
 function getEditorColumns() { return state.activeCategory === "electronic" ? ELECTRONIC_COLUMNS : B2B_COLUMNS; }
 function currentSlots() { return slots.filter(slot => !DEMAND_CATEGORIES.some(category => category.slotId === slot.id) || slot.id === currentCategory().slotId); }
@@ -379,7 +385,8 @@ async function refresh() {
 
 async function savePendingFile(slotId, selected) {
   const selectedFiles = Array.isArray(selected) ? selected : selected ? [selected] : [];
-  const files = slotId === SLOT_IDS.demand ? selectedFiles : selectedFiles.slice(0, 1);
+  const multiple = acceptsMultipleFiles(slotId);
+  const files = multiple ? selectedFiles : selectedFiles.slice(0, 1);
   if (!files.length) return;
   const file = files[0];
   const invalidFile = files.find(item => getInvalidFileMessage(item));
@@ -399,7 +406,7 @@ async function savePendingFile(slotId, selected) {
     applied: true,
     appliedAt: now,
     file,
-    ...(slotId === SLOT_IDS.demand ? { files } : {}),
+    ...(multiple ? { files } : {}),
     name: file.name,
     size: files.reduce((sum, item) => sum + item.size, 0),
     typeLabel: getFileTypeLabel(file),
@@ -781,6 +788,11 @@ function isElectronicBomHeader(row) {
   return ["序号", "", "物料名称", "规格型号", "需求数量", "单位"].every((name, index) => normalizeDemandHeader(row[index]) === name);
 }
 
+function electronicFileOaNumbers(filename) {
+  const matches = String(filename).toUpperCase().matchAll(/(?:^|[^A-Z0-9])(MDST-DZZPPJ\d{11})(?![A-Z0-9])/g);
+  return [...new Set(Array.from(matches, match => match[1]))];
+}
+
 function findEditorHeaderIndex(rows, electronic = false) {
   return rows.slice(0, 30).findIndex(row =>
     (findExactHeaderColumnIndex(row, "数量") !== undefined || electronic && findExactHeaderColumnIndex(row, "需求数量") !== undefined) &&
@@ -833,7 +845,11 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
     cols.supplierDeliveryDate = findExactHeaderColumnIndex(header, "供应商反馈交期");
     cols.supplierRemarks = findExactHeaderColumnIndex(header, "供应商备注");
     cols.quantity = findDemandQuantityColumnIndex(header, cols);
+    let fileOa = "";
     if (electronic) {
+      const numbers = electronicFileOaNumbers(source.fileName);
+      if (numbers.length === 1) fileOa = numbers[0];
+      if (numbers.length > 1) result.importNotes.push(`${source.fileName} / ${source.sheetName}：文件名有多个备货号，请逐行核实并补填空白的 0A备货号。`);
       cols.purchaseOrderNo = orderNoCol;
       cols.quantity = findExactHeaderColumnIndex(header, "需求数量") ?? cols.quantity;
       if (isElectronicBomHeader(header)) {
@@ -848,6 +864,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       const raw = rows[index];
       if (!raw.some(value => String(value ?? "").trim())) continue;
       const values = Object.fromEntries(Object.entries(cols).map(([key, col]) => [key, getCellValue(raw, col)]));
+      if (fileOa && !values.oaProcessNo) values.oaProcessNo = fileOa;
       values.sku = getCellValue(raw, orderSkuCol) || getCellValue(raw, findExactHeaderColumnIndex(header, "SKU"));
       values.stockReason = noteCols.map(col => getCellValue(raw, col)).filter(Boolean).join("；");
       const identity = values.oaMaterialCode || values.correctMaterialCode || values.sku || values.materialName;
@@ -928,6 +945,15 @@ function refreshB2bRow(row) {
     minimumOrderQuantity: unique(moqValues, "value", "起订量") || "", productionCycle: unique(candidates, "productionCycle", "生产周期") || "",
   };
   Object.assign(row, automatic, overrides);
+  if (row.categoryId === "electronic") {
+    // 默认值不写入源数据或手填草稿，后续仍可批量更新或逐行清空。
+    row.defaultFields = [];
+    for (const [key, value] of Object.entries(ELECTRONIC_DEFAULTS)) {
+      if (row[key] || Object.hasOwn(overrides, key)) continue;
+      row[key] = value;
+      row.defaultFields.push(key);
+    }
+  }
   if (row.channelContext && Object.hasOwn(overrides, "businessUnit")) {
     row.channelIssue = validSalesChannel(overrides.businessUnit) ? "" : "原人工填写已保留，但尚未明确销售渠道，请选择或补填。";
   }
@@ -1043,8 +1069,9 @@ function applyB2bBulk(values) {
     for (const key of B2B_BULK_KEYS) {
       const text = String(values[key] ?? "").trim();
       if (!text) continue;
-      // 只允许电控订单更新上次批量填入的单元格，逐行修改后不再联动。
-      if (String(row[key] ?? "").trim() && !(electronic && row.overrides.bulkFilled?.[key])) continue;
+      // 电控订单可更新默认值和此前批量填写的值，逐行修改后不再联动。
+      const replaceable = electronic && (row.overrides.bulkFilled?.[key] || row.defaultFields?.includes(key));
+      if (String(row[key] ?? "").trim() && !replaceable) continue;
       row.overrides[key] = key === "requiredReadyDate" ? b2bDate(text) || text : text;
       if (electronic) (row.overrides.bulkFilled ??= {})[key] = true;
     }
@@ -1107,12 +1134,16 @@ function mergeDemandRowsByMaterial(rows, categoryId = "regular") {
 
 async function readTableRows(record, preferredSheetName = "", onlyExactSheet = false, preserveSourceRows = false, b2bValues = false) {
   if (!record) return [];
-  if (record.id === SLOT_IDS.demand && record.files?.length) {
+  if (acceptsMultipleFiles(record.id) && record.files?.length) {
     const tables = [];
     for (const [index, file] of record.files.entries()) {
       // 文件索引隔离同名工作表、同行号的手填交期和备注；整组随上传一起保存。
       const items = await readTableRows({ ...record, files: undefined, file, name: file.name, id: `${record.id}:${index}` }, preferredSheetName, onlyExactSheet, preserveSourceRows, b2bValues);
-      if (!items.some(({ rows }) => rows.some(row => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码"].some(header => findExactHeaderColumnIndex(row, header) !== undefined)))) {
+      if (b2bValues === "electronic") {
+        if (!items.some(({ rows }) => findEditorHeaderIndex(rows, true) >= 0)) {
+          throw new Error(`${file.name}：未找到电控部门订单表头，请检查“需求数量／数量”和物料编码／SKU／名称后重新上传整组文件。`);
+        }
+      } else if (!items.some(({ rows }) => rows.some(row => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码"].some(header => findExactHeaderColumnIndex(row, header) !== undefined)))) {
         throw new Error(`${file.name}：未找到备货需求物料编码表头，请检查文件后重新上传；本次所选文件尚未完成整理。`);
       }
       tables.push(...items);
@@ -1626,6 +1657,7 @@ function renderShell() {
 }
 
 function renderSlot(slot) {
+  const multiple = acceptsMultipleFiles(slot.id);
   const record = state.records.get(slot.id);
   const display = getDisplayRecord(record);
   const hasPending = Boolean(record?.pendingFile);
@@ -1649,11 +1681,11 @@ function renderSlot(slot) {
         <small>引用时间：${formatDateTime(record?.appliedAt)}</small>
         ${slot.id === SLOT_IDS.singapore ? '<small>选填：按供应商＋系列匹配</small>' : ""}
         ${slot.id === SLOT_IDS.channels ? '<small>四类共用；表头：事业部、销售分渠道、运营。按申请人匹配运营，仅处理海外事业一部。</small>' : ""}
-        ${slot.id === SLOT_IDS.demand ? '<small>可多选或拖入多个文件；重新选择会替换整组文件。</small>' : ""}
+        ${multiple ? '<small>可多选或拖入多个文件，重新选择会替换整组文件。</small>' : ""}
       </div>
       <div class="slot-actions">
         <label class="upload-button">
-          <input type="file" accept="${TABLE_FILE_ACCEPT}" data-upload="${slot.id}" ${slot.id === SLOT_IDS.demand ? "multiple" : ""} />
+          <input type="file" accept="${TABLE_FILE_ACCEPT}" data-upload="${slot.id}" ${multiple ? "multiple" : ""} />
           上传/替换
         </label>
         <button type="button" data-apply="${slot.id}" ${record?.pendingFile || record?.file ? "" : "disabled"}>应用刷新</button>

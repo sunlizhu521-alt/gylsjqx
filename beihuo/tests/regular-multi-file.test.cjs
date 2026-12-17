@@ -117,7 +117,7 @@ test('不同货好时间跨文件拆行，分别手填交期备注后刷新不�
   assert.deepEqual(plain(restored.run('state.demandRows.map(r=>[r.requiredReadyDate,r.quantityNumber,r.supplierRemarks,r.supplierDeliveryDate])')), [['2026-12-01',5,'第一批备注',''],['2026-12-08',7,'第二批备注','2026-12-09']]);
 });
 
-test('旧单文件缓存继续读取并恢复原填写，只有常规上传控件启用多选', async () => {
+test('旧单文件缓存继续恢复原填写，仅常规和电控需求支持多选', async () => {
   const a = app(), records = fixtures([demand('旧需求.xlsx', [['运营甲', '0001', 7, 'OA-1', '主体甲']])]);
   delete records[3].files;
   await start(a, records);
@@ -126,13 +126,14 @@ test('旧单文件缓存继续读取并恢复原填写，只有常规上传控�
   assert.equal(restored.run('state.demandRows[0].quantityNumber'), 7);
   assert.equal(restored.run('state.demandRows[0].supplierRemarks'), '原填写');
   assert.match(a.run('renderSlot(slots.find(slot=>slot.id==="file-4"))'), /<input[^>]+\bmultiple\b/);
-  for (const id of ['file-1', 'file-2', 'file-3', 'file-5', 'demand-b2b', 'demand-electronic', 'demand-parts']) {
+  assert.match(a.run('renderSlot(slots.find(slot=>slot.id==="demand-electronic"))'), /<input[^>]+\bmultiple\b/);
+  for (const id of ['file-1', 'file-2', 'file-3', 'file-5', 'sales-channels', 'demand-b2b', 'demand-parts']) {
     a.context.slotId = id;
     assert.doesNotMatch(a.run('renderSlot(slots.find(slot=>slot.id===slotId))'), /<input[^>]+\bmultiple\b/);
   }
 });
 
-test('常规多文件整组替换及IndexedDB刷新恢复，取消选择不清空，其他类别保留单文件', async () => {
+test('常规多文件整组替换及IndexedDB刷新恢复，取消选择不清空，2B保留单文件', async () => {
   const a = app(), records = fixtures([demand('原需求.xlsx', [['运营甲', '0001', 10, 'OA-old', '主体甲']])]);
   records.forEach(record => a.db.set(record.id, record));
   await start(a, records);
@@ -151,6 +152,83 @@ test('常规多文件整组替换及IndexedDB刷新恢复，取消选择不清�
   await a.run('savePendingFile("demand-b2b",files)');
   assert.equal(a.db.get('demand-b2b').name, '甲.xlsx');
   assert.equal(a.db.get('demand-b2b').files?.length || 1, 1);
+});
+
+test('电控多选逐文件读取BOM和普通表，分别取文件名备货号，同行手填和批量更新刷新后独立保留', async () => {
+  const a = app(), id = 'demand-electronic';
+  const oa1 = 'MDST-DZZPPJ20261217084', oa2 = 'MDST-DZZPPJ20261217085';
+  const bom = file('AX10手控器备货物料-' + oa1 + '.xlsx', [
+    ['序号', '', '物料名称', '规格型号', '需求数量', '单位'], [1, '0001', '手控器', '黑', 2, '个'],
+    [2, '0002', '无需求', '', '/', '个'],
+  ]);
+  const other = file('E61备货物料' + oa2 + ' (1).xlsx', [
+    ['数量', '物料编码', '采购主体', '事业部', '申请人', '0A备货号'],
+    [0, '0001'], [4, '0002', '指定主体', '指定部门', '指定人员', '表内编号'],
+  ]);
+  const records = fixtures([bom], 'electronic');
+  records.slice(0, 3).forEach(r => a.db.set(r.id, r));
+  a.run('state.activeCategory="electronic";bindEvents()');
+  const input = { dataset: { upload: id }, files: [bom, other, bom], value: 'selected' };
+  await a.elements.get('#demandSlot').events.change({ target: { closest: () => input } });
+  assert.equal(a.db.get(id).files.length, 3);
+  assert.equal(a.run('state.skippedRows.length'), 2);
+  assert.equal(a.run('new Set(state.demandRows.map(r=>r.rowId)).size'), 4);
+  const defaults = ['电控部门', '许椿榆', '浙江迈德斯特医疗器械科技有限公司'];
+  assert.deepEqual(plain(a.run('state.demandRows.map(r=>[r.quantityNumber,r.oaProcessNo,r.businessUnit,r.applicant,r.purchaseEntity])')), [
+    [2, oa1, ...defaults], [0, oa2, ...defaults], [4, '表内编号', '指定部门', '指定人员', '指定主体'], [2, oa1, ...defaults],
+  ]);
+  a.run('applyB2bEdit(state.demandRows[0].rowId,"purchaseOrderNo","001");applyB2bEdit(state.demandRows[3].rowId,"purchaseOrderNo","002")');
+  a.run('applyB2bEdit(state.demandRows[1].rowId,"applicant","手填");applyB2bBulk({applicant:"批量",oaProcessNo:"兜底号"})');
+  const restored = app(a.cache, a.db);
+  restored.run('state.activeCategory="electronic"');
+  await restored.run('refresh()');
+  restored.run('applyB2bBulk({applicant:"批量更新"})');
+  assert.deepEqual(plain(restored.run('state.demandRows.map(r=>[r.applicant,r.oaProcessNo,r.purchaseOrderNo])')), [
+    ['批量更新', oa1, '001'], ['手填', oa2, ''], ['指定人员', '表内编号', ''], ['批量更新', oa1, '002'],
+  ]);
+  const { workbook } = restored.run('buildDetailWorkbook(state.filteredRows,true,ELECTRONIC_COLUMNS)');
+  const sheet = X.read(X.write(workbook, { type:'buffer',bookType:'xlsx' }), {cellNF:true}).Sheets['汇总'];
+  const preview = plain(restored.run('state.filteredRows.map(r=>[r.oaProcessNo,r.purchaseOrderNo,r.quantityNumber])'));
+  assert.deepEqual([2,3,4,5].map(r=>[sheet['L'+r].v,sheet['Q'+r].v,sheet['J'+r].v]), preview);
+  assert.equal(sheet.J3.z,'0');
+});
+
+test('电控文件名有多个备货号或编号不完整时不猜测，旧单文件可继续填写和清空默认值', async () => {
+  const a = app();
+  const oa = 'MDST-DZZPPJ20261217084';
+  const files = [oa + '-MDST-DZZPPJ20261215083', oa + '0', oa.slice(0, -1), 'MDST-DGFK20261217084']
+    .map(name => file(name + '.xlsx', [['物料编码', '数量'], ['0001', 1]]));
+  await start(a, fixtures(files,'electronic'),'electronic');
+  assert.deepEqual(plain(a.run('state.demandRows.map(r=>r.oaProcessNo)')), ['','','','']);
+  assert.match(a.run('state.importNotes.join("")'), /多个备货号/);
+  const records = fixtures([file(oa + '.xlsx', [['物料编码', '数量'], ['0001', 1]])],'electronic');
+  delete records[3].files;
+  const legacy = app();
+  await start(legacy, records,'electronic');
+  assert.equal(legacy.run('state.demandRows[0].oaProcessNo'), oa);
+  legacy.run('applyB2bEdit(state.demandRows[0].rowId,"applicant","")');
+  const restored = app(legacy.cache);
+  await start(restored, records,'electronic');
+  assert.equal(restored.run('state.demandRows[0].applicant'),'');
+});
+
+test('电控拖放逐文件检查表头，禁止遗漏无效文件后继续导出，重新选择整组替换', async () => {
+  const a = app(), id = 'demand-electronic';
+  const good = file('有效.xlsx', [['SKU', '需求数量'], ['SKU-01', 3]]);
+  fixtures([good], 'electronic').slice(0,3).forEach(r => a.db.set(r.id, r));
+  a.run('state.activeCategory="electronic";bindEvents()');
+  const card = { dataset:{drop:id}, classList:{remove(){}} };
+  const drop = files => a.elements.get('#demandSlot').events.drop({target:{closest:()=>card},preventDefault(){},dataTransfer:{files}});
+  await drop([good, file('缺数量.xlsx', [['物料编码','单价'],['0001',3]])]);
+  assert.equal(a.run('state.filteredRows.length'),0);
+  assert.match(a.elements.get('#libraryState').textContent,/缺数量\.xlsx.*数量/);
+  await drop([good, good]);
+  assert.equal(a.run('state.demandRows.length'),2);
+  a.run('applyB2bEdit(state.demandRows[0].rowId,"supplierRemarks","旧备注")');
+  await drop([good]);
+  assert.equal(a.run('state.demandRows.length'),1);
+  assert.equal(a.run('state.demandRows[0].supplierRemarks'),'');
+  assert.equal(a.run('state.demandRows[0].oaProcessNo'),'');
 });
 
 test('选择与拖放均传入全部常规文件，读取失败不导出旧结果或半份数据，恢复上传可继续', async () => {

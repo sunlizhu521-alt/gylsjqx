@@ -35,7 +35,7 @@
           </div>
         </header>
 
-        <p class="source-note">四类需求共用商品分类、采购分工、花名册、销售渠道表及新加坡公司明细；采购分工仅引用“产品线明细”sheet。海外事业一部按申请人匹配渠道表“运营”，导出事业部列填写销售分渠道，其他部门填写一级部门。未上传渠道表时沿用原规则。常规备货可一次选择多个需求文件，重新上传替换整组；其他类别分别上传单个文件。最新上传及填写内容自动保存，刷新后恢复；本地文件修改后需重新上传。</p>
+        <p class="source-note">四类需求共用商品分类、采购分工、花名册、销售渠道表及新加坡公司明细。采购分工仅引用“产品线明细”sheet。海外事业一部按申请人匹配渠道表“运营”，导出事业部列填写销售分渠道，其他部门填写一级部门。未上传渠道表时沿用原规则。常规备货和电控部门订单可多选文件，重新上传替换本类整组。2B订单和配件需求每次上传一份。最新上传及填写内容自动保存，刷新后恢复。本地文件修改后需重新上传。</p>
         <section class="summary-grid" aria-label="文件库概览">
           <article class="metric">
             <span>当前页文件槽位</span>
@@ -117,7 +117,7 @@
             <label for="b2bBulkRequiredReadyDate">要求货好时间<input id="b2bBulkRequiredReadyDate" type="text" data-b2b-bulk="requiredReadyDate" placeholder="YYYY-MM-DD" /></label>
             <button id="applyB2bBulkButton" class="secondary-button" type="button">批量补充空白</button>
           </div>
-          <p class="source-note" id="b2bEditHint" hidden>批量填充跨页补空白。电控订单修改批量栏后再次点击，可更新上次批量填写的值，保留原表已有值和逐行填写的内容。维度表优先，每条需求独立保留。采购分工明细是否存在、起订量是否满足自动计算。填写内容自动保存到当前浏览器，重新上传本类需求表会清空旧填写。</p>
+          <p class="source-note" id="b2bEditHint" hidden>批量填充跨页补空白。电控订单还可批量修改默认值和上次批量填写的内容，保留源表已有值、文件名中的备货号和逐行手填内容。各条需求独立保留，填写内容自动保存到当前浏览器。重新上传本类需求表会清空旧填写。</p>
           <div class="source-note b2b-edit-warnings" id="b2bEditWarnings" role="status" aria-live="polite" hidden></div>
           <p class="source-note">交付天数填写非负整数，按填写当天（北京时间）＋天数计算供应商反馈交期；计算结果自动保存，刷新不顺延。交期也可用日历修改；清空天数保留已有交期。供应商备注紧随交期。四类正式下载：空白或由天数生成的交期使用“下载当天＋交付天数”公式，重新打开不顺延，显示为2026年12月18日；已有来源或手选交期保留。</p>
           <details id="materialCodeWarnings" class="source-note" hidden></details>
@@ -226,7 +226,7 @@
           <div class="panel-heading"><h2 id="b2bFieldSourceTitle">2B订单字段来源与编辑规则</h2></div>
           <p class="field-source-note">按表头读取需求明细，排除空行、合计行及无数量列的配件说明。相同物料逐行保留，不合并数量或交期。</p>
           <ul class="b2b-source-rules">
-            <li>事业部优先用申请人匹配花名册的一级部门，未匹配时保留原表事业部；两者均为空时留空。人工修改的事业部继续保留。</li>
+            <li>事业部优先用申请人匹配花名册的一级部门，未匹配时保留原表事业部。两者均为空时，电控部门订单默认填“电控部门”，2B订单留空。人工修改的事业部继续保留。</li>
             <li>四类共用销售渠道表；海外事业一部按申请人匹配“运营”，把明确的销售分渠道填入事业部列。多渠道或未匹配时逐笔确认；替换渠道表后重新匹配，旧渠道选择不自动套用，其他手填内容保留。</li>
             <li>正确物料编码取采购分工的编码映射；采购人、供应商、起订量、生产周期优先取采购分工，SKU和名称优先取商品维度。</li>
             <li>维度信息缺失时，采购人补用“对接采购”，SKU依次补用“下单sku／SKU”，名称补用“产品名称”。两列采购反馈的非空内容按原顺序用分号合入“备注信息”。</li>
@@ -234,6 +234,7 @@
             <li>数量、起订量变更后同步计算起订量是否满足。填写交付天数自动计算交期，也可通过日历修改，供应商备注紧随其后；筛选、按采购人分表及下载名称均使用编辑后的结果。</li>
           </ul>
           <ul id="electronicRules" class="b2b-source-rules" hidden>
+            <li>每份文件独立读取。0A备货号优先用表内编号，空白时提取该文件名中唯一的 MDST-DZZPPJ 加 11 位数字的编号。申请人默认“许椿榆”，采购主体默认“浙江迈德斯特医疗器械科技有限公司”。</li>
             <li>电控BOM兼容“需求数量”，本模板第二行的无表头第二列按物料编码读取；其他结构不猜测编码位置。规格型号、单位保留源值并可编辑。</li>
             <li>数量为“/”或空白的物料不参与本次分配，在导入说明中列出。零值保留，负数或异常数量需修正后下载；只剩序号的空行忽略。</li>
             <li>编码先匹配采购分工的备货OA物料编码，未找到再查正确物料编码。多个候选提示人工核对，不任取供应商。数量和交付天数显示整数，其余普通数值显示两位小数，保留原始精度。</li>
@@ -247,6 +248,6 @@
     <script src="../vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="../vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=electronic-order-no-20261217"></script>
+    <script src="./file-library.js?v=electronic-multi-upload-20261217"></script>
   </body>
 </html>
