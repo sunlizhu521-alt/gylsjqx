@@ -100,12 +100,18 @@ async function xlsx(templateBytes,models){
  const baseCells=new Map(all(base,'c').map(c=>[c.getAttribute('r'),c])),formatIds=new Map(all(numFmts,'numFmt').map(f=>[f.getAttribute('formatCode'),Number(f.getAttribute('numFmtId'))]));
  let nextFormat=Math.max(164,...[...formatIds.values()].map(n=>n+1));
  const formatId=format=>{if(!formatIds.has(format)){numFmts.append(create(styles,'numFmt',{numFmtId:nextFormat,formatCode:format}));formatIds.set(format,nextFormat++);}return formatIds.get(format);};
+ const borders=first(styles,'borders'),border=create(styles,'border'),borderId=borders.children.length;
+ for(const side of ['left','right','top','bottom']){
+  const edge=create(styles,side,{style:'thin'});edge.append(create(styles,'color',{rgb:'FF404040'}));border.append(edge);
+ }
+ borders.append(border);borders.setAttribute('count',borders.children.length);
  function styleFor(source,obj,cell){
   const original=Number(baseCells.get(source)?.getAttribute('s')||0),format=cell.format||'@',key=JSON.stringify([original,obj.font,obj.bold,obj.align,obj.single,format]);if(styleCache.has(key))return styleCache.get(key);
   const xf=xfs.children[original].cloneNode(true),font=fonts.children[Number(xf.getAttribute('fontId')||0)].cloneNode(true);
   let sz=first(font,'sz');if(!sz){sz=create(styles,'sz');font.append(sz);}sz.setAttribute('val',obj.font);
   for(const b of [...all(font,'b'),...all(font,'u')])b.remove();if(obj.bold)font.append(create(styles,'b'));xf.setAttribute('fontId',fonts.children.length);fonts.append(font);xf.setAttribute('applyFont','1');
   let alignment=first(xf,'alignment');if(!alignment){alignment=create(styles,'alignment');xf.append(alignment);}alignment.setAttribute('horizontal',obj.align);alignment.setAttribute('vertical','center');alignment.setAttribute('wrapText',obj.single?'0':'1');alignment.setAttribute('shrinkToFit','0');xf.setAttribute('applyAlignment','1');
+  xf.setAttribute('borderId',borderId);xf.setAttribute('applyBorder','1');
   xf.setAttribute('numFmtId',format==='@'?49:formatId(format));xf.setAttribute('applyNumberFormat','1');
   const index=xfs.children.length;xfs.append(xf);styleCache.set(key,index);return index;
  }

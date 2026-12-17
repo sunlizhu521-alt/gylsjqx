@@ -453,7 +453,7 @@ test('all exported sheets use single-line text, full-text widths and no-wrap cen
   }
   assert.equal(context.rows[0].stockReason, reason, 'source values remain unchanged');
   const alignments = [...run('buildDetailWorkbookStylesXml()').matchAll(/<alignment\b[^>]*\/>/g)].map(match => match[0]);
-  assert.equal(alignments.length, 13);
+  assert.equal(alignments.length, 7);
   for (const alignment of alignments) {
     assert.match(alignment, /wrapText="0"/);
     assert.match(alignment, /horizontal="center"/);
@@ -461,40 +461,24 @@ test('all exported sheets use single-line text, full-text widths and no-wrap cen
   }
   const styles=run('buildDetailWorkbookStylesXml()');
   const borders=[...styles.matchAll(/<border>([\s\S]*?)<\/border>/g)].map(match=>match[1]);
-  assert.equal(borders.length,3);
-  for(const [index,line] of [[1,'thin'],[2,'hair']]) {
-    for(const side of ['left','right','top','bottom']) assert.match(borders[index],new RegExp(`<${side} style="${line}"><color rgb="FF404040"/>`));
-  }
+  assert.equal(borders.length,2);
+  for(const side of ['left','right','top','bottom']) assert.match(borders[1],new RegExp(`<${side} style="thin"><color rgb="FF404040"/>`));
   const xfs=[...styles.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)[1].matchAll(/<xf\b[^>]*>/g)].map(match=>match[0]);
-  assert.match(xfs[1],/borderId="1"/);
-  for(const xf of xfs.slice(2,6)) assert.match(xf,/borderId="2"/);
-  for(let i=6;i<10;i++) assert.equal(xfs[i],xfs[i-4].replace('borderId="2"','borderId="0"'));
+  assert.equal(xfs.length,8);
+  for(const xf of xfs.slice(1)) assert.match(xf,/borderId="1"/);
 });
 
-test('export borders cover active row/column intersections, including blank cells, but skip empty axes',()=>{
+test('export borders cover every field, including blank feedback and formula cells',()=>{
   const {context,run}=loadApp();
-  for(const [key,contentStyle,emptyStyle] of [['supplierShortName','2','6'],['stockReason','3','7'],['quantity','4','8'],['supplierDeliveryDate','12','13']]) {
+  for(const [key,style] of [['supplierShortName','2'],['stockReason','3'],['quantity','4'],['supplierDeliveryDate','7']]) {
     context.key=key;
-    assert.equal(run('detailExportStyle(2,key,false)'),emptyStyle);
-    assert.equal(run('detailExportStyle(2,key,true)'),contentStyle);
-    assert.equal(run('detailExportStyle(1,key,false)'),'1');
-    assert.equal(run('detailExportStyle(1,key,true)'),'1');
+    assert.equal(run('detailExportStyle(2,key)'),style);
+    assert.equal(run('detailExportStyle(1,key)'),'1');
   }
-  context.values={A1:'物料',B1:'天数',C1:'',D1:'日期',E1:'备注',A2:'甲',B2:null,D2:'',E2:'',A3:' \t\n ',B3:null,D3:undefined,E3:'',A4:0,A5:false,F2:'范围外列',A6:'范围外行'};
-  const axes=run('detailExportContentAxes(values,{rowCount:5,columnCount:5})');
-  assert.deepEqual([...axes.rows],[1,2,4,5]);
-  assert.deepEqual([...axes.columns],[1,2,4,5]);
-  assert(axes.rows.has(2)&&axes.columns.has(4),'blank date in an active record has a border');
-  assert(!axes.rows.has(3),'wholly blank row has no body borders');
-  assert(!axes.columns.has(3),'wholly blank column has no body borders');
-  assert(!axes.rows.has(6)&&!axes.columns.has(6),'no range expansion');
   context.rows=[{buyer:'甲',supplierDeliveryDate:'',supplierRemarks:''}];
   const {workbook}=run('buildDetailWorkbook(rows)'),cell=workbook.Sheets.备货需求分配明细.M2;
   assert.equal(cell.v,'');assert.equal(cell.t,'s');assert.match(cell.f,/ISNUMBER\(L2\)/);
-  context.values=Object.fromEntries(Object.entries(workbook.Sheets.备货需求分配明细).filter(([address])=>/^[A-Z]+\d+$/.test(address)).map(([address,cell])=>[address,cell.v]));
-  const workbookAxes=run('detailExportContentAxes(values,{rowCount:2,columnCount:20})');
-  assert(workbookAxes.rows.has(2)&&workbookAxes.columns.has(13),'blank manual date is within the active row/header column intersection');
-  assert.equal(run('detailExportStyle(2,"supplierDeliveryDate",true)'),'12');
+
 });
 
 test('combined workbook contains only summary rows with unchanged manual feedback', () => {

@@ -1884,11 +1884,94 @@
     return true;
   }
 
+  async function contractStyles(zip, context) {
+    const rels = context.workbookRelsDoc, relations = all(rels, 'Relationship', P);
+    const styleRel = relations.find(rel => rel.getAttribute('Type') === R + '/styles');
+    const path = styleRel ? resolveZipPath('xl', styleRel.getAttribute('Target')) : 'xl/styles.xml';
+    if (zip.file(path)) return { path, doc: parseXml(await zip.file(path).async('string')) };
+    // 极简模板可省略样式部件。沿用 SheetJS 的基础样式，并补全包内引用。
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['']]), 'Sheet1');
+    const base = await JSZip.loadAsync(XLSX.write(book, { type: 'array', bookType: 'xlsx' }));
+    if (!styleRel) {
+      const rel = rels.createElementNS(P, 'Relationship');
+      let id = 1;
+      while (relations.some(item => item.getAttribute('Id') === 'rId' + id)) id++;
+      rel.setAttribute('Id', 'rId' + id); rel.setAttribute('Type', R + '/styles'); rel.setAttribute('Target', 'styles.xml');
+      rels.documentElement.append(rel);
+      zip.file(context.workbookRelsPath, new XMLSerializer().serializeToString(rels));
+    }
+    const types = parseXml(await zip.file('[Content_Types].xml').async('string'));
+    if (![...types.documentElement.children].some(item => item.getAttribute('PartName') === '/' + path)) {
+      const part = types.createElementNS(types.documentElement.namespaceURI, 'Override');
+      part.setAttribute('PartName', '/' + path);
+      part.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml');
+      types.documentElement.append(part);
+      zip.file('[Content_Types].xml', new XMLSerializer().serializeToString(types));
+    }
+    return { path, doc: parseXml(await base.file('xl/styles.xml').async('string')) };
+  }
+
+  // 只追加样式，避免修改共用这些样式的参考工作表。
+  function borderExcelContract(doc, styles, usedCells, merges, lastColumn) {
+    const borders = all(styles, 'borders', S)[0], formats = all(styles, 'cellXfs', S)[0];
+    const originals = direct(formats, 'xf', S);
+    if (!borders || !originals.length) throw new Error('合同模板缺少 Excel 样式，无法设置单元格边框');
+    const border = styles.createElementNS(S, 'border'), borderId = direct(borders, 'border', S).length;
+    for (const side of ['left', 'right', 'top', 'bottom']) {
+      const edge = styles.createElementNS(S, side), color = styles.createElementNS(S, 'color');
+      edge.setAttribute('style', 'thin'); color.setAttribute('rgb', 'FF404040');
+      edge.append(color); border.append(edge);
+    }
+    borders.append(border); borders.setAttribute('count', String(borderId + 1));
+
+    const spans = new Map(), columns = all(doc, 'col', S);
+    function include(r, c) {
+      const span = spans.get(r);
+      if (!span) spans.set(r, { start: c, end: c });
+      else { span.start = Math.min(span.start, c); span.end = Math.max(span.end, c); }
+    }
+    for (const cell of usedCells) {
+      const { r, c } = XLSX.utils.decode_cell(cellAddressOf(cell));
+      include(r, c);
+    }
+    for (const range of merges) for (let r = range.s.r; r <= range.e.r; r++) {
+      include(r, range.s.c); include(r, range.e.c);
+    }
+    // 明细按表头宽度补齐空格，条款与签章只处理各自的内容范围。
+    const first = Number(state.detailRow?.split(':')[1]) - 1;
+    const header = spans.get(first - 1);
+    if (header) {
+      const end = first + detailRecords().length;
+      for (let r = first; r < end; r++) { include(r, header.start); include(r, header.end); }
+      if (spans.has(end)) { include(end, header.start); include(end, header.end); }
+    }
+    const rows = new Map(direct(sheetData(doc), 'row', S).map(row => [rowNumberOf(row) - 1, row]));
+    const cache = new Map();
+    for (const [r, span] of spans) {
+      const row = rows.get(r) || ensureSheetRow(doc, r + 1);
+      const cells = new Map(direct(row, 'c', S).map(cell => [XLSX.utils.decode_cell(cellAddressOf(cell)).c, cell]));
+      for (const c of cells.keys()) if (c <= lastColumn) include(r, c);
+      for (let c = span.start; c <= span.end; c++) {
+        const cell = cells.get(c) || ensureRowCell(row, XLSX.utils.encode_cell({ r, c }));
+        const index = Number(cell.getAttribute('s') ?? row.getAttribute('s') ??
+          columns.find(col => +col.getAttribute('min') <= c + 1 && +col.getAttribute('max') >= c + 1)?.getAttribute('style') ?? 0);
+        if (!cache.has(index)) {
+          const xf = (originals[index] || originals[0]).cloneNode(true);
+          xf.setAttribute('borderId', String(borderId)); xf.setAttribute('applyBorder', '1');
+          cache.set(index, originals.length + cache.size); formats.append(xf);
+        }
+        cell.setAttribute('s', String(cache.get(index)));
+      }
+    }
+    formats.setAttribute('count', String(originals.length + cache.size));
+  }
+
   async function fitExcelContractMainPage(zip, context) {
     const doc = context.sheetDoc, worksheet = doc.documentElement;
     const shared = zip.file('xl/sharedStrings.xml') ? parseXml(await zip.file('xl/sharedStrings.xml').async('string')) : null;
     const strings = all(shared, 'si', S).map(n => all(n, 't', S).map(t => t.textContent).join(''));
-    const styleDoc = zip.file('xl/styles.xml') ? parseXml(await zip.file('xl/styles.xml').async('string')) : null;
+    const { path: stylePath, doc: styleDoc } = await contractStyles(zip, context);
     const digitWidth = excelColumnDigitWidth(styleDoc);
     const rows = direct(sheetData(doc), 'row', S), boundaries = [];
     let appendixStarted = false;
@@ -1918,6 +2001,8 @@
     const contentMerges = all(doc, 'mergeCell', S).map(n => XLSX.utils.decode_range(n.getAttribute('ref'))).filter(range => usedAddresses.has(XLSX.utils.encode_cell(range.s)));
     let lastUsedColumn = Math.max(0, ...usedCells.map(cell => XLSX.utils.decode_cell(cellAddressOf(cell)).c), ...contentMerges.map(range => range.e.c));
     let lastUsedRow = Math.max(0, ...usedCells.map(cell => XLSX.utils.decode_cell(cellAddressOf(cell)).r), ...contentMerges.map(range => range.e.r));
+    borderExcelContract(doc, styleDoc, usedCells, contentMerges, lastUsedColumn);
+    zip.file(stylePath, new XMLSerializer().serializeToString(styleDoc));
     for (const relation of await loadSheetRelationships(zip, context.sheetPath)) {
       if (!/\/drawing$/i.test(relation.type) || !zip.file(relation.path)) continue;
       const drawing = parseXml(await zip.file(relation.path).async('string'));

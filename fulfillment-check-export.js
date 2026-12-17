@@ -51,12 +51,12 @@ function mergeStyles(base,donor,theme){
 function addResultStyles(xml,rows){
  let m=appendStyle(xml,'fonts','<font><sz val="11"/><name val="等线"/><color rgb="FF172033"/></font><font><b/><sz val="11"/><name val="等线"/><color rgb="FFFFFFFF"/></font>');xml=m.xml;const font=m.offset;
  m=appendStyle(xml,'fills','<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF315B9D"/><bgColor indexed="64"/></patternFill></fill>');xml=m.xml;const fill=m.offset;
- m=appendStyle(xml,'borders',['thin','hair'].map(s=>'<border>'+['left','right','top','bottom'].map(side=>`<${side} style="${s}"><color rgb="FF404040"/></${side}>`).join('')+'<diagonal/></border>').join(''));xml=m.xml;const border=m.offset;
+ m=appendStyle(xml,'borders','<border>'+['left','right','top','bottom'].map(side=>`<${side} style="thin"><color rgb="FF404040"/></${side}>`).join('')+'<diagonal/></border>');xml=m.xml;const border=m.offset;
  const formats=new Map([['0.00',2]]);
  for(const row of rows)for(const value of row)if(typeof value==='number'){
   if(!Number.isFinite(value))throw Error('核对数量超出有效范围');
  }
- const xf=(header,wrap,format=49)=>`<xf numFmtId="${format}" fontId="${font+(header?1:0)}" fillId="${fill+(header?1:0)}" borderId="${border+(header?0:1)}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="${wrap?'left':'center'}" vertical="center" wrapText="${wrap?1:0}"/></xf>`;
+ const xf=(header,wrap,format=49)=>`<xf numFmtId="${format}" fontId="${font+(header?1:0)}" fillId="${fill+(header?1:0)}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="${wrap?'left':'center'}" vertical="center" wrapText="${wrap?1:0}"/></xf>`;
  m=appendStyle(xml,'cellXfs',xf(true,false)+xf(false,false)+xf(false,true)+[...formats.values()].map(id=>xf(false,false,id)).join(''));
  return {xml:m.xml,header:m.offset,text:m.offset+1,wrap:m.offset+2,numbers:new Map([...formats.keys()].map((format,i)=>[format,m.offset+3+i]))};
 }

@@ -40,7 +40,7 @@
     const count=(name,child)=>tags(content(first(xml,name)||'<none/>'),child).length;
     const fill=count('fills','fill'),border=count('borders','border'),start=count('cellXfs','xf');
     xml=appendStyle(xml,'fills','<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>','fill');
-    xml=appendStyle(xml,'borders','<border>'+['left','right','top','bottom'].map(side=>`<${side} style="hair"><color rgb="FF404040"/></${side}>`).join('')+'<diagonal/></border>','border');
+    xml=appendStyle(xml,'borders','<border>'+['left','right','top','bottom'].map(side=>`<${side} style="thin"><color rgb="FF404040"/></${side}>`).join('')+'<diagonal/></border>','border');
     const formatIds=new Map([['General',0],['@',49],['0.00',2]]),existing=tags(first(xml,'numFmts')||'','numFmt');
     for(const node of existing)formatIds.set(attr(node,'formatCode'),Number(attr(node,'numFmtId')));
     let next=Math.max(163,...existing.map(node=>Number(attr(node,'numFmtId'))))+1;
@@ -53,7 +53,7 @@
       styles.set(format,start+styles.size);
       xml=appendStyle(xml,'cellXfs',`<xf numFmtId="${formatIds.get(format)}" fontId="0" fillId="${fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyAlignment="1" applyBorder="1" applyFill="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`,'xf');
     }
-    return {xml,styles,formatIds};
+    return {xml,styles,formatIds,border};
   }
   function cachedValue(cell,sheetName) {
     const f=first(cell,'f');if(!f)return cell;
@@ -143,7 +143,27 @@
     const dateColumns=new Set(['金蝶创建时间','当前日期'].map(header=>headers.indexOf(header))),formats=new Set();
     formats.add('yyyy-mm-dd');
     const stylePath=resolve('xl/workbook.xml',attr(styleRel,'Target')),styles=addStyles(await read(zip,stylePath),formats),p=prefix(data);
-    const dateStyles=new Map();
+    const dateStyles=new Map(),borderStyles=new Map();
+    const borders=tags(content(first(styles.xml,'borders')),'border');
+    // 追加带边框的样式，原样式仍由保留的辅助表使用。
+    const columnStyles=Array(headers.length);
+    for(const col of tags(first(sheet,'cols')||'','col')){
+      if(attr(col,'style')!==null)columnStyles.fill(attr(col,'style'),Number(attr(col,'min'))-1,Number(attr(col,'max')));
+    }
+    function borderedStyle(id) {
+      id=Number(id);
+      if(borderStyles.has(id))return borderStyles.get(id);
+      const xfs=tags(content(first(styles.xml,'cellXfs')),'xf'),xf=xfs[id];
+      if(!xf)throw Error('原商品单元格样式无效。');
+      const border=borders[Number(attr(xf,'borderId')||0)];
+      if(border===borders[styles.border]&&attr(xf,'applyBorder')==='1'){
+        borderStyles.set(id,id);return id;
+      }
+      const next=setAttr(setAttr(xf,'borderId',styles.border),'applyBorder','1');
+      styles.xml=appendStyle(styles.xml,'cellXfs',next,'xf');
+      borderStyles.set(id,xfs.length);
+      return borderStyles.get(id);
+    }
     function formulaStyle(original,format) {
       const base=Number(original||0),key=base+':'+format;
       if(dateStyles.has(key))return dateStyles.get(key);
@@ -184,6 +204,15 @@
         return cell;
       });
       for(const col of updates)if(!seen.has(col))cells.push(updatedCell(null,X.utils.encode_col(col)+number,resultRow.cells[col],col));
+      if(number>=headerRow){
+        for(let col=0;col<headers.length;col++)if(!seen.has(col)&&!updates.has(col))cells.push(`<${p}c r="${X.utils.encode_col(col)}${number}"/>`);
+        for(let i=0;i<cells.length;i++){
+          const col=X.utils.decode_cell(attr(cells[i],'r')).c;
+          if(col>=headers.length)continue;
+          const style=attr(cells[i],'s')??attr(row,'s')??columnStyles[col]??0;
+          cells[i]=setAttr(cells[i],'s',borderedStyle(style));
+        }
+      }
       cells.sort((a,b)=>X.utils.decode_cell(attr(a,'r')).c-X.utils.decode_cell(attr(b,'r')).c);
       return body(row,cells.join('')+content(row).replace(tagRE('c'),''));
     }

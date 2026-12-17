@@ -10,22 +10,16 @@
     let styles = await zip.file('xl/styles.xml').async('string');
     const original = styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf\b[^>]*(?:\/>|>[\s\S]*?<\/xf>)/g);
     const count = original.length;
-    const xf = (format, wrap, header = false, paid = false, blank = false) => `<xf numFmtId="${format}" fontId="${header ? 1 : 0}" fillId="${header ? 3 : paid ? 4 : 2}" borderId="${header ? 1 : blank ? 0 : 2}" xfId="0" applyNumberFormat="1" applyAlignment="1" applyBorder="1" applyFill="1" applyFont="1"><alignment horizontal="center" vertical="center" wrapText="${wrap ? 1 : 0}" shrinkToFit="0"/></xf>`;
+    const xf = (format, wrap, header = false, paid = false) => `<xf numFmtId="${format}" fontId="${header ? 1 : 0}" fillId="${header ? 3 : paid ? 4 : 2}" borderId="1" xfId="0" applyNumberFormat="1" applyAlignment="1" applyBorder="1" applyFill="1" applyFont="1"><alignment horizontal="center" vertical="center" wrapText="${wrap ? 1 : 0}" shrinkToFit="0"/></xf>`;
     const formats = original.map(s => s.match(/\bnumFmtId="(\d+)"/)?.[1] || '0');
     const fonts = '<fonts count="2"><font><sz val="11"/><color rgb="FF172033"/><name val="等线"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="等线"/></font></fonts>';
     const fills = '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF315B9D"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFF9999"/><bgColor indexed="64"/></patternFill></fill></fills>';
-    const borders = '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>' + ['thin','hair'].map(style => '<border>' + ['left','right','top','bottom'].map(side => `<${side} style="${style}"><color rgb="FF404040"/></${side}>`).join('') + '<diagonal/></border>').join('') + '</borders>';
-    const bodyStyles = blank => [false,true].map(paid => [false,true].map(wrap => formats.map(f => xf(f, wrap, false, paid, blank)).join('')).join('')).join('');
-    styles = styles.replace(/<fonts\b[^>]*>[\s\S]*?<\/fonts>/, fonts).replace(/<fills\b[^>]*>[\s\S]*?<\/fills>/, fills).replace(/<borders\b[^>]*>[\s\S]*?<\/borders>/, borders).replace(/<cellXfs\b[^>]*>[\s\S]*?<\/cellXfs>/, `<cellXfs count="${count * 8 + 1}">${bodyStyles(false)}${xf(0, false, true)}${bodyStyles(true)}</cellXfs>`);
+    const borders = '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>' + ['left','right','top','bottom'].map(side => `<${side} style="thin"><color rgb="FF404040"/></${side}>`).join('') + '<diagonal/></border></borders>';
+    const bodyStyles = [false,true].map(paid => [false,true].map(wrap => formats.map(f => xf(f, wrap, false, paid)).join('')).join('')).join('');
+    styles = styles.replace(/<fonts\b[^>]*>[\s\S]*?<\/fonts>/, fonts).replace(/<fills\b[^>]*>[\s\S]*?<\/fills>/, fills).replace(/<borders\b[^>]*>[\s\S]*?<\/borders>/, borders).replace(/<cellXfs\b[^>]*>[\s\S]*?<\/cellXfs>/, `<cellXfs count="${count * 4 + 1}">${bodyStyles}${xf(0, false, true)}</cellXfs>`);
     zip.file('xl/styles.xml', styles);
     for (let index = 0; index < book.SheetNames.length; index++) {
       const sheet = book.Sheets[book.SheetNames[index]], rows = result.sheets[index].rows;
-      const contentRows = new Set(), contentColumns = new Set();
-      for (const [address,cell] of Object.entries(sheet)) {
-        const match = /^([A-Z]+)(\d+)$/.exec(address), value = cell?.v;
-        if (!match || value == null || (typeof value === 'string' && !value.trim())) continue;
-        contentRows.add(Number(match[2])); contentColumns.add(match[1]);
-      }
       const paidColumn = result.sheets[index].headers.indexOf('是否已付款');
       const noWrap = new Set(['分类','创跟单员','对公付款0A流程号','OA-申请付款金额','应付款时间','付款月份','付款日期','申请付款月份','需要提交付款审单的日期']);
       const wrapColumns = result.sheets[index].headers.map((name,c) => noWrap.has(name) ? -1 : c).filter(c => c >= 0);
@@ -36,8 +30,7 @@
         if (!address) return tag;
         const old = Number(attrs.match(/\bs="(\d+)"/)?.[1] || 0);
         const paid = rows[Number(address[2]) - 2]?.[paidColumn]?.v === '已付款';
-        const blank = !contentRows.has(Number(address[2])) || !contentColumns.has(address[1]);
-        const style = address[2] === '1' ? count * 4 : old + (wrapColumns.includes(X.utils.decode_col(address[1])) ? count : 0) + (paid ? count * 2 : 0) + (blank ? count * 4 + 1 : 0);
+        const style = address[2] === '1' ? count * 4 : old + (wrapColumns.includes(X.utils.decode_col(address[1])) ? count : 0) + (paid ? count * 2 : 0);
         return '<c' + attrs.replace(/\s+s="\d+"/, '') + ` s="${style}"${end}>`;
       });
       xml = xml.replace(/<row\b([^>]*)>/g, (tag, attrs) => {

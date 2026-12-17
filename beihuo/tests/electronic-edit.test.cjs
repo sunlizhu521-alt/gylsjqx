@@ -150,7 +150,7 @@ test('电控预览和两种导出均为22列，供应商备注后仅一列采购
       }
     }
     assert.equal(app.run('B2B_COLUMNS.some(c=>c.key==="purchaseOrderNo")'),false);
-    assert.equal(app.run('detailExportStyle(2,"electronicNumber",true)'),'10');
+    assert.equal(app.run('detailExportStyle(2,"electronicNumber")'),'6');
     assert.match(app.run('buildDetailWorkbookStylesXml()'), /numFmtId="2"/);
   }
 });

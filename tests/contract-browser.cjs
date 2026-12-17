@@ -515,7 +515,16 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       const parser = new DOMParser(), ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
       const doc = parser.parseFromString(sheet, 'application/xml'), styleDoc = parser.parseFromString(styles, 'application/xml');
       const xfs = [...styleDoc.getElementsByTagNameNS(ns, 'cellXfs')[0].children];
-      return [...doc.getElementsByTagNameNS(ns, 'c')].filter(cell => /^[EFGH][34]$/.test(cell.getAttribute('r'))).map(cell => {
+      const borders = [...styleDoc.getElementsByTagNameNS(ns, 'borders')[0].children];
+      const cells = [...doc.getElementsByTagNameNS(ns, 'c')];
+      for (const address of ['H1', 'J1', ...[2, 3, 4, 5].flatMap(row => [...'ABCDEFGHIJ'].map(col => col + row))]) {
+        const cell = cells.find(c => c.getAttribute('r') === address);
+        const border = borders[Number(xfs[Number(cell.getAttribute('s'))].getAttribute('borderId'))];
+        for (const edge of ['left', 'right', 'top', 'bottom']) {
+          if (border.getElementsByTagNameNS(ns, edge)[0]?.getAttribute('style') !== 'thin') throw Error(address + ' 缺少细实线');
+        }
+      }
+      return cells.filter(cell => /^[EFGH][34]$/.test(cell.getAttribute('r'))).map(cell => {
         const alignment = xfs[Number(cell.getAttribute('s'))].getElementsByTagNameNS(ns, 'alignment')[0];
         return [alignment?.getAttribute('wrapText'), alignment?.getAttribute('shrinkToFit')];
       });

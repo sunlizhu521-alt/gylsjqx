@@ -87,6 +87,13 @@ test('preserves all original records, values, notes and workbook parts while rep
   }
   const oldStyles=await before.file('xl/styles.xml').async('string'),newStyles=await after.file('xl/styles.xml').async('string');
   for(const name of ['fonts','fills','borders','cellXfs']){const re=new RegExp('<'+name+'[^>]*>([\\s\\S]*?)</'+name+'>');assert(newStyles.match(re)[1].startsWith(oldStyles.match(re)[1]),name+' preserves original entries');}
+  const xfs=newStyles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf\b[^>]*>/g);
+  const borders=newStyles.match(/<borders\b[^>]*>([\s\S]*?)<\/borders>/)[1].match(/<border\b[^>]*?(?:\/>|>[\s\S]*?<\/border>)/g);
+  for(let r=0;r<6;r++)for(let c=0;c<D.length;c++){
+    const address=X.utils.encode_cell({r,c}),style=xfs[Number(xmlCell(xml,address).match(/\bs="(\d+)"/)[1])];
+    const border=borders[Number(style.match(/\bborderId="(\d+)"/)[1])];
+    for(const edge of ['left','right','top','bottom'])assert.ok(border.includes(`<${edge} style="thin"`),address);
+  }
   assert.equal(book.Sheets.辅助原表.B1.f,'1+1');
 });
 
@@ -101,8 +108,11 @@ test('patches only original blank cells and date columns, retaining each origina
   assert.equal(output.P3.v,'手动轮椅');assert.equal(output.P3.c[0].t,'保留空白格批注');assert.equal(output.J3.v,0);assert.equal(output.R3.v,'/');assert.equal(output.E3.v,'2026/10/14');
   assert.equal(output.V3.v,'1个月');assert.equal(output.W3.v,'新品期');
   const before=await Zip.loadAsync(source),after=await Zip.loadAsync(bytes),old=await before.file(MAIN).async('string'),next=await after.file(MAIN).async('string');
-  assert.equal(xmlCell(next,'E3'),xmlCell(old,'E3'));assert.equal(xmlCell(next,'R3'),xmlCell(old,'R3'));assert.equal(xmlCell(next,'J3'),xmlCell(old,'J3'));
-  assert.equal(xmlCell(next,'P3').match(/\bs="([^"]+)"/)?.[1],xmlCell(old,'P3').match(/\bs="([^"]+)"/)?.[1]);
+  const withoutStyle=cell=>cell.replace(/\s+s="\d+"/,'');
+  for(const address of ['E3','R3','J3'])assert.equal(withoutStyle(xmlCell(next,address)),withoutStyle(xmlCell(old,address)));
+  const formats=async zip=>(await zip.file('xl/styles.xml').async('string')).match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g);
+  const baseStyle=(xfs,cell)=>xfs[Number(cell.match(/\bs="(\d+)"/)?.[1]||0)].replace(/\s+(?:borderId|applyBorder)="\d+"/g,'');
+  assert.equal(baseStyle(await formats(after),xmlCell(next,'P3')),baseStyle(await formats(before),xmlCell(old,'P3')));
   assert.match(xmlCell(next,'V3'),/t="str"/);assert.match(xmlCell(next,'V3'),/<f>/);assert.match(xmlCell(next,'V3'),/<v>1个月<\/v>/);
 });
 
@@ -122,7 +132,7 @@ test('zero, boolean false and empty text formula caches stay values outside rebu
   const input=await patch(source,MAIN,xml=>xml.replace(/<c r="G2"[^>]*>[\s\S]*?<\/c>/,'<c r="G2"><f>0</f><v>0</v></c>').replace(/<c r="G5"[^>]*>[\s\S]*?<\/c>/,'<c r="G5" t="b"><f>FALSE()</f><v>0</v></c>'));
   const output=X.read(await Export(input,analysis,result));assert.equal(output.Sheets.维度原表.G2.v,0);assert.equal(output.Sheets.维度原表.G5.v,false);
   const empty=await patch(source,MAIN,xml=>xml.replace(/<c r="G2"[^>]*>[\s\S]*?<\/c>/,'<c r="G2" t="str"><f>""</f><v/></c>'));
-  const zip=await Zip.loadAsync(await Export(empty,analysis,result));assert.match(await zip.file(MAIN).async('string'),/<c r="G2" t="inlineStr"><is><t xml:space="preserve"><\/t><\/is><\/c>/);
+  const zip=await Zip.loadAsync(await Export(empty,analysis,result));assert.match(await zip.file(MAIN).async('string'),/<c r="G2" t="inlineStr" s="\d+"><is><t xml:space="preserve"><\/t><\/is><\/c>/);
 });
 
 test('unsupported main-sheet structures fail clearly; unchanged row references remain valid',async()=>{

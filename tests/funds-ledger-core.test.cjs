@@ -160,11 +160,11 @@ for(const date1904 of [false,true])test(`实际导出五个日期列为原生日
  const xfs=styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf\b[^>]*(?:\/>|>[\s\S]*?<\/xf>)/g),borders=styles.match(/<borders\b[^>]*>([\s\S]*?)<\/borders>/)[1].match(/<border>[\s\S]*?<\/border>/g);
  for(const c of xml.match(/<c\b[^>]+>/g)){
   const address=c.match(/\br="([A-Z]+\d+)"/)[1],row=Number(address.match(/\d+$/)[0]),style=xfs[Number(c.match(/\bs="(\d+)"/)[1])],border=borders[Number(style.match(/\bborderId="(\d+)"/)[1])];
-  for(const side of ['left','right','top','bottom'])assert.match(border,new RegExp(`<${side} style="${row===1?'thin':'hair'}"><color rgb="FF404040"/></${side}>`),address);
+  for(const side of ['left','right','top','bottom'])assert.match(border,new RegExp(`<${side} style="thin"><color rgb="FF404040"/></${side}>`),address);
   if(/^[HINOP]\d+$/.test(address))assert.match(style,/wrapText="0"/,'日期列不换行');
  }
 });
-test('有内容行列交叉处含空白格都画边框，全空行列不画，零和false有效且红色不变',async()=>{
+test('表内所有格含整空行列均画实线框，零和false有效且红色不变',async()=>{
  const Export=require('../funds-ledger-export.js'),result=build(book([row({'申请付款金额':0})]));
  result.sheets[0].rows[0][5]={t:'s',v:' \n '};result.sheets[0].rows[0][9]={t:'b',v:false};result.sheets[0].rows[0][12]={t:'s',v:'已付款'};
  const emptyRow=()=>Array.from({length:17},()=>({t:'s',v:' \n '})),zeroRow=emptyRow(),falseRow=emptyRow();zeroRow[6]={t:'n',v:0};falseRow[9]={t:'b',v:false};
@@ -172,8 +172,9 @@ test('有内容行列交叉处含空白格都画边框，全空行列不画，�
  const before=JSON.stringify(result),bytes=await Export(result),out=X.read(bytes,{type:'array',cellNF:true,cellStyles:true}),s=out.Sheets.正常付款;
  const zip=await require('../vendor/jszip.min.js').loadAsync(bytes),styles=await zip.file('xl/styles.xml').async('string'),xml=await zip.file('xl/worksheets/sheet1.xml').async('string');
  const xfs=styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf\b[^>]*(?:\/>|>[\s\S]*?<\/xf>)/g);
- for(const [address,borderId] of [['B1',1],['Q1',1],['G2',2],['F2',2],['J2',2],['K2',2],['H2',2],['Q2',0],['B3',0],['G3',0],['B4',2],['G4',2],['Q4',0],['B5',2],['J5',2],['Q5',0]]){
-  const tag=xml.match(new RegExp(`<c\\b(?=[^>]*\\br="${address}")[^>]*>`))[0],style=xfs[Number(tag.match(/\bs="(\d+)"/)[1])];assert.match(style,new RegExp(`borderId="${borderId}"`),address);
+ for(let r=0;r<5;r++)for(let c=0;c<17;c++){
+  const address=X.utils.encode_cell({r,c});
+  const tag=xml.match(new RegExp(`<c\\b(?=[^>]*\\br="${address}")[^>]*>`))[0],style=xfs[Number(tag.match(/\bs="(\d+)"/)[1])];assert.match(style,/borderId="1"/,address);
   if(address.endsWith('2'))assert.equal(s[address].s.fgColor.rgb,'FF9999',address);
  }
  assert.equal(s['!ref'],'A1:Q5');assert.equal(s.R2,undefined);assert.equal(s.B6,undefined);

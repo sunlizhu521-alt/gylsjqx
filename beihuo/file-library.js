@@ -2346,7 +2346,7 @@ function buildDetailWorkbookStylesXml() {
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
-  <borders count="3">
+  <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
     <border>
       <left style="thin"><color rgb="FF404040"/></left>
@@ -2355,30 +2355,17 @@ function buildDetailWorkbookStylesXml() {
       <bottom style="thin"><color rgb="FF404040"/></bottom>
       <diagonal/>
     </border>
-    <border>
-      <left style="hair"><color rgb="FF404040"/></left>
-      <right style="hair"><color rgb="FF404040"/></right>
-      <top style="hair"><color rgb="FF404040"/></top>
-      <bottom style="hair"><color rgb="FF404040"/></bottom>
-      <diagonal/>
-    </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="14">
+  <cellXfs count="8">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="1" fontId="0" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="49" fontId="0" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="2" fontId="0" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="164" fontId="0" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="2" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
   <dxfs count="0"/>
@@ -2386,24 +2373,11 @@ function buildDetailWorkbookStylesXml() {
 </styleSheet>`;
 }
 
-function detailExportContentAxes(values, shape) {
-  const rows = new Set(), columns = new Set();
-  for (const [address, value] of Object.entries(values)) {
-    if (value == null || String(value).trim() === "") continue;
-    const row = Number(address.match(/\d+$/)?.[0]), column = cellNameToColumnIndex(address);
-    if (row < 1 || row > shape.rowCount || column < 1 || column > shape.columnCount) continue;
-    rows.add(row);
-    columns.add(column);
-  }
-  return { rows, columns };
-}
-
-function detailExportStyle(rowIndex, key, hasBorder) {
+function detailExportStyle(rowIndex, key) {
   if (rowIndex === 1) return "1";
-  if (key === "supplierDeliveryDate") return hasBorder ? "12" : "13";
-  if (key === "electronicNumber") return hasBorder ? "10" : "11";
-  const style = ["quantity", "deliveryDays"].includes(key) ? 4 : key === "electronicOrderNo" ? 5 : key === "stockReason" ? 3 : 2;
-  return String(style + (hasBorder ? 0 : 4));
+  if (key === "supplierDeliveryDate") return "7";
+  if (key === "electronicNumber") return "6";
+  return ["quantity", "deliveryDays"].includes(key) ? "4" : key === "electronicOrderNo" ? "5" : key === "stockReason" ? "3" : "2";
 }
 
 function styleDetailWorksheetXml(xml, shape) {
@@ -2416,11 +2390,6 @@ function styleDetailWorksheetXml(xml, shape) {
   if (!sheetData) return xml;
 
   const columns = shape.columns || EXPORT_COLUMNS;
-  const values = {};
-  for (const cell of sheetData.querySelectorAll("c[r]")) {
-    values[cell.getAttribute("r")] = cell.querySelector("is")?.textContent ?? cell.querySelector("v")?.textContent;
-  }
-  const active = detailExportContentAxes(values, shape);
   for (let rowIndex = 1; rowIndex <= shape.rowCount; rowIndex += 1) {
     const row = ensureWorksheetRow(documentXml, sheetData, rowIndex);
     for (let columnIndex = 1; columnIndex <= shape.columnCount; columnIndex += 1) {
@@ -2429,7 +2398,7 @@ function styleDetailWorksheetXml(xml, shape) {
       const field = columns[columnIndex-1]?.key;
       const key = shape.electronic && field === "purchaseOrderNo" ? "electronicOrderNo"
         : numeric && field !== "supplierDeliveryDate" && (shape.regular && field !== "quantity" || shape.electronic && !["quantity", "deliveryDays"].includes(field)) ? "electronicNumber" : field;
-      cell.setAttribute("s", detailExportStyle(rowIndex, key, active.rows.has(rowIndex) && active.columns.has(columnIndex)));
+      cell.setAttribute("s", detailExportStyle(rowIndex, key));
     }
   }
 

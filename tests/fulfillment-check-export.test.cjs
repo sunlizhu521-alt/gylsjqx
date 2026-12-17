@@ -15,7 +15,7 @@ test('两张结果表先于全部原表；原母包非元数据部分逐字保�
  assert.equal(read.Sheets.差异明细['!autofilter'].ref,'A1:Q2');assert.equal(read.Sheets.汇总['!autofilter'].ref,'A1:J2');
  const styles=await z.file('xl/styles.xml').async('string'),original=await source.file('xl/styles.xml').async('string');for(const name of ['fonts','fills','borders','cellXfs'])assert(section(styles,name).startsWith(section(original,name)),name);
  const types=await z.file('[Content_Types].xml').async('string'),parts=[...types.matchAll(/PartName="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(parts).size,parts.length,'no duplicate content types');
- const xml=await z.file('xl/fulfillment-check-import/result0.xml').async('string');assert.match(xml,/state="frozen"/);assert.match(styles,/style="hair"/);
+ const xml=await z.file('xl/fulfillment-check-import/result0.xml').async('string');assert.match(xml,/state="frozen"/);assert.match(styles,/style="thin"/);
 });
 test('名称冲突不覆盖源表；无公式与名称的采购表可安全改名',async()=>{
  const p=book('同名'),b=book('同名');delete p.Sheets.同名.B4.f;delete p.Sheets.同名['!autofilter'];const out=await E(bytes(p),bytes(b),result);assert.deepEqual(X.read(out,{type:'array'}).SheetNames,['汇总','差异明细','采购-同名-1','同名']);

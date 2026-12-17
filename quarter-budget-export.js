@@ -140,19 +140,14 @@
     const formats = original.map(s => s.match(/\bnumFmtId="(\d+)"/)?.[1] || '0'), count = formats.length;
     const fonts = '<fonts count="3"><font><sz val="11"/><color rgb="FF172033"/><name val="等线"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="等线"/></font><font><b/><sz val="11"/><color rgb="FF172033"/><name val="等线"/></font></fonts>';
     const fills = '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF315B9D"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/><bgColor indexed="64"/></patternFill></fill></fills>';
-    const borders = '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>' + ['thin','hair'].map(style => '<border>' + ['left','right','top','bottom'].map(side => `<${side} style="${style}"><color rgb="FF404040"/></${side}>`).join('') + '<diagonal/></border>').join('') + '</borders>';
-    const xf = (format, font, fill, blank = false) => `<xf numFmtId="${format}" fontId="${font}" fillId="${fill}" borderId="${font===1?1:blank?0:2}" xfId="0" applyNumberFormat="1" applyAlignment="1" applyBorder="1" applyFill="1" applyFont="1"><alignment horizontal="center" vertical="center" wrapText="1" shrinkToFit="0"/></xf>`;
-    const bodyStyles = blank => [[0,2],[0,4],[2,2]].map(([font,fill]) => formats.map(f => xf(f,font,fill,blank)).join('')).join('');
+    const borders = '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>' + ['left','right','top','bottom'].map(side => `<${side} style="thin"><color rgb="FF404040"/></${side}>`).join('') + '<diagonal/></border></borders>';
+    const xf = (format, font, fill) => `<xf numFmtId="${format}" fontId="${font}" fillId="${fill}" borderId="1" xfId="0" applyNumberFormat="1" applyAlignment="1" applyBorder="1" applyFill="1" applyFont="1"><alignment horizontal="center" vertical="center" wrapText="1" shrinkToFit="0"/></xf>`;
+    const bodyStyles = [[0,2],[0,4],[2,2]].map(([font,fill]) => formats.map(f => xf(f,font,fill)).join('')).join('');
     styles = styles.replace(/<fonts\b[^>]*>[\s\S]*?<\/fonts>/, fonts).replace(/<fills\b[^>]*>[\s\S]*?<\/fills>/, fills).replace(/<borders\b[^>]*>[\s\S]*?<\/borders>/, borders)
-      .replace(/<cellXfs\b[^>]*>[\s\S]*?<\/cellXfs>/, `<cellXfs count="${count * 6 + 1}">${bodyStyles(false)}${xf(0,1,3)}${bodyStyles(true)}</cellXfs>`);
+      .replace(/<cellXfs\b[^>]*>[\s\S]*?<\/cellXfs>/, `<cellXfs count="${count * 3 + 1}">${bodyStyles}${xf(0,1,3)}</cellXfs>`);
     zip.file('xl/styles.xml', styles);
     for (let index = 0; index < sheets.length; index++) {
       const info = sheets[index], path = `xl/worksheets/sheet${index + 1}.xml`;
-      const contentRows = new Set(), contentColumns = new Set();
-      info.rows.forEach((row,r) => row.forEach((cell,c) => {
-        if (cell.v == null || (typeof cell.v === 'string' && !cell.v.trim())) return;
-        contentRows.add(r); contentColumns.add(c);
-      }));
       let xml = await zip.file(path).async('string');
       xml = xml.replace(/<c\b([^>]*?)(\/?)>/g, (tag, attrs, end) => {
         const address = attrs.match(/\br="([A-Z]+)(\d+)"/);
@@ -161,8 +156,7 @@
         const old = Number(attrs.match(/\bs="(\d+)"/)?.[1] || 0), record = info.records?.[row-1];
         const comparison = info.comparisons ? info.comparisons[row-1] : info.name === '下月预算对比' ? result.comparison.rows[row-1] : null;
         const red = record && (record.related === true || record.excluded === '是' || (record.status === '已支付' && (info.paidColumns || [5,6]).includes(col))) || comparison && comparison.status !== '一致';
-        const blank = !contentRows.has(row) || !contentColumns.has(col);
-        const style = info.headers.has(row) ? count * 3 : old + (red ? count : info.totals.has(row) ? count * 2 : 0) + (blank ? count * 3 + 1 : 0);
+        const style = info.headers.has(row) ? count * 3 : old + (red ? count : info.totals.has(row) ? count * 2 : 0);
         return '<c' + attrs.replace(/\s+s="\d+"/, '') + ` s="${style}"${end}>`;
       });
       const views = '<sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>';

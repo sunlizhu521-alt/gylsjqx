@@ -91,8 +91,7 @@ window.FundsExport = async function(sourceBytes, result) {
   const fontId=append('fonts',font),headerFont=font.cloneNode(true);first(headerFont,'color').setAttribute('rgb','FFFFFFFF');headerFont.append(create(styles,'b'));
   const headerFontId=append('fonts',headerFont);
   const fill=create(styles,'fill'),pattern=create(styles,'patternFill',{patternType:'solid'});pattern.append(create(styles,'fgColor',{rgb:'FF315B9D'}),create(styles,'bgColor',{indexed:64}));fill.append(pattern);const fillId=append('fills',fill);
-  const border=create(styles,'border');for(const edge of ['left','right','top','bottom']){const side=create(styles,edge,{style:'hair'});side.append(create(styles,'color',{rgb:'FF404040'}));border.append(side);}const borderId=append('borders',border);
-  const headerBorder=border.cloneNode(true);for(const side of headerBorder.children)side.setAttribute('style','thin');const headerBorderId=append('borders',headerBorder);
+  const border=create(styles,'border');for(const edge of ['left','right','top','bottom']){const side=create(styles,edge,{style:'thin'});side.append(create(styles,'color',{rgb:'FF404040'}));border.append(side);}const borderId=append('borders',border);
   let numFmts=first(styles,'numFmts');if(!numFmts){numFmts=create(styles,'numFmts',{count:0});styles.documentElement.insertBefore(numFmts,styles.documentElement.firstChild);}
   const formats=new Map(elements(numFmts,'numFmt').map(e=>[e.getAttribute('formatCode'),Number(e.getAttribute('numFmtId'))]));
   let nextFormat=Math.max(163,...formats.values())+1;
@@ -105,7 +104,7 @@ window.FundsExport = async function(sourceBytes, result) {
   const styleFor=(code='',header=false,applied=false)=>{
     const key=JSON.stringify([code,header,applied]);if(styleIds.has(key))return styleIds.get(key);
     // Native fills follow records when WPS sorts them and remain manually editable.
-    const xf=create(styles,'xf',{numFmtId:formatId(code),fontId:header?headerFontId:fontId,fillId:header?fillId:applied?redFill():0,borderId:header?headerBorderId:borderId,xfId:0,applyFont:1,applyFill:1,applyBorder:1,applyAlignment:1,applyNumberFormat:1});xf.append(create(styles,'alignment',{horizontal:'center',vertical:'center',wrapText:1}));const id=append('cellXfs',xf);styleIds.set(key,id);return id;
+    const xf=create(styles,'xf',{numFmtId:formatId(code),fontId:header?headerFontId:fontId,fillId:header?fillId:applied?redFill():0,borderId,xfId:0,applyFont:1,applyFill:1,applyBorder:1,applyAlignment:1,applyNumberFormat:1});xf.append(create(styles,'alignment',{horizontal:'center',vertical:'center',wrapText:1}));const id=append('cellXfs',xf);styleIds.set(key,id);return id;
   };
   const appliedFormula='N("GYLSJQX_FUNDS_APPLIED_V1")=0',appliedStylePrefix='GYLSJQX_FUNDS_APPLIED_V3_';
   // Remove only our old fixed-address rules; they override manual colors and drift after sorting.
@@ -218,15 +217,13 @@ window.FundsExport = async function(sourceBytes, result) {
   const sharedRel=elements(rels,'Relationship').find(e=>e.getAttribute('Type')===R+'/sharedStrings');
   const sharedTexts=sharedRel?elements(await parse(zip,resolve('xl/workbook.xml',sharedRel.getAttribute('Target'))),'si').map(si=>elements(si,'t').map(t=>t.textContent).join('')):[];
   const cellText=c=>c?.getAttribute('t')==='s'?sharedTexts[Number(first(c,'v')?.textContent)]||'':c?.getAttribute('t')==='inlineStr'?elements(c,'t').map(t=>t.textContent).join(''):c?first(c,'v')?.textContent??'':'';
-  const emptyBorderId=append('borders',create(styles,'border')),emptyBorderStyles=new Map();
-  const withoutBorder=id=>{if(!emptyBorderStyles.has(id)){const xf=xfs.children[id].cloneNode(true);xf.setAttribute('borderId',emptyBorderId);xf.setAttribute('applyBorder','1');emptyBorderStyles.set(id,append('cellXfs',xf));}return emptyBorderStyles.get(id);};
   const layoutStyles=new Map(),headerFonts=new Map(),borderStyles=new Map();
   const layoutStyle=(id,header,flow,edges=['left','right','top','bottom'])=>{
     const key=[id,header,flow,edges.join(',')].join('|');if(layoutStyles.has(key))return layoutStyles.get(key);
-    const original=xfs.children[Number(id)],xf=original.cloneNode(true),oldBorder=Number(xf.getAttribute('borderId')||0),borderKey=[oldBorder,header,edges.join(',')].join(':');
+    const original=xfs.children[Number(id)],xf=original.cloneNode(true),oldBorder=Number(xf.getAttribute('borderId')||0),borderKey=[oldBorder,edges.join(',')].join(':');
     if(!borderStyles.has(borderKey)){
       const originalBorder=borders.children[oldBorder],next=originalBorder.cloneNode(true);
-      for(const edge of edges){const side=first(next,edge),replacement=first(header?headerBorder:border,edge).cloneNode(true);if(side)side.replaceWith(replacement);else{const order=['start','end','left','right','top','bottom','diagonal','vertical','horizontal'];next.insertBefore(replacement,[...next.children].find(e=>order.indexOf(e.localName)>order.indexOf(edge))||null);}}
+      for(const edge of edges){const side=first(next,edge),replacement=first(border,edge).cloneNode(true);if(side)side.replaceWith(replacement);else{const order=['start','end','left','right','top','bottom','diagonal','vertical','horizontal'];next.insertBefore(replacement,[...next.children].find(e=>order.indexOf(e.localName)>order.indexOf(edge))||null);}}
       borderStyles.set(borderKey,next.isEqualNode(originalBorder)?oldBorder:append('borders',next));
     }
     xf.setAttribute('borderId',borderStyles.get(borderKey));xf.setAttribute('applyBorder','1');
@@ -258,11 +255,9 @@ window.FundsExport = async function(sourceBytes, result) {
     const flowColumns=new Set();for(let c=0;c<=end.c;c++)if(scoped(c)&&['流程编号','合同编号','付款自然周','申请付款的日期'].includes(cellText(ensureCell(headerRow,c)).normalize('NFKC').replace(/\s+/g,'')))flowColumns.add(c);
     const singleLineColumns=new Set(flowColumns),dateColumns=new Set();
     if(doc!==sheet)for(let c=0;c<=end.c;c++){const title=cellText(ensureCell(headerRow,c));if(['对公付款0A流程号','对公付款OA流程号','应付时间','预估时间','开票时间','OA合同编号',...(progress?['对公付款OA号','申请日期','应付时间']:[])].includes(title))singleLineColumns.add(c);if(['开票时间','应付时间','预估时间'].includes(title)||progress&&['申请日期','应付时间'].includes(title))dateColumns.add(c);}
-    const populatedColumns=new Set(),populatedRows=new Set();
-    for(const cell of cells.values())if(cellText(cell).trim()){const point=XLSX.utils.decode_cell(cell.getAttribute('r'));populatedRows.add(point.r);if(scoped(point.c))populatedColumns.add(point.c);}
-    for(const range of merges)if(cellText(cells.get(XLSX.utils.encode_cell(range.s))).trim()){for(let r=range.s.r;r<=range.e.r;r++)populatedRows.add(r);for(let c=range.s.c;c<=range.e.c;c++)if(scoped(c))populatedColumns.add(c);}
-    // Explicit blank cells override inherited column borders without changing their values.
-    for(const c of populatedColumns)for(let r=headerRow;r<=end.r;r++)ensureCell(r,c);
+    // 空行、空列和待填格也属于导出范围。用户保留列继续使用原样式。
+    const tableStart=doc===sheet ? result.negotiated.headerTopRow??headerRow : headerRow;
+    for(let c=0;c<=end.c;c++)if(scoped(c))for(let r=tableStart;r<=end.r;r++)ensureCell(r,c);
     for(const c of elements(data,'c')){
       const address=c.getAttribute('r'),point=XLSX.utils.decode_cell(address),header=point.r===headerRow,flow=singleLineColumns.has(point.c);
       if(point.c>end.c||point.r>end.r||!scoped(point.c))continue;
@@ -285,8 +280,7 @@ window.FundsExport = async function(sourceBytes, result) {
           }else{c.setAttribute('t','inlineStr');c.insertBefore(first(next,'is'),c.firstChild);}
         }
       }
-      if(header||flow||populatedColumns.has(point.c))c.setAttribute('s',layoutStyle(styleId(c),header,flow));
-      if(!header&&(!populatedRows.has(point.r)||!populatedColumns.has(point.c)))c.setAttribute('s',withoutBorder(styleId(c)));
+      if(point.r>=tableStart)c.setAttribute('s',layoutStyle(styleId(c),header,flow));
       const xf=xfs.children[styleId(c)];
       const size=Number(first(fonts.children[Number(xf?.getAttribute('fontId')||0)],'sz')?.getAttribute('val')||11),type=c.getAttribute('t'),raw=first(c,'v')?.textContent??'';
       let text=type==='s'?sharedTexts[Number(raw)]||'':type==='inlineStr'?elements(c,'t').map(t=>t.textContent).join(''):raw;
@@ -364,11 +358,16 @@ window.FundsExport = async function(sourceBytes, result) {
                 const title=cellText(header)+'（续'+part+'）';
                 rows.get(headerRow).append(writeCell(doc,XLSX.utils.encode_cell({r:headerRow,c:dest}),{t:'s',v:title},styleId(header)));
               }
-              rows.get(r).append(writeCell(doc,XLSX.utils.encode_cell({r,c:continuations[part]}),{t:'s',v:value},styleId(c)));
+              const address=XLSX.utils.encode_cell({r,c:continuations[part]});
+              const continuation=writeCell(doc,address,{t:'s',v:value},styleId(c));
+              rows.get(r).append(continuation);cells.set(address,continuation);
             }
             start=stop;part++;
           }
         }
+      }
+      for(let c=originalEnd+1;c<=end.c;c++)for(let r=headerRow+1;r<=end.r;r++){
+        if(!cells.has(XLSX.utils.encode_cell({r,c})))ensureCell(r,c).setAttribute('s',layoutStyle(0,false,false));
       }
       first(doc,'dimension').setAttribute('ref',XLSX.utils.encode_range({s:{r:0,c:0},e:end}));
     }

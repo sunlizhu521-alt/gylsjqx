@@ -72,14 +72,14 @@ test('三表使用蓝表头、白正文、深灰边框、冻结首行和无条�
   const {book,zip}=await unpack(fixture()),styles=await zip.file('xl/styles.xml').async('string');
   const xfs=styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g);
   assert.equal((styles.match(/<sz val="11"\/>/g)||[]).length,2);
-  for(const style of ['thin','hair'])for(const side of ['left','right','top','bottom'])assert.match(styles,new RegExp(`<${side} style="${style}"><color rgb="FF404040"/>`));
+  for(const side of ['left','right','top','bottom'])assert.match(styles,new RegExp(`<${side} style="thin"><color rgb="FF404040"/>`));
   for(let i=0;i<3;i++){
     const s=book.Sheets[definitions[i][1]],xml=await zip.file(`xl/worksheets/sheet${i+1}.xml`).async('string');
     assert.match(xml,/<pane ySplit="1" topLeftCell="A2"[^>]*state="frozen"/);
     assert.doesNotMatch(xml,/<filterColumn|hidden="|<tableParts|<f[\s>]/);
     for(const cell of xml.match(/<c\b[^>]+>/g)){
       const header=cell.match(/\br="[A-Z]+(\d+)"/)[1]==='1',xf=xfs[Number(cell.match(/\bs="(\d+)"/)[1])];
-      assert.match(xf,new RegExp(`borderId="${header?1:2}"`));assert.match(xf,new RegExp(`fillId="${header?3:2}"`));
+      assert.match(xf,/borderId="1"/);assert.match(xf,new RegExp(`fillId="${header?3:2}"`));
       assert.match(xf,/horizontal="center" vertical="center"/);if(header)assert.match(xf,/wrapText="0"/);
     }
     assert.equal(s.A1.s.fgColor.rgb,'315B9D');assert.equal(s.A2.s.fgColor.rgb,'FFFFFF');

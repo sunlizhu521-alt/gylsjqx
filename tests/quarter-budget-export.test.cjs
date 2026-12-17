@@ -102,11 +102,11 @@ test('普通明细筛选可取消，全部可见，两页冻结表头、居中�
     assert.doesNotMatch(sheet,/hidden="1"|<filterColumn\b|<tableParts\b/);
     const style=styleAt(sheet,styles,'A2').xf;
     assert.match(style,/horizontal="center" vertical="center" wrapText="1" shrinkToFit="0"/);
-    assert.match(style,/borderId="2"/);
+    assert.match(style,/borderId="1"/);
     for(const c of sheet.match(/<c\b[^>]+>/g)){
-      const address=c.match(/\br="([A-Z]+\d+)"/)[1],row=Number(address.match(/\d+$/)[0]);
-      const border=styleAt(sheet,styles,address).border,expected=row===1||(index===2&&row===5)?'thin':'hair';
-      for(const side of ['left','right','top','bottom'])assert.match(border,new RegExp(`<${side} style="${expected}"><color rgb="FF404040"/></${side}>`),address);
+      const address=c.match(/\br="([A-Z]+\d+)"/)[1];
+      const border=styleAt(sheet,styles,address).border;
+      for(const side of ['left','right','top','bottom'])assert.match(border,new RegExp(`<${side} style="thin"><color rgb="FF404040"/></${side}>`),address);
     }
   }
   assert.match(await xml(zip,1),/<autoFilter ref="A1:M3"\/>/);
@@ -117,10 +117,10 @@ test('有内容行的空白备注保留边框，汇总分隔行不画，零及fa
   await assert.rejects(Export(result([record({paymentTime:'',month:null,monthKey:'',amount:0,cents:0})])),/付款日期/);
   const {zip,book}=await read(result([record({supplier:false,notes:' \n ',summary:null,amount:0,cents:0,related:true}),record({amount:0,cents:0}),record({supplier:false})],{classified:[],monthly:[],totals:{totalCents:0,paidCents:0,remainingCents:0}}));
   const styles=stylesFrom(await zip.file('xl/styles.xml').async('string')),detail=await xml(zip,1),summary=await xml(zip,2);
-  for(const address of ['E2','I2','B2','F2']){assert.match(styleAt(detail,styles,address).border,/style="hair"/);assert.equal(styleAt(detail,styles,address).color,'FFFFC7CE');}
-  for(const address of ['A3','F3','I3','A4','B4','I4'])assert.match(styleAt(detail,styles,address).border,/style="hair"/);
+  for(const address of ['E2','I2','B2','F2']){assert.match(styleAt(detail,styles,address).border,/style="thin"/);assert.equal(styleAt(detail,styles,address).color,'FFFFC7CE');}
+  for(const address of ['A3','F3','I3','A4','B4','I4'])assert.match(styleAt(detail,styles,address).border,/style="thin"/);
   assert.equal(book.Sheets.付款汇总明细.B2.v,'false');assert.equal(book.Sheets.付款汇总明细.F2.v,0);assert.equal(book.Sheets.付款汇总明细.F2.z,'0.00');assert.equal(book.Sheets.付款汇总明细.I2.v,' \n ');
-  assert.match(styleAt(summary,styles,'B2').border,/style="hair"/);assert.match(styleAt(summary,styles,'C2').border,/style="hair"/);assert.match(styleAt(summary,styles,'B2').xf,/fontId="2"/);
+  assert.match(styleAt(summary,styles,'B2').border,/style="thin"/);assert.match(styleAt(summary,styles,'C2').border,/style="thin"/);assert.match(styleAt(summary,styles,'B2').xf,/fontId="2"/);
   assert.doesNotMatch(summary,/<c\b[^>]*\br="[A-Z]+3"/);assert.equal(book.Sheets.付款汇总明细['!ref'],'A1:M4');assert.equal(book.Sheets.付款汇总明细.N2,undefined);
 });
 
@@ -356,7 +356,7 @@ test('按所选月份分别下载原页面17列并追加备注，完整日期原
  const styles=stylesFrom(await zip.file('xl/styles.xml').async('string'));
  for(const [index,name]of book.SheetNames.entries()){
   const sheet=book.Sheets[name],rows=X.utils.sheet_to_json(sheet,{header:1,defval:''}),content=await xml(zip,index+1);assert.deepEqual(rows[0],[...expected,'备注']);assert.equal(rows.length,choices[index].count+1);assert.equal(sheet['!ref'],'A1:R'+rows.length);assert.equal(sheet['!autofilter'].ref,sheet['!ref']);assert.equal(sheet.S1,undefined);assert(!rows.some(r=>r.includes('合计')));
-  assert.match(content,/<pane[^>]*ySplit="1"[^>]*topLeftCell="A2"[^>]*state="frozen"/);assert.doesNotMatch(content,/<filterColumn\b|hidden="1"|<tableParts\b|<mergeCells\b/);assert.match(styleAt(content,styles,'A2').xf,/horizontal="center" vertical="center" wrapText="1"/);assert.match(styleAt(content,styles,'Q2').border,/style="hair"/);
+  assert.match(content,/<pane[^>]*ySplit="1"[^>]*topLeftCell="A2"[^>]*state="frozen"/);assert.doesNotMatch(content,/<filterColumn\b|hidden="1"|<tableParts\b|<mergeCells\b/);assert.match(styleAt(content,styles,'A2').xf,/horizontal="center" vertical="center" wrapText="1"/);assert.match(styleAt(content,styles,'Q2').border,/style="thin"/);
   for(const [address,c]of Object.entries(sheet))if(!address.startsWith('!'))assert.equal(c.f,undefined);
  }
  assert(!Object.keys(zip.files).some(name=>name.startsWith('xl/tables/')));

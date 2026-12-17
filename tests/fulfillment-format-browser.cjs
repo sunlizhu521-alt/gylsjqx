@@ -135,28 +135,19 @@ function checkSourceSheets(sourceBytes, exported, expected) {
 
 async function checkGeneratedBorders(bytes, sheetPaths) {
   const zip = await Zip.loadAsync(bytes), styles = await zip.file('xl/styles.xml').async('string');
-  const book = X.read(bytes, { type: 'buffer', cellNF: true });
   const xfs = styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g);
   const borders = styles.match(/<borders\b[^>]*>([\s\S]*?)<\/borders>/)[1].match(/<border\b[^>]*>[\s\S]*?<\/border>/g);
   for (const sheetPath of sheetPaths) {
     const xml = await zip.file(sheetPath).async('string');
-    const sheet = book.Sheets[book.SheetNames[Number(sheetPath.match(/(?:fulfillment|sheet)(\d+)\.xml$/)[1]) - 1]];
-    const activeRows = new Set(), activeColumns = new Set();
-    for (const [address, item] of Object.entries(sheet)) {
-      const point = /^([A-Z]+)(\d+)$/.exec(address), value = item?.v;
-      if (point && value != null && (typeof value !== 'string' || value.trim())) { activeRows.add(point[2]); activeColumns.add(point[1]); }
-    }
-    for (const cell of xml.match(/<c\b[^>]*>/g) || []) {
+    const range = X.utils.decode_range(xml.match(/<dimension\b[^>]*ref="([^"]+)"/)[1]);
+    const cells = xml.match(/<c\b[^>]*>/g) || [];
+    assert.equal(cells.length, (range.e.r - range.s.r + 1) * (range.e.c - range.s.c + 1), sheetPath);
+    for (const cell of cells) {
       const address = cell.match(/\br="([A-Z]+)(\d+)"/), style = Number(cell.match(/\bs="(\d+)"/)?.[1] || 0);
       const border = borders[Number(xfs[style].match(/\bborderId="(\d+)"/)[1])];
-      const framed = activeRows.has(address[2]) && activeColumns.has(address[1]);
       for (const side of ['left', 'right', 'top', 'bottom']) {
-        if (Number(address[2]) > 1 && !framed) {
-          assert.doesNotMatch(border, new RegExp(`<${side}\\b[^>]*style=`), sheetPath + '!' + address[0] + '整行或整列无内容才不画边框');
-          continue;
-        }
         const edge = border.match(new RegExp(`<${side}\\b[^>]*>[\\s\\S]*?</${side}>`))?.[0] || '';
-        assert.match(edge, new RegExp(`style="${Number(address[2]) === 1 ? 'thin' : 'hair'}"`), sheetPath + '!' + address[0]);
+        assert.match(edge, /style="thin"/, sheetPath + '!' + address[0]);
         assert.match(edge, /<color\b[^>]*rgb="FF404040"/, sheetPath + '!' + address[0]);
       }
     }
