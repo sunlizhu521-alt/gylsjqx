@@ -169,6 +169,18 @@ function assertOutput(bytes) {
     });
     await page.goto(new URL('product-dimension.html',base).href,{waitUntil:'networkidle'});
     assert.equal(await page.locator('h1').innerText(),'维护商品维度表');assert(await page.locator('#download').isDisabled());
+    await upload(page,'dimension',dimensionFixture([historyRow('BASE','BASE','旧型号')]),'型号测试.xlsx');
+    await upload(page,'material',materialFixture([
+      materialRow('CASE-L','D55标准锂电版6AH银色老年代步车（中国夕阳岁月）','集团','D55-SV-L-6AH-XYSY','产品/电动代步车/电动代步车'),
+      materialRow('CASE-P','D55标准铅酸版9AH红色老年代步车（美国）','集团','D55-RD-P-9AH-A','产品/电动代步车/电动代步车'),
+      materialRow('CASE-KIT','E61水泵冲洗套装','集团','E61-PJ-SBCXTZ','产品/其它非医疗类/其它类')
+    ]),'型号物料.xlsx');
+    await ready(page,'已确认型号无需再次人工确认');
+    assert.equal((await productRow(page,'CASE-L'))[16],'D55-SV-L-6AH');
+    const variants=X.read(await download(page,page),{cellNF:true}).Sheets['Dim-YL医疗器械商品分类'];
+    assert.equal(variants.Q3.t,'s');assert.equal(variants.Q3.v,'D55-SV-L-6AH');assert.equal(variants.Q4.v,'D55-RD-P-9AH');
+    assert.equal(variants.O5.v,'护理床配件');assert.equal(variants.P5.v,'护理床配件');
+    await page.locator('#clear').click();
     const hierarchyRow=(code,series,category,upper,lower,group='独立轮椅物料组')=>{
       const row=historyRow(code,'CAT-'+code,'MODEL-'+code);row[3]='层级测试商品'+code;row[5]=group;row[7]=series;row[8]=category;row[13]=upper;row[14]=lower;row[15]='细类'+code;return row;
     };

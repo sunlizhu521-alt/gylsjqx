@@ -33,6 +33,9 @@
     return !/(?:非|不是|不含|无需)售后(?:配件|包)/.test(name)&&/售后(?:配件|包)/.test(name);
   }
   const modelMayBeBlank = (values,headers) => afterSalesPart(values,headers)||CLASS_FIELDS.some(field => accessoryLabels.includes(text(values[headers.indexOf(field)])));
+  function partCategories(category) {
+    return {'销售产品线':'其他/配件','销售系列':'售后配件','销售产品分类':'其他/配件','场景分组':'其他','一级品类':category==='售后配件'?'售后配件':'配件','二级分类':category,'三级分类':category};
+  }
   function afterSalesValue(analysis,values,field) {
     if(!CLASS_FIELDS.includes(field)||!afterSalesPart(values,analysis.headers))return null;
     const get=h=>text(values[analysis.headers.indexOf(h)]);
@@ -40,7 +43,7 @@
     const groupMatches=families.filter(([pattern])=>pattern.test(get('物料分组')));
     const matches=groupMatches.length?groupMatches:families.filter(([pattern])=>pattern.test(get('金蝶名称')));
     const category=matches.length===1?matches[0][1]:'售后配件';
-    const defaults={'销售产品线':'其他/配件','销售系列':'售后配件','销售产品分类':'其他/配件','场景分组':'其他','一级品类':category==='售后配件'?'售后配件':'配件','二级分类':category,'三级分类':category};
+    const defaults=partCategories(category);
     return {value:defaults[field],field:detail('after-sales-rule',`明确售后配件；按物料分组及名称填写${field}为“${defaults[field]}”，无需逐行确认`)};
   }
 
@@ -98,6 +101,49 @@
     const name=text(values[headers.indexOf('金蝶名称')]);
     const ns=nameState(name);
     return ss.length>1 || (ss[0]&&ns&&ss[0]!==ns) ? 'conflict' : ss[0]||ns||'';
+  }
+  function finished(line,series,model,first,second=first,third=second) {
+    return {'销售产品线':line,'销售系列':series,'销售产品分类':'全新品','场景分组':'九大产品线',
+      '一级品类':first,'二级分类':second,'三级分类':third,'型号':model};
+  }
+  // Confirmed product families use the full variant SKU, never the material code or a majority vote.
+  function confirmedDefaults(values,headers) {
+    const get=h=>text(values[headers.indexOf(h)]),group=get('物料分组'),name=get('金蝶名称');
+    if(/^(?:原材料\/钢材\/圆管(?:-|\/|$)|代步车(?:喷涂|焊接)部件(?:\/|$))/.test(group))
+      return {...partCategories('售后配件'),'型号':'售后配件'};
+    if(!group.startsWith('产品/')||states(values,headers))return null;
+    const codes=unique(['SKU','领星SKU'].map(h=>sku(get(h)).toUpperCase()).filter(Boolean));
+    if(codes.length!==1)return null;
+    const code=codes[0];
+    if(code==='E61-PJ-SBCXTZ'&&/^E61\s*水泵冲洗套装/.test(name))return partCategories('护理床配件');
+    if(/配件|售后|二手|换包装|焊接|喷涂/.test(name))return null;
+    if(group==='产品/电动代步车/电动代步车'&&name.includes('代步车')){
+      const d55=code.match(/^(D55-([A-Z]{2})-([LP])-([1-9]\d*(?:\.\d+)?AH))(?:-(?:XYSY|A|Y|E))?$/);
+      if(d55&&/^D55(?!\d)/.test(name)){
+        const color=name.match(/(银|红|绿)色/)?.[1],capacity=name.match(/\d+(?:\.\d+)?AH/i)?.[0];
+        if((color&&{银:'SV',红:'RD',绿:'GN'}[color]!==d55[2])||(capacity&&capacity.toUpperCase()!==d55[4])||
+          (name.includes('锂电')&&d55[3]!=='L')||(name.includes('铅酸')&&d55[3]!=='P'))return null;
+        const result=finished('老年代步车','D55',d55[1],'代步车');
+        if(name.includes('夕阳岁月'))result.品牌='夕阳岁月';
+        return result;
+      }
+      const d74=code.match(/^D74-(?:A|E)-([A-Z]{2}-[1-9]\d*(?:\.\d+)?AH)-X$/);
+      if(d74&&/^D74(?!\d)/.test(name))return finished('老年代步车','D74','D74-'+d74[1],'代步车');
+    }
+    if(group==='产品/护理床/电动护理床'&&code==='H46'&&/H46.*护理床/.test(name))
+      return finished('护理床','H系列','H46','护理床','电动护理床');
+    if(group==='产品/轮椅/手动低靠背轮椅'){
+      const chair=code.match(/^(U32|U12)-CA-([A-Z]{2})-C$/);
+      if(chair&&name.includes(chair[1])&&name.includes('轮椅'))
+        return finished('手动轮椅',chair[1],chair[1]+'-'+chair[2],'轮椅','轮椅','手动轮椅');
+    }
+    if(group==='产品/升降椅 移位机/升降椅 移位机'&&name.includes('升降椅')){
+      const pro=code.match(/^(AX15|AX35)-PRO-CA-([A-Z]{2})-X$/);
+      if(pro&&name.includes(pro[1]))return finished('升降椅',pro[1],pro[1]+'-PRO-'+pro[2],'升降椅');
+      if(/^AX35-(?:A|E|C|UK)-BK-X-JD$/.test(code)&&name.includes('AX35手推款'))
+        return finished('升降椅','AX35','AX35-BK','升降椅');
+    }
+    return null;
   }
   function model(values,headers) {
     const valuesToTry=['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)])).filter(Boolean);
@@ -322,6 +368,11 @@
       activeRow=row;
       const requested=own(overrides,rowKey(row))?overrides[rowKey(row)]||{}:row.isNew&&own(overrides,row.code)?overrides[row.code]||{}:{};
       const manual=Object.fromEntries(Object.entries(requested).filter(([field])=>EDITABLE_HEADERS.includes(field)&&(row.isNew||BLANK_FIELDS.includes(field)&&blankCell(row.cells[headers.indexOf(field)])))),fields={};row.fields=fields;
+      const defaults=confirmedDefaults(row.values,headers);
+      const useDefaults=defaults&&CLASS_FIELDS.every(h=>{
+        const value=text(manual[h]??row.values[headers.indexOf(h)]);
+        return !value||value===defaults[h];
+      });
       const changed=new Set();row.updatedColumns=[];
       const set=(field,v,metadata)=>{const c=headers.indexOf(field);if(c<0)return;row.values[c]=v;row.cells[c]={t:typeof v==='number'?'n':'s',v};fields[field]=metadata;changed.add(c);};
       for(let pass=0;pass<BLANK_FIELDS.length;pass++){
@@ -337,6 +388,8 @@
             v=Number(v);
           } else if(!PRICES.includes(field))v=text(v);
           set(field,v,detail('manual',text(v)===''?'已人工清空，不自动覆盖':'人工填写优先'));
+        } else if(useDefaults&&own(defaults,field)) {
+          set(field,defaults[field],detail('derived',`按已确认的物料分组、名称和 SKU 规则填写${field}为“${defaults[field]}”`));
         } else {
           const selected=automatic(analysis,row.values,field,manual);
           if(selected&&(!PRICES.includes(field)||!selected.conflict)&&(row.isNew||!missing(selected.value)))set(field,missing(selected.value)?'':selected.value,selected.field);

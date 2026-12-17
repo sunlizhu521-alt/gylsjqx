@@ -35,6 +35,7 @@
     <li>按完整物料编码匹配，保留前导零；读取全部数据行，包括被筛选隐藏的行。</li>
     <li>单独上传商品维度表即可整理。物料表为可选，只追加维度表没有的编码，提供编码、领星SKU、SKU、名称、创建日期和物料分组。</li>
     <li>G、H、I、M、N、O、P、Q的真空白自动填充。以原行已填分类为约束，结合SKU、物料分组、名称、型号和历史分类关系选择唯一可信结果；不按多数票选择，不以“其他”作默认值。</li>
+    <li>已确认的成品规格按分组、名称和 SKU 自动填写。D55 型号保留颜色、电池类型和容量，D74 保留颜色和双电池总容量。H46 归 H系列，加拿大 U32、U12 和 AX15 PRO、AX35 PRO 保留颜色，健达 AX35 手推款用 AX35-BK。E61 水泵冲洗套装归护理床配件，钢材圆管和代步车喷涂、焊接部件归售后配件。</li>
     <li>售后配件优先依据原有产品线／系列／产品分类识别，也识别物料分组中的售后包、配件销售、子零件、涂装部件、产品辅材、标准件，或名称中明确的售后配件／售后包；已有成品产品线或系列时不改判。空分类按“其他/配件、售后配件、其他/配件、其他”填写，品类按物料分组及名称区分护理床、轮椅、助行器、升降椅／移位机、气床垫、代步车配件；无法细分的明确配件填“售后配件”。原非空值保留，型号允许空白；分类补齐后无需确认。异常日期及无效人工填写仍提示核对。</li>
     <li>一级品类、二级分类结合物料分组、销售产品线、系列及已有品类，采用唯一的历史对应值；不会因为新旧商品状态或三级分类不同而漏填。有多个结果时保留空白供确认，不按多数选择。</li>
     <li>销售产品分类结合金蝶名称中的二手、全新换包装等标记和已有场景，使用本次表中的历史分类名称。型号候选唯一时直接填入候选原文，不额外加RE／K1前缀；多个候选仍需确认。</li>
@@ -48,7 +49,7 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="product-dimension-enrichment.js?v=dimension-default-created-20261204"></script>
+<script src="product-dimension-enrichment.js?v=dimension-variants-20261217"></script>
 <script src="product-dimension-core.js?v=dimension-default-created-20261204"></script>
 <script src="product-dimension-export.js?v=dimension-default-created-20261204"></script>
 <script src="product-dimension-tool.js?v=dimension-fixed-four-20261204"></script>

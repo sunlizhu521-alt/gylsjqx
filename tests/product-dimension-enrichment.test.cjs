@@ -8,6 +8,63 @@ const material=(code,sku,name='新商品',group='测试组',date='2026/01/15')=>
 const analyze=(history,incoming,opts={})=>C.analyze(book(H,history),book(M,incoming),{asOfDate:'2026-11-14',...opts});
 const get=(r,h)=>r.values[H.indexOf(h)];
 const unchangedExceptDates=(actual,source)=>H.forEach((h,c)=>{if(!['当前日期','上架时间（月）','生命周期'].includes(h))assert.deepEqual(actual[c],source[c],h);});
+const scooters='产品/电动代步车/电动代步车',wheelchairs='产品/轮椅/手动低靠背轮椅',lifts='产品/升降椅 移位机/升降椅 移位机';
+test('D55 keeps color, battery chemistry and capacity across markets; manual values and original rows win',()=>{
+ const incoming=[];
+ for(const [suffix,market] of [['XYSY','中国夕阳岁月'],['A','美国'],['Y','英国'],['E','欧洲']]){
+  for(const [color,label] of [['SV','银'],['RD','红'],['GN','绿']]){
+   for(const [battery,capacity] of [['L',6],['L',12],['L',20],['P',9]]){
+    const variant=`D55-${color}-${battery}-${capacity}AH`;
+    incoming.push([variant+'-'+suffix,'',variant+'-'+suffix,`D55标准${battery==='L'?'锂电':'铅酸'}版${capacity}AH${label}色老年代步车（${market}）`,'2026/01/01',scooters]);
+   }
+  }
+ }
+ const source=old('原记录',incoming[0][2],{物料分组:scooters,金蝶名称:incoming[0][3],型号:'原有型号',国家:'中国'});
+ const a=analyze([source],incoming),r=C.resolve(a);
+ unchangedExceptDates(r.rows[0].values,source);
+ assert.equal(r.pendingRows,0);assert.equal(r.canExport,true);assert.equal(r.rows.length,49);
+ for(const row of r.rows.slice(1)){
+  assert.deepEqual(row.values.slice(6,9),['老年代步车','D55','全新品']);
+  assert.deepEqual(row.values.slice(12,17),['九大产品线','代步车','代步车','代步车',row.code.split('-').slice(0,4).join('-')]);
+  assert.equal(get(row,'品牌'),row.code.endsWith('XYSY')?'夕阳岁月':'');
+ }
+ const edit=C.resolve(a,{[incoming[0][0]]:{型号:'手动型号'},[incoming[1][0]]:{型号:''}});
+ assert.equal(get(edit.rows[1],'型号'),'手动型号');assert.equal(get(edit.rows[2],'型号'),'');assert.equal(edit.pendingRows,1);
+});
+test('approved full SKU variants preserve combined capacity, PRO and color without needing history',()=>{
+ const cases=[
+  ['D74-A-GN-13.2AH-X','D74绿色6.6AH双锂手动折叠电动代步车',scooters,'D74','D74-GN-13.2AH','代步车'],
+  ['D74-E-GN-19.6AH-X','D74绿色6.6/13AH双锂手动折叠电动代步车',scooters,'D74','D74-GN-19.6AH','代步车'],
+  ['H46','H46美国三功能超低位护理床标准款','产品/护理床/电动护理床','H系列','H46','电动护理床'],
+  ['U32-CA-PP-C','自制U32手动轮椅（加拿大）',wheelchairs,'U32','U32-PP','手动轮椅'],
+  ['U12-CA-OG-C','自制U12运输轮椅（加拿大）',wheelchairs,'U12','U12-OG','手动轮椅'],
+  ['AX15-PRO-CA-OG-X','AX15PRO 升降椅（加拿大）',lifts,'AX15','AX15-PRO-OG','升降椅'],
+  ['AX35-PRO-CA-BE-X','AX35 PRO升降椅米色（加拿大）',lifts,'AX35','AX35-PRO-BE','升降椅'],
+  ['AX35-UK-BK-X-JD','AX35手推款升降椅（英国）-健达',lifts,'AX35','AX35-BK','升降椅']
+ ];
+ const r=C.resolve(analyze([old('参考','REF')],cases.map(([s,n,g])=>material(s,s,n,g))));
+ assert.equal(r.canExport,true);
+ cases.forEach(([, , ,series,variant,category],i)=>{
+  const row=r.rows[i+1];assert.deepEqual(['销售系列','型号','三级分类'].map(h=>get(row,h)),[series,variant,category]);
+ });
+});
+test('E61 kit is a bed accessory, tubes and scooter spray/weld parts are generic after-sales items',()=>{
+ const rows=[material('套装','E61-PJ-SBCXTZ','E61水泵冲洗套装','产品/其它非医疗类/其它类'),
+  material('管','','圆管38*3.0*6000','原材料/钢材/圆管-81之前有留空'),
+  ...['喷涂','焊接'].map(t=>material(t,'','D55代步车主车架'+t,'代步车'+t+'部件/车架模块'))];
+ const r=C.resolve(analyze([old('参考','REF')],rows));
+ assert.equal(r.canExport,true);assert.deepEqual(r.rows[1].values.slice(13,16),['配件','护理床配件','护理床配件']);
+ for(const row of r.rows.slice(2))assert.deepEqual(row.values.slice(12,17),['其他','售后配件','售后配件','售后配件','售后配件']);
+});
+test('unrelated, conflicting, returned and incomplete SKUs do not acquire confirmed finished product defaults',()=>{
+ const s='D55-SV-L-6AH-A',n='D55标准锂电版6AH银色老年代步车';
+ const rows=[material('空','',n,scooters),material('零','D55-SV-L-0AH-A',n,scooters),material('冲突',s,n.replace('锂电','铅酸'),scooters),
+  material('退回',s,'二手'+n,scooters),material('退回SKU','RE-'+s,n,scooters),material('换组',s,n,'其他分组'),
+  material('其他规格','U32-CA-W20-BK-C','U32手动轮椅',wheelchairs),['SKU冲突',s,'D55-RD-L-6AH-A',n,'2026/01/01',scooters]];
+ const r=C.resolve(analyze([old('参考','REF')],rows));
+ assert.equal(r.pendingRows,rows.length);assert.equal(r.canExport,false);
+ for(const row of r.rows.slice(1))assert.equal(get(row,'型号'),'');
+});
 test('explicit after-sales parts fill classifications without confirmation for existing and new rows',()=>{
  const families=[['护理床子零件','护理床配件'],['产品/售后包/轮椅售后包','轮椅车配件'],['助行器配件销售','助行器配件'],['产品/售后包/升降椅 移位机售后包','升降椅/移位机配件'],['防褥疮气床垫子零件','防褥疮气床垫配件'],['代步车涂装部件','电动代步车配件'],['标准件/垫片','售后配件']];
  for(const [group,category]of families){
