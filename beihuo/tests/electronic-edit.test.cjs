@@ -102,9 +102,26 @@ test('共享维度刷新电控不合并，手填字段随来源行保留',async(
   assert.deepEqual(Array.from(app.run('state.demandRows'), r=>[r.materialCode,r.supplierRemarks]),[['0001','第一条'],['0001','第二条']]);
 });
 
-test('电控导出均22列且交期后订单号为空白文本，预览不增列，数字格式及筛选完整',async()=>{
+test('电控按表头读取采购订单号，保留前导零，不混用 OA 备货号',async()=>{
+  const app=loadApp(),f=fixtures();
+  const source=[['采购订单号','物料编码','数量','供应商备注'],['000013','0001',1,'第一批']];
+  f.demand=record(source);
+  const [first]=await build(app,f);
+  assert.equal(first.purchaseOrderNo,'000013');assert.equal(first.oaProcessNo,'');
+  f.demand=record([[...source[0],'0A备货号'],[...source[1],'OA-01']]);
+  const [second]=await build(app,f);
+  assert.equal(second.purchaseOrderNo,'000013');assert.equal(second.oaProcessNo,'OA-01');
+  assert.equal(second.supplierRemarks,'第一批');
+});
+
+test('电控预览和两种导出均为22列，供应商备注后仅一列采购订单号，保留手填文本及空白',async()=>{
   const app=loadApp();app.context.rows=await build(app,fixtures([[1,'0001','甲','14.8V',1.2345,'pcs'],[2,'0002','乙','M2.5*5',0,'个']]));
-  app.context.rows[0].supplierDeliveryDate='2026-12-20';
+  app.run('state.demandRows=rows;applyB2bEdit(rows[0].rowId,"supplierDeliveryDate","2026-12-20")');
+  app.run('applyB2bEdit(rows[0].rowId,"supplierRemarks","分两次送");applyB2bEdit(rows[0].rowId,"purchaseOrderNo","000123")');
+  const preview=Array.from(app.run('getPreviewColumns()'),c=>c.label);
+  assert.deepEqual(preview.slice(14,18),['供应商反馈交期','供应商备注','采购订单号','要求货好时间']);
+  assert.equal(preview.filter(h=>h==='采购订单号').length,1);
+  assert.match(app.run('renderDemandTableRow(rows[0])'),/data-b2b-field="purchaseOrderNo"[^>]*value="000123"/);
   for(const split of [false,true]){
     const {workbook,sheetShapes}=app.run(`buildDetailWorkbook(rows,${split},ELECTRONIC_COLUMNS)`);
     const book=X.read(X.write(workbook,{type:'buffer',bookType:'xlsx'}),{cellNF:true});
@@ -112,14 +129,15 @@ test('电控导出均22列且交期后订单号为空白文本，预览不增列
     for(const [index,name] of book.SheetNames.entries()){
       const sheet=book.Sheets[name],data=X.utils.sheet_to_json(sheet,{header:1,defval:''});
       assert.equal(data[0].length,22);assert.equal(data[0][8],'规格型号');assert.equal(data[0][10],'单位');
-      assert.deepEqual(data[0].slice(14,17),['供应商反馈交期','采购订单号','供应商备注']);
+      assert.deepEqual(data[0],preview);
       assert.equal(sheet['!autofilter'].ref,`A1:V${data.length}`);
       assert.equal(sheetShapes[index].electronic,true);assert.equal(sheetShapes[index].columnCount,22);
-      assert.deepEqual(Array.from(sheetShapes[index].columns.slice(14,17),c=>c.key),['supplierDeliveryDate','purchaseOrderNo','supplierRemarks']);
+      assert.deepEqual(Array.from(sheetShapes[index].columns.slice(14,17),c=>c.key),['supplierDeliveryDate','supplierRemarks','purchaseOrderNo']);
       for(let r=2;r<=data.length;r++){
         assert.equal(sheet[`F${r}`].t,'s');assert.equal(sheet[`J${r}`].z,'0');
-        assert.equal(sheet[`P${r}`].v,'');assert.equal(sheet[`P${r}`].t,'s');assert.equal(sheet[`P${r}`].z,'@');
-        assert.equal(sheet[`P${r}`].f,undefined);
+        assert.equal(sheet[`P${r}`].v,r===2?'分两次送':'');
+        assert.equal(sheet[`Q${r}`].v,r===2?'000123':'');assert.equal(sheet[`Q${r}`].t,'s');assert.equal(sheet[`Q${r}`].z,'@');
+        assert.equal(sheet[`Q${r}`].f,undefined);
         assert.equal(sheet[`S${r}`].t,'n');assert.equal(sheet[`S${r}`].z,'0.00');
         if(sheet[`F${r}`].v==='0001'){
           assert.equal(sheet[`I${r}`].v,'14.8V');assert.equal(sheet[`K${r}`].v,'pcs');
@@ -131,8 +149,7 @@ test('电控导出均22列且交期后订单号为空白文本，预览不增列
         }
       }
     }
-    assert.equal(app.run('ELECTRONIC_COLUMNS.length'),21);
-    assert.equal(app.run('ELECTRONIC_COLUMNS.some(c=>c.key==="purchaseOrderNo")'),false);
+    assert.equal(app.run('B2B_COLUMNS.some(c=>c.key==="purchaseOrderNo")'),false);
     assert.equal(app.run('detailExportStyle(2,"electronicNumber",true)'),'10');
     assert.match(app.run('buildDetailWorkbookStylesXml()'), /numFmtId="2"/);
   }

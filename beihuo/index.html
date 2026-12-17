@@ -117,7 +117,7 @@
             <label for="b2bBulkRequiredReadyDate">要求货好时间<input id="b2bBulkRequiredReadyDate" type="text" data-b2b-bulk="requiredReadyDate" placeholder="YYYY-MM-DD" /></label>
             <button id="applyB2bBulkButton" class="secondary-button" type="button">批量补充空白</button>
           </div>
-          <p class="source-note" id="b2bEditHint" hidden>维度表优先，每条需求独立保留。业务字段可逐行修改；采购分工明细是否存在、起订量是否满足自动计算。批量填充仅补本类别全部明细的空白，跨分页生效。填写内容自动保存到当前浏览器，重新上传本类需求表会清空旧填写。</p>
+          <p class="source-note" id="b2bEditHint" hidden>批量填充跨页补空白。电控订单修改批量栏后再次点击，可更新上次批量填写的值，保留原表已有值和逐行填写的内容。维度表优先，每条需求独立保留。采购分工明细是否存在、起订量是否满足自动计算。填写内容自动保存到当前浏览器，重新上传本类需求表会清空旧填写。</p>
           <div class="source-note b2b-edit-warnings" id="b2bEditWarnings" role="status" aria-live="polite" hidden></div>
           <p class="source-note">交付天数填写非负整数，按填写当天（北京时间）＋天数计算供应商反馈交期；计算结果自动保存，刷新不顺延。交期也可用日历修改；清空天数保留已有交期。供应商备注紧随交期。四类正式下载：空白或由天数生成的交期使用“下载当天＋交付天数”公式，重新打开不顺延，显示为2026年12月18日；已有来源或手选交期保留。</p>
           <details id="materialCodeWarnings" class="source-note" hidden></details>
@@ -238,7 +238,7 @@
             <li>数量为“/”或空白的物料不参与本次分配，在导入说明中列出。零值保留，负数或异常数量需修正后下载；只剩序号的空行忽略。</li>
             <li>编码先匹配采购分工的备货OA物料编码，未找到再查正确物料编码。多个候选提示人工核对，不任取供应商。数量和交付天数显示整数，其余普通数值显示两位小数，保留原始精度。</li>
             <li>四类正式下载均可填写“交付天数”，空白或由天数生成的交期按固定的下载当天＋天数计算，显示为2026年12月18日；重新打开不顺延。常规、2B和配件使用L列，电控使用N列。来源已有或手选交期保留，也可直接覆盖公式填写日期。</li>
-            <li>电控导出表在“供应商反馈交期”后增加“采购订单号”，留空供填写。</li>
+            <li>电控部门订单的“采购订单号”紧跟“供应商备注”。已有编号从需求表读取，可逐行修改或留空，下载时按文本保留。</li>
           </ul>
         </section>
       </main>
@@ -247,6 +247,6 @@
     <script src="../vendor/xlsx.full.min.js?v=20260601-1"></script>
     <script src="../vendor/jszip.min.js?v=20260609-1"></script>
 
-    <script src="./file-library.js?v=allocation-quantity-integer-20261202"></script>
+    <script src="./file-library.js?v=electronic-order-no-20261217"></script>
   </body>
 </html>

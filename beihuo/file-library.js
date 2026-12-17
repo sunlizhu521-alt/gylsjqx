@@ -69,7 +69,8 @@ const B2B_COLUMNS = DETAIL_COLUMNS.filter(column => !["singaporeOrder", "purchas
   .map(column => ({ ...column, label: ({ materialName: "名称", oaProcessNo: "0A备货号", stockReason: "备注信息" })[column.key] || column.label }));
 const ELECTRONIC_COLUMNS = B2B_COLUMNS.flatMap(column => column.key === "materialName"
   ? [column, { key: "specification", label: "规格型号" }]
-  : column.key === "quantity" ? [column, { key: "unit", label: "单位" }] : [column]);
+  : column.key === "quantity" ? [column, { key: "unit", label: "单位" }]
+  : column.key === "supplierRemarks" ? [column, { key: "purchaseOrderNo", label: "采购订单号" }] : [column]);
 const B2B_READONLY = new Set(["materialCodeValid", "minimumOrderStatus"]);
 const B2B_BULK_KEYS = ["businessUnit", "applicant", "purchaseEntity", "oaProcessNo", "requiredReadyDate"];
 const TABLE_FIELD_ALIASES = {
@@ -814,7 +815,9 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
     if (hi < 0) continue;
     foundTable = true;
     const header = rows[hi];
-    const cols = buildColumnMapByAliases(header, {
+    // 采购订单号不能被 OA 备货号的“单号”别名误匹配。
+    const orderNoCol = electronic ? findExactHeaderColumnIndex(header, "采购订单号") : undefined;
+    const cols = buildColumnMapByAliases(header.map((value, i) => i === orderNoCol ? "" : value), {
       applicant: TABLE_FIELD_ALIASES.demandApplicant, businessUnit: ["事业部"],
       purchaseEntity: TABLE_FIELD_ALIASES.demandPurchaseEntity,
       oaProcessNo: ["0A备货号", "OA备货号", ...TABLE_FIELD_ALIASES.demandProcessNo],
@@ -831,6 +834,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
     cols.supplierRemarks = findExactHeaderColumnIndex(header, "供应商备注");
     cols.quantity = findDemandQuantityColumnIndex(header, cols);
     if (electronic) {
+      cols.purchaseOrderNo = orderNoCol;
       cols.quantity = findExactHeaderColumnIndex(header, "需求数量") ?? cols.quantity;
       if (isElectronicBomHeader(header)) {
         cols.oaMaterialCode = 1;
@@ -919,7 +923,7 @@ function refreshB2bRow(row) {
     deliveryDays: source.deliveryDays ?? "",
     supplierDeliveryDate: b2bDate(source.supplierDeliveryDate) || source.supplierDeliveryDate || "",
     supplierRemarks: source.supplierRemarks || "",
-    ...(row.categoryId === "electronic" ? { specification: source.specification || "", unit: source.unit || "" } : {}),
+    ...(row.categoryId === "electronic" ? { specification: source.specification || "", unit: source.unit || "", purchaseOrderNo: source.purchaseOrderNo || "" } : {}),
     quantity: source.quantity || "",
     minimumOrderQuantity: unique(moqValues, "value", "起订量") || "", productionCycle: unique(candidates, "productionCycle", "生产周期") || "",
   };
@@ -1025,6 +1029,7 @@ function applyB2bEdit(rowId, key, value, render = true) {
   const row = state.demandRows.find(item => item.rowId === rowId);
   if (!row) return;
   const text = String(value ?? "").trim();
+  if (row.overrides.bulkFilled) delete row.overrides.bulkFilled[key];
   Object.assign(row.overrides, key === "requiredReadyDate" ? { [key]: b2bDate(text) || text } : supplierEditValues(key, text));
   refreshB2bRow(row);
   saveCurrentDraft();
@@ -1033,10 +1038,15 @@ function applyB2bEdit(rowId, key, value, render = true) {
 
 function applyB2bBulk(values) {
   if (!usesRowEditor()) return;
+  const electronic = state.activeCategory === "electronic";
   for (const row of state.demandRows) {
     for (const key of B2B_BULK_KEYS) {
       const text = String(values[key] ?? "").trim();
-      if (text && !String(row[key] ?? "").trim()) row.overrides[key] = key === "requiredReadyDate" ? b2bDate(text) || text : text;
+      if (!text) continue;
+      // 只允许电控订单更新上次批量填入的单元格，逐行修改后不再联动。
+      if (String(row[key] ?? "").trim() && !(electronic && row.overrides.bulkFilled?.[key])) continue;
+      row.overrides[key] = key === "requiredReadyDate" ? b2bDate(text) || text : text;
+      if (electronic) (row.overrides.bulkFilled ??= {})[key] = true;
     }
     refreshB2bRow(row);
   }
@@ -1400,6 +1410,7 @@ async function applyChannelChoice(rowId, value, refresh = true) {
   const choice = context => ({ context, value: String(value ?? "").trim() });
   if (usesRowEditor()) {
     delete row.overrides.businessUnit;
+    if (row.overrides.bulkFilled) delete row.overrides.bulkFilled.businessUnit;
     row.overrides.channelChoice = choice(row.channelContext);
     refreshB2bRow(row);
   } else {
@@ -1584,7 +1595,9 @@ function renderShell() {
   const b2b = usesRowEditor();
   for (const element of [els.b2bBulkFields, els.b2bEditHint, els.b2bFieldSources]) if (element) element.hidden = !b2b;
   for (const element of [els.regularPurchaseEntityField, els.regularFieldSources]) if (element) element.hidden = b2b;
-  els.b2bBulkFields?.setAttribute("aria-label", currentCategory().label + "批量补充空白");
+  const bulkLabel = state.activeCategory === "electronic" ? "批量填充或更新" : "批量补充空白";
+  els.b2bBulkFields?.setAttribute("aria-label", currentCategory().label + bulkLabel);
+  if (els.applyB2bBulkButton) els.applyB2bBulkButton.textContent = bulkLabel;
   const ruleTitle = document.querySelector("#b2bFieldSourceTitle");
   if (ruleTitle) ruleTitle.textContent = currentCategory().label + "字段来源与编辑规则";
   const electronicRules = document.querySelector("#electronicRules");
@@ -2039,8 +2052,6 @@ function buildDetailWorkbook(rows, combined = false, columns = combined ? COMBIN
   const exportDate = getBeijingToday(), baseDate = `DATE(${exportDate.split("-").map(Number).join(",")})`;
   const electronic = columns === ELECTRONIC_COLUMNS, b2b = columns === B2B_COLUMNS || electronic;
   const regular = !b2b && state.activeCategory === "regular";
-  if (electronic) columns = columns.flatMap(column => column.key === "supplierDeliveryDate"
-    ? [column, { key: "purchaseOrderNo", label: "采购订单号" }] : [column]);
   // WPS saves its native row/column reading highlight in this boolean custom property.
   workbook.Custprops = { KSOReadingLayout: true };
   workbook.Workbook = { CalcPr: { calcMode: "auto", fullCalcOnLoad: true, forceFullCalc: true } };

@@ -122,6 +122,38 @@ test('渠道表校验表头，重复同值去重，空白及错误值不得作�
   assert.equal(app.run('resolveSalesChannel("甲","国内事业部",channels).businessUnit'), '国内事业部');
 });
 
+test('电控再次批量填充跨页更新，保留原值、人工编辑和采购订单号，刷新后仍可更新', async () => {
+  const cache = storage(), app = loadApp(cache), records = fixtures();
+  records[3] = record('demand-electronic', [
+    ['物料编码','数量','采购主体','采购订单号','供应商备注'],
+    ...Array.from({length:22}, (_,i)=>['0001',i+1,i===0?'主体甲':'','000'+i,'备注'+i]),
+  ], '需求');
+  await start(app, records);
+  const initial = {businessUnit:'部门甲',applicant:'经办甲',purchaseEntity:'主体甲',oaProcessNo:'OA-A',requiredReadyDate:'2026/12/20'};
+  app.context.initial = initial;
+  app.run('state.b2bBulkValues=initial;applyB2bBulk(initial)');
+  app.run('applyB2bEdit(state.demandRows[1].rowId,"purchaseEntity","主体丙");applyB2bEdit(state.demandRows[2].rowId,"oaProcessNo","人工编号")');
+  app.run('state.b2bBulkValues.purchaseEntity="主体乙";saveCurrentDraft()');
+  const reopened=loadApp(cache);await start(reopened,records);
+  const rows=reopened.run('state.demandRows');
+  assert.equal(rows[21].purchaseEntity,'主体甲','点击之前仅保存输入框');
+  reopened.run('state.filteredRows=state.demandRows.slice(0,1);applyB2bBulk(state.b2bBulkValues)');
+  assert.equal(rows[0].purchaseEntity,'主体甲','与初次批量值相同的源值保持不变');
+  assert.equal(rows[1].purchaseEntity,'主体丙');assert.equal(rows[2].purchaseEntity,'主体乙');
+  assert.equal(rows[21].purchaseEntity,'主体乙');assert.equal(rows[21].oaProcessNo,'OA-A');
+  reopened.run('applyB2bBulk({businessUnit:"部门乙",applicant:"经办乙",purchaseEntity:"",oaProcessNo:"OA-B",requiredReadyDate:"2026年12月25日"})');
+  assert.equal(rows[2].oaProcessNo,'人工编号');
+  assert.deepEqual([rows[21].businessUnit,rows[21].applicant,rows[21].purchaseEntity,rows[21].oaProcessNo,rows[21].requiredReadyDate],
+    ['部门乙','经办乙','主体乙','OA-B','2026-12-25']);
+  assert.equal(rows[21].purchaseOrderNo,'00021');assert.equal(rows[21].supplierRemarks,'备注21');
+});
+
+test('2B订单仍只批量填充空白', async () => {
+  const app=loadApp(storage());await start(app,fixtures('b2b'),'b2b');
+  app.run('applyB2bBulk({purchaseEntity:"甲"});applyB2bBulk({purchaseEntity:"乙"})');
+  assert.equal(app.run('state.demandRows[0].purchaseEntity'),'甲');
+});
+
 test('2B及电控填写逐格即时保存，刷新恢复空白、零值、精度及批量填写，不重复累计', async () => {
   for (const category of ['b2b', 'electronic']) {
     const cache = storage(), app = loadApp(cache), records = fixtures(category);
@@ -131,11 +163,13 @@ test('2B及电控填写逐格即时保存，刷新恢复空白、零值、精度
     // input alone must save, even if the page closes before blur/change.
     const input = { dataset: { b2bRow: app.run('state.demandRows[0].rowId'), b2bField: 'supplierRemarks' }, value: '保存的备注' };
     events.input({ type: 'input', target: { closest: selector => selector === '[data-b2b-field]' ? input : null } });
+    app.run('applyB2bEdit(state.demandRows[0].rowId,"purchaseOrderNo","0000123")');
     app.run('applyB2bEdit(state.demandRows[0].rowId,"sku","");applyB2bEdit(state.demandRows[0].rowId,"quantity","0");applyB2bEdit(state.demandRows[1].rowId,"quantity","1.2345");applyB2bEdit(state.demandRows[1].rowId,"supplierDeliveryDate","2026-12-25")');
     app.run('state.b2bBulkValues={purchaseEntity:"批量主体",oaProcessNo:"OA-001"};applyB2bBulk(state.b2bBulkValues)');
     const restored = loadApp(cache); await start(restored, records, category);
     const rows = restored.run('state.demandRows');
     assert.equal(rows.length, 2); assert.equal(rows[0].supplierRemarks, '保存的备注'); assert.equal(rows[0].sku, '');
+    assert.equal(rows[0].purchaseOrderNo, category === 'electronic' ? '0000123' : undefined);
     assert.equal(rows[0].quantityNumber, 0); assert.equal(rows[1].quantityNumber, 1.2345);
     assert.equal(rows[1].supplierDeliveryDate, '2026-12-25'); assert.equal(rows[1].purchaseEntity, '批量主体');
     assert.equal(restored.run('state.b2bBulkValues.oaProcessNo'), 'OA-001');
