@@ -9,21 +9,57 @@ function harness(crypto = require('node:crypto').webcrypto) {
     if (!elements.has(id)) elements.set(id, {value:'', disabled:false, classList:{add(){},remove(){}}});
     return elements.get(id);
   };
-  const ctx = vm.createContext({ContractCore:{text:v=>String(v??'')}, XLSX:X, JSZip:Zip, crypto,
+  const ctx = vm.createContext({ContractCore:require('../contract-core.js'), XLSX:X, JSZip:Zip, crypto,
+    localStorage: {getItem:()=>null},
     window:{}, ArrayBuffer, Uint8Array, URL, location:{href:'https://example.test/contract.html'},
     document:{addEventListener(){},getElementById:element}});
   const source = fs.readFileSync(require.resolve('../contract-tool.js'),'utf8').replace(/\}\)\(\);\s*$/, `
     // Exercise real upload/validation logic; rendering is not part of this unit test.
-    invalidateOutput = updateAll = restoreMapping = updateAutomaticOutputName = () => {};
+    invalidateOutput = updateAll = updateAutomaticOutputName = () => {};
     analyzeOrder = () => { state.order = {rows:[],headers:[]}; };
     parseXlsx = () => {};
-    window.api = {loadOrder, loadTemplate, parsePdfDocument, state, uploadsPending};
+    window.api = {loadOrder, loadTemplate, parsePdfDocument, state, uploadsPending, analyzeOrderSection,
+      ensureBusinessMappings, detailValue, mappingPayload, restoreMapping, localStorage};
   })();`);
   vm.runInContext(source,ctx);
   return {...ctx.window.api, element};
 }
 function bytes() { const b=X.utils.book_new(); X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['编码'],['001']]),'明细'); return X.write(b,{type:'array',bookType:'xlsx'}); }
 const file = (name, data) => ({name,size:1024,arrayBuffer:()=>Promise.resolve(data)});
+
+test('合同备注默认逐行填 /，不影响从订单备注提取交货时间，手选来源后可恢复', () => {
+  const h = harness(), {state} = h;
+  state.order = h.analyzeOrderSection([
+    ['序号','物料编码','物料名称','数量','备注'],
+    [1,'M1','甲',2,'2026/12/10 23:59:59'],
+    [2,'M2','乙',3,'2026/12/12 00:00:00'],
+    ['交货时间','详见备注'],
+  ],[],0,100);
+  const rows = [['序号','物料编码','备注'],['1','','模板示例']].map((values,i)=>({
+    rowKey:'x:'+i, cells:values.map((value,cellIndex)=>({id:i+'-'+cellIndex,rowKey:'x:'+i,cellIndex,value})),
+  }));
+  state.templateModel = {type:'xlsx',rows,targets:rows.flatMap(r=>r.cells)};
+  state.templateType = 'xlsx'; state.fingerprint = 'test';
+  const remarks = () => {
+    h.ensureBusinessMappings();
+    return Array.from(state.order.rows,(r,i)=>h.detailValue(state.mappings['1-2'],r,i));
+  };
+  assert.deepEqual(remarks(),['/','/']);
+  assert.equal(state.fieldSelections.deliveryTime,'备注');
+  assert.equal(state.fieldStrategies.deliveryTime,'merge');
+  const old = {...h.mappingPayload(),version:2,fieldSelections:{remark:'备注',materialCode:'物料名称'}};
+  h.localStorage.getItem=()=>JSON.stringify(old);
+  h.restoreMapping();
+  assert.deepEqual(remarks(),['/','/']);
+  assert.equal(state.fieldSelections.materialCode,'物料名称');
+  state.fieldSelections.remark='备注';
+  const saved=JSON.stringify(h.mappingPayload());
+  h.localStorage.getItem=()=>saved;
+  h.restoreMapping();
+  assert.deepEqual(remarks(),['2026/12/10','2026/12/12']);
+  assert.equal(h.detailValue(state.mappings['1-2'],{备注:0},0),'0');
+  assert.equal(h.detailValue(state.mappings['1-2'],{备注:'  '},0),'/');
+});
 
 for (const kind of ['Order','Template']) for (const failure of [false,true]) test(`${kind}: 最后选择优先，旧文件${failure?'失败':'成功'}不能覆盖新文件`, async () => {
   const h=harness(), slow=deferred(), old=h['load'+kind](file('旧.xlsx',slow.promise));

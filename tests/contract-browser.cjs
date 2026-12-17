@@ -118,7 +118,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.equal(await page.locator('[data-field-key="materialCode"] option').allTextContents().then(items => items.includes('采购合同')), false);
     assert.equal(await page.locator('[data-field-key="sequence"]').inputValue(), '@sequence');
     assert.equal(await page.locator('[data-field-key="sequence"]').isDisabled(), true);
-    for (const [key, field] of [['materialCode', '物料编码'], ['materialName', '物料名称'], ['specification', '规格型号'], ['sku', 'SKU'], ['unit', '单位'], ['quantity', '数量'], ['taxUnitPrice', '含税单价 (元)'], ['taxAmount', '@line-amount'], ['remark', '备注'], ['deliveryTime', '交货时间（右侧内容）'], ['contractNumber', '合同编号（右侧内容）']]) {
+    for (const [key, field] of [['materialCode', '物料编码'], ['materialName', '物料名称'], ['specification', '规格型号'], ['sku', 'SKU'], ['unit', '单位'], ['quantity', '数量'], ['taxUnitPrice', '含税单价 (元)'], ['taxAmount', '@line-amount'], ['remark', '@slash'], ['deliveryTime', '交货时间（右侧内容）'], ['contractNumber', '合同编号（右侧内容）']]) {
       assert.equal(await page.locator(`[data-field-key="${key}"]`).inputValue(), field);
     }
     assert.equal(await page.locator('[data-business-key="signDate"] strong').innerText(), '甲方签署日期');
@@ -272,7 +272,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       const doc = new DOMParser().parseFromString(xml, 'application/xml'), ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
       return [...doc.getElementsByTagNameNS(ns, 'tr')].slice(1, 3).map(row => [...row.children].filter(cell => cell.localName === 'tc').map(cell => [...cell.getElementsByTagNameNS(ns, 't')].map(node => node.textContent).join('')));
     }, generatedXml);
-    assert.deepEqual(generatedDetailValues.map(row => [row[3], row[5], row[9]]), [['A型', '/', '0'], ['B型', '/', '/']], '明细空白补斜杠，零值和已有内容保留');
+    assert.deepEqual(generatedDetailValues.map(row => [row[3], row[5], row[9]]), [['A型', '/', '/'], ['B型', '/', '/']], '每行备注默认填斜杠，不带入原订单备注');
     const preservedWord = await page.evaluate(async ({ bytes, output }) => {
       const zip = await JSZip.loadAsync(new Uint8Array(bytes));
       const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -476,7 +476,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.equal(generatedCells.contractNumber, '合同编号：');
     assert.equal(generatedCells.outsideCode, undefined, '编号不得写到表格外');
     assert.deepEqual(generatedCells.details, [1, '产品A', 2, 2, '产品B', 3, '合计']);
-    assert.deepEqual(generatedCells.blankDetails.map(String), ['0', '/', '/', '/']);
+    assert.deepEqual(generatedCells.blankDetails.map(String), ['/', '/', '/', '/']);
     assert.equal(generatedCells.totalLower, '人民币小写：81.00元');
     assert.equal(generatedCells.totalUpper, '人民币大写：捌拾壹圆整');
     assert.deepEqual(generatedCells.hiddenTotalCells, ['', '']);

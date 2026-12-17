@@ -596,6 +596,8 @@
   }
 
   function bestOrderHeader(definition) {
+    // 仅改变合同明细的默认写入值，解析订单时仍需从备注读取“详见备注”的交货时间。
+    if (definition.key === 'remark') return '@slash';
     return bestOrderHeaderFrom(definition, state.order.headers, state.order.rightSideFields);
   }
 
@@ -755,9 +757,10 @@
       const selection = state.fieldSelections[definition.key] || '', binding = state.templateBindings[definition.key];
       const values = selection && selection !== '@sequence' ? C.distinctValues(state.order.rows, selection) : [];
       const conflict = definition.key !== 'contractNumber' && definition.kind === 'single' && values.length > 1;
+      const defaultOption = definition.key === 'remark' ? `<option value="@slash" ${selection === '@slash' ? 'selected' : ''}>默认填 /</option>` : '';
       const options = definition.key === 'contractNumber' ? `<option value="${esc(selection)}">固定留空（清除模板原编号）</option>` : definition.automatic
         ? `<option value="${definition.automatic}">${esc(definition.automaticLabel)}</option>`
-        : `<option value="">不填写</option>${state.order.headers.map(header => `<option value="${esc(header)}" ${header === selection ? 'selected' : ''}>${esc(header)}</option>`).join('')}`;
+        : `<option value="">不填写</option>${defaultOption}${state.order.headers.map(header => `<option value="${esc(header)}" ${header === selection ? 'selected' : ''}>${esc(header)}</option>`).join('')}`;
       const inputControl = definition.manualInput === 'date'
         ? `<input class="business-field-select business-date-input" type="date" data-manual-key="${definition.key}" value="${esc(state.manualValues?.[definition.key] || '')}" aria-label="请选择${esc(definition.label)}" />`
         : `<select class="business-field-select" data-field-key="${definition.key}" ${definition.automatic || definition.key === 'contractNumber' ? 'disabled' : ''} aria-label="${esc(definition.label)}对应订单列">${options}</select>`;
@@ -2082,6 +2085,7 @@
     return match ? `${match[1]}年${Number(match[2])}月${Number(match[3])}日` : C.text(value);
   }
   function detailValue(mapping, record, index) {
+    if (mapping.field === '@slash') return '/';
     const value = mapping.field === '@line-amount' ? calculatedAmount(record) : mapping.field === '@sequence' ? String(index + 1) : C.text(record[mapping.field]);
     return C.text(value).trim() ? value : '/';
   }
@@ -2139,14 +2143,16 @@
   }
 
   function mappingPayload() {
-    return { version: 2, fingerprint: state.fingerprint, templateType: state.templateType, templateSheet: state.templateSheet || '', fieldSelections: state.fieldSelections, fieldStrategies: state.fieldStrategies };
+    return { version: 3, fingerprint: state.fingerprint, templateType: state.templateType, templateSheet: state.templateSheet || '', fieldSelections: state.fieldSelections, fieldStrategies: state.fieldStrategies };
   }
 
-  function applyMappingPayload(payload) {
-    if (payload?.version !== 2 || payload.fingerprint !== state.fingerprint || payload.templateType !== state.templateType || (payload.templateSheet || '') !== (state.templateSheet || '')) throw new Error('映射文件与当前合同模板不完全一致');
+  function applyMappingPayload(payload, fromCache = false) {
+    if (![2, 3].includes(payload?.version) || payload.fingerprint !== state.fingerprint || payload.templateType !== state.templateType || (payload.templateSheet || '') !== (state.templateSheet || '')) throw new Error('映射文件与当前合同模板不完全一致');
     const fields = new Set(state.order?.headers || []), selections = {};
     for (const definition of ACTIVE_FIELDS) {
       const value = payload.fieldSelections?.[definition.key];
+      // 旧缓存会自动选中同名备注列。保留自定义映射和主动导入的方案。
+      if (fromCache && payload.version === 2 && definition.key === 'remark' && value === bestOrderHeaderFrom(definition, state.order?.headers)) continue;
       if (definition.automatic) selections[definition.key] = definition.automatic;
       else if (fields.has(value)) selections[definition.key] = value;
     }
@@ -2156,7 +2162,7 @@
   function mappingKey() { return state.fingerprint ? `gylsjqx-contract-mapping:${state.fingerprint}:${state.templateSheet || 'docx'}` : ''; }
   function saveMapping() { try { const key = mappingKey(); if (key) localStorage.setItem(key, JSON.stringify(mappingPayload())); } catch (_) {} }
   function restoreMapping() {
-    try { const key = mappingKey(), raw = key && localStorage.getItem(key); if (raw) applyMappingPayload(JSON.parse(raw)); }
+    try { const key = mappingKey(), raw = key && localStorage.getItem(key); if (raw) applyMappingPayload(JSON.parse(raw), true); }
     catch (_) { state.mappings = {}; state.detailRow = ''; state.fieldSelections = {}; state.fieldStrategies = {}; state.mappingSignature = ''; }
   }
 
