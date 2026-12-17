@@ -2,6 +2,48 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../contract-core.js');
 
+test('金蝶采购订单按单据编号多选，原序保留明细，仅核对选中行的价税合计', () => {
+  const list = C.purchaseOrderList([
+    ['采购订单'],
+    ['单据编号','供应商','采购组织','物料编码','采购数量','含税单价','价税合计','OA备货流程号'],
+    ['001','甲','A','M1',2,1.5,3,'OA1'],
+    ['002','乙','B','M2',1,8,8,'OA2'],
+    ['003','甲','A','M3',1,0,0,'OA3'],
+    ['001','甲','A','M1',2,1.5,3,'OA1'],
+    ['','甲','A','M4',1,20,20,'OA4'],
+    ['合计','','','',7,'',34],
+  ]);
+  assert.deepEqual(list.items.map(i => [i.id,i.count]), [['001',2],['002',1],['003',1]]);
+  assert.deepEqual(list.missing,[7]);
+  assert.equal(C.selectPurchaseOrders(list,new Set()),null);
+  const selected = C.selectPurchaseOrders(list,new Set(['003','001']));
+  assert.deepEqual(selected.ids,['001','003']);
+  assert.deepEqual(selected.rows.map(r=>r._row),[3,5,6]);
+  assert.equal(selected.sourceTotals.lower,'6.00');
+  assert.deepEqual(selected.warnings,[]);
+  selected.rows[0].采购数量=50;
+  assert.equal(list.table.rows[0].采购数量,2);
+  assert.match(C.selectPurchaseOrders(list,new Set(['001','002'])).warnings[0],/供应商或采购组织/);
+  assert.equal(C.purchaseOrderList([['单据编号','CGDD1'],['物料编码','数量'],['001',1]]),null);
+});
+
+test('采购订单只限制所选明细行数，异常核对金额提示来源行', () => {
+  const header = ['采购订单号','物料名称','数量','价税合计'];
+  assert.throws(()=>C.purchaseOrderList([header,['/','商品',2,1]]),/未找到有效采购订单号/);
+  const list = C.purchaseOrderList([header,['PO1','商品',1,'错误'],...Array(1000).fill(['PO2','商品',1,2])]);
+  assert.match(C.selectPurchaseOrders(list,new Set(['PO1'])).warnings[0],/价税合计 第 2 行/);
+  assert.equal(C.selectPurchaseOrders(list,new Set(['PO2'])).rows.length,1000);
+  assert.throws(()=>C.selectPurchaseOrders(list,new Set(['PO2','PO1'])),/1000/);
+});
+
+test('合同备注只合并连续同号的备货 OA，空白、占位符和普通备注保持分行', () => {
+  for (const field of ['OA备货流程号','备货OA号','备货0A流程编号','OA备货号']) {
+    const rows=['001','001 ','002','001','','','/','/','003','003','003'].map(v=>({[field]:v,备注:v}));
+    assert.deepEqual(C.stockOaRuns(rows,field),[{start:0,end:1},{start:8,end:10}]);
+    assert.deepEqual(C.stockOaRuns(rows,'备注'),[]);
+  }
+});
+
 test('订单表头和明细解析保留原始顺序', () => {
   const result = C.analyzeMatrix([
     ['', ''],

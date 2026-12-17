@@ -19,7 +19,8 @@ function harness(crypto = require('node:crypto').webcrypto) {
     analyzeOrder = () => { state.order = {rows:[],headers:[]}; };
     parseXlsx = () => {};
     window.api = {loadOrder, loadTemplate, parsePdfDocument, state, uploadsPending, analyzeOrderSection,
-      ensureBusinessMappings, detailValue, mappingPayload, restoreMapping, localStorage};
+      ensureBusinessMappings, detailValue, mappingPayload, restoreMapping, localStorage,
+      prepareOrderDetails, stockRemarkPlan, contractTotals};
   })();`);
   vm.runInContext(source,ctx);
   return {...ctx.window.api, element};
@@ -27,7 +28,37 @@ function harness(crypto = require('node:crypto').webcrypto) {
 function bytes() { const b=X.utils.book_new(); X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['编码'],['001']]),'明细'); return X.write(b,{type:'array',bookType:'xlsx'}); }
 const file = (name, data) => ({name,size:1024,arrayBuffer:()=>Promise.resolve(data)});
 
-test('合同备注默认逐行填 /，不影响从订单备注提取交货时间，手选来源后可恢复', () => {
+test('金蝶明细默认使用备货 OA 号作为备注，单位默认 /，兼容旧缓存及手动选择采购单位', () => {
+  const C=require('../contract-core.js'), h=harness(), {state}=h;
+  const list=C.purchaseOrderList([
+    ['单据编号','OA备货流程号','物料编码','采购单位','采购数量','含税单价','交货日期','备注'],
+    ['PO1','OA1','M1','箱',2,3.75,'2026/12/10 00:00:00','说明'],
+    ['PO1','OA1','M2','个',1,4,'2026/12/11 00:00:00','说明'],
+    ['PO2','','M3','件',1,9,'2026/12/12 00:00:00','说明'],
+  ]);
+  state.order=h.prepareOrderDetails(C.selectPurchaseOrders(list,new Set(['PO1','PO2'])));
+  const rows=[['序号','物料编码','单位','备注'],['1','','件','示例']].map((values,i)=>({
+    rowKey:'x:'+i,cells:values.map((value,cellIndex)=>({id:i+'-'+cellIndex,rowKey:'x:'+i,cellIndex,value})),
+  }));
+  state.templateModel={type:'xlsx',rows,targets:rows.flatMap(r=>r.cells)};
+  state.templateType='xlsx'; state.fingerprint='test';
+  const old={...h.mappingPayload(),version:3,fieldSelections:{unit:'采购单位',remark:'@slash'}};
+  h.localStorage.getItem=()=>JSON.stringify(old);
+  h.restoreMapping(); h.ensureBusinessMappings();
+  assert.equal(state.fieldSelections.remark,'OA备货流程号');
+  assert.equal(state.fieldSelections.unit,'@slash');
+  assert.equal(state.fieldStrategies.deliveryTime,'merge');
+  assert.equal(h.contractTotals().lower,'20.50');
+  const plan=h.stockRemarkPlan(state.order.rows,Object.entries(state.mappings));
+  assert.equal(plan.id,'1-3');
+  assert.deepEqual(Array.from(plan.markers),['restart','continue']);
+  assert.equal(h.detailValue(state.mappings['1-3'],state.order.rows[2],2),'/');
+  state.fieldSelections.unit='采购单位'; state.fieldSelections.remark='备注'; h.ensureBusinessMappings();
+  assert.equal(h.detailValue(state.mappings['1-2'],state.order.rows[0],0),'箱');
+  assert.equal(h.stockRemarkPlan(state.order.rows,Object.entries(state.mappings)),null);
+});
+
+test('无备货 OA 时备注默认逐行填 /，不影响从订单备注提取交货时间，手选来源后可恢复', () => {
   const h = harness(), {state} = h;
   state.order = h.analyzeOrderSection([
     ['序号','物料编码','物料名称','数量','备注'],

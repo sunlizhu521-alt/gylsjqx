@@ -6,7 +6,7 @@
   <title>合同生成｜供应链数据清洗</title>
   <meta name="description" content="在浏览器本地解析订单并填写用户上传的 Word 或 Excel 合同模板。" />
   <link rel="stylesheet" href="styles-merge14.css?v=tools-cleanup-20261027-38" />
-  <link rel="stylesheet" href="contract.css?v=14" />
+  <link rel="stylesheet" href="contract.css?v=15" />
 </head>
 <body>
   <header class="app-header">
@@ -59,7 +59,7 @@
         <div class="contract-upload-grid">
           <label class="contract-upload" id="orderDrop">
             <span class="upload-number">1</span>
-            <strong>需要打印的订单明细</strong>
+            <strong>金蝶采购订单或套打订单</strong>
             <small>支持 .xlsx、.xls、.csv，最大 20 MB</small>
             <em id="orderFileName">点击选择订单文件</em>
             <input id="orderFile" type="file" accept=".xlsx,.xls,.csv" />
@@ -77,6 +77,17 @@
           <label id="templateSheetLabel" hidden>合同 Sheet<select id="templateSheet" disabled></select></label>
           <div class="contract-file-summary" id="fileSummary">等待上传订单和合同模板</div>
         </div>
+        <section class="order-picker" id="orderPicker" aria-labelledby="orderPickerTitle" hidden>
+          <div class="order-picker-bar">
+            <strong id="orderPickerTitle">采购订单号</strong>
+            <span id="orderSelectionCount" aria-live="polite"></span>
+            <button class="ghost-button" type="button" id="selectAllOrders">全选</button>
+            <button class="ghost-button" type="button" id="clearSelectedOrders">清空选择</button>
+          </div>
+          <div class="order-options" id="orderOptions"></div>
+          <small>可多选，所选订单按原表顺序生成一份合同。单位默认填 /，相邻相同的备货 OA 号在备注列合并显示。</small>
+          <div id="orderSelectionNote" role="status"></div>
+        </section>
         <div class="contract-status" id="contractStatus" role="status" aria-live="polite"></div>
       </section>
 
@@ -137,7 +148,7 @@
   <script src="vendor/xlsx.full.min.js"></script>
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/pdf-lib.min.js"></script>
-  <script src="contract-core.js?v=9"></script>
-  <script src="contract-tool.js?v=51"></script>
+  <script src="contract-core.js?v=10"></script>
+  <script src="contract-tool.js?v=52"></script>
 </body>
 </html>

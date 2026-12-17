@@ -118,7 +118,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.equal(await page.locator('[data-field-key="materialCode"] option').allTextContents().then(items => items.includes('采购合同')), false);
     assert.equal(await page.locator('[data-field-key="sequence"]').inputValue(), '@sequence');
     assert.equal(await page.locator('[data-field-key="sequence"]').isDisabled(), true);
-    for (const [key, field] of [['materialCode', '物料编码'], ['materialName', '物料名称'], ['specification', '规格型号'], ['sku', 'SKU'], ['unit', '单位'], ['quantity', '数量'], ['taxUnitPrice', '含税单价 (元)'], ['taxAmount', '@line-amount'], ['remark', '@slash'], ['deliveryTime', '交货时间（右侧内容）'], ['contractNumber', '合同编号（右侧内容）']]) {
+    for (const [key, field] of [['materialCode', '物料编码'], ['materialName', '物料名称'], ['specification', '规格型号'], ['sku', 'SKU'], ['unit', '@slash'], ['quantity', '数量'], ['taxUnitPrice', '含税单价 (元)'], ['taxAmount', '@line-amount'], ['remark', '@slash'], ['deliveryTime', '交货时间（右侧内容）'], ['contractNumber', '合同编号（右侧内容）']]) {
       assert.equal(await page.locator(`[data-field-key="${key}"]`).inputValue(), field);
     }
     assert.equal(await page.locator('[data-business-key="signDate"] strong').innerText(), '甲方签署日期');
@@ -707,6 +707,37 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     await page.waitForFunction(() => document.querySelector('#orderFileName').textContent === 'GBK编码订单.csv');
     assert.equal(await page.locator('[data-field-key="materialName"]').inputValue(), '物料名称');
     assert.match(await page.locator('#fileSummary').innerText(), /￥31\.00/);
+
+    const kingdee = [
+      '单据编号,物料编码,物料名称,采购数量,采购单位,含税单价,价税合计,交货日期,OA备货流程号',
+      'PO1,M1,商品甲,2,套,1.5,3,2026/12/18,MDST-A',
+      'PO1,M2,商品乙,1,件,7,7,2026/12/18,MDST-A',
+      'PO2,M3,商品丙,1,个,8,8,2026/12/20,MDST-B',
+    ].join('\n');
+    await page.locator('#orderFile').setInputFiles({ name:'金蝶采购订单.csv', mimeType:'text/csv', buffer:Buffer.from(kingdee) });
+    await page.waitForSelector('#orderPicker');
+    assert.equal(await page.locator('#orderOptions input:checked').count(), 0);
+    assert.equal(await page.locator('#generateContract').isDisabled(), true);
+    await page.locator('#orderOptions input[value="PO1"]').check();
+    assert.match(await page.locator('#fileSummary').innerText(), /2行.*￥10\.00/);
+    assert.equal(await page.locator('[data-field-key="unit"]').inputValue(), '@slash');
+    assert.equal(await page.locator('[data-field-key="remark"]').inputValue(), 'OA备货流程号');
+    await page.locator('#selectAllOrders').click();
+    assert.match(await page.locator('#fileSummary').innerText(), /3行.*￥18\.00/);
+    await page.locator('#confirmGenerate').check();
+    await page.locator('#generateContract').click();
+    await page.waitForSelector('#resultStage:not([hidden])');
+    await page.locator('#confirmExport').check();
+    const kingdeeDownload = page.waitForEvent('download');
+    await page.locator('#downloadContract').click();
+    const kingdeePath = path.join(out,'kingdee.docx');
+    await (await kingdeeDownload).saveAs(kingdeePath);
+    const xml = await page.evaluate(async bytes => (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string'), Array.from(await fs.readFile(kingdeePath)));
+    assert.equal((xml.match(/MDST-A/g) || []).length, 1);
+    assert.match(xml, /<w:vMerge w:val="restart"[^>]*>.*MDST-A.*<w:vMerge w:val="continue"[^>]*>.*MDST-B/s);
+    await page.locator('#clearSelectedOrders').click();
+    assert.equal(await page.locator('#resultStage').isHidden(), true);
+    assert.equal(await page.locator('#downloadContract').isDisabled(), true);
     assert.deepEqual(errors, []);
     assert.deepEqual(consoleErrors.filter(message => !message.includes('Failed to load resource: the server responded with a status of 404')), []);
     assert.deepEqual(httpErrors, []);

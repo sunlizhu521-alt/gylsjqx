@@ -215,6 +215,72 @@
     return cleanHeader(value).toUpperCase().replace(/[^A-Z0-9\u4e00-\u9fff]/g, '');
   }
 
+  function isStockOa(header) {
+    return /^(?:备货OA(?:流程)?(?:号|编号|编码)?|OA备货(?:流程)?(?:号|编号|编码)?)$/.test(normalizeLabel(header).replace(/0A/g, 'OA'));
+  }
+
+  // 套打订单的编号在表头上方，只有编号、数量和物料同处一行表头时才按清单读取。
+  function purchaseOrderList(matrix) {
+    const headers = matrix[findHeaderIndex(matrix)] || [];
+    const column = (...aliases) => cleanHeader(aliases.map(alias => headers.find(h => normalizeLabel(h) === alias)).find(Boolean));
+    const number = column('单据编号', '采购订单号', '采购单号', '订单编号');
+    const quantity = column('采购数量', '订单数量', '数量');
+    if (!number || !quantity || !column('物料编码', '物料名称', '产品编码', '商品编码', 'SKU')) return null;
+    const supplier = column('供应商', '供应商名称'), buyer = column('采购组织', '采购主体');
+    const amount = column('价税合计', '含税总金额', '含税金额');
+    const table = analyzeMatrix(matrix, Infinity);
+    const groups = new Map(), missing = [];
+    table.rows = table.rows.filter(row => {
+      const id = text(row[number]).trim();
+      const first = firstNonEmptyCell(table.headers.map(header => row[header]));
+      if (SECTION_FOOTER_PATTERN.test(id) || SECTION_TOTAL_PATTERN.test(first) || SECTION_FOOTER_PATTERN.test(first)) return false;
+      if (!id || id === '/') { missing.push(row._row); return false; }
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(row);
+      return true;
+    });
+    if (!groups.size) throw new Error(`未找到有效采购订单号，请检查“${number}”列`);
+    const items = Array.from(groups, ([id, rows]) => ({
+      id, count: rows.length, supplier: distinctValues(rows, supplier).join('、'),
+      buyer: distinctValues(rows, buyer).join('、'),
+    }));
+    return { table, items, missing, number, quantity, amount, supplier, buyer };
+  }
+
+  function selectPurchaseOrders(list, selected) {
+    const { table, number, quantity, amount, supplier, buyer } = list;
+    const ids = list.items.map(item => item.id).filter(id => selected.has(id));
+    if (!ids.length) return null;
+    const included = new Set(ids);
+    const rows = table.rows.filter(row => included.has(text(row[number]).trim()));
+    if (rows.length > 1000) throw new Error('所选订单明细超过 1000 行，请减少勾选的订单。');
+    const warnings = [];
+    if (distinctValues(rows, supplier).length > 1 || distinctValues(rows, buyer).length > 1) {
+      warnings.push('所选订单涉及不同供应商或采购组织，请核实合同双方，建议分别生成。');
+    }
+    const sourceTotals = {};
+    if (amount) {
+      try { sourceTotals.lower = sumAmountField(rows, amount).lower; }
+      catch (error) { warnings.push(error.message); }
+    }
+    return { headers: table.headers.slice(), rows: rows.map(row => ({...row})), ids, sectionCount: ids.length,
+      sourceTotals, warnings, rightSideFields: { contractNumber: number, quantity } };
+  }
+
+  // 只合并连续、非空、同号的备货 OA，不合并普通备注或占位符。
+  function stockOaRuns(rows, field) {
+    const runs = [];
+    if (!isStockOa(field)) return runs;
+    for (let start = 0; start < rows.length;) {
+      const value = text(rows[start][field]).trim();
+      let end = start;
+      while (end + 1 < rows.length && text(rows[end + 1][field]).trim() === value) end++;
+      if (end > start && value && !/^[/／—-]+$/.test(value)) runs.push({ start, end });
+      start = end + 1;
+    }
+    return runs;
+  }
+
   function extractAdjacentLabelValues(matrix, aliasesByKey, mergedRanges = [], excludedRowIndexes = []) {
     const definitions = Object.entries(aliasesByKey || {}).map(([key, aliases]) => ({
       key,
@@ -465,6 +531,10 @@
     splitOrderSections,
     combineSourceTotals,
     analyzeMatrix,
+    isStockOa,
+    purchaseOrderList,
+    selectPurchaseOrders,
+    stockOaRuns,
     extractAdjacentLabelValues,
     distinctValues,
     selectDetailRows,

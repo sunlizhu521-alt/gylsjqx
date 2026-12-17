@@ -33,6 +33,17 @@
 .contract-status { min-height:22px; margin-top:12px; color:var(--muted); line-height:1.55; white-space:pre-wrap; }
 .contract-status.error { color:#b42318; }
 .contract-status.success { color:#12843b; }
+.order-picker { margin-top:16px; padding:14px; border:1px solid var(--line); border-radius:8px; background:var(--surface-2); }
+.order-picker-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.order-picker-bar span { margin-right:auto; font-size:.84rem; color:var(--muted); }
+.order-picker-bar button { min-height:32px; padding:5px 12px; font-size:.82rem; }
+.order-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr)); gap:8px; margin:10px 0; max-height:260px; overflow:auto; }
+.order-options label { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:4px 9px; padding:10px 12px; cursor:pointer; border:1px solid var(--line-strong); border-radius:7px; background:var(--surface-solid); overflow-wrap:anywhere; font-size:.9rem; }
+.order-options input { margin:0; width:16px; height:16px; accent-color:var(--blue); }
+.order-options label:has(:checked) { border-color:var(--blue); background:var(--blue-soft); }
+.order-options small { grid-column:2/-1; }
+.order-picker small,.order-options span { color:var(--muted); font-size:.8rem; line-height:1.5; }
+#orderSelectionNote:not(:empty) { margin-top:8px; color:#a64a08; font-size:.88rem; }
 .mapping-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .mapping-import { position:relative; display:inline-flex; align-items:center; cursor:pointer; }
 .mapping-import input { position:absolute; inset:0; opacity:0; cursor:pointer; }

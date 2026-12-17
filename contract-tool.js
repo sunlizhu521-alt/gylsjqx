@@ -37,7 +37,7 @@
     { key: 'materialName', label: '物料名称', aliases: ['名称', '物料名称', '物料', '产品名称', '商品名称', '品名'], kind: 'detail' },
     { key: 'specification', label: '规格型号', aliases: ['规格型号', '规格', '型号'], kind: 'detail' },
     { key: 'sku', label: 'SKU', aliases: ['SKU', 'SKU编码'], kind: 'detail' },
-    { key: 'unit', label: '单位', aliases: ['单位', '计量单位'], kind: 'detail' },
+    { key: 'unit', label: '单位', aliases: ['单位', '计量单位', '采购单位'], kind: 'detail' },
     { key: 'quantity', label: '数量', aliases: ['数量', '采购数量', '订单数量'], kind: 'detail' },
     { key: 'taxUnitPrice', label: '含税运单价（元）', aliases: ['含税运单价（元）', '含税运单价', '含税单价（元）', '含税单价', '单价'], kind: 'detail' },
     { key: 'taxAmount', label: '含税运总金额（元）', aliases: ['含税运总金额（元）', '含税运总金额', '含税总金额（元）', '含税总金额', '含税金额', '金额'], kind: 'detail', automatic: '@line-amount', automaticLabel: '数量 × 含税单价', writeMode: '自动计算（两位小数）' },
@@ -65,7 +65,7 @@
   const uploadVersions = { order: 0, template: 0 };
   const uploadsPending = { order: false, template: false };
   const state = {
-    orderFile: null, orderBytes: null, orderBook: null, orderSheet: '', order: null,
+    orderFile: null, orderBytes: null, orderBook: null, orderSheet: '', order: null, purchaseList: null,
     templateFile: null, templateBytes: null, templateType: '', templateBook: null, templateSheet: '', templateModel: null, templateFeatures: [], fingerprint: '',
     previewDocument: null, previewPdfiumDocument: null, previewMode: '', previewPageCount: 0, previewPage: 0, previewRenderToken: 0,
     mappings: {}, detailRow: '', fieldSelections: {}, fieldStrategies: {}, manualValues: { signDate: todaySignDate() }, templateBindings: {}, mappingSignature: '', customOutputName: false, output: null, outputFileName: '', outputPdf: null, outputPdfFileName: '', busy: false,
@@ -89,7 +89,16 @@
     initTheme();
     $('orderFile').addEventListener('change', event => { const file = event.target.files[0]; event.target.value = ''; loadOrder(file); });
     $('templateFile').addEventListener('change', event => { const file = event.target.files[0]; event.target.value = ''; loadTemplate(file); });
-    $('orderSheet').addEventListener('change', event => { state.orderSheet = event.target.value; state.fieldSelections = {}; state.fieldStrategies = {}; state.mappingSignature = ''; analyzeOrder(); invalidateOutput(); updateAll(); });
+    $('orderSheet').addEventListener('change', event => {
+      state.orderSheet = event.target.value;
+      resetOrderSelection();
+      try { analyzeOrder(); status(orderReadStatus(), 'success'); }
+      catch (error) { status(error.message, 'error'); }
+      updateAll();
+    });
+    $('orderOptions').addEventListener('change', () => updatePurchaseSelection());
+    $('selectAllOrders').addEventListener('click', () => updatePurchaseSelection(true));
+    $('clearSelectedOrders').addEventListener('click', () => updatePurchaseSelection(false));
     $('templateSheet').addEventListener('change', event => { state.templateSheet = event.target.value; buildExcelModel(); state.mappings = {}; state.detailRow = ''; state.templateBindings = {}; state.mappingSignature = ''; invalidateOutput(); restoreMapping(); updateAll(); });
     $('resultPrevious').addEventListener('click', () => changePreviewPage(-1));
     $('resultNext').addEventListener('click', () => changePreviewPage(1));
@@ -174,7 +183,9 @@
     const version = ++uploadVersions.order;
     uploadsPending.order = true;
     updateConfirmation();
-    invalidateOutput(); status('正在读取订单明细…');
+    resetOrderSelection();
+    $('orderSheet').disabled = true;
+    updateAll(); status('正在读取订单明细…');
     try {
       if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new Error('订单明细必须是 .xlsx、.xls 或 .csv 文件');
       if (file.size > 20 * 1024 * 1024) throw new Error('订单明细不能超过 20 MB');
@@ -185,28 +196,70 @@
         : XLSX.read(bytes, { type: 'array', cellDates: false, cellFormula: true });
       if (!book.SheetNames.length) throw new Error('订单文件中没有工作表');
       state.orderFile = file; state.orderBytes = bytes; state.orderBook = book; state.orderSheet = book.SheetNames[0];
-      state.fieldSelections = {}; state.fieldStrategies = {}; state.mappingSignature = '';
       setOptions($('orderSheet'), book.SheetNames, state.orderSheet); $('orderSheet').disabled = false;
       analyzeOrder();
-      if (state.templateModel) restoreMapping();
+      if (state.templateModel && state.order) restoreMapping();
       $('orderFileName').textContent = file.name; $('orderDrop').classList.add('loaded');
-      const sectionNote = state.order.sectionCount > 1 ? `已合并 ${state.order.sectionCount} 张订单，共 ` : '';
-      status(`订单读取完成：${sectionNote}${state.order.rows.length} 行，${state.order.headers.length} 个字段`, 'success');
+      status(orderReadStatus(), 'success');
       updateAll();
     } catch (error) {
       if (version !== uploadVersions.order) return;
       state.orderFile = null; state.orderBook = null; state.order = null; $('orderDrop').classList.remove('loaded');
+      $('orderFileName').textContent = '点击选择订单文件'; $('orderSheet').disabled = true;
+      $('orderSheet').innerHTML = '';
       status(error.message, 'error'); updateAll();
     } finally {
       if (version === uploadVersions.order) { uploadsPending.order = false; updateConfirmation(); }
     }
   }
 
+  function resetOrderSelection() {
+    state.order = null; state.purchaseList = null; state.mappings = {};
+    state.fieldSelections = {}; state.fieldStrategies = {}; state.mappingSignature = '';
+    $('orderPicker').hidden = true; $('orderOptions').innerHTML = '';
+    $('confirmGenerate').checked = false;
+    invalidateOutput();
+  }
+
+  function orderReadStatus() {
+    if (state.purchaseList) return state.purchaseList.items.length === 1
+      ? '已自动选中唯一的采购订单号。'
+      : `已读取 ${state.purchaseList.items.length} 个采购订单号，请勾选本次合同需要的订单。`;
+    const sectionNote = state.order.sectionCount > 1 ? `已合并 ${state.order.sectionCount} 张订单，共 ` : '';
+    return `订单读取完成：${sectionNote}${state.order.rows.length} 行，${state.order.headers.length} 个字段`;
+  }
+
+  function applyPurchaseSelection() {
+    const list = state.purchaseList;
+    const ids = new Set([...$('orderOptions').querySelectorAll('input:checked')].map(box => box.value));
+    const notes = [];
+    state.order = null;
+    try {
+      const selected = C.selectPurchaseOrders(list, ids);
+      if (selected) {
+        state.order = prepareOrderDetails(selected);
+        notes.push(...selected.warnings);
+      }
+    } catch (error) { notes.push(error.message); }
+    if (list.missing.length) notes.push(`第 ${list.missing.join('、')} 行缺少采购订单号，未纳入合同。`);
+    $('orderSelectionNote').textContent = notes.join(' ');
+    $('orderSelectionCount').textContent = `已选 ${ids.size} / ${list.items.length} 个单号，共 ${state.order?.rows.length || 0} 行`;
+  }
+
+  function updatePurchaseSelection(checkAll) {
+    if (!state.purchaseList || state.busy) return;
+    if (checkAll !== undefined) $('orderOptions').querySelectorAll('input').forEach(box => { box.checked = checkAll; });
+    invalidateOutput(); $('confirmGenerate').checked = false;
+    state.mappingSignature = '';
+    applyPurchaseSelection();
+    if (state.templateModel && state.order && !Object.keys(state.fieldSelections).length) restoreMapping();
+    status(state.order ? '已按所选订单更新合同明细和金额。' : '请选择有效的采购订单号。');
+    updateAll();
+  }
+
   function analyzeOrderSection(matrix, merges, rowOffset, maxRows) {
     const order = C.analyzeMatrix(matrix, maxRows);
     order.rows.forEach(record => { record._row += rowOffset; });
-    const dateHeaders = order.headers.filter(header => BUSINESS_FIELDS.find(field => field.key === 'deliveryTime').aliases.some(alias => normalizeBusinessLabel(alias) === normalizeBusinessLabel(header)));
-    order.rows.forEach(record => dateHeaders.forEach(header => { record[header] = C.dateOnly(record[header]); }));
     const rightSideValues = C.extractAdjacentLabelValues(
       matrix,
       Object.fromEntries(BUSINESS_FIELDS.map(field => [field.key, field.key === 'taxTotalLower' ? [...field.aliases, '含税合计', '价税合计'] : field.aliases])),
@@ -223,6 +276,12 @@
       order.rows.forEach(record => { record[header] = value; });
       order.rightSideFields[definition.key] = header;
     }
+    return prepareOrderDetails(order, rightSideValues);
+  }
+
+  function prepareOrderDetails(order, rightSideValues = {}) {
+    const dateHeaders = order.headers.filter(header => BUSINESS_FIELDS.find(field => field.key === 'deliveryTime').aliases.some(alias => normalizeBusinessLabel(alias) === normalizeBusinessLabel(header)));
+    order.rows.forEach(record => dateHeaders.forEach(header => { record[header] = C.dateOnly(record[header]); }));
     const taxAmountHeader = order.headers.find(header => normalizeBusinessLabel(header) === '价税合计');
     const explicitTaxPrice = order.headers.some(header => /含税.*单价/.test(normalizeBusinessLabel(header)));
     const deriveTaxPrice = taxAmountHeader && !explicitTaxPrice;
@@ -232,9 +291,9 @@
     }
     const allowedHeaders = new Set(BUSINESS_FIELDS.filter(field => ORDER_FIELD_KEYS.has(field.key)).flatMap(field => field.aliases.map(normalizeBusinessLabel)));
     const adjacentHeaders = new Set(Object.values(order.rightSideFields));
-    order.headers = order.headers.filter(header => allowedHeaders.has(normalizeBusinessLabel(header)) || adjacentHeaders.has(header));
+    order.headers = order.headers.filter(header => allowedHeaders.has(normalizeBusinessLabel(header)) || adjacentHeaders.has(header) || C.isStockOa(header));
     const selections = Object.fromEntries(BUSINESS_FIELDS.filter(field => ORDER_FIELD_KEYS.has(field.key)).map(field => [field.key, bestOrderHeaderFrom(field, order.headers, order.rightSideFields)]));
-    order.rows = C.selectDetailRows(order.rows, order.headers, selections).map(row => {
+    order.rows = (order.ids ? order.rows : C.selectDetailRows(order.rows, order.headers, selections)).map(row => {
       if (deriveTaxPrice) {
         try { row['含税单价'] = C.taxPriceFromAmount(row[taxAmountHeader], row[selections.quantity]); }
         catch (error) { throw new Error(`订单第 ${row._row} 行：${error.message}`); }
@@ -265,6 +324,17 @@
           const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
           return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false, blankrows: true, range: { s: { r: 0, c: 0 }, e: range.e } });
         })();
+    state.purchaseList = C.purchaseOrderList(matrix);
+    if (state.purchaseList) {
+      const { items } = state.purchaseList;
+      $('orderPicker').hidden = false;
+      $('orderOptions').innerHTML = items.map(item => `<label>
+        <input type="checkbox" value="${esc(item.id)}" ${items.length === 1 ? 'checked' : ''}>
+        <strong>${esc(item.id)}</strong><span>${item.count} 行</span>
+        <small>${esc([item.supplier, item.buyer].filter(Boolean).join(' · '))}</small></label>`).join('');
+      applyPurchaseSelection();
+      return;
+    }
     const maxRows = 1000;
     const sections = C.splitOrderSections(matrix, sheet['!merges'] || []);
     const parsedSections = sections.map((section, index) => {
@@ -334,7 +404,7 @@
       $('templateFileName').textContent = file.name; $('templateDrop').classList.add('loaded');
       $('outputParties').value = file.name.replace(/\.[^.]+$/, '').replace(/[（(][^）)]*[）)]/g, '').replace(/-生成合同$/, '').trim();
       state.customOutputName = false;
-      restoreMapping();
+      if (state.order) restoreMapping();
       const featureNote = state.templateFeatures.length ? `；已识别并保留${state.templateFeatures.join('、')}` : '';
       status(`模板检查通过：${type === 'docx' ? 'Word' : 'Excel'}，指纹 ${state.fingerprint.slice(0, 12)}${featureNote}`, 'success');
       updateAll();
@@ -517,7 +587,7 @@
     $('mappingStage').hidden = !ready; $('confirmStage').hidden = !ready;
     $('orderMeta').textContent = state.order
       ? `${state.order.sectionCount > 1 ? `${state.order.sectionCount} 张订单 · ` : ''}${state.order.rows.length} 行 · ${state.order.headers.length} 个字段`
-      : '尚未读取订单';
+      : state.purchaseList ? '请选择采购订单号' : '尚未读取订单';
     if (ready) { ensureBusinessMappings(); renderBusinessMappings(); }
     const summary = [];
     if (state.orderFile && state.order) {
@@ -532,7 +602,7 @@
       } catch (_) { /* Invalid quantity or price must not appear as a valid total. */ }
       const countText = state.order.sectionCount > 1 ? `${state.order.sectionCount}张单，${state.order.rows.length}行` : `${state.order.rows.length}行`;
       summary.push(`订单：${state.orderFile.name}（${countText}）｜${amountLabel}`);
-    }
+    } else if (state.orderFile && state.purchaseList) summary.push(`订单：${state.orderFile.name}（请选择采购订单号）`);
     if (state.templateFile) summary.push(`模板：${state.templateFile.name}`);
     $('fileSummary').textContent = summary.join('；') || '等待上传订单和合同模板';
     const selectedCount = ACTIVE_FIELDS.filter(field => field.automatic || state.fieldSelections[field.key]).length;
@@ -597,12 +667,14 @@
 
   function bestOrderHeader(definition) {
     // 仅改变合同明细的默认写入值，解析订单时仍需从备注读取“详见备注”的交货时间。
-    if (definition.key === 'remark') return '@slash';
+    if (definition.key === 'unit') return '@slash';
+    if (definition.key === 'remark') return state.order.headers.find(C.isStockOa) || '@slash';
     return bestOrderHeaderFrom(definition, state.order.headers, state.order.rightSideFields);
   }
 
-  function detailRecords() {
-    return C.selectDetailRows(state.order?.rows || [], state.order?.headers || [], state.fieldSelections);
+  function detailRecords(selections = state.fieldSelections) {
+    if (state.order?.ids) return state.order.rows;
+    return C.selectDetailRows(state.order?.rows || [], state.order?.headers || [], selections);
   }
 
   function detailTemplateRowCount() {
@@ -720,7 +792,7 @@
     if (state.mappingSignature !== signature) {
       for (const definition of ACTIVE_FIELDS) {
         if (definition.automatic) state.fieldSelections[definition.key] = definition.automatic;
-        else if (!state.fieldSelections[definition.key] || !state.order.headers.includes(state.fieldSelections[definition.key])) state.fieldSelections[definition.key] = bestOrderHeader(definition);
+        else if (state.fieldSelections[definition.key] !== '@slash' && !state.order.headers.includes(state.fieldSelections[definition.key])) state.fieldSelections[definition.key] = bestOrderHeader(definition);
       }
       const deliveryField = state.fieldSelections.deliveryTime;
       if (deliveryField && !state.fieldStrategies.deliveryTime && C.distinctValues(state.order.rows, deliveryField).length > 1) {
@@ -757,7 +829,7 @@
       const selection = state.fieldSelections[definition.key] || '', binding = state.templateBindings[definition.key];
       const values = selection && selection !== '@sequence' ? C.distinctValues(state.order.rows, selection) : [];
       const conflict = definition.key !== 'contractNumber' && definition.kind === 'single' && values.length > 1;
-      const defaultOption = definition.key === 'remark' ? `<option value="@slash" ${selection === '@slash' ? 'selected' : ''}>默认填 /</option>` : '';
+      const defaultOption = ['unit', 'remark'].includes(definition.key) ? `<option value="@slash" ${selection === '@slash' ? 'selected' : ''}>填 /</option>` : '';
       const options = definition.key === 'contractNumber' ? `<option value="${esc(selection)}">固定留空（清除模板原编号）</option>` : definition.automatic
         ? `<option value="${definition.automatic}">${esc(definition.automaticLabel)}</option>`
         : `<option value="">不填写</option>${defaultOption}${state.order.headers.map(header => `<option value="${esc(header)}" ${header === selection ? 'selected' : ''}>${esc(header)}</option>`).join('')}`;
@@ -774,7 +846,7 @@
         <div class="business-order-field" role="cell" data-cell-label="订单明细">${inputControl}${strategy}${sourceNote}</div>
         <span class="business-template-field" role="cell" data-cell-label="合同模板">${esc(templateField)}</span>
         <span class="template-detection ${success ? 'detected' : ''}" role="cell"><span class="mobile-cell-label" aria-hidden="true">是否识别：</span><span class="detection-text">${success ? '识别成功' : '未识别'}</span></span>
-        <span class="business-write-mode" role="cell" data-cell-label="写入方式">${esc(definition.writeMode || (definition.kind === 'detail' ? '按订单逐行写入' : '填充内容'))}</span>
+        <span class="business-write-mode" role="cell" data-cell-label="写入方式">${definition.key === 'remark' && C.isStockOa(selection) ? '相邻同号纵向合并' : esc(definition.writeMode || (definition.kind === 'detail' ? '按订单逐行写入' : '填充内容'))}</span>
       </div>`;
     }).join('');
     $('businessMappingRows').querySelectorAll('[data-field-key]').forEach(select => select.addEventListener('change', event => {
@@ -852,7 +924,10 @@
     let amount = '', number = '';
     try { amount = contractTotals().lower; } catch (_) { /* Invalid amounts are reported by confirmation validation. */ }
     const field = state.fieldSelections.contractNumber;
-    if (field) {
+    if (state.order.ids) {
+      const ids = state.order.ids;
+      number = ids.join('、').length <= 100 ? ids.join('、') : `${ids[0]}等${ids.length}单`;
+    } else if (field) {
       try { number = C.resolveField(state.order.rows, field, state.fieldStrategies.contractNumber || 'merge', ''); } catch (_) { /* No fabricated number on conflicting records. */ }
     }
     const parts = [$('outputParties').value.trim(), state.manualValues.signDate || '', amount, number];
@@ -880,6 +955,7 @@
         : '';
     const summaryRows = [
       ['订单工作表', state.orderSheet],
+      ...(state.order.ids ? [['采购订单号', state.order.ids.join('、')]] : []),
       ['物料明细', `识别 ${detailRows.length} 条物料明细${detailNote}`],
       ['合同模板', state.templateFile.name],
       ...(state.templateSheet ? [['合同工作表', state.templateSheet]] : []),
@@ -896,7 +972,7 @@
 
   function updateSteps() {
     const steps = [...$('contractSteps').children];
-    const mapped = mappedEntries().length > 0;
+    const mapped = !!state.order && mappedEntries().length > 0;
     const values = [!!state.order, !!state.templateModel, mapped, !!state.outputPdf, !!state.outputPdf && $('confirmExport').checked];
     let active = values.findIndex(value => !value); if (active < 0) active = 4;
     steps.forEach((step, index) => { step.classList.toggle('done', values[index] && index < active); step.classList.toggle('active', index === active); });
@@ -1284,6 +1360,31 @@
     return clearings;
   }
 
+  function stockRemarkPlan(records, rowMappings) {
+    const entry = rowMappings.find(([, mapping]) => mapping.businessKey === 'remark' && C.isStockOa(mapping.field));
+    if (!entry) return null;
+    const [id, mapping] = entry;
+    const runs = C.stockOaRuns(records, mapping.field), markers = [];
+    for (const { start, end } of runs) {
+      markers[start] = 'restart';
+      for (let i = start + 1; i <= end; i++) markers[i] = 'continue';
+    }
+    return { id, runs, markers };
+  }
+
+  function setWordRemarkMerge(cell, marker) {
+    const doc = cell.ownerDocument;
+    let props = direct(cell, 'tcPr')[0];
+    if (!props && !marker) return;
+    if (!props) { props = wordNode(doc, 'tcPr'); cell.prepend(props); }
+    direct(props, 'vMerge').forEach(node => node.remove());
+    if (!marker) return;
+    const merge = wordNode(doc, 'vMerge');
+    merge.setAttributeNS(W, 'w:val', marker);
+    const next = [...props.children].find(node => !['cnfStyle', 'tcW', 'gridSpan', 'hMerge'].includes(node.localName));
+    props.insertBefore(merge, next || null);
+  }
+
   async function generateDocx() {
     const zip = await JSZip.loadAsync(state.templateBytes), xml = await zip.file('word/document.xml').async('string'), doc = parseXml(xml);
     for (const [id, value] of contractNumberClearings()) {
@@ -1303,13 +1404,16 @@
       const reservedRows = tableRows.slice(Number(match[2]), Number(match[2]) + detailTemplateRowCount());
       const rowMappings = mappedEntries().filter(([id, mapping]) => mapping.mode === 'detail' && findTarget(id)?.rowKey === state.detailRow);
       const emptyTargets = emptyUnmappedDetailTargets();
-      for (const [recordIndex, record] of detailRecords().entries()) {
+      const records = detailRecords(), remark = stockRemarkPlan(records, rowMappings);
+      for (const [recordIndex, record] of records.entries()) {
         const prototype = reservedRows[Math.min(recordIndex, reservedRows.length - 1)];
         const clone = prototype.cloneNode(true), cells = direct(clone, 'tc');
         for (const [targetId, mapping] of rowMappings) {
           const cellIndex = Number(targetId.match(/:c:(\d+)$/)?.[1]);
           if (cells[cellIndex]) {
-            putWordText(cells[cellIndex], detailValue(mapping, record, recordIndex));
+            const marker = remark?.id === targetId ? remark.markers[recordIndex] : undefined;
+            if (remark?.id === targetId) setWordRemarkMerge(cells[cellIndex], marker);
+            putWordText(cells[cellIndex], marker === 'continue' ? '' : detailValue(mapping, record, recordIndex));
           }
         }
         for (const target of emptyTargets) {
@@ -1518,7 +1622,7 @@
     }
   }
 
-  async function fitExcelDetailCells(zip, cells) {
+  async function fitExcelDetailCells(zip, cells, { wrap = false } = {}) {
     if (!cells.length || !zip.file('xl/styles.xml')) return;
     const doc = parseXml(await zip.file('xl/styles.xml').async('string'));
     const xfs = all(doc, 'cellXfs', S)[0];
@@ -1530,7 +1634,9 @@
         const xf = (originals[index] || originals[0]).cloneNode(true);
         let alignment = direct(xf, 'alignment', S)[0];
         if (!alignment) { alignment = doc.createElementNS(S, 'alignment'); xf.append(alignment); }
-        alignment.setAttribute('wrapText', '0'); alignment.setAttribute('shrinkToFit', '1');
+        alignment.setAttribute('wrapText', wrap ? '1' : '0');
+        alignment.setAttribute('shrinkToFit', wrap ? '0' : '1');
+        if (wrap) alignment.setAttribute('vertical', 'center');
         xf.setAttribute('applyAlignment', '1');
         styles.set(index, direct(xfs, 'xf', S).length); xfs.append(xf);
       }
@@ -1839,7 +1945,7 @@
     const doc = cell.ownerDocument, originalType = cell.getAttribute('t');
     direct(cell, 'f', S).forEach(item => item.remove()); direct(cell, 'v', S).forEach(item => item.remove()); direct(cell, 'is', S).forEach(item => item.remove());
     const number = C.parseNumber(value), preferText = ['s', 'str', 'inlineStr'].includes(originalType);
-    if (number !== null && (options.forceNumber || !preferText)) {
+    if (!options.forceText && number !== null && (options.forceNumber || !preferText)) {
       cell.removeAttribute('t'); const node = doc.createElementNS(S, 'v'); node.textContent = String(number); cell.append(node); return;
     }
     cell.setAttribute('t', 'inlineStr');
@@ -1847,11 +1953,45 @@
     textNode.setAttribute('xml:space', 'preserve'); textNode.textContent = C.text(value); inline.append(textNode); cell.append(inline);
   }
 
+  function mergeExcelRemarks(doc, rowNumber, remark) {
+    const column = remark.id.slice(2).replace(/\d+$/, '');
+    let list = all(doc, 'mergeCells', S)[0];
+    if (!list) {
+      list = doc.createElementNS(S, 'mergeCells');
+      const before = [...doc.documentElement.children].find(node => /^(phoneticPr|conditionalFormatting|dataValidations|hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|drawing|legacyDrawing|tableParts|extLst)$/.test(node.localName));
+      doc.documentElement.insertBefore(list, before || null);
+    }
+    for (const { start, end } of remark.runs) {
+      const cell = doc.createElementNS(S, 'mergeCell');
+      cell.setAttribute('ref', `${column}${rowNumber + start}:${column}${rowNumber + end}`);
+      list.append(cell);
+    }
+    list.setAttribute('count', String(direct(list, 'mergeCell', S).length));
+  }
+
   async function expandExcelDetailRowXml(zip, context, rowNumber, records, rowMappings) {
     const data = sheetData(context.sheetDoc), rows = direct(data, 'row', S), prototype = rows.find(row => rowNumberOf(row) === rowNumber);
     if (!prototype) throw new Error('找不到Excel明细模板行');
     const reservedCount = detailTemplateRowCount();
     const reservedRows = rows.filter(row => rowNumberOf(row) >= rowNumber && rowNumberOf(row) < rowNumber + reservedCount);
+    const remark = stockRemarkPlan(records, rowMappings);
+    if (remark) {
+      const column = XLSX.utils.decode_cell(remark.id.slice(2)).c;
+      const list = all(context.sheetDoc, 'mergeCells', S)[0];
+      for (const node of direct(list, 'mergeCell', S)) {
+        const { s, e } = XLSX.utils.decode_range(node.getAttribute('ref'));
+        if (s.c > column || e.c < column || e.r < rowNumber - 1 || s.r >= rowNumber - 1 + reservedCount) continue;
+        if (s.c !== e.c || s.r < rowNumber - 1 || e.r >= rowNumber - 1 + reservedCount) {
+          throw new Error('模板的备注列与其他区域合并，请先拆分该合并区域。');
+        }
+        node.remove();
+      }
+      if (list) {
+        const count = direct(list, 'mergeCell', S).length;
+        if (count) list.setAttribute('count', String(count));
+        else list.remove();
+      }
+    }
     const delta = records.length - reservedCount;
     if (delta !== 0) {
       const mergeRefs = all(context.sheetDoc, 'mergeCell', S).map(item => item.getAttribute('ref')).filter(Boolean);
@@ -1870,7 +2010,7 @@
       await shiftRelatedExcelParts(zip, relationships, rowNumber, delta);
       shiftWorkbookNames(context.workbookDoc, state.templateSheet, rowNumber, delta);
     }
-    const singleLineCells = [], templateSheet = state.templateBook.Sheets[state.templateSheet];
+    const singleLineCells = [], stockRemarks = [], templateSheet = state.templateBook.Sheets[state.templateSheet];
     const emptyTargets = emptyUnmappedDetailTargets().filter(target => {
       if (templateSheet[target.address]?.f) return false;
       return !(templateSheet['!merges'] || []).some(range => target.rowIndex >= range.s.r && target.rowIndex <= range.e.r
@@ -1888,7 +2028,14 @@
       for (const [targetId, mapping] of rowMappings) {
         const source = XLSX.utils.decode_cell(targetId.slice(2)), address = XLSX.utils.encode_cell({ r: targetRow - 1, c: source.c });
         const cell = ensureRowCell(clone, address);
-        writeCellValue(cell, detailValue(mapping, record, offset), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey) });
+        const isStockRemark = remark?.id === targetId;
+        if (isStockRemark && remark.markers[offset] === 'continue') {
+          for (const name of ['f', 'is', 'v']) direct(cell, name, S).forEach(node => node.remove());
+          cell.removeAttribute('t');
+          continue;
+        }
+        writeCellValue(cell, detailValue(mapping, record, offset), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey), forceText: isStockRemark });
+        if (isStockRemark) stockRemarks.push(cell);
         if (SINGLE_LINE_DETAIL_FIELDS.has(mapping.businessKey)) singleLineCells.push(cell);
       }
       for (const target of emptyTargets) {
@@ -1897,7 +2044,9 @@
       data.insertBefore(clone, prototype);
     });
     reservedRows.forEach(row => row.remove());
+    if (remark?.runs.length) mergeExcelRemarks(context.sheetDoc, rowNumber, remark);
     await fitExcelDetailCells(zip, singleLineCells);
+    await fitExcelDetailCells(zip, stockRemarks, { wrap: true });
   }
 
   async function loadSheetRelationships(zip, sheetPath) {
@@ -2070,7 +2219,7 @@
     catch (e) { throw new Error(`订单第 ${record._row} 行：${e.message}`); }
   }
   function contractTotals(selections = state.fieldSelections) {
-    const rows = C.selectDetailRows(state.order?.rows || [], state.order?.headers || [], selections);
+    const rows = detailRecords(selections);
     return C.sumAmountField(rows.map(record => ({ _row: record._row, calculated: calculatedAmount(record, selections) })), 'calculated');
   }
   function resolveMapping(mapping) {
@@ -2143,16 +2292,17 @@
   }
 
   function mappingPayload() {
-    return { version: 3, fingerprint: state.fingerprint, templateType: state.templateType, templateSheet: state.templateSheet || '', fieldSelections: state.fieldSelections, fieldStrategies: state.fieldStrategies };
+    return { version: 4, fingerprint: state.fingerprint, templateType: state.templateType, templateSheet: state.templateSheet || '', fieldSelections: state.fieldSelections, fieldStrategies: state.fieldStrategies };
   }
 
   function applyMappingPayload(payload, fromCache = false) {
-    if (![2, 3].includes(payload?.version) || payload.fingerprint !== state.fingerprint || payload.templateType !== state.templateType || (payload.templateSheet || '') !== (state.templateSheet || '')) throw new Error('映射文件与当前合同模板不完全一致');
+    if (![2, 3, 4].includes(payload?.version) || payload.fingerprint !== state.fingerprint || payload.templateType !== state.templateType || (payload.templateSheet || '') !== (state.templateSheet || '')) throw new Error('映射文件与当前合同模板不完全一致');
     const fields = new Set(state.order?.headers || []), selections = {};
     for (const definition of ACTIVE_FIELDS) {
       const value = payload.fieldSelections?.[definition.key];
       // 旧缓存会自动选中同名备注列。保留自定义映射和主动导入的方案。
       if (fromCache && payload.version === 2 && definition.key === 'remark' && value === bestOrderHeaderFrom(definition, state.order?.headers)) continue;
+      if (fromCache && payload.version < 4 && definition.key === 'unit' && definition.aliases.includes(value)) continue;
       if (definition.automatic) selections[definition.key] = definition.automatic;
       else if (fields.has(value)) selections[definition.key] = value;
     }
