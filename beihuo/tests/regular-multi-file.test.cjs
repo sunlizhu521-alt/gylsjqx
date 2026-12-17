@@ -38,9 +38,10 @@ function app(cache = storage(), db = new Map()) {
   return { context, run, elements, cache, db, alerts, warnings };
 }
 
-function file(name, rows, sheet = '需求') {
+function file(name, rows, sheet = '需求', extraSheets = {}) {
   const book = X.utils.book_new();
   X.utils.book_append_sheet(book, X.utils.aoa_to_sheet(rows), sheet);
+  for (const [tab, data] of Object.entries(extraSheets)) X.utils.book_append_sheet(book, X.utils.aoa_to_sheet(data), tab);
   const bytes = X.write(book, { type: 'buffer', bookType: 'xlsx' });
   return { name, size: bytes.length, arrayBuffer: async () => bytes };
 }
@@ -62,6 +63,7 @@ async function start(a, records, category = 'regular') {
   await a.run('refreshDemandDashboard({preserveEdits:true})');
 }
 const plain = value => JSON.parse(JSON.stringify(value));
+const quantities = a => a.run('demandQuantitySummary(state.demandRows,state.filteredRows)');
 
 test('常规备货全部文件参与分配，同OA按原规则合计，不同OA/事业部及零值保留，下载与预览一致', async () => {
   const a = app(), records = fixtures([
@@ -73,6 +75,12 @@ test('常规备货全部文件参与分配，同OA按原规则合计，不同OA/
     ['OA-1', '事业部甲', 6.125], ['OA-2', '事业部甲', 3], ['OA-1', '事业部乙', 0], ['OA-3', '事业部甲', 5],
   ]);
   assert.deepEqual(plain(a.run('state.demandRows[0].sourceRows.map(row=>row.sourceFile)')), ['第一批.xlsx', '第二批.xlsx']);
+  assert.deepEqual(plain(quantities(a).files.map(f=>[f.sourceCount,f.count,f.original,f.allocated,f.problems])),
+    [[2,2,5,5,0], [3,3,9.125,9.125,0]]);
+  assert.match(a.elements.get('#demandQuantityCheck').innerHTML, /合并后共 4 行明细/);
+  a.run('state.filters.get("buyer").add("采购甲");renderDemandDashboard()');
+  assert.deepEqual(plain(quantities(a).files.map(f=>f.filtered)),[5,4.125]);
+  assert.equal(quantities(a).total.allocated,14.125);
   for (const combined of [false, true]) {
     a.context.combined = combined;
     const { workbook } = a.run('buildDetailWorkbook(state.demandRows,combined)');
@@ -86,6 +94,86 @@ test('常规备货全部文件参与分配，同OA按原规则合计，不同OA/
     assert(rows.every(row => ['0001', '0002'].includes(row[code])));
     const quantityCell = out.Sheets[names[0]][X.utils.encode_cell({ r: 1, c: qty })];
     assert.equal(quantityCell.t, 'n'); assert.equal(quantityCell.z, '0');
+  }
+});
+
+test('常规同名文件跨文件合并，漏行、重复或合并数量异常都提示原行', async () => {
+  const a = app();
+  await start(a, fixtures([2,3].map(q=>demand('同名.xlsx', [['运营甲','0001',q,'OA-1']]))));
+  assert.deepEqual(plain(quantities(a).files.map(f=>[f.original,f.allocated,f.filtered])),[[2,2,2],[3,3,3]]);
+  a.run('state.demandRows[0].quantityNumber=4');
+  assert.equal(quantities(a).total.problems,2);
+  assert(Number.isNaN(quantities(a).total.allocated));
+  a.run('state.demandRows[0].quantityNumber=5;state.demandRows.push(state.demandRows[0])');
+  assert.match(quantities(a).issues[0],/同名.xlsx.*第 2 行.*重复分配/);
+  a.run('state.demandRows.length=0');
+  assert.equal(quantities(a).total.allocated,0);
+  assert.match(quantities(a).issues[1],/2\. 同名.xlsx.*第 2 行.*未进入分配明细/);
+});
+
+test('配件需求按原行核对跨OA合并数量，保留零值，筛选只影响下载范围', async () => {
+  const a = app();
+  await start(a, fixtures([demand('配件.xlsx', [
+    ['运营甲','0001',2,'OA-1'], ['运营甲','0001',3,'OA-2'], ['运营甲','0002',0,'OA-3']
+  ])], 'parts'), 'parts');
+  assert.equal(a.elements.get('#demandQuantityCheck').hidden,false);
+  assert.equal(a.run('state.demandRows.length'),2);
+  a.run('state.filters.get("buyer").add("采购乙");renderDemandDashboard()');
+  assert.deepEqual(plain(quantities(a).total), {name:'合计',original:5,allocated:5,filtered:0,sourceCount:3,count:3,blank:0,slash:0,problems:0});
+});
+
+test('常规和配件核对读取底层数量，不重复计算合计标签和汇总公式，不漏只有数量的明细', async () => {
+  for (const category of ['regular','parts']) {
+    const a=app();
+    const f=file('需求.xlsx', [['物料编码','数量'],['0001',{t:'n',v:2.25,z:'0'}],['',3],
+      ['合计',5.25],['',{t:'n',v:5.25,f:'SUM(B2:B3)'}]]);
+    await start(a,fixtures([f],category),category);
+    const { total }=quantities(a);
+    assert.deepEqual([total.sourceCount,total.original,total.allocated,total.problems],[2,5.25,5.25,0]);
+    assert.deepEqual(plain(a.run('state.demandRows.map(r=>r.quantityNumber)')),[2.25,3]);
+  }
+});
+
+test('2B无数量列的配件资料仅说明，含数量但未识别的工作表仍需核对', async () => {
+  const a=app(), f=file('订单.xlsx',[['SKU','数量'],['SKU1',3]],'订单',{
+    配件说明:[['SPARE PART SKU','配件名称'],['S1','附件']],
+    漏填编码:[['序号','数量'],[1,20]],
+  });
+  await start(a,fixtures([f],'b2b'),'b2b');
+  const {total,notes,issues}=quantities(a);
+  assert.equal(total.problems,1);
+  assert.equal(total.original,3);
+  assert.match(notes[0],/配件说明.*没有数量列/);
+  assert.match(issues[0],/漏填编码.*未识别/);
+});
+
+test('2B上传、修改和恢复后按原数量核对，等额增减不抵消行差异', async () => {
+  const a=app(), records=fixtures([file('订单.xlsx', [['物料编码','数量'],['0001',2],['0002',8],['合计',10]])],'b2b');
+  await start(a,records,'b2b');
+  assert.equal(a.elements.get('#demandQuantityCheck').hidden,false);
+  assert.equal(quantities(a).total.original,10);
+  a.run('applyB2bEdit(state.demandRows[0].rowId,"quantity","4");applyB2bEdit(state.demandRows[1].rowId,"quantity","6")');
+  const restored = app(a.cache);
+  await start(restored,records,'b2b');
+  for (const view of [a,restored]) {
+    view.run('state.filters.get("buyer").add("采购乙");renderDemandDashboard()');
+    const check=quantities(view);
+    assert.equal(check.total.problems,2);
+    assert.equal(check.total.filtered,6);
+    assert.equal(check.total.allocated,10);
+    assert.match(check.issues[0],/订单.xlsx.*第 2 行.*原表数量 2.*分配数量 4/);
+  }
+});
+
+test('常规、2B和配件保留空白、斜杠及异常明细，列出数量问题，不以零替代', async () => {
+  for (const category of ['regular','b2b','parts']) {
+    const a=app();
+    await start(a, fixtures([file('异常.xlsx', [['物料编码','数量'],['0001',''],['0002','/'],['0003','不明']])], category), category);
+    const check=quantities(a);
+    assert.deepEqual([check.total.sourceCount,check.total.count,check.total.blank,check.total.slash,check.total.problems],[3,3,1,1,3]);
+    assert(Number.isNaN(check.total.original));
+    assert(Number.isNaN(check.total.allocated));
+    assert.match(check.issues[1],/异常.xlsx.*第 3 行/);
   }
 });
 
@@ -216,7 +304,7 @@ test('电控旧缓存自动补齐多个简称，手动简称保留，其他类�
   const regular = app();
   await start(regular, fixtures(files.slice(1)));
   assert.equal(regular.run('state.filenameShortName'), 'E61');
-  assert.equal(regular.elements.get('#electronicQuantityCheck').hidden, true);
+  assert.equal(regular.elements.get('#demandQuantityCheck').hidden, false);
 });
 
 test('电控按文件和整批核对，原表空白和斜杠单列，筛选不影响总数，等额增减仍逐行提示', async () => {
@@ -226,7 +314,7 @@ test('电控按文件和整批核对，原表空白和斜杠单列，筛选不�
     file('E61.xlsx', [header, ['0002', 4.125], ['0001', 2]]),
   ], 'electronic');
   await start(a, records, 'electronic');
-  const summary = () => a.run('electronicQuantitySummary(state.demandRows,state.filteredRows)');
+  const summary = () => quantities(a);
   assert.deepEqual(plain(summary().total), {name:'合计',original:9.125,allocated:9.125,filtered:9.125,sourceCount:4,count:4,blank:1,slash:1,problems:0});
   a.run('state.filters.get("buyer").add("采购乙");renderDemandDashboard()');
   assert.equal(summary().total.filtered,4.125);
@@ -238,7 +326,7 @@ test('电控按文件和整批核对，原表空白和斜杠单列，筛选不�
   assert.deepEqual(plain(check.files.map(r=>r.allocated-r.original)),[-2,2]);
   assert.equal(check.issues.length,2);
   assert.match(check.issues[0],/AX10.xlsx.*第 2 行.*原表数量 3.*分配数量 1/);
-  assert.match(a.elements.get('#electronicQuantityCheck').innerHTML,/待核对 2 项/);
+  assert.match(a.elements.get('#demandQuantityCheck').innerHTML,/待核对 2 项/);
   a.run('state.demandRows.splice(1,1)');
   assert.match(summary().issues.join(' '),/第 3 行.*未进入分配明细/);
 });
@@ -246,7 +334,7 @@ test('电控按文件和整批核对，原表空白和斜杠单列，筛选不�
 test('电控原表数量异常、重复来源行不会误报一致，修正明细后仍可看到原始异常', async () => {
   const a = app();
   await start(a, fixtures([file('A1.xlsx', [['物料编码','数量'],['0001','异常'],['0002',5]])], 'electronic'), 'electronic');
-  const check = () => a.run('electronicQuantitySummary(state.demandRows,state.filteredRows)');
+  const check = () => quantities(a);
   assert(Number.isNaN(check().total.original));
   assert(Number.isNaN(check().total.allocated));
   a.run('applyB2bEdit(state.demandRows[0].rowId,"quantity","0")');
@@ -304,6 +392,8 @@ test('选择与拖放均传入全部常规文件，读取失败不导出旧结�
   const card = { dataset: { drop: 'file-4' }, classList: { remove() {} } };
   await a.elements.get('#demandSlot').events.drop({ target: { closest: () => card }, preventDefault() {}, dataTransfer: { files: [files[0], { name: '无法读取.xlsx', size: 1, arrayBuffer: async () => { throw new Error('读取失败'); } }] } });
   assert.equal(a.run('state.demandRows.length'), 0); assert.equal(a.run('state.filteredRows.length'), 0);
+  assert.equal(a.elements.get('#demandQuantityCheck').hidden,true);
+  assert.equal(a.elements.get('#demandQuantityCheck').innerHTML,'');
   let writes = 0; a.context.writeStyledDetailWorkbook = async () => { writes++; };
   await a.run('downloadDetailWorkbook(true)'); assert.equal(writes, 0);
   input.files = files;

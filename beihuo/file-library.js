@@ -131,7 +131,7 @@ const els = {
   detailState: document.querySelector("#detailState"),
   materialCodeWarnings: document.querySelector("#materialCodeWarnings"),
   electronicImportNotes: document.querySelector("#electronicImportNotes"),
-  electronicQuantityCheck: document.querySelector("#electronicQuantityCheck"),
+  demandQuantityCheck: document.querySelector("#demandQuantityCheck"),
   detailTableBody: document.querySelector("#detailTableBody"),
   detailEmpty: document.querySelector("#detailEmpty"),
   paginationControls: document.querySelector("#paginationControls"),
@@ -648,6 +648,43 @@ async function refreshDemandDashboard({ preserveEdits = false } = {}) {
   renderDemandDashboard();
 }
 
+function quantitySource(sources, source, slotId = source.slotId) {
+  if (!sources.has(slotId)) {
+    sources.set(slotId, { slotId, name: source.fileName, lines: [], blank: 0, slash: 0, unread: [] });
+  }
+  return sources.get(slotId);
+}
+
+function noteUnreadSheet(original, source, rows, electronic = false) {
+  if (!rows.some(row => row.some(value => String(value ?? "").trim()))) return;
+  const headers = rows.slice(0, 30);
+  const reference = !electronic && headers.some(row => row.some(v => /sku|物料编码|配件名称/i.test(String(v))))
+    && !headers.some(row => row.some(v => /数量|qty|quantity/i.test(String(v))));
+  original.unread.push({ sheet: source.sheetName, reference });
+}
+
+// 仅有数量的行仍是待补信息的需求，只有明确的合计标签或汇总公式才排除。
+function isDemandTotal(row, quantityColumn, identity, aggregateFormula) {
+  const label = /^(?:合计|总计|小计|总数量|数量合计|total|subtotal)$/i;
+  if (identity.some(value => label.test(value))) return true;
+  return !identity.some(Boolean) && (aggregateFormula || row.some(value => label.test(String(value).trim())))
+    && row.every((value, col) => col === quantityColumn || !String(value ?? "").trim() || label.test(String(value).trim()));
+}
+
+function quantityRowId(slotId, sheet, row) {
+  return JSON.stringify([slotId, sheet, row]);
+}
+
+// 在合并、编辑及恢复草稿之前记录原表数量。同名文件按上传位置区分。
+function recordSourceQuantity(original, sheet, row, value, quantity, skipEmpty = false) {
+  if (value === "") original.blank++;
+  if (value === "/") original.slash++;
+  if (skipEmpty && (value === "" || value === "/")) return null;
+  const rowId = quantityRowId(original.slotId, sheet, row);
+  original.lines.push({ rowId, location: `${sheet} 第 ${row} 行`, quantity });
+  return rowId;
+}
+
 async function buildDemandAllocationRows(records, categoryId = "regular", edits = new Map()) {
   const [categoryRows, divisionRows, rosterRows, demandRows, singaporeRows, channelRows] = await Promise.all([
     readTableRows(records.category, "Dim-YL医疗器械商品分类"),
@@ -665,7 +702,9 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
   const rosterIndex = buildRosterIndex(rosterRows);
   const singaporeIndex = records.singapore ? buildSingaporeIndex(singaporeRows) : null;
 
-  const detailRows = demandRows.flatMap(({ rows, source }) => {
+  const quantitySources = new Map();
+  const detailRows = demandRows.flatMap(({ rows, source, totalRows = new Set() }) => {
+    const original = quantitySource(quantitySources, source);
     const headerIndex = findHeaderRowIndex(rows, [
       ...TABLE_FIELD_ALIASES.demandApplicant,
       ...TABLE_FIELD_ALIASES.demandMaterialCode,
@@ -673,7 +712,10 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
       ...TABLE_FIELD_ALIASES.demandProcessNo,
       ...TABLE_FIELD_ALIASES.demandQuantity,
     ]);
-    if (headerIndex < 0) return [];
+    if (headerIndex < 0) {
+      noteUnreadSheet(original, source, rows);
+      return [];
+    }
     const columnMap = buildColumnMapByAliases(rows[headerIndex], {
       applicant: TABLE_FIELD_ALIASES.demandApplicant,
       oaProcessNo: TABLE_FIELD_ALIASES.demandProcessNo,
@@ -691,18 +733,28 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
     // 需求表只提供 OA 原编码；正确编码必须来自采购分工明细。
     columnMap.oaMaterialCode = findOaMaterialCodeColumn(rows[headerIndex], TABLE_FIELD_ALIASES.demandMaterialCode);
     columnMap.quantity = findDemandQuantityColumnIndex(rows[headerIndex], columnMap);
-    if (columnMap.oaMaterialCode === undefined && findExactHeaderColumnIndex(rows[headerIndex], "正确物料编码") === undefined) return [];
+    if (columnMap.oaMaterialCode === undefined && findExactHeaderColumnIndex(rows[headerIndex], "正确物料编码") === undefined) {
+      noteUnreadSheet(original, source, rows);
+      return [];
+    }
 
     return rows.slice(headerIndex + 1).map((row, rowOffset) => {
+      const sourceRowNumber = headerIndex + rowOffset + 2;
       const applicant = getCellValue(row, columnMap.applicant);
       const oaMaterialCode = getCellValue(row, columnMap.oaMaterialCode);
+      const sourceSku = getCellValue(row, columnMap.sourceSku);
+      const sourceMaterialName = getCellValue(row, columnMap.sourceMaterialName);
+      if (isDemandTotal(row, columnMap.quantity, [oaMaterialCode, sourceSku, sourceMaterialName], totalRows.has(sourceRowNumber))) return null;
       const quantityNumber = getDemandRowQuantity(row, columnMap);
       const quantity = Number.isFinite(quantityNumber) ? formatPlainNumber(quantityNumber) : "";
       const oaProcessNo = getCellValue(row, columnMap.oaProcessNo);
       const stockReason = getCellValue(row, columnMap.stockReason);
       const purchaseEntity = getCellValue(row, columnMap.purchaseEntity);
       const requiredReadyDate = getCellValue(row, columnMap.requiredReadyDate);
-      if (!oaMaterialCode && !applicant && !quantity && !oaProcessNo) return null;
+      const rawQuantity = getCellValue(row, columnMap.quantity);
+      const hasDetail = oaMaterialCode || applicant || quantity || oaProcessNo;
+      if (hasDetail || rawQuantity) recordSourceQuantity(original, source.sheetName, sourceRowNumber, rawQuantity, quantityNumber);
+      if (!hasDetail) return null;
       const oaMaterialKey = normalizeLookupKey(oaMaterialCode);
       const originalCategory = categoryIndex.byMaterial.get(oaMaterialKey) || {};
       const materialDivisionRows = divisionIndex.byMaterial.get(oaMaterialKey) || [];
@@ -746,8 +798,8 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
         oaMaterialCode,
         materialCodeIssue,
         sku: category.sku || "",
-        sourceSku: getCellValue(row, columnMap.sourceSku),
-        sourceMaterialName: getCellValue(row, columnMap.sourceMaterialName),
+        sourceSku,
+        sourceMaterialName,
         materialCodeValid: materialCodeIssue ? "待核对" : divisionIndex.materialCodes.has(oaMaterialKey) ? "是" : "否",
         materialName: category.materialName || "",
         quantity,
@@ -762,14 +814,16 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
         sourceFile: source.fileName,
         sourceSheet: source.sheetName,
         sourceSlotId: source.slotId,
-        sourceRowNumber: headerIndex + rowOffset + 2,
+        sourceRowNumber,
       };
     }).filter(Boolean);
   });
   detailRows.forEach(row => Object.assign(row, resolveSalesChannel(row.applicant, row.businessUnit, channels, edits.get(getSupplierRowId(row))?.channelChoice)));
-  return mergeDemandRowsByMaterial(detailRows, categoryId).map(row => ({
+  const allocated = mergeDemandRowsByMaterial(detailRows, categoryId).map(row => ({
     ...row, singaporeOrder: getSingaporeOrderStatus(row, singaporeIndex),
   }));
+  allocated.quantitySources = quantitySources;
+  return allocated;
 }
 
 function buildB2bProductIndex(tables) {
@@ -828,17 +882,14 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
   const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables), channels };
   const result = [];
   result.skippedRows = []; result.importNotes = [];
-  if (electronic) result.quantitySources = new Map();
+  result.quantitySources = new Map();
   let foundTable = false;
   for (const { rows, source, totalRows = new Set() } of demandTables) {
     const slotId = source.slotId || (electronic ? "demand-electronic" : "demand-b2b");
-    if (electronic && !result.quantitySources.has(slotId)) {
-      result.quantitySources.set(slotId, { name: source.fileName, lines: [], blank: 0, slash: 0, unread: [] });
-    }
-    const original = result.quantitySources?.get(slotId);
+    const original = quantitySource(result.quantitySources, source, slotId);
     const hi = findEditorHeaderIndex(rows, electronic);
     if (hi < 0) {
-      if (original && rows.some(row => row.some(value => String(value ?? "").trim()))) original.unread.push(source.sheetName);
+      noteUnreadSheet(original, source, rows, electronic);
       continue;
     }
     foundTable = true;
@@ -883,21 +934,15 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       if (fileOa && !values.oaProcessNo) values.oaProcessNo = fileOa;
       values.sku = getCellValue(raw, orderSkuCol) || getCellValue(raw, findExactHeaderColumnIndex(header, "SKU"));
       values.stockReason = noteCols.map(col => getCellValue(raw, col)).filter(Boolean).join("；");
-      const identity = values.oaMaterialCode || values.correctMaterialCode || values.sku || values.materialName;
-      const totalLabel = /^(?:合计|总计|小计|总数量|数量合计|total|subtotal)$/i;
-      // A lone quantity may be incomplete demand. Only a total label or aggregate formula proves a total row.
-      if (!identity && (totalRows.has(index + 1) || raw.some(value => totalLabel.test(String(value).trim()))) && raw.every((value, col) => col === cols.quantity || !String(value ?? "").trim() || totalLabel.test(String(value).trim()))) continue;
-      if ([values.oaMaterialCode, values.correctMaterialCode, values.sku, values.materialName].some(value => totalLabel.test(value))) continue;
-      if (electronic && !identity && !values.quantity && !values.specification && !values.unit) continue;
-      if (electronic && ["", "/"].includes(String(values.quantity).trim())) {
-        if (values.quantity === "/") original.slash++; else original.blank++;
+      const identity = [values.oaMaterialCode, values.correctMaterialCode, values.sku, values.materialName];
+      if (isDemandTotal(raw, cols.quantity, identity, totalRows.has(index + 1))) continue;
+      if (electronic && !identity.some(Boolean) && !values.quantity && !values.specification && !values.unit) continue;
+      const rowId = recordSourceQuantity(original, source.sheetName, index + 1, values.quantity, getDemandRowQuantity(raw, cols), electronic);
+      if (!rowId) {
         result.skippedRows.push({ sourceFile: source.fileName, sourceSheet: source.sheetName, sourceRowNumber: index + 1,
           materialCode: values.oaMaterialCode || values.correctMaterialCode, materialName: values.materialName, quantity: values.quantity });
         continue;
       }
-      const rowId = JSON.stringify([slotId, source.sheetName, index + 1]);
-      // 在分配及恢复草稿前保存原表数量，重算核对时不依赖已编辑的明细。
-      original?.lines.push({ rowId, location: `${source.sheetName} 第 ${index + 1} 行`, quantity: getDemandRowQuantity(raw, cols) });
       const row = {
         rowId, sourceFile: source.fileName, sourceSheet: source.sheetName, sourceSlotId: slotId,
         sourceRowNumber: index + 1, sourceValues: values, overrides: {}, lookup, categoryId,
@@ -1225,7 +1270,7 @@ function readAllocationSheet(sheet, preserveSourceRows, b2bValues, date1904) {
     if (address.startsWith("!")) continue;
     const { r, c } = window.XLSX.utils.decode_cell(address);
     if (!rows[r] || r <= hi) continue;
-    if (numericValues && numberColumns.has(c)) {
+    if (numberColumns.has(c) && (numericValues || normalizeDemandHeader(rows[hi][c]) === "数量")) {
       // Values, not display strings: 1.25 formatted as "0" must remain 1.25.
       if (cell.t === "n" && Number.isFinite(cell.v)) rows[r][c] = cell.v;
       if (electronic && (cell.t === "e" || cell.f && (cell.t === "z" || cell.v == null || cell.v === ""))) rows[r][c] = "#公式结果异常";
@@ -1779,7 +1824,7 @@ function getFilteredDemandRows() {
 }
 
 function updateDemandMetrics() {
-  renderElectronicQuantityCheck();
+  renderDemandQuantityCheck();
   const quantityValues = state.filteredRows.map((row) => row.quantityNumber).filter(Number.isFinite);
   const total = quantityValues.reduce((sum, value) => sum + value, 0);
   const unresolvedCount = state.filteredRows.length - quantityValues.length;
@@ -1798,15 +1843,23 @@ function updateDemandMetrics() {
   }
 }
 
-function electronicQuantitySummary(rows, filteredRows) {
-  const files = [], issues = [];
+function demandQuantitySummary(rows, filteredRows) {
+  const files = [], issues = [], notes = [];
   const valid = value => Number.isFinite(value) && value >= 0;
   const quantities = new Map();
+  const key = row => row.rowId || quantityRowId(row.sourceSlotId, row.sourceSheet, row.sourceRowNumber);
+  const visible = new Set(filteredRows.map(key));
   for (const row of rows) {
-    if (!quantities.has(row.rowId)) quantities.set(row.rowId, []);
-    quantities.get(row.rowId).push(row.quantityNumber);
+    // 合并行可能跨文件。先核实整行合计，再按各来源行的贡献归回原文件。
+    const parts = row.sourceRows?.length > 1 ? row.sourceRows : [row];
+    const balanced = parts.length === 1 || parts.reduce((sum, part) => sum + part.quantityNumber, 0) === row.quantityNumber;
+    const filtered = visible.has(key(row));
+    for (const part of parts) {
+      const id = key(part);
+      if (!quantities.has(id)) quantities.set(id, []);
+      quantities.get(id).push({ amount: balanced ? part.quantityNumber : NaN, filtered });
+    }
   }
-  const visible = new Set(filteredRows.map(row => row.rowId));
   for (const source of rows.quantitySources.values()) {
     const file = { name: source.name, original: 0, allocated: 0, filtered: 0, sourceCount: source.lines.length,
       count: 0, blank: source.blank, slash: source.slash, problems: 0 };
@@ -1814,20 +1867,23 @@ function electronicQuantitySummary(rows, filteredRows) {
       file.problems++;
       issues.push(`${files.length + 1}. ${file.name} / ${message}`);
     };
-    for (const sheet of source.unread) warn(`${sheet} 未识别需求表头，未计入合计，请确认是否有备货明细。`);
+    for (const { sheet, reference } of source.unread) {
+      if (reference && source.lines.length) notes.push(`${file.name} / ${sheet} 没有数量列，未计入合计。`);
+      else warn(`${sheet} 未识别需求表头，未计入合计，请确认是否有备货明细。`);
+    }
     for (const { rowId, location, quantity } of source.lines) {
       file.original += valid(quantity) ? quantity : NaN;
       const matches = quantities.get(rowId) || [];
       file.count += matches.length;
-      for (const amount of matches) {
+      for (const { amount, filtered } of matches) {
         file.allocated += valid(amount) ? amount : NaN;
-        if (visible.has(rowId)) file.filtered += valid(amount) ? amount : NaN;
+        if (filtered) file.filtered += valid(amount) ? amount : NaN;
       }
       if (!valid(quantity)) warn(`${location} 原表需求数量异常，请核实原表。`);
       else if (!matches.length) warn(`${location} 原表数量 ${quantity}，未进入分配明细。`);
       else if (matches.length > 1) warn(`${location} 同一来源行重复分配 ${matches.length} 次。`);
-      else if (!valid(matches[0])) warn(`${location} 分配数量无效，请检查明细。`);
-      else if (quantity !== matches[0]) warn(`${location} 原表数量 ${quantity}，分配数量 ${matches[0]}，请核实修改。`);
+      else if (!valid(matches[0].amount)) warn(`${location} 分配数量无效，请检查明细及合并行的数量。`);
+      else if (quantity !== matches[0].amount) warn(`${location} 原表数量 ${quantity}，分配数量 ${matches[0].amount}，请核实修改。`);
     }
     files.push(file);
   }
@@ -1835,15 +1891,15 @@ function electronicQuantitySummary(rows, filteredRows) {
   for (const key of ["original", "allocated", "filtered", "sourceCount", "count", "blank", "slash", "problems"]) {
     total[key] = files.reduce((sum, file) => sum + file[key], 0);
   }
-  return { files, total, issues };
+  return { files, total, issues, notes };
 }
 
-function renderElectronicQuantityCheck() {
-  const panel = els.electronicQuantityCheck;
+function renderDemandQuantityCheck() {
+  const panel = els.demandQuantityCheck;
   if (!panel) return;
-  panel.hidden = state.activeCategory !== "electronic" || !state.demandRows.quantitySources?.size;
+  panel.hidden = !state.demandRows.quantitySources?.size;
   if (panel.hidden) { panel.innerHTML = ""; return; }
-  const { files, total, issues } = electronicQuantitySummary(state.demandRows, state.filteredRows);
+  const { files, total, issues, notes } = demandQuantitySummary(state.demandRows, state.filteredRows);
   const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 });
   const fmt = n => Number.isFinite(n) ? number.format(n) : "待核对";
   const row = (file, i) => {
@@ -1853,12 +1909,17 @@ function renderElectronicQuantityCheck() {
       <td>${fmt(file.allocated - file.original)}</td><td>${fmt(file.filtered)}</td>
       <td>${file.blank} / ${file.slash}</td><td class="${file.problems ? "needs-check" : ""}">${status}</td></tr>`;
   };
+  const merged = !usesRowEditor();
+  const note = state.activeCategory === "electronic"
+    ? "空白和“/”不计入数量或行数，可展开导入说明查看。"
+    : "数量为空白或“/”时提示核对。";
   panel.innerHTML = `<h3>备货数量核对</h3>
     <div class="quantity-check-scroll"><table class="field-source-table">
-    <thead><tr><th>来源文件</th><th>原表行数</th><th>原表数量</th><th>明细行数</th><th>分配数量</th>
+    <thead><tr><th>来源文件</th><th>原表行数</th><th>原表数量</th><th>${merged ? "参与分配的原表行数" : "明细行数"}</th><th>分配数量</th>
     <th>差额</th><th>筛选后数量</th><th>空白 / 斜杠行数</th><th>核对结果</th></tr></thead>
     <tbody>${files.map(row).join("")}</tbody><tfoot>${row(total)}</tfoot></table></div>
-    <small class="source-note">差额为全部分配数量减原表数量。空白和“/”不计入数量或行数，可展开导入说明查看。筛选后数量为本次下载范围。</small>
+    <small class="source-note">${merged ? `合并后共 ${state.demandRows.length} 行明细，按原表行分文件核对。` : ""}差额为全部分配数量减原表数量。${note}筛选后数量为本次下载范围。</small>
+    ${notes.map(text => `<small class="source-note">${escapeHtml(text)}</small>`).join("")}
     ${issues.length ? `<details open><summary>查看 ${issues.length} 项差异及异常</summary><ul>${issues.map(issue => `<li>${escapeHtml(issue)}</li>`).join("")}</ul></details>` : ""}`;
 }
 
