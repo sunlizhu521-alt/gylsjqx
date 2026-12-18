@@ -12,7 +12,7 @@ function dateRange(filename){
 }
 const fields={date:['采购日期','下单日期'],order:['单据编号','采购订单号'],supplier:['供应商','供应商全称','供应商名称'],code:['物料编码'],qty:['采购数量'],department:['事业部'],buyer:['采购下单人'],channel:['销售分渠道','销售分渠道部'],short:['供应商简称'],series:['系列','销售系列']};
 const receiptFields={...fields,date:['入库日期'],order:['订单单号','采购订单号'],document:['单据编号','入库单号'],qty:['实收数量','入库数量']};
-const noticeFields={...fields,date:['收料日期','业务日期','单据日期','日期'],order:['采购订单号','源单单号','源单编号','订单单号'],document:['收料通知单号','收料通知单编号','单据编号'],qty:['通知数量','收料数量']};
+const noticeFields={...fields,date:['收料日期','业务日期','单据日期','日期'],order:['采购订单号','源单单号','源单编号','订单单号'],document:['收料通知单号','收料通知单编号','单据编号'],qty:['通知数量','收料数量','交货数量']};
 const sources={
  purchase:{fields,date:'采购日期',quantity:'采购数量',name:'采购订单',column:'新增采购订单'},
  receipt:{fields:receiptFields,date:'入库日期',quantity:'实收数量',name:'采购入库单',column:'采购入库单数量'},
@@ -122,7 +122,7 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
   }
  }catch(e){issues.push({source:directory?.filename||'供应商分工明细',reason:e.message});return finish('供应商分工待核对');}
  const identity=v=>catalog.identity(v)||norm(v),sameSupplier=(a,b)=>identity(a)===identity(b);
- const collect=snapshot=>(snapshot?.rows||[]).map((row,i)=>({labels:C.seriesLabels(row,byMaterial),code:norm(row[7]?.v),orders:Check.orders(row[22]?.v).ids,source:snapshot.sources?.[i]}));
+ const collect=snapshot=>(snapshot?.rows||[]).map((row,i)=>({labels:C.seriesLabels(row,byMaterial,snapshot.sources?.[i]),code:norm(row[7]?.v),orders:Check.orders(row[22]?.v).ids,source:snapshot.sources?.[i]}));
  const now=collect(current),before=collect(previous),all=[...now,...before];
  const currentNames=new Set(now.map(row=>norm(row.labels[3])).filter(Boolean)),reviewNames=new Set(currentNames);
  // Expand only names present in the current workbook; shared aliases do not merge company identities.

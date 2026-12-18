@@ -165,6 +165,17 @@ test('收料通知按源采购单和物料归组；同一物料的多个归属�
  }
 });
 
+test('收料通知单兼容交货数量，保留通知数量、收料数量的优先级，不用其他列补空值',()=>{
+ const record={'收料日期':'2026-11-19','订单单号':'CGDD015712','供应商':'迈锐','物料编码':'001','交货数量':12,'已入库数量':6};
+ const parse=(records)=>P.parse(input(records,Object.keys(records[0])),'notice').records;
+ const parsed=parse([record,{...record,'交货数量':0},{...record,'交货数量':''}]);
+ assert.deepEqual(parsed.map(r=>r.qty),[12,0,null]);assert.match(parsed[0].source,/!E2$/);
+ assert.deepEqual(parsed[1].issues,[]);assert.ok(parsed[2].issues.length);
+ assert.equal(parse([{...record,'收料数量':7}])[0].qty,7);
+ assert.equal(parse([{...record,'收料数量':7,'通知数量':9}])[0].qty,9);
+ assert.equal(parse([{...record,'通知数量':''}])[0].qty,null);
+});
+
 test('单据差异按精确数量计算，未上传和异常状态不参与减法',()=>{
  const n=v=>({t:'n',v});
  for(const [p,r,s,d]of [[150,60,100,-10],[0.3,0.1,0.2,0],[0,0,0,0],[0,0.11,0.01,-0.12]])assert.deepEqual(P.documentDifference(n(p),n(r),n(s)),{t:'n',v:d,z:'0'});

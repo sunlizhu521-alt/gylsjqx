@@ -98,6 +98,15 @@ test('只使用四个人员来源，兼容日期后缀，采购下单人取字�
  assert.deepEqual(values(rows).map(row=>row.slice(0,9)),[['真实采购员','部门','渠道','','S',2,10,8,'']]);assert(rows[0][9].v.trim());
 });
 
+test('系列对比仅对空白采购下单人按来源表补姓名，跨期归组并保留原始明细',()=>{
+ const before=snapshot([[' ','部','渠','S',4],['','部','渠','S',2]],['徐英1211','邢芳芳']);
+ const current=snapshot([['','部','渠','S',5],['徐英','部','渠','S',3],['谢欣彤','部','渠','S',1]],['徐英20261218','徐英','徐英']);
+ const original=structuredClone({before,current});
+ const groups=values(C.seriesComparison(before,current,true)).map(r=>[r[0],...r.slice(6,9)]);
+ assert.deepEqual(groups,[['徐英',4,8,4],['谢欣彤',0,1,1],['邢芳芳',2,0,-2]]);
+ assert.deepEqual({before,current},original);
+});
+
 test('微小数量、精确小数和负数保持精度，联合键不以简单分隔符拼接',()=>{
  const current=snapshot([
   ['甲','部','渠','S',1e-7],['甲','部','渠','S',2e-7],
@@ -328,7 +337,7 @@ test('差异按正负和小数值降序，同值顺序稳定，无上期仍保�
  assert.deepEqual(C.seriesComparison(snapshot([]),close).map(row=>row[4].v),['较大','较小'],'相邻十进制值即使Number结果相同，也按原精确差值排序');
 });
 
-test('交错采购人按首次出现分组，组内差异降序，同值及首期顺序稳定，空人和上期独有人员保留',()=>{
+test('交错采购人按首次出现分组，组内差异降序，同值及首期顺序稳定，无姓名且缺少来源时标待核对',()=>{
  const previous=snapshot([['操思敏','部','渠','旧',3]]);
  const current=snapshot([
   ['李奇','部','渠','低',1],['徐英','部','渠','高',10],[' 李奇 ','部','渠','小数',2.5],
@@ -336,10 +345,10 @@ test('交错采购人按首次出现分组，组内差异降序，同值及首�
  ]);
  const input=structuredClone({previous,current}),rows=C.seriesComparison(previous,current);
  assert.deepEqual(rows.map(row=>[row[0].v,row[4].v,row[7].v]),[
-  ['李奇','小数',2.5],['李奇','同值',2.5],['李奇','低',1],['徐英','高',10],['徐英','低',-1],['','正',4],['','负',-3],['操思敏','旧',-3]
+  ['李奇','小数',2.5],['李奇','同值',2.5],['李奇','低',1],['徐英','高',10],['徐英','低',-1],['待核对','正',4],['待核对','负',-3],['操思敏','旧',-3]
  ]);
  assert.deepEqual(C.seriesComparison(null,current).map(row=>[row[0].v,row[4].v]),[
-  ['李奇','低'],['李奇','小数'],['李奇','同值'],['徐英','高'],['徐英','低'],['','负'],['','正']
+  ['李奇','低'],['李奇','小数'],['李奇','同值'],['徐英','高'],['徐英','低'],['待核对','负'],['待核对','正']
  ]);
  assert.deepEqual({previous,current},input);
 });

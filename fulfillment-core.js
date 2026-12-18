@@ -109,8 +109,11 @@ function currentScope(result){
 const DIFF_COLUMNS=['采购下单人','供应商','物料编码','SKU','物料名称','未交付数量'];
 const SERIES_COLUMNS=['采购下单人','事业部','销售分渠道','供应商简称','系列','上期未交付数据','本期未交付数据','差异数量','备注','判断'];
 const MATERIAL_SERIES_COLUMNS=[...SERIES_COLUMNS.slice(0,5),'物料编码',...SERIES_COLUMNS.slice(5)];
-function seriesLabels(row,byMaterial){
- return (byMaterial?[0,1,2,4,6,7]:[0,1,2,4,6]).map(c=>String(row[c]?.v??'').trim());
+const sheetBuyer=sheet=>SHEETS.find(name=>new RegExp('^'+name+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(sheet)));
+function seriesLabels(row,byMaterial,source){
+ const labels=(byMaterial?[0,1,2,4,6,7]:[0,1,2,4,6]).map(c=>String(row[c]?.v??'').trim());
+ if(!labels[0])labels[0]=sheetBuyer(source?.sheet)||'待核对';
+ return labels;
 }
 function seriesComparison(previous,current,byMaterial=false,includeUnchanged=false){
  const year=currentYear();
@@ -188,8 +191,8 @@ function seriesComparison(previous,current,byMaterial=false,includeUnchanged=fal
   const groups=new Map();
   for(const [i,row] of (result?.rows||[]).entries()){
    const source=result.sources?.[i];
-   if(source?.sheet&&!SHEETS.some(name=>new RegExp('^'+name+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(source.sheet))))continue;
-   const labels=seriesLabels(row,byMaterial),key=JSON.stringify(labels),cell=row[10];
+   if(source?.sheet&&!sheetBuyer(source.sheet))continue;
+   const labels=seriesLabels(row,byMaterial,source),key=JSON.stringify(labels),cell=row[10];
    const where=source?`${source.sheet}第 ${source.row} 行`:`第 ${i+1} 条`;
    const raw=typeof cell?.v==='number'?quantityText(cell.v):String(cell?.v??'').trim(),value=raw||'0';
    if(cell?.t==='e'||cell?.f&&(cell.v==null||raw==='')||!/^[+-]?\d+(?:\.\d+)?$/.test(value))throw Error(`${where}：系列对比的未交付数量“${raw}”不是有效数字，未更新历史数据`);

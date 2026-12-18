@@ -81,6 +81,9 @@ test('收料通知按履约期间计算全量；单据差异可恢复被过滤�
  await h.upload('receipt',file('入库.xlsx',['入库日期','订单单号','供应商','物料编码','实收数量'],[['2026-11-19','CGDD001','甲供应商','001',60]]));
  assert.match(html(),/<tbody><\/tbody>/,'采购数量已解释未交付差异');
  await h.upload('notice',notice(100));assert.match(html(),/<td>150<\/td><td>60<\/td><td>100<\/td><td>-10<\/td>/);
+ await h.upload('notice',file('收料通知单.xlsx',['收料日期','订单单号','供应商','物料编码','交货数量','已入库数量'],[['2026-11-19','CGDD001','甲供应商','001',100,60]]));
+ assert.match(html(),/<tbody><tr><td>徐英<\/td>/);
+ assert.match(html(),/<td>150<\/td><td>60<\/td><td>100<\/td><td>-10<\/td>/);
  await h.uploadCurrent(10);assert.match(html(),/<td>0<\/td><td>150<\/td><td>60<\/td><td>100<\/td><td>-10<\/td>/,'未交付数量持平仍展示单据差异');
  await h.upload('notice',notice(90));assert.match(html(),/<tbody><\/tbody>/,'单据平衡、未交付持平');
  await h.upload('notice',notice(100,'2026-11-20'));assert.match(html(),/<td>60<\/td><td>0<\/td><td>90<\/td>/,'期间外不计数');
