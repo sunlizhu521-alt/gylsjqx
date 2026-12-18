@@ -159,10 +159,34 @@ test('收料通知按源采购单和物料归组；同一物料的多个归属�
   return P.enrich({kind:'notice',filename:FILENAME,current:now,comparison,byMaterial:true,purchase:P.parse(source,'notice')});
  }
  const assigned=calculate('CGDD015712');assert.equal(assigned.columns[9],'11.13-11.19新增收料通知单数量');assert.deepEqual(assigned.rows.map(row=>row[9].v),[8,0]);
- const ambiguous=calculate('');assert.deepEqual(ambiguous.rows.map(row=>row[9].v),['待核对','待核对']);assert.match(ambiguous.reviewIssues[0].reason,/多个系列分组/);
+ const missing=calculate('');assert.deepEqual(missing.rows.map(row=>row[9].v),[0,0]);assert.match(missing.reviewIssues[0].reason,/订单号为空/);
  for(const [qty,date]of [[null,'2026-11-19'],[-1,'2026-11-19'],[2,'无日期'],[2,'2026-11']]){
   const result=calculate('CGDD015712',qty,date);assert.equal(result.rows[0][9].v,'待核对');assert.match(result.reviewIssues[0].source,/!F2$/);
  }
+});
+
+test('收料订单号必须与人员表采购订单号和物料同时对应，禁止只按供应商物料回退或重复分配',()=>{
+ const now=current([{},{}]),previous=current([{'采购订单号':'CGDD000099','系列':'旧系列'}]);
+ const comparison=C.seriesComparison(previous,now,true,true);
+ const headers=['收料日期','订单单号','源单编号','单据编号','供应商','物料编码','交货数量'];
+ const record=(order,quantity,code='001')=>({'收料日期':'2026-11-15','订单单号':order,'源单编号':'CGDD015712','单据编号':'CGDD015712','供应商':'迈锐','物料编码':code,'交货数量':quantity});
+ const source=input([record('CGDD015712',5),record('CGDD015712',3),record('CGDD000099',4),
+  record('CGDD015712',100,'002'),record('CGDD000001',100),record('',100),record('CGDD015712+CGDD000099',100),record('CGDD015712异常',100)],headers);
+ const purchase=P.parse(source,'notice');
+ const result=P.enrich({kind:'notice',filename:FILENAME,current:now,previous,comparison,byMaterial:true,purchase});
+ assert.deepEqual(result.rows.map(row=>[row[4].v,row[9].v]),[['AX25',8],['旧系列',4]]);
+ assert.equal(result.stats.matchedRows,3);assert.equal(result.stats.unmatchedRows,5);
+ assert(result.reviewIssues.every(r=>r.reason.includes('未计入')));
+ assert.throws(()=>P.parse(input([record('',4)],headers.filter(h=>!['订单单号','源单编号'].includes(h))),'notice'),/订单单号/);
+});
+
+test('收料同单同物料跨人员冲突不分配，订单号不同的同物料只计入对应人员',()=>{
+ const now=current([{}, {'采购下单人':'李奇'}]);now.sources[1].sheet='李奇';
+ const source=input([{'收料日期':'2026-11-16','订单号':'CGDD015712','供应商':'迈锐','物料编码':'001','交货数量':8}],['收料日期','订单号','供应商','物料编码','交货数量']);
+ const calculate=()=>P.enrich({kind:'notice',filename:FILENAME,current:now,comparison:C.seriesComparison(null,now,true),byMaterial:true,purchase:P.parse(source,'notice')});
+ assert.deepEqual(calculate().rows.map(r=>r[9].v),['待核对','待核对']);
+ now.rows[0][22]=cell('CGDD015713');
+ assert.deepEqual(calculate().rows.map(r=>r[9].v),[0,8]);
 });
 
 test('收料通知单兼容交货数量，保留通知数量、收料数量的优先级，不用其他列补空值',()=>{

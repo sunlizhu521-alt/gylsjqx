@@ -9,7 +9,7 @@ function db(){
  });return req;}};
 }
 function file(name,headers,rows){const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([headers,...rows]),'维度');const bytes=X.write(book,{type:'array',bookType:'xlsx'});return {name,bytes,size:bytes.byteLength,lastModified:1,arrayBuffer:async()=>bytes};}
-function fulfillment(qty){const book=X.utils.book_new(),record={'运营':'员工甲','事业部':'旧部门','销售分渠道':'旧渠道','下单月份':'2026年11月','物料编码':'001','供应商简称':'甲供应商','系列':'A','未交付数量':qty};for(const name of C.SHEETS)X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([C.COLUMNS,...(name==='徐英'?[C.COLUMNS.map(key=>record[key]??(C.QUANTITY_FIELDS.includes(key)?0:''))]:[])]),name);return book;}
+function fulfillment(qty){const book=X.utils.book_new(),record={'运营':'员工甲','事业部':'旧部门','销售分渠道':'旧渠道','下单月份':'2026年11月','物料编码':'001','供应商简称':'甲供应商','系列':'A','采购订单号':'CGDD001','未交付数量':qty};for(const name of C.SHEETS)X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([C.COLUMNS,...(name==='徐英'?[C.COLUMNS.map(key=>record[key]??(C.QUANTITY_FIELDS.includes(key)?0:''))]:[])]),name);return book;}
 function harness(database){
  const elements=new Map(),document={getElementById(id){if(!elements.has(id))elements.set(id,{disabled:false,hidden:false,value:'',files:[],textContent:'',innerHTML:'',click(){return this.onclick?.();}});return elements.get(id);},querySelectorAll(){return [];}};
  const window={},context=vm.createContext({window,document,indexedDB:database,FulfillmentCore:C,FulfillmentDimensions:D,FulfillmentValidation:V,FulfillmentPurchase:P,XLSX:X,ArrayBuffer,Uint8Array,console,setTimeout,clearTimeout,
@@ -104,4 +104,7 @@ test('上期20、本期0时，入库或收料单独、合计抵消都隐藏，�
   await upload('receipt',receipt);await upload('notice',notice);
   assert.equal(h.get('series-preview').innerHTML.includes('<tbody></tbody>'),hidden);
  }
+ await h.upload('notice',file('订单不符.xlsx',['收料日期','订单单号','供应商','物料编码','交货数量'],[['2026-11-19','CGDD002','甲供应商','001',10]]));
+ assert.match(h.get('series-preview').innerHTML,/<td>-20<\/td><td>0<\/td><td>10<\/td><td>0<\/td>/,'同供应商物料的其他订单不能抵消差异');
+ assert.match(h.get('notice-issues').innerHTML,/CGDD002.*未计入收料数量/);
 });

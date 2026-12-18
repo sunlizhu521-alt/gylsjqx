@@ -12,7 +12,7 @@ function dateRange(filename){
 }
 const fields={date:['采购日期','下单日期'],order:['单据编号','采购订单号'],supplier:['供应商','供应商全称','供应商名称'],code:['物料编码'],qty:['采购数量'],department:['事业部'],buyer:['采购下单人'],channel:['销售分渠道','销售分渠道部'],short:['供应商简称'],series:['系列','销售系列']};
 const receiptFields={...fields,date:['入库日期'],order:['订单单号','采购订单号'],document:['单据编号','入库单号'],qty:['实收数量','入库数量']};
-const noticeFields={...fields,date:['收料日期','业务日期','单据日期','日期'],order:['采购订单号','源单单号','源单编号','订单单号'],document:['收料通知单号','收料通知单编号','单据编号'],qty:['通知数量','收料数量','交货数量']};
+const noticeFields={...fields,date:['收料日期','业务日期','单据日期','日期'],order:['订单单号','采购订单号','订单号','源单单号','源单编号'],document:['收料通知单号','收料通知单编号','单据编号'],qty:['通知数量','收料数量','交货数量']};
 const sources={
  purchase:{fields,date:'采购日期',quantity:'采购数量',name:'采购订单',column:'新增采购订单'},
  receipt:{fields:receiptFields,date:'入库日期',quantity:'实收数量',name:'采购入库单',column:'采购入库单数量'},
@@ -49,7 +49,7 @@ function reader(input){
 }
 function parse(input,kind='purchase'){
  const {fields:aliases,date:dateLabel,quantity,name}=sources[kind];
- const required=kind==='notice'?['date','supplier','code','qty']:['date','order','supplier','code','qty'];
+ const required=['date','order','supplier','code','qty'];
  const selected=tables(input,aliases,required,kind==='notice');
  if(!selected.length)throw Error(name+'缺少必要表头：'+required.map(f=>aliases[f].join('／')).join('、'));
  const records=[],read=reader(input),date1904=!!input.book.Workbook?.WBProps?.date1904;
@@ -57,7 +57,7 @@ function parse(input,kind='purchase'){
   const values={},issues=[];
   for(const field of Object.keys(aliases))try{values[field]=read(table,r,field);}catch(e){values[field]='';issues.push(e.message);}
   if(!Object.values(values).some(v=>norm(v))&&!issues.length)continue;
-  if(!norm(values.code)&&!norm(values.order)&&[values.supplier,values.date,values.buyer].some(v=>/^(合计|总计|小计)$/.test(norm(v))))continue;
+  if(!norm(values.code)&&!norm(values.order)&&[values.supplier,values.date,values.buyer,kind==='notice'&&values.document].some(v=>/^(合计|总计|小计)$/.test(norm(v))))continue;
   const source=input.filename+' / '+table.name+'!'+X.utils.encode_cell({r,c:table.map.qty});
   const date=C.dateCell({v:values.date},date1904);
   let day=date.t==='n'?Math.floor(date.v):null;
@@ -122,7 +122,10 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
   }
  }catch(e){issues.push({source:directory?.filename||'供应商分工明细',reason:e.message});return finish('供应商分工待核对');}
  const identity=v=>catalog.identity(v)||norm(v),sameSupplier=(a,b)=>identity(a)===identity(b);
- const collect=snapshot=>(snapshot?.rows||[]).map((row,i)=>({labels:C.seriesLabels(row,byMaterial,snapshot.sources?.[i]),code:norm(row[7]?.v),orders:Check.orders(row[22]?.v).ids,source:snapshot.sources?.[i]}));
+ const collect=snapshot=>(snapshot?.rows||[]).map((row,i)=>{
+  const source=snapshot.sources?.[i],order=Check.orders(row[22]?.v);
+  return {labels:C.seriesLabels(row,byMaterial,source),code:norm(row[7]?.v),orders:kind==='notice'&&order.error?[]:order.ids,source};
+ });
  const now=collect(current),before=collect(previous),all=[...now,...before];
  const currentNames=new Set(now.map(row=>norm(row.labels[3])).filter(Boolean)),reviewNames=new Set(currentNames);
  // Expand only names present in the current workbook; shared aliases do not merge company identities.
@@ -135,12 +138,16 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
   const supplierOwners=owners.get(key([identity(record.supplier),norm(record.code)]));
   const series=seriesByCode?.get(text(record.code))??record.series;
   const consistent=e=>sameSupplier(record.supplier,e.labels[3])&&(!record.buyer||norm(record.buyer)===norm(e.labels[0]))&&(!supplierOwners||supplierOwners.has(e.labels[0]))&&(!series||norm(series)===norm(e.labels[4]))&&(!record.channel||norm(record.channel)===norm(e.labels[2]));
-  const ids=Check.orders(record.order).ids;
-  const exact=scope=>scope.filter(e=>e.code===norm(record.code)&&ids.length===1&&e.orders.includes(ids[0]));
+  const {ids,error}=Check.orders(record.order),code=norm(record.code);
+  const canMatch=ids.length===1&&(kind!=='notice'||(code&&!error));
+  const exact=scope=>canMatch?scope.filter(e=>e.code===code&&e.orders.includes(ids[0])):[];
   const currentMatches=exact(now);let matches=currentMatches.length?currentMatches:exact(before);
   let reason='';
   if(matches.length){
    if(matches.some(e=>!sameSupplier(record.supplier,e.labels[3])||record.department&&norm(record.department)!=='NA'&&!department(record.department,e.labels)||record.buyer&&norm(record.buyer)!==norm(e.labels[0])||record.channel&&norm(record.channel)!==norm(e.labels[2])||series&&norm(series)!==norm(e.labels[4])||supplierOwners&&!supplierOwners.has(e.labels[0]))){reason='同单号和物料的供应商、采购下单人、事业部／渠道或系列信息冲突或对应关系未确认，请核实分工明细';}
+  }else if(kind==='notice'){
+   const problem=error||(ids.length!==1?'收料单对应多个订单号':'人员明细未找到相同采购订单号和物料编码');
+   reason=problem+'，未计入收料数量';
   }else{
    const complete=record.buyer&&record.channel&&record.series;
    matches=all.filter(e=>(!byMaterial&&!linkedDocument&&complete||e.code===norm(record.code))&&consistent(e)&&(linkedDocument&&!record.department||department(record.department,e.labels)));
