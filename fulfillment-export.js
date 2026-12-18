@@ -15,9 +15,15 @@ window.FulfillmentExport = async function(generatedBlob, sourceBytes) {
  const generated=await JSZip.loadAsync(await generatedBlob.arrayBuffer());
  const workbook=await parse(original,'xl/workbook.xml'),rels=await parse(original,'xl/_rels/workbook.xml.rels');
  const types=await parse(original,'[Content_Types].xml');
- const sourceSheets=elements(workbook,'sheet'),removedSheets=sourceSheets.filter(sheet=>/^差异(?:（本次(?:[2-9]|[1-9]\d+)?）)?$/.test(sheet.getAttribute('name')));
+ const sourceSheets=elements(workbook,'sheet'),removedSheets=sourceSheets.filter(sheet=>{
+  const name=sheet.getAttribute('name');
+  // Older exports put the generated review second. Keep user-created sheets of the same name.
+  if(/^合并核对(?:（本次(?:[2-9]|[1-9]\d+)?）)?$/.test(name))return /^rIdFulfillment2x*$/.test(sheet.getAttributeNS(R,'id'));
+  return /^差异(?:（本次(?:[2-9]|[1-9]\d+)?）)?$/.test(name);
+ });
  const removedNames=new Set(removedSheets.map(sheet=>sheet.getAttribute('name')));
  if(removedSheets.length){
+  const removedLabels=[...new Set([...removedNames].map(name=>name.startsWith('差异')?'差异表':'合并核对表'))].join('、');
   const retainedSheets=sourceSheets.filter(sheet=>!removedSheets.includes(sheet));
   for(const name of elements(workbook,'definedName'))if(name.hasAttribute('localSheetId')){
    const sheet=sourceSheets[Number(name.getAttribute('localSheetId'))],index=retainedSheets.indexOf(sheet);
@@ -26,7 +32,7 @@ window.FulfillmentExport = async function(generatedBlob, sourceBytes) {
   const removePart=path=>{original.remove(path);original.remove(path.replace(/([^/]+)$/,'_rels/$1.rels'));for(const type of elements(types,'Override'))if(type.getAttribute('PartName').replace(/^\//,'')===path)type.remove();};
   for(const sheet of removedSheets){
    const relation=elements(rels,'Relationship').find(e=>e.getAttribute('Id')===sheet.getAttributeNS(R,'id'));
-   if(!relation)throw Error('差异工作表关系缺失，无法安全移除');
+   if(!relation)throw Error(sheet.getAttribute('name')+'工作表关系缺失，无法安全移除');
    removePart(new URL(relation.getAttribute('Target'),'https://workbook.local/xl/workbook.xml').pathname.slice(1));relation.remove();sheet.remove();
   }
   // All retained cells are values-only, so a saved calculation chain is obsolete.
@@ -34,7 +40,7 @@ window.FulfillmentExport = async function(generatedBlob, sourceBytes) {
   const pointsToRemoved=text=>text.split(/("(?:[^"]|"")*")/g).some((part,index)=>index%2===0&&[...part.matchAll(/(?<![\w\u0080-\uFFFF.\]'])('(?:[^']|'')+'|[A-Z0-9_.\u0080-\uFFFF]+(?::[A-Z0-9_.\u0080-\uFFFF]+)?)!/gi)].some(match=>{const name=match[1].replace(/^'|'$/g,'').replace(/''/g,"'");return !name.includes('[')&&name.split(':').some(end=>removedNames.has(end));}));
   const inspectReferences=(doc,path)=>{
    const reference=[...['definedName','f','formula','formula1','formula2','calculatedColumnFormula','totalsRowFormula'].flatMap(tag=>elements(doc,tag).map(node=>node.textContent)),...elements(doc,'hyperlink').map(node=>node.getAttribute('location')||'')].find(pointsToRemoved);
-   if(reference||elements(doc,'worksheetSource').some(node=>removedNames.has(node.getAttribute('sheet'))&&!node.hasAttributeNS(R,'id')))throw Error('保留内容 '+path+' 仍引用已移除的差异表，请先调整引用后重新上传');
+   if(reference||elements(doc,'worksheetSource').some(node=>removedNames.has(node.getAttribute('sheet'))&&!node.hasAttributeNS(R,'id')))throw Error('保留内容 '+path+' 仍引用已移除的'+removedLabels+'，请先调整引用后重新上传');
   };
   inspectReferences(workbook,'工作簿命名范围');
   const visited=new Set();

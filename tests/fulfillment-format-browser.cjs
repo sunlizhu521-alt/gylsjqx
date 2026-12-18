@@ -192,7 +192,7 @@ async function checkGeneratedBorders(bytes, sheetPaths) {
     }
     const full = await download('#download', '完整汇总.xlsx');
     checkSummary(full.book.Sheets.汇总表, current.expected);
-    assert.deepEqual(full.book.SheetNames, ['汇总表', '合并核对', '系列对比', '徐英', '操思敏', '邢芳芳1017', '李奇']);
+    assert.deepEqual(full.book.SheetNames, ['汇总表', '系列对比', '徐英', '操思敏', '邢芳芳1017', '李奇']);
     const series = full.book.Sheets.系列对比;
     assert.deepEqual(X.utils.sheet_to_json(series, { header: 1 })[0], [...C.SERIES_COLUMNS.slice(0,5),'物料编码','SKU','名称',...C.SERIES_COLUMNS.slice(5)]);
     const seriesRows = X.utils.sheet_to_json(series, {header: 1, defval: ''});
@@ -206,12 +206,10 @@ async function checkGeneratedBorders(bytes, sheetPaths) {
     assert.equal(await page.locator('#diff-preview tbody tr td:nth-child(6)').first().innerText(), '1', '物料差异预览不因去掉下载sheet而改变');
     checkSourceSheets(current.bytes, full.book, current.expected);
     const outputZip = await Zip.loadAsync(full.bytes);
-    const seriesXml = await outputZip.file('xl/worksheets/fulfillment3.xml').async('string');
+    const seriesXml = await outputZip.file('xl/worksheets/fulfillment2.xml').async('string');
     assert.match(seriesXml, /ht="22"/);
     assert.match(seriesXml, /ht="18"/);
-    await checkGeneratedBorders(full.bytes, [1, 2, 3].map(n => `xl/worksheets/fulfillment${n}.xml`));
-    assert.deepEqual(X.utils.sheet_to_json(full.book.Sheets.合并核对, {header: 1})[0], C.REVIEW_COLUMNS);
-    assert.equal(full.book.Sheets.合并核对.A1.s.fgColor.rgb, '315B9D');
+    await checkGeneratedBorders(full.bytes, [1, 2].map(n => `xl/worksheets/fulfillment${n}.xml`));
     for (const division of divisions) {
       const divided = await download('[data-download-division="' + division + '"]', division + '.xlsx');
       assert.deepEqual(divided.book.SheetNames, ['汇总表']);
@@ -238,7 +236,7 @@ async function checkGeneratedBorders(bytes, sheetPaths) {
     assert.deepEqual(await page.locator('#preview tbody tr td:nth-child(5)').allTextContents(), current.expected.map(r => r.month));
     const restored = await download('#download', '缓存恢复汇总.xlsx');
     checkSummary(restored.book.Sheets.汇总表, current.expected);
-    assert.equal(await (await Zip.loadAsync(restored.bytes)).file('xl/worksheets/fulfillment3.xml').async('string'), seriesXml, '缓存格式升级不改变系列对比内容和样式');
+    assert.equal(await (await Zip.loadAsync(restored.bytes)).file('xl/worksheets/fulfillment2.xml').async('string'), seriesXml, '缓存格式升级不改变系列对比内容和样式');
     await page.screenshot({ path: path.join(out, 'preview.png'), fullPage: true });
     assert.deepEqual(errors, []);
     checkSourceSheets(current.bytes, restored.book, current.expected);

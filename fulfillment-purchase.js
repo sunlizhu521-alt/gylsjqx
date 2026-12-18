@@ -187,11 +187,14 @@ function documentDifference(purchase,receipt,notice){
   return numeric(totals.get('difference'));
  }catch(e){return cell(e.message);}
 }
-function explainedDifference(difference,purchase,receipt){
+function explainedDifference(difference,purchase,receipt,notice){
  const numeric=cell=>cell?.t==='n'&&typeof cell.v==='number'&&Number.isFinite(cell.v);
  if(!numeric(difference)||difference.v===0)return false;
- const quantity=difference.v>0?purchase:receipt;
- return numeric(quantity)&&quantity.v===Math.abs(difference.v);
+ if(difference.v>0)return numeric(purchase)&&purchase.v===difference.v;
+ const decrease=-difference.v;
+ if([receipt,notice].some(q=>numeric(q)&&q.v===decrease))return true;
+ return numeric(receipt)&&receipt.v>0&&numeric(notice)&&notice.v>0&&
+  documentDifference({t:'n',v:decrease},receipt,notice).v===0;
 }
 return {dateRange,parse,enrich,documentDifference,explainedDifference};
 });

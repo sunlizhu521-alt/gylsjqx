@@ -46,6 +46,25 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'),assert=req
   const b=XLSX.read(await blob.arrayBuffer(),{type:'array'});return {names:b.SheetNames,value:b.Sheets.原表.A2.v};
  });
  assert.deepEqual(legacy.names,['汇总表','原表']);assert.equal(legacy.value,12);
+ const review=await page.evaluate(async()=>{
+  const make=names=>{
+   const w=XLSX.utils.book_new();
+   for(const name of names)XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([[name]]),name);
+   return XLSX.write(w,{type:'array',bookType:'xlsx'});
+  };
+  const old=new Blob([make(['汇总表','合并核对','系列对比'])]);
+  const generated=FulfillmentCore.workbook({rows:[],review:[],seriesComparison:[]});
+  const current=new Blob([XLSX.write(generated,{type:'array',bookType:'xlsx'})]);
+  const results=[];
+  for(const names of [['原表'],['原表','合并核对']]){
+   const prior=await FulfillmentExport(old,make(names));
+   const saved=await FulfillmentExport(current,await prior.arrayBuffer());
+   const book=XLSX.read(await saved.arrayBuffer(),{type:'array'});
+   results.push(book.SheetNames.filter(name=>name.startsWith('合并核对')));
+  }
+  return results;
+ });
+ assert.deepEqual(review,[[],['合并核对']],'导出跳过旧版自动生成的核对表，保留手工创建的同名表');
  console.log('PASS original XML/merges/notes/hidden states and 1904 dates preserved; old difference sheets/relations/local names/calculation chain removed, metadata reindexed, dependencies guarded, legacy/repeated exports verified');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

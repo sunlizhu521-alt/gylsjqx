@@ -279,18 +279,15 @@ test('下单月份单个短横线不进入核对时间或日期提示，其他�
  assert.deepEqual(result,before);
  const output=X.read(X.write(C.workbook({...result,review:audit}),{type:'buffer',bookType:'xlsx'}));
  for(const [code,value]of [['dash','-'],['dated','-'],['padded',' - ']]){const index=result.rows.findIndex(row=>row[7].v===code);assert.equal(output.Sheets.汇总表['E'+(index+2)].v,value);}
- assert.deepEqual(X.utils.sheet_to_json(output.Sheets.合并核对,{header:1,defval:''}).slice(1),audit.map(row=>row.map(cell=>cell.v)));
+ assert.deepEqual(output.SheetNames,['汇总表']);
 });
-test('数量合计和单元格异常写入同一核对表，导出重读数字格式、筛选和顺序',()=>{
+test('页面仍核对数量合计和单元格异常，下载不生成合并核对',()=>{
  const V=require('../fulfillment-validation.js'),book=reviewFixture([{}, {}, {}, {}]),result=C.merge(book);result.rows[0][C.COLUMNS.indexOf('未交付数量')].v=9;
  const check=V.validate(book,result,C);assert.equal(check.passed,false);result.review=C.reviewRows(result,check);result.differences=[];
  const objects=reviewObjects(result.review),totals=objects.filter(row=>row.核对类型==='数量合计');assert.equal(totals.length,30);assert.equal(totals.filter(row=>row.来源工作表==='合计').length,6);
  assert(totals.some(row=>row.原表合计===1.25&&row.汇总合计===9&&row.差额===7.75&&row.结果==='不一致'));
  const issue=objects.find(row=>row.核对类型==='数量／转换异常');assert.equal(issue.来源工作表,'徐英');assert.equal(issue.来源位置,'K2');assert.match(issue.需要处理,/修正后重新上传/);
- const output=X.read(X.write(C.workbook(result),{type:'buffer',bookType:'xlsx'}),{cellNF:true});assert.deepEqual(output.SheetNames,['汇总表','合并核对']);
- const sheet=output.Sheets.合并核对;assert.deepEqual(X.utils.sheet_to_json(sheet,{header:1})[0],C.REVIEW_COLUMNS);assert.equal(sheet['!autofilter'].ref,'A1:N'+(result.review.length+1));
- const index=objects.findIndex(row=>row.原表合计===1.25&&row.差额===7.75)+2;assert.equal(sheet['J'+index].t,'n');assert.equal(sheet['J'+index].z,'0');assert.equal(sheet['L'+index].v,7.75);
- assert.deepEqual(X.utils.sheet_to_json(sheet,{header:1,defval:''}).slice(1),result.review.map(row=>row.map(cell=>cell.v)));
+ const output=X.read(X.write(C.workbook(result),{type:'buffer',bookType:'xlsx'}),{cellNF:true});assert.deepEqual(output.SheetNames,['汇总表']);
 });
 test('销售分渠道部别名不能将失效公式当作无关辅助列丢弃，重名表头仍拦截',()=>{
  const V=require('../fulfillment-validation.js'),book=reviewFixture([{}]);book.Sheets.徐英.C2={t:'n',v:0,f:'#REF!'};

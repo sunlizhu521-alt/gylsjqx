@@ -138,13 +138,14 @@ function render(){
  // Reclassify both comparison views consistently without changing either stored source snapshot.
  result={...FulfillmentDimensions.apply(rawCurrent,dimensions)};
  seriesPrevious=FulfillmentDimensions.apply(rawPrevious,dimensions);
- seriesBase=validation?.passed?C.seriesComparison(seriesPrevious,result,true,periodSources.every(slot=>slot.data&&!slot.data.error)):[];
+ const series=validation?.passed?C.seriesSources(seriesPrevious,result):null;
+ seriesBase=series?C.seriesComparison(series.previous,series.current,true,periodSources.every(slot=>slot.data&&!slot.data.error)):[];
  result.differences=validation?.passed?C.difference(seriesPrevious,result):[];
  result.seriesComparison=seriesBase;
  result.review=C.reviewRows(result,validation);
  const hasPeriodSource=periodSources.some(slot=>slot.data);
  const directory=supplierDivision&&hasPeriodSource?{filename:supplierDivision.name,book:XLSX.read(supplierDivision.bytes,{type:'array',cellNF:true,cellFormula:true})}:null;
- const comparisons=validation?.passed?periodSources.map(slot=>FulfillmentPurchase.enrich({filename,comparison:seriesBase,current:result,previous:seriesPrevious,purchase:slot.data,directory,byMaterial:true,seriesByCode:dimensions.product?.seriesByCode,kind:slot.kind,showPeriodColumns:hasPeriodSource})):[];
+ const comparisons=series?periodSources.map(slot=>FulfillmentPurchase.enrich({filename,comparison:seriesBase,...series,purchase:slot.data,directory,byMaterial:true,seriesByCode:dimensions.product?.seriesByCode,kind:slot.kind,showPeriodColumns:hasPeriodSource})):[];
  const [purchase,receipt,notice]=comparisons;
  const purchaseReview=purchase?.reviewIssues||[],receiptReview=receipt?.reviewIssues||[],noticeReview=notice?.reviewIssues||[];
  if(purchase){
@@ -156,8 +157,8 @@ function render(){
    const quantities=hasColumns?comparisons.map(source=>source.rows[i][quantityAt]):[];
    const docDiff=hasColumns?FulfillmentPurchase.documentDifference(...quantities):null;
    const delta=row[base.indexOf('差异数量')];
-   const hiddenByFulfillment=delta.v===0||FulfillmentPurchase.explainedDifference(delta,quantities[0],quantities[1]);
-   if(hiddenByFulfillment&&!(docDiff?.t==='n'&&docDiff.v!==0))return [];
+   if(FulfillmentPurchase.explainedDifference(delta,...quantities))return [];
+   if(delta.v===0&&!(docDiff?.t==='n'&&docDiff.v!==0))return [];
    const item=dimensions.product?.detailsByCode.get(row[afterCode-1].v);
    const details=[item?.sku,item?.name].map(value=>({t:'s',v:value||'',z:'@'}));
    if(docDiff)quantities.push(docDiff);
@@ -179,11 +180,11 @@ function render(){
  $('quantityChecks').innerHTML='<table><thead><tr>'+['来源工作表','数量字段','原表核算合计','汇总合计','差额（汇总－原表）','结果'].map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+(validation?.checks||[]).map(c=>'<tr>'+[c.sheet,c.field,number(c.sourceTotal),number(c.summaryTotal),number(c.difference),c.status].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
  $('quantityIssues').innerHTML=[...groupedIssues.values()].map(i=>'<li><strong>'+esc(i.sheet+(i.cell?'!'+i.cell:'')+' · '+i.field)+'</strong><br>'+i.messages.map(esc).join('<br>')+'</li>').join('');
  $('warnings').textContent=result.warnings.join('\n');
- $('count').textContent=`共 ${result.rows.length} 条，预览前 ${Math.min(100,result.rows.length)} 条；下载将汇总表放在首位，并保留合并核对、系列对比和其余原工作表，不再保留单独的“差异”表，所有单元格公式均转为值。`;
+ $('count').textContent=`共 ${result.rows.length} 条，预览前 ${Math.min(100,result.rows.length)} 条；下载文件包含汇总表、系列对比和保留的原工作表，所有单元格公式均转为值。合并核对请在页面查看。`;
  const table=(columns,rows)=>'<table><thead><tr>'+columns.map(v=>'<th>'+esc(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(0,100).map(row=>'<tr>'+row.map(c=>'<td>'+esc(C.formatCell(c))+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
  $('seriesComparisonSection').hidden=!purchase;
  if(purchase){
-  $('series-filter-status').textContent=`已隐藏 ${seriesBase.length-result.seriesComparison.length} 条未交付数量无变化或已由采购、入库数量解释的记录，显示 ${result.seriesComparison.length} 条。数量按原始精确值比较，整数格式仅用于显示。`;
+  $('series-filter-status').textContent=`已隐藏 ${seriesBase.length-result.seriesComparison.length} 条无差异或已抵消的记录，显示 ${result.seriesComparison.length} 条。数量按原始精确值比较，整数格式仅用于显示。`;
   $('series-preview').innerHTML=table(result.seriesColumns,result.seriesComparison);
   $('purchase-status').textContent=(purchase.range?`采购日期范围：${purchase.range.start} 至 ${purchase.range.end}（含首尾）。`:'履约文件名需要包含日期区间，例如2026.11.13-11.19。')+(periodSources[0].data?`已对应 ${purchase.stats.matchedRows||0} 条采购明细；${purchaseReview.length} 项待核对，来源见下方。`:'请上传采购订单后统计新增采购数量；刷新后需重新选择采购订单。');
   $('purchase-issues').innerHTML=table(['来源','单据编号','物料编码','供应商','采购数量','需要处理'],purchaseReview.map(i=>[i.source,i.order,i.code,i.supplier,i.qty,i.reason].map(v=>typeof v==='number'?{t:'n',v,z:'0'}:{v:v??''})));
@@ -196,7 +197,7 @@ function render(){
   $('notice-issues-details').hidden=!noticeReview.length;
  }
  $('preview').innerHTML=table(C.SUMMARY_COLUMNS,C.summaryRows(result.rows,result.sources));$('diff-preview').innerHTML=validation?.passed?table(C.DIFF_COLUMNS,result.differences):'<p>本次数量未通过校验，未更新历史和差异。</p>';
- $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)&&row[12].v==='需核对').length} 项；${result.dimensionReview?'已按上传维度表更新可确定的归属，离职人员及归属不唯一的记录保留原值。':'沿用履约表的事业部和渠道。'}${result.productReview?'商品系列需核对 '+result.productReview.length+' 项。':''}核对表包含更新依据和全部数量校验结果，页面预览前 100 条。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
+ $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)&&row[12].v==='需核对').length} 项；${result.dimensionReview?'已按上传维度表更新可确定的归属，离职人员及归属不唯一的记录保留原值。':'沿用履约表的事业部和渠道。'}${result.productReview?'商品系列需核对 '+result.productReview.length+' 项。':''}下方显示前 100 条核对明细。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
  $('result').hidden=false;updateDownloads();
 }
 async function show(history,restored=false){

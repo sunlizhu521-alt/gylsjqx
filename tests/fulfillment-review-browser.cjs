@@ -67,7 +67,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     const before = await history();
     assert(!before.current.result.review, '核对结果只在显示时生成，不写入历史数据');
     const full = await download('#download', '完整汇总.xlsx');
-    assert.deepEqual(full.book.SheetNames, ['汇总表', '合并核对', '系列对比', ...names, '孙立柱']);
+    assert.deepEqual(full.book.SheetNames, ['汇总表', '系列对比', ...names, '孙立柱']);
     const summary = X.utils.sheet_to_json(full.book.Sheets.汇总表, {header: 1, defval: ''});
     assert.deepEqual(summary[0], C.SUMMARY_COLUMNS); assert.deepEqual(summary.slice(1).map(row => row[0]), owners);
     assert(summary.slice(1).every(row => row[2] === '原渠道' || row[2] === ''), '仅提示，不自动修改渠道');
@@ -76,9 +76,10 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     assert.equal(changedSeries.差异数量, 1, '按分组定位后仍保留正确数量差异');
     assert(seriesRows.filter(row => row.差异数量 > 0).every(row => String(row.判断 || '').trim()), '正差异判断不为空');
     assert.equal(await tool().locator('#diff-preview tbody tr td:nth-child(6)').first().innerText(), '1', '页面物料差异预览保留');
-    const audit = X.utils.sheet_to_json(full.book.Sheets.合并核对, {header: 1, defval: ''});
+    const readReview = () => tool().locator('#review-preview tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
+    const audit = await readReview();
     assert.deepEqual(audit[0], C.REVIEW_COLUMNS); assert.equal(audit.filter(row => row[0] === '数量合计').length, 30);
-    assert(!audit.some(row => row.some(value => /下单月份：\s*-/.test(String(value)))), '占位月份不在导出核对中体现');
+    assert(!audit.some(row => row.some(value => /下单月份：\s*-/.test(String(value)))), '占位月份不在页面核对中体现');
     assert(!audit.some(row => row[0] === '日期范围' && ['00000', '00020'].includes(row[3])), '单个横杠月份不产生日期异常');
     assert(audit.some(row => row[0] === '事业部／渠道' && row[3] === '00000' && row[8] === '海外事业一部*欧洲部*亚马逊英国组'), '有效下单日期仍触发运营归属核对');
     assert(audit.some(row => row[0] === '事业部／渠道' && row[3] === '00020' && row[8] === '国内事业部*TEMU业务部'), '带空格的占位月份不影响有效日期后的业务核对');
@@ -92,15 +93,6 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     assert(audit.some(row => row[8] === '海外事业一部*欧洲部*亚马逊英国组'));
     assert(audit.some(row => row[8] === '国内事业部*TEMU业务部'));
     assert(audit.some(row => row[0] === '事业部／渠道' && row[1] === '操思敏' && row[2] === '第 3 行'));
-    assert.equal(full.book.Sheets.合并核对.A1.s.fgColor.rgb, '315B9D');
-    assert.equal(full.book.Sheets.合并核对['!autofilter'].ref, `A1:N${audit.length}`);
-    assert(full.book.Sheets.合并核对['!cols'][8].wch >= 36, '建议渠道按内容加宽');
-    const totals = audit.findIndex(row => row[0] === '数量合计') + 1;
-    assert.equal(full.book.Sheets.合并核对['J' + totals].t, 'n');
-    assert.equal(full.book.Sheets.合并核对['J' + totals].z, '0'); // 1.25 + 1.25 = 2.5
-    const preview = await tool().locator('#review-preview tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
-    assert.deepEqual(preview, audit.slice(1).map(row => row.map(v => typeof v==='number' ? C.formatCell({t:'n',v,z:'0'}) : String(v))), '预览和完整汇总中的核对工作表一致');
-    assert(!preview.some(row => row.some(value => /下单月份：\s*-/.test(value))), '页面核对不展示占位月份');
     for (const division of divisions) {
       const split = await download('[data-download-division="' + division + '"]');
       assert.deepEqual(split.book.SheetNames, ['汇总表']);
@@ -127,7 +119,8 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     assert.deepEqual(restored.current.result.sources, before.current.result.sources);
     assert.deepEqual(await tool().locator('#preview tbody tr td:first-child').allTextContents(), owners);
     const restoredFull = await download('#download');
-    assert.deepEqual(X.utils.sheet_to_json(restoredFull.book.Sheets.合并核对, {header: 1, defval: ''}), audit);
+    assert.deepEqual(restoredFull.book.SheetNames, full.book.SheetNames);
+    assert.deepEqual(await readReview(), audit);
     await upload(fixture()); const stable = await history(); assert.deepEqual(stable.previous, restored.previous, '相同内容重传不推进历史'); assert.deepEqual(stable.current.result.rows, restored.current.result.rows);
     for (const options of [{badQuantity: true}, {badFormula: true}]) {
       await upload(fixture(options), options.badQuantity ? '数量异常.xlsx' : '必要公式异常.xlsx');
@@ -144,9 +137,8 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     await upload(fixture({placeholderDateCases: true}), '占位月份边界.xlsx');
     assert.equal(await tool().locator('#download').isDisabled(), false);
     const boundary = await download('#download', '占位月份边界核对.xlsx');
-    const boundaryAudit = X.utils.sheet_to_json(boundary.book.Sheets.合并核对, {header: 1, defval: ''});
-    const boundaryPreview = await tool().locator('#review-preview tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
-    assert.deepEqual(boundaryPreview, boundaryAudit.slice(1).map(row => row.map(v => typeof v==='number' ? C.formatCell({t:'n',v,z:'0'}) : String(v))), '边界日期的页面核对与导出一致');
+    assert(!boundary.book.Sheets.合并核对);
+    const boundaryAudit = await readReview();
     assert(!boundaryAudit.some(row => row.some(value => /下单月份：\s*-/.test(String(value)))), '空日期和异常日期均不带出占位月份');
     assert(!boundaryAudit.some(row => row[0] === '日期范围' && ['00000', '00011'].includes(row[3])), '日期为空且月份为占位符时不新增日期核对');
     assert(boundaryAudit.some(row => row[0] === '事业部／渠道' && row[3] === '00011' && row[13].includes('为空')), '占位月份不隐藏空事业部或渠道');
@@ -155,6 +147,6 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     const boundarySummary = X.utils.sheet_to_json(boundary.book.Sheets.汇总表);
     for (const [code, month] of [['00000', '-'], ['00011', ' - '], ['00020', ' - ']]) assert.equal(boundarySummary.find(row => row.物料编码 === code).下单月份, month);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({status: 'PASS', url: page.url(), summaryColumns: 23, quantityChecks: 30, downloads: 'full + 3 divisions', review: 'full workbook and page preview retained; standalone download removed', placeholderMonth: 'omitted from review; source and summary preserved; other checks retained', sourcePreserved: true, cache: 'rebuilt without advancing baseline', blockedQuantityAndFormula: true, output: out}));
+    console.log(JSON.stringify({status: 'PASS', url: page.url(), summaryColumns: 23, quantityChecks: 30, downloads: 'full + 3 divisions', review: 'page only; no review worksheet', placeholderMonth: 'omitted from review; source and summary preserved; other checks retained', sourcePreserved: true, cache: 'rebuilt without advancing baseline', blockedQuantityAndFormula: true, output: out}));
   } finally {await browser.close();}
 })().catch(error => {console.error(error); process.exitCode = 1;});

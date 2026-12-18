@@ -69,6 +69,17 @@ test('同人同渠道同系列按供应商分别核算，正负不抵消，简�
  assert.deepEqual({before,current},input);
 });
 
+test('按物料和同一采购订单或备货OA跨期补全系列供应商，冲突和缺号不猜测，原始两期不变',()=>{
+ const line=(code,po,oa,name)=>({'物料编码':code,'采购订单号':po,'OA备货单号':oa,'供应商简称':name});
+ const previous=orders([line('1015010231','','OA268',' '),line('B','PO2','','乙厂'),line('C','PO3','','甲厂'),line('C','PO3','','丙厂')]);
+ const current=orders([line('1015010231','PO1','OA268','迈锐'),line('B','PO2','',''),line('C','PO3','',''),line('B','','无',''),line('D','PO2','',''),line('E','PO4','OA4','')]);
+ const original=structuredClone({previous,current}),pair=C.seriesSources(previous,current);
+ assert.equal(pair.previous.rows[0][4].v,'迈锐');
+ assert.deepEqual(pair.current.rows.map(row=>row[4].v),['迈锐','乙厂','待核对','待核对','待核对','待核对']);
+ assert(!C.seriesComparison(pair.previous,pair.current,true).some(row=>row[5].v==='1015010231'),'同一物料不会拆出一增一减');
+ assert.deepEqual({previous,current},original);
+});
+
 test('最新月份和新增行按供应商独立判断，相同订单物料在另一供应商出现不参与匹配',()=>{
  const before=orders([
   {'供应商简称':'甲厂','采购订单号':'COMMON','物料编码':'M1'},
@@ -357,7 +368,7 @@ test('系列对比按指定十列导出，供应商在渠道后，保留数字�
  const current=snapshot([['甲','国内事业部','渠道','系列',0.3],['乙','','','',0]]);
  const result={...current,review:[],differences:[],seriesComparison:C.seriesComparison(null,current)};
  const bytes=X.write(C.workbook(result),{type:'buffer',bookType:'xlsx'}),saved=X.read(bytes,{cellNF:true,sheetStubs:true});
- assert.deepEqual(saved.SheetNames,['汇总表','合并核对','系列对比']);
+ assert.deepEqual(saved.SheetNames,['汇总表','系列对比']);
  const sheet=saved.Sheets.系列对比;
  assert.deepEqual(X.utils.sheet_to_json(sheet,{header:1,defval:''}),[HEADERS,['甲','国内事业部','渠道','','系列','',0.3,'','',''],['乙','','','','','',0,'','','']]);
  assert.equal(sheet['!autofilter'].ref,'A1:J3');

@@ -36,16 +36,14 @@ test('全局导出不声明会让整数显示末尾小数点的可选小数格�
   scan(root);
 });
 
-test('订单履约汇总和合并核对保留小数，整数不带末尾点', () => {
+test('订单履约汇总保留小数，核对预览整数不带末尾点', () => {
   const row = Fulfillment.COLUMNS.map(key => ({t:'s',v:key === '物料编码' ? '000123' : ''}));
   Fulfillment.QUANTITY_FIELDS.forEach((key, i) => {row[Fulfillment.COLUMNS.indexOf(key)] = {t:'n',v:values[i]};});
   const output = reopen(Fulfillment.workbook({rows:[row],sources:[{sheet:'李奇'}]})).Sheets.汇总表;
   Fulfillment.QUANTITY_FIELDS.forEach((key, i) => check(output[X.utils.encode_cell({r:1,c:Fulfillment.SUMMARY_COLUMNS.indexOf(key)})], values[i]));
   assert.equal(output.K2.v, '000123');
   const reviewRows = Fulfillment.reviewRows({rows:[],sources:[]}, {checks:[{sheet:'李奇',field:'未交付数量',sourceTotal:1378,summaryTotal:1378,difference:0,status:'通过'}],issues:[]});
-  const review = reopen({SheetNames:['核对'],Sheets:{核对:Fulfillment.reviewSheet(reviewRows)}});
-  assert.equal(review.Sheets.核对.J2.v, 1378);
-  for (const cell of Object.values(review.Sheets.核对)) if (cell?.t === 'n') assert(!/\.\s*$/.test(cell.w));
+  assert.equal(Fulfillment.formatCell(reviewRows[0][9]), '1378');
 });
 
 test('资金台账导出保留金额小数位和空白，不出现孤立末尾点', async () => {

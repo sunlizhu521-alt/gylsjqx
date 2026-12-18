@@ -17,7 +17,7 @@ function enrich({items=[{}],records=[order()],filename=FILENAME,comparison,previ
 const rowFor=(result,labels)=>result.rows.find(row=>labels.every((value,index)=>value===undefined||row[index].v===value));
 const note=result=>JSON.stringify(result.issues);
 
-test('仅隐藏正差异等于新增采购或负差异绝对值等于入库的记录，按精确数值而非显示取整',()=>{
+test('正差异匹配新增采购，负差异匹配入库、收料或两者合计，按精确数值比较',()=>{
  const n=v=>({t:'n',v,z:'0'}),s=v=>({t:'s',v});
  for(const qty of [1,100,0.4,1e-7,Number.MAX_SAFE_INTEGER]){
   assert.equal(P.explainedDifference(n(qty),n(qty),n(999)),true);
@@ -33,6 +33,14 @@ test('仅隐藏正差异等于新增采购或负差异绝对值等于入库的�
  assert.equal(P.explainedDifference(n(0),n(0),n(0)),false);
  assert.equal(P.explainedDifference(n(10.1),n(10.2),n(0)),false,'显示都为10也不能隐藏');
  assert.equal(P.explainedDifference(n(-10.1),n(0),n(10.2)),false);
+ for(const [receipt,notice] of [[20,0],[0,20],[20,20],[10,10],[20,8],[5,20]]){
+  assert(P.explainedDifference(n(-20),n(999),n(receipt),n(notice)));
+ }
+ assert(P.explainedDifference(n(-20),n(0),s('未上传采购入库单'),n(20)));
+ assert(P.explainedDifference(n(-0.3),n(0),n(0.1),n(0.2)));
+ assert(!P.explainedDifference(n(-20),n(20),n(11),n(10)));
+ assert(!P.explainedDifference(n(-20),n(0),n(9),s('待核对')));
+ assert(!P.explainedDifference(n(20),n(0),n(20),n(20)));
  assert.equal(P.explainedDifference(s(''),n(0),n(0)),false,'首次没有上期不得当作零');
 });
 

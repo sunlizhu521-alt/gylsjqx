@@ -73,14 +73,15 @@ test('商品维度缓存恢复、替换及移除同步两张表，采购和入�
  assert.deepEqual(structuredClone(database.records.get('history')),history);
 });
 
-test('收料通知按履约期间计算全量；单据差异可恢复被过滤的物料，替换和刷新清除旧值',async()=>{
+test('正差异被新增采购抵消后不再显示，未交付持平仍展示单据差异，替换和刷新清除旧值',async()=>{
  const database=db(),h=harness(database);await flush();await h.uploadCurrent(10);await h.uploadCurrent(160);
  const notice=(qty,day='2026-11-19')=>file('收料通知.xlsx',['单据编号','源单单号','供应商','物料编码','日期','通知数量','已入库数量'],[['SL01','CGDD001','甲供应商','001',day,qty,60]]);
  const html=()=>h.get('series-preview').innerHTML;
  await h.upload('purchase',file('采购.xlsx',['采购日期','单据编号','供应商','物料编码','采购数量','事业部'],[['2026-11-13','CGDD001','甲供应商','001',150,'旧部门']]));
  await h.upload('receipt',file('入库.xlsx',['入库日期','订单单号','供应商','物料编码','实收数量'],[['2026-11-19','CGDD001','甲供应商','001',60]]));
  assert.match(html(),/<tbody><\/tbody>/,'采购数量已解释未交付差异');
- await h.upload('notice',notice(100));assert.match(html(),/<td>150<\/td><td>60<\/td><td>100<\/td><td>-10<\/td>/);
+ await h.upload('notice',notice(100));assert.match(html(),/<tbody><\/tbody>/,'单据差异不再恢复已抵消的正差异');
+ await h.uploadCurrent(11);
  await h.upload('notice',file('收料通知单.xlsx',['收料日期','订单单号','供应商','物料编码','交货数量','已入库数量'],[['2026-11-19','CGDD001','甲供应商','001',100,60]]));
  assert.match(html(),/<tbody><tr><td>徐英<\/td>/);
  assert.match(html(),/<td>150<\/td><td>60<\/td><td>100<\/td><td>-10<\/td>/);
@@ -93,4 +94,14 @@ test('收料通知按履约期间计算全量；单据差异可恢复被过滤�
  assert.match(html(),/<td>收料通知单待核对<\/td><td>待核对<\/td>/);
  await h.get('notice-clear').onclick();assert.match(html(),/<td>未上传收料通知单<\/td><td>未上传收料通知单<\/td>/);
  await h.upload('notice',notice(0));const restored=harness(database);await flush();assert.match(restored.get('series-preview').innerHTML,/<td>未上传收料通知单<\/td>/);
+});
+
+test('上期20、本期0时，入库或收料单独、合计抵消都隐藏，部分抵消仍显示',async()=>{
+ const h=harness(db());await flush();await h.uploadCurrent(20);await h.uploadCurrent(0);
+ const upload=(kind,qty)=>h.upload(kind,file(kind+'.xlsx',[kind==='receipt'?'入库日期':'收料日期','订单单号','供应商','物料编码',kind==='receipt'?'实收数量':'交货数量'],[['2026-11-19','CGDD001','甲供应商','001',qty]]));
+ await h.upload('purchase',file('采购.xlsx',['采购日期','单据编号','供应商','物料编码','采购数量','事业部'],[['2026-11-13','CGDD001','甲供应商','001',0,'旧部门']]));
+ for(const [receipt,notice,hidden] of [[20,0,true],[0,20,true],[20,20,true],[10,10,true],[10,9,false],[10,11,false]]){
+  await upload('receipt',receipt);await upload('notice',notice);
+  assert.equal(h.get('series-preview').innerHTML.includes('<tbody></tbody>'),hidden);
+ }
 });

@@ -100,7 +100,7 @@ function fallbackFixture(stage){
    ['采购员乙','国内事业部','国内事业部*TEMU业务部','合成供应商','旧系列',5,0,-5,'','']
   ];
   let saved=await download('#download');checkSeries(rows(saved.book),expected);
-  assert.deepEqual(saved.book.SheetNames,['汇总表','合并核对','系列对比',...C.SHEETS,'孙立柱']);
+  assert.deepEqual(saved.book.SheetNames,['汇总表','系列对比',...C.SHEETS,'孙立柱']);
   const baseline=await history();assert.equal(baseline.previous.filename,'上期更新版.xlsx');
   await page.reload();await page.waitForFunction(()=>!document.getElementById('download').disabled);
   checkSeries(rows((await download('#download')).book),expected);
@@ -108,7 +108,7 @@ function fallbackFixture(stage){
   await upload(fixture(3),'异常更新版.xlsx');assert(await page.locator('#download').isDisabled());for(const button of await page.locator('[data-download-division]').all())assert(await button.isDisabled());assert.match(await page.locator('#status').innerText(),/数量校验未通过/);assert.match(await page.locator('#review-preview').textContent(),/数量／转换异常/);assert.deepEqual(await history(),duplicate);
   await page.reload();await page.waitForFunction(()=>!document.getElementById('download').disabled);saved=await download('#download');checkSeries(rows(saved.book),expected);
   const division=await download('[data-download-division="国内事业部"]');assert.deepEqual(division.book.SheetNames,['汇总表']);
-  assert.deepEqual(X.utils.sheet_to_json(saved.book.Sheets.合并核对,{header:1})[0],C.REVIEW_COLUMNS);
+  assert.deepEqual(await page.locator('#review-preview th').allTextContents(),C.REVIEW_COLUMNS);
   const sheet=saved.book.Sheets.系列对比;assert.equal(sheet['!autofilter'].ref,'A1:M4');assert.equal(sheet.A1.s.fgColor.rgb,'315B9D');
   for(let r=2;r<=4;r++){for(const col of ['I','J','K'])assert.equal(sheet[col+r].t,'n');assert.equal(sheet['D'+r].v,'合成供应商');assert.equal(sheet['L'+r]?.v??'','');assert.equal(sheet['M'+r].t,'s');assert.equal(sheet['M'+r].z,'@');}
   const style=await page.evaluate(async bytes=>{

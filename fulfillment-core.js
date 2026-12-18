@@ -110,6 +110,29 @@ const DIFF_COLUMNS=['采购下单人','供应商','物料编码','SKU','物料�
 const SERIES_COLUMNS=['采购下单人','事业部','销售分渠道','供应商简称','系列','上期未交付数据','本期未交付数据','差异数量','备注','判断'];
 const MATERIAL_SERIES_COLUMNS=[...SERIES_COLUMNS.slice(0,5),'物料编码',...SERIES_COLUMNS.slice(5)];
 const sheetBuyer=sheet=>SHEETS.find(name=>new RegExp('^'+name+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(sheet)));
+// Resolve missing suppliers only in the comparison views, never in the saved snapshots.
+function seriesSources(previous,current){
+ const byCode=new Map(),id=value=>{
+  const key=norm(value);
+  return ['','/','-','无','未下单','未提交','待核对'].includes(key)?'':key;
+ };
+ const supplier=row=>String(row[4]?.v??'').trim();
+ for(const snapshot of [previous,current])for(const [i,row] of (snapshot?.rows||[]).entries()){
+  const sheet=snapshot.sources?.[i]?.sheet,code=id(row[7]?.v),name=supplier(row);
+  if(!code||!id(name)||sheet&&!sheetBuyer(sheet))continue;
+  if(!byCode.has(code))byCode.set(code,[]);
+  byCode.get(code).push({name,order:id(row[22]?.v),oa:id(row[21]?.v)});
+ }
+ const fill=snapshot=>snapshot&&({...snapshot,rows:snapshot.rows.map(row=>{
+  if(supplier(row))return row;
+  const order=id(row[22]?.v),oa=id(row[21]?.v),names=new Set();
+  for(const other of byCode.get(id(row[7]?.v))||[]){
+   if(order&&other.order?order===other.order:oa&&oa===other.oa)names.add(other.name);
+  }
+  const copy=row.slice();copy[4]={t:'s',v:names.size===1?[...names][0]:'待核对'};return copy;
+ })});
+ return {previous:fill(previous),current:fill(current)};
+}
 function seriesLabels(row,byMaterial,source){
  const labels=(byMaterial?[0,1,2,4,6,7]:[0,1,2,4,6]).map(c=>String(row[c]?.v??'').trim());
  if(!labels[0])labels[0]=sheetBuyer(source?.sheet)||'待核对';
@@ -330,15 +353,9 @@ function reviewRows(result,validation){
   return {t:'s',v:String(value),z:'@'};
  }));
 }
-function reviewSheet(rows){
- const sheet=X.utils.aoa_to_sheet([REVIEW_COLUMNS]);rows.forEach((row,r)=>row.forEach((cell,c)=>sheet[X.utils.encode_cell({r:r+1,c})]={...cell}));
- sheet['!ref']=`A1:N${rows.length+1}`;sheet['!autofilter']={ref:sheet['!ref']};
- sheet['!cols']=REVIEW_COLUMNS.map((key,col)=>({wch:[key,...rows.map(row=>formatCell(row[col]))].reduce((max,text)=>Math.max(max,[...text].reduce((width,ch)=>width+(ch.charCodeAt(0)>255?2:1),0)+4),20)}));
- return sheet;
-}
 function columnWidth(key){return key==='物料名称'?42:['下单日期','合同约定交期','生产中交付时间','未生产预计交付时间'].includes(key)?23:key==='SKU'?26:20;}
 function exportFilename(input){const base=String(input??'').trim().replace(/\.xlsx?$/i,'').trim().replace(/[_-]V\d+$/i,'')||'订单履约表';return (/更新版$/.test(base)?base.replace(/更新版$/,'汇总版'):/汇总版$/.test(base)?base:base+'汇总版')+'.xlsx';}
-function workbook(result){const rows=summaryRows(result.rows,result.sources);const s=X.utils.aoa_to_sheet([SUMMARY_COLUMNS]);rows.forEach((row,r)=>row.forEach((cell,c)=>s[X.utils.encode_cell({r:r+1,c})]={...cell}));s['!ref']=`A1:${X.utils.encode_col(SUMMARY_COLUMNS.length-1)}${rows.length+1}`;s['!autofilter']={ref:s['!ref']};s['!cols']=SUMMARY_COLUMNS.map((key,col)=>({wch:[key,...rows.map(row=>formatCell(row[col]))].reduce((max,text)=>Math.max(max,[...text].reduce((width,ch)=>width+(ch.charCodeAt(0)>255?2:1),0)+4),columnWidth(key))}));const w=X.utils.book_new();X.utils.book_append_sheet(w,s,'汇总表');if(result.review)X.utils.book_append_sheet(w,reviewSheet(result.review),'合并核对');
+function workbook(result){const rows=summaryRows(result.rows,result.sources);const s=X.utils.aoa_to_sheet([SUMMARY_COLUMNS]);rows.forEach((row,r)=>row.forEach((cell,c)=>s[X.utils.encode_cell({r:r+1,c})]={...cell}));s['!ref']=`A1:${X.utils.encode_col(SUMMARY_COLUMNS.length-1)}${rows.length+1}`;s['!autofilter']={ref:s['!ref']};s['!cols']=SUMMARY_COLUMNS.map((key,col)=>({wch:[key,...rows.map(row=>formatCell(row[col]))].reduce((max,text)=>Math.max(max,[...text].reduce((width,ch)=>width+(ch.charCodeAt(0)>255?2:1),0)+4),columnWidth(key))}));const w=X.utils.book_new();X.utils.book_append_sheet(w,s,'汇总表');
  if(result.seriesComparison){
   const columns=result.seriesColumns||SERIES_COLUMNS,series=X.utils.aoa_to_sheet([columns]);
   result.seriesComparison.forEach((row,r)=>row.forEach((cell,c)=>series[X.utils.encode_cell({r:r+1,c})]={...cell}));
@@ -348,5 +365,5 @@ function workbook(result){const rows=summaryRows(result.rows,result.sources);con
  }
  return w;
 }
-return {sheetContent,REVIEW_COLUMNS,reviewRows,reviewSheet,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
+return {sheetContent,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
 });
