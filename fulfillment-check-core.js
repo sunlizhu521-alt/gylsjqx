@@ -1,8 +1,8 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./fulfillment-validation.js'),require('./fulfillment-dimensions.js'));else root.FulfillmentCheckCore=factory(root.XLSX,root.FulfillmentValidation,root.FulfillmentDimensions);})(typeof globalThis!=='undefined'?globalThis:this,function(X,V,D){
 'use strict';
 const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
-const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购数量','金蝶累计入库数量','金蝶剩余入库数量','履约未交付数量','差额','金蝶目标采购数量','金蝶四态分布','采购单据编号','采购单号状态校准','OA号校准','履约采购订单号','建议金蝶更新动作'];
-const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购单据编号','采购单号状态校准','金蝶OA备货号','履约OA备货号','OA号校准','履约采购订单号','金蝶采购订单组成','金蝶采购数量','金蝶累计入库数量','金蝶剩余入库数量','履约未交付数量','差额','金蝶目标采购数量','金蝶四态分布','采购来源','履约来源','匹配及维度依据','调整金蝶建议'];
+const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购数量','金蝶累计入库数量','金蝶剩余入库数量','履约未交付数量','差额','金蝶目标采购数量','金蝶四态分布','采购单号状态校准','OA号校准','履约采购订单号','建议金蝶更新动作'];
+const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购单号状态校准','OA号校准','履约采购订单号','金蝶采购订单组成','金蝶采购数量','金蝶累计入库数量','金蝶剩余入库数量','履约未交付数量','差额','金蝶目标采购数量','金蝶四态分布','采购来源','履约来源','匹配及维度依据','调整金蝶建议'];
 const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','金蝶目标采购数量','四态口径与调整建议','采购来源'];
 const STATUS_ORDER={'待核对':0,'已关闭异常':1,'数量差异':2,'仅采购':3,'仅履约':4,'一致':5};
 const STATE_RULES={
@@ -537,16 +537,16 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  });
 
  const summary=summaryRecords.map(r=>[
-  r.status,r.merchandiser,r.division,r.channel,r.oaKey||r.oaIds.join('＋'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
+  r.status,r.merchandiser,r.division,r.channel,r.oaKey||r.oaIds.join('＋'),r.poIds.join('＋'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
   r.orderQtySum,r.receivedQtySum,r.pqty,r.fqty,r.difference,r.targetOrderQty,
-  r.stateDist,r.poIds.join('＋'),r.poCalSummary,r.oaCalSummary,r.rawFulfillmentOrders.join('；'),r.action
+  r.stateDist,r.poCalSummary,r.oaCalSummary,r.rawFulfillmentOrders.join('；'),r.action
  ]);
  // Include non-consistent items AND consistent items that require PO receipt status or OA calibration.
  const detail=records.filter(r=>r.status!=='一致'||r.needsCalibration).map(r=>[
-  r.status,r.matchMode,r.merchandiser,r.division,r.channel,r.supplierName,
+  r.status,r.matchMode,r.merchandiser,r.division,r.channel,r.poOaIds.join('＋'),r.fOaIds.join('＋'),r.poIds.join('＋'),r.supplierName,
   unique(r.fulfillment.map(x=>directory?display(x.canonical,suppliers.get(x.canonical)||x.rawSupplier):x.rawSupplier)).join('、'),
   r.productLine,r.series,r.code,r.sku,r.name,
-  r.poIds.join('＋'),r.poCal.text,r.poOaIds.join('＋'),r.fOaIds.join('＋'),r.oaCal.text,
+  r.poCal.text,r.oaCal.text,
   r.rawFulfillmentOrders.join('；'),
   r.purchase.map(x=>`${x.rawOrder}${x.oaIds.length?'['+x.oaIds.join('+')+']':''}（${x.receiptStatus}｜${x.stateLabel}｜采购:${x.orderQty??'-'}｜入库:${x.receivedQty??'-'}｜剩余:${x.qty??'空'}；${x.sheet}!${x.row}）`).join('\n'),
   r.orderQtySum,r.receivedQtySum,r.pqty,r.fqty,r.difference,r.targetOrderQty,r.stateDist,

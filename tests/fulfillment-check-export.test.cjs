@@ -3,8 +3,8 @@ function book(name){const b=X.utils.book_new(),s=X.utils.aoa_to_sheet([['编号'
 const bytes=b=>X.write(b,{type:'buffer',bookType:'xlsx',bookSST:true});
 const result={
  canExport:true,
- summary:[['数量差异','徐英','国内事业部','国内事业部','MDST-OA1','甲','护理线','系列A','001','SKU1','名称1',10,9.7,0.3,0.5,0.2,10.2,'未关闭+正常(1)','CGDD1','全部在途','OA号一致','CGDD1','建议调增']],
- detail:[['数量差异','按采购订单号','徐英','国内事业部','国内事业部','甲','甲','护理线','系列A','001','SKU1','名称1','CGDD1','在途1单[CGDD1(剩0.3)]','MDST-OA1','MDST-OA1','OA号一致','CGDD1','CGDD1（未关闭+正常）',10,9.7,0.3,0.5,0.2,10.2,'未关闭+正常(1)','采购.xlsx / 采购 第 2 行','履约.xlsx / 徐英 第 2 行','按采购订单号','建议调增']],
+ summary:[['数量差异','徐英','国内事业部','国内事业部','MDST-OA1','CGDD1','甲','护理线','系列A','001','SKU1','名称1',10,9.7,0.3,0.5,0.2,10.2,'未关闭+正常(1)','全部在途','OA号一致','CGDD1','建议调增']],
+ detail:[['数量差异','按采购订单号','徐英','国内事业部','国内事业部','MDST-OA1','MDST-OA1','CGDD1','甲','甲','护理线','系列A','001','SKU1','名称1','在途1单[CGDD1(剩0.3)]','OA号一致','CGDD1','CGDD1（未关闭+正常）',10,9.7,0.3,0.5,0.2,10.2,'未关闭+正常(1)','采购.xlsx / 采购 第 2 行','履约.xlsx / 徐英 第 2 行','按采购订单号','建议调增']],
  orderDetail:[['数量差异','按采购订单号','徐英','CGDD1','在途未完（剩0.3）','MDST-OA1','MDST-OA1','OA号一致','未关闭','正常','未关闭+正常','国内事业部','国内事业部','运营甲','甲','护理线','系列A','001','SKU1','名称1',10,9.7,0.3,0.3,0.5,0.2,10.2,'采购数量=订单数量；建议调增','采购.xlsx / 采购 第 2 行']]
 };
 const section=(xml,n)=>(xml.match(new RegExp('<'+n+'\\b[^>]*>([\\s\\S]*?)</'+n+'>'))||[])[1]||'';
@@ -20,9 +20,9 @@ test('三张结果表先于全部原表；原母包非元数据部分逐字保�
  assert.deepEqual(X.utils.sheet_to_json(read.Sheets.汇总,{header:1})[0],C.SUMMARY);
  assert.deepEqual(X.utils.sheet_to_json(read.Sheets.差异明细,{header:1})[0],C.DETAIL);
  assert.deepEqual(X.utils.sheet_to_json(read.Sheets.金蝶订单明细,{header:1})[0],C.ORDER_DETAIL);
- assert.equal(read.Sheets.汇总.L2.t,'n');assert.equal(read.Sheets.汇总.L2.z,'0');assert.equal(read.Sheets.汇总.L2.w,'10');
- assert.equal(read.Sheets.汇总.N2.v,0.3);assert.equal(read.Sheets.汇总.N2.z,'0');
- assert.equal(read.Sheets.差异明细.J2.t,'s');assert.equal(read.Sheets.差异明细.J2.v,'001');
+ assert.equal(read.Sheets.汇总.M2.t,'n');assert.equal(read.Sheets.汇总.M2.z,'0');assert.equal(read.Sheets.汇总.M2.w,'10');
+ assert.equal(read.Sheets.汇总.O2.v,0.3);assert.equal(read.Sheets.汇总.O2.z,'0');
+ assert.equal(read.Sheets.差异明细.M2.t,'s');assert.equal(read.Sheets.差异明细.M2.v,'001');
  assert.equal(read.Sheets.汇总.A1.s.fgColor.rgb,'315B9D');
  assert.equal(read.Sheets.汇总['!autofilter'].ref,'A1:W2');
  assert.equal(read.Sheets.差异明细['!autofilter'].ref,'A1:AD2');
@@ -59,12 +59,12 @@ test('结果表普通数值使用整数格式 0 且完整保留原精度；原�
  b.Sheets.徐英.B4.z='0.###############';
  const r={
   ...result,
-  summary:values.map(v=>result.summary[0].map((old,i)=>[13,14,15].includes(i)?v:old)),
+  summary:values.map(v=>result.summary[0].map((old,i)=>[14,15,16].includes(i)?v:old)),
   detail:values.map(v=>result.detail[0].map((old,i)=>[21,22,23].includes(i)?v:old)),
   orderDetail:values.map(v=>result.orderDetail[0].map((old,i)=>[22,23,24].includes(i)?v:old))
  };
  const out=X.read(await E(bytes(p),bytes(b),r),{type:'array',cellNF:true});
- for(const [name,columns] of [['汇总',['N','O','P']],['差异明细',['V','W','X']],['金蝶订单明细',['W','X','Y']]]){
+ for(const [name,columns] of [['汇总',['O','P','Q']],['差异明细',['V','W','X']],['金蝶订单明细',['W','X','Y']]]){
   for(const [i,value] of values.entries())for(const column of columns){
    const cell=out.Sheets[name][column+(i+2)];
    assert.equal(cell.v,value);assert.equal(cell.t,'n');assert.equal(cell.z,'0');assert.equal(cell.w,X.SSF.format('0',value));

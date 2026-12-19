@@ -69,6 +69,9 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(await frame.locator('#counts').innerText(),/采购 4 条.*按采购订单号 2.*按OA备货号 1/);
 
   await frame.locator('#view').selectOption('summary');
+  const summaryHeaders=await frame.locator('#preview thead th').allInnerTexts();
+  assert.equal(summaryHeaders[4],'OA备货流程号');
+  assert.equal(summaryHeaders[5],'金蝶订单号');
   const summaryText=await frame.locator('#preview').innerText();
   assert.match(summaryText,/海外事业一部\*欧盟组/);
   assert.match(summaryText,/MDST-WCBH20260101001/);
@@ -126,9 +129,12 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   // 3. Download 9-sheet workbook and verify exact preservation + integer 0 format
   const first=await download(page,frame,1),book=X.read(first,{type:'buffer',cellNF:true});
   assert.deepEqual(book.SheetNames,['汇总','差异明细','金蝶订单明细','采购','徐英','操思敏','邢芳芳','李奇','保留页']);
+  assert.equal(book.Sheets.汇总.E1.v,'OA备货流程号');
+  assert.equal(book.Sheets.汇总.F1.v,'金蝶订单号');
   assert.equal(book.Sheets.差异明细.A2.v,'已关闭异常');
   assert.equal(book.Sheets.差异明细.C2.v,'徐英');
-  assert.equal(book.Sheets.差异明细.F2.v,'乙简称一');
+  assert.equal(book.Sheets.差异明细.H2.v,'CGDD3');
+  assert.equal(book.Sheets.差异明细.I2.v,'乙简称一');
   for(const name of ['汇总','差异明细','金蝶订单明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'){assert.equal(cell.z,'0',name+' number format should be 0');}
   const a=await Z.loadAsync(fulfillment),b=await Z.loadAsync(first);
   for(const n of Object.keys(a.files).filter(n=>/^xl\/(worksheets|comments|drawings)\//.test(n)&&!a.files[n].dir))assert.equal(await a.file(n).async('base64'),await b.file(n).async('base64'),n);
