@@ -42,10 +42,20 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  assert.equal(g3.orderTargets.get('CGDD4'),60);
  assert.match(r.orderDetail.find(row=>row[poCol]==='CGDD4')[actCol],/^CGDD4-002-剩余入库70-调整到60/);
  assert.equal(g1.merchandiser,'徐英');
- // 空白数量不提示单元格坐标（如 I2 / Q19152）
- const blank=build([po('CGDD9','','甲有限公司','009','未关闭','正常')],[fu('CGDD9',5,'甲','009')]);
+ // 空白数量不提示单元格坐标，且建议履约表动作逐单提示删除
+ const blank=build(
+  [po('CGDD012015','','甲有限公司','1015010069','未关闭','正常'),
+   po('CGDD013725','','甲有限公司','1015010069','未关闭','正常')],
+  [fu('CGDD012015+CGDD013725',5,'甲','1015010069')]
+ );
  assert.doesNotMatch(blank.records[0].action,/[A-Z]+\d+：/);
- assert.match(blank.records[0].action,/CGDD9-009-剩余入库空-数量为空，未按零处理/);
+ assert.match(blank.records[0].action,/CGDD012015-1015010069-剩余入库空-数量为空，未按零处理/);
+ assert.deepEqual(blank.records[0].fulfillmentAction.split('\n'),[
+  'CGDD012015-1015010069-删除',
+  'CGDD013725-1015010069-删除'
+ ]);
+ // 多单调小时调至0的单号也建议履约表删除
+ assert.equal(g3.fulfillmentAction,'CGDD3-002-删除');
 });
 
 test('多采购订单号合并在一个单元格：逐单校准已入库完毕（已关闭／未关闭待关单）与在途，即使合计数一致也纳入校准明细',()=>{
