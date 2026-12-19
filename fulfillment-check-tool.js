@@ -10,9 +10,167 @@ const refMeta={
 };
 const refs=Object.fromEntries(Object.keys(refMeta).map(k=>[k,{file:null,data:null,cached:false,busy:true}]));
 const failures={},versionKey='fulfillment-check-export-versions',memoryVersions={};
+const EMPTY_TOKEN='__EMPTY__';
+const FILTER_KEYS=[
+ {key:'status',id:'filterStatus',label:'全部核对结果'},
+ {key:'matchMode',id:'filterMatchMode',label:'全部匹配基准',wrap:'filterMatchModeWrap'},
+ {key:'poCal',id:'filterPoCal',label:'全部单号入库状态'},
+ {key:'oaCal',id:'filterOaCal',label:'全部OA号校准'},
+ {key:'division',id:'filterDivision',label:'全部事业部'},
+ {key:'channel',id:'filterChannel',label:'全部销售分渠道'},
+ {key:'supplier',id:'filterSupplier',label:'全部供应商'},
+ {key:'productLine',id:'filterProductLine',label:'全部销售产品线'},
+ {key:'series',id:'filterSeries',label:'全部销售系列'},
+ {key:'state',id:'filterState',label:'全部金蝶四态'},
+ {key:'owner',id:'filterOwner',label:'全部运营',wrap:'filterOwnerWrap'}
+];
 let result=null,busy=false,decisions={},page=0;
+let filters={status:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
 const formatTime=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 const anyBusy=()=>busy||Object.values(refs).some(slot=>slot.busy);
+const sumNums=values=>{let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));};
+const fmtNum=v=>v===null||v===undefined||Number.isNaN(v)?'-':String(Math.round(v)===v?v:Number(v.toFixed(4)));
+const colIndex=(headers,name)=>{const i=headers.indexOf(name);return i>=0?i:undefined;};
+function viewConfig(view){
+ if(view==='detail'){
+  const h=C.DETAIL;
+  return {
+   rows:result.detail,headers:h,
+   wrap:new Set(['采购单据编号','采购单号状态校准','金蝶OA备货号','履约OA备货号','OA号校准','履约采购订单号','金蝶采购订单组成','金蝶四态分布','采购来源','履约来源','匹配及维度依据','调整金蝶建议']),
+   cols:{
+    status:colIndex(h,'核对结果'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'采购单号状态校准'),oaCal:colIndex(h,'OA号校准'),
+    division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
+    series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态分布'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'调整金蝶建议')
+   },
+   stateMode:'dist',poCalMode:'summary',
+   searchCols:['核对结果','匹配基准','事业部','销售分渠道','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购单据编号','采购单号状态校准','金蝶OA备货号','履约OA备货号','OA号校准','履约采购订单号','金蝶采购订单组成','金蝶四态分布','调整金蝶建议'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+  };
+ }
+ if(view==='orderDetail'){
+  const h=C.ORDER_DETAIL;
+  return {
+   rows:result.orderDetail,headers:h,
+   wrap:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','四态口径与调整建议','采购来源']),
+   cols:{
+    status:colIndex(h,'基准核对结果'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),oaCal:colIndex(h,'OA号校准'),
+    division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),
+    productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'四态口径与调整建议')
+   },
+   stateMode:'exact',poCalMode:'single',
+   searchCols:['基准核对结果','匹配基准','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','四态口径与调整建议'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+  };
+ }
+ const h=C.SUMMARY;
+ return {
+  rows:result.summary,headers:h,
+  wrap:new Set(['金蝶四态分布','采购单据编号','采购单号状态校准','OA备货流程号','OA号校准','履约采购订单号','建议金蝶更新动作']),
+  cols:{
+   status:colIndex(h,'核对结果'),poCal:colIndex(h,'采购单号状态校准'),oaCal:colIndex(h,'OA号校准'),
+   division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
+   series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态分布'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'建议金蝶更新动作')
+  },
+  stateMode:'dist',poCalMode:'summary',
+  searchCols:['核对结果','事业部','销售分渠道','OA备货流程号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶四态分布','采购单据编号','采购单号状态校准','OA号校准','履约采购订单号','建议金蝶更新动作'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+ };
+}
+function classifyPoCal(raw,mode){
+ if(!raw)return [EMPTY_TOKEN];
+ if(mode==='single'){
+  if(raw.includes('未关闭待关单'))return ['已入库完毕（未关闭待关单）'];
+  if(raw.includes('已关闭'))return ['已入库完毕（已关闭）'];
+  if(raw.includes('在途'))return ['在途未完'];
+  return ['单号状态异常'];
+ }
+ const tags=[];
+ if(raw.includes('未关闭待关单')||raw.includes('含未关闭待关单'))tags.push('含未关闭待关单');
+ if(raw.includes('多单含已入库完毕')||(raw.includes('合并')&&raw.includes('已入库完毕')&&raw.includes('在途')))tags.push('多单含已入库完毕');
+ if(raw.includes('已全部入库完毕')||(!raw.includes('在途')&&raw.includes('已入库完毕(已关闭)')))tags.push('已全部入库完毕');
+ if(raw.includes('全部在途')||(!raw.includes('已入库完毕')&&raw.includes('在途')))tags.push('全部在途');
+ if(raw.includes('待核对')||raw.includes('异常'))tags.push('单号状态异常');
+ return tags.length?[...new Set(tags)]:[raw];
+}
+function classifyOaCal(raw){
+ if(!raw)return [EMPTY_TOKEN];
+ const tags=[];
+ for(const label of ['OA号不一致','金蝶缺OA号','履约缺OA号','OA号一致','仅履约有OA号','仅金蝶有OA号','双方均无OA号'])if(raw.includes(label))tags.push(label);
+ return tags.length?tags:[raw];
+}
+function rowValuesForKey(row,cfg,key){
+ const col=cfg.cols[key];
+ if(col===undefined)return [];
+ const raw=String(row[col]??'').trim();
+ if(key==='state'&&cfg.stateMode==='dist'){
+  if(!raw)return [EMPTY_TOKEN];
+  const labels=raw.split('；').map(s=>s.replace(/\(\d+\)$/,'').trim()).filter(Boolean);
+  return labels.length?labels:[EMPTY_TOKEN];
+ }
+ if(key==='poCal')return classifyPoCal(raw,cfg.poCalMode);
+ if(key==='oaCal')return classifyOaCal(raw);
+ return [raw||EMPTY_TOKEN];
+}
+function rowNeedsAttention(row,cfg){
+ if(String(row[cfg.cols.status]??'')!=='一致')return true;
+ const poTags=rowValuesForKey(row,cfg,'poCal');
+ const oaTags=rowValuesForKey(row,cfg,'oaCal');
+ if(poTags.some(t=>['含未关闭待关单','多单含已入库完毕','单号状态异常','已入库完毕（未关闭待关单）'].includes(t)))return true;
+ if(oaTags.some(t=>['OA号不一致','金蝶缺OA号','履约缺OA号'].includes(t)))return true;
+ return false;
+}
+function matchRow(row,cfg,skipKey=''){
+ if(filters.onlyDiff&&!rowNeedsAttention(row,cfg))return false;
+ for(const {key} of FILTER_KEYS){
+  if(key===skipKey)continue;
+  const selected=filters[key];
+  if(!selected||cfg.cols[key]===undefined)continue;
+  const vals=rowValuesForKey(row,cfg,key);
+  if(!vals.includes(selected))return false;
+ }
+ const q=filters.query.trim().toLowerCase();
+ if(q){
+  const terms=q.split(/\s+/).filter(Boolean);
+  const hay=cfg.searchCols.map(c=>String(row[c]??'')).join(' ').toLowerCase();
+  if(!terms.every(t=>hay.includes(t)))return false;
+ }
+ return true;
+}
+function syncFilterOptions(cfg){
+ const statusOrder={'待核对':0,'已关闭异常':1,'数量差异':2,'仅采购':3,'仅履约':4,'一致':5};
+ const modeOrder={'按采购订单号':0,'按OA备货号':1,'仅采购':2,'仅履约':3,'待核对':4};
+ const oaOrder={'OA号不一致':0,'金蝶缺OA号':1,'履约缺OA号':2,'仅履约有OA号':3,'仅金蝶有OA号':4,'双方均无OA号':5,'OA号一致':6};
+ for(const {key,id,label,wrap} of FILTER_KEYS){
+  const select=$(id),available=cfg.cols[key]!==undefined;
+  if(wrap)$(wrap).hidden=!available;
+  if(!available){select.replaceChildren(new Option(label,''));select.value='';continue;}
+  const counts=new Map();
+  for(const row of cfg.rows){
+   if(!matchRow(row,cfg,key))continue;
+   for(const v of new Set(rowValuesForKey(row,cfg,key)))counts.set(v,(counts.get(v)||0)+1);
+  }
+  const current=filters[key];
+  if(current&&!counts.has(current))counts.set(current,0);
+  const items=[...counts.entries()].sort((a,b)=>{
+   if(a[0]===EMPTY_TOKEN)return 1;if(b[0]===EMPTY_TOKEN)return -1;
+   if(key==='status')return (statusOrder[a[0]]??9)-(statusOrder[b[0]]??9);
+   if(key==='matchMode')return (modeOrder[a[0]]??9)-(modeOrder[b[0]]??9);
+   if(key==='oaCal')return (oaOrder[a[0]]??9)-(oaOrder[b[0]]??9);
+   return a[0].localeCompare(b[0],'zh-CN');
+  });
+  select.replaceChildren(new Option(`${label}（${items.length}）`,''));
+  for(const [val,count] of items){
+   const text=val===EMPTY_TOKEN?'（空白）':val;
+   select.append(new Option(`${text} (${count})`,val));
+  }
+  select.value=current;
+ }
+ $('filterQuery').value=filters.query;
+ $('filterOnlyDiff').checked=filters.onlyDiff;
+}
+function resetFilters(){
+ filters={status:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
+}
+function hasActiveFilter(cfg){
+ return filters.onlyDiff||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&Boolean(filters[key]));
+}
 function controls(){
  const loading=anyBusy();
  for(const kind of Object.keys(sources)){$(kind+'File').disabled=loading;$(kind+'Clear').disabled=loading;}
@@ -21,27 +179,41 @@ function controls(){
  $('download').disabled=loading||!result?.canExport;
 }
 function clearResult(){
- result=null;decisions={};page=0;
+ result=null;decisions={};page=0;resetFilters();
  $('preview').replaceChildren();$('choices').replaceChildren();$('directoryWarnings').replaceChildren();$('dimensionWarnings').replaceChildren();
  $('result').hidden=$('choicePanel').hidden=$('directoryWarningPanel').hidden=$('dimensionWarningPanel').hidden=true;
  controls();
 }
 function table(){
- const view=$('view').value;
- const config={
-  summary:{rows:result.summary,headers:C.SUMMARY,wrap:new Set(['金蝶四态分布','采购单据编号','履约采购订单号','建议金蝶更新动作'])},
-  detail:{rows:result.detail,headers:C.DETAIL,wrap:new Set(['采购单据编号','履约采购订单号','金蝶采购订单组成','金蝶四态分布','采购来源','履约来源','匹配及维度依据','需要处理'])},
-  orderDetail:{rows:result.orderDetail,headers:C.ORDER_DETAIL,wrap:new Set(['四态口径与更新建议','采购来源'])}
- }[view]||{rows:result.summary,headers:C.SUMMARY,wrap:new Set()};
- const {rows,headers,wrap}=config;
- const pages=Math.max(1,Math.ceil(rows.length/100));page=Math.max(0,Math.min(page,pages-1));
+ const view=$('view').value,cfg=viewConfig(view);
+ syncFilterOptions(cfg);
+ const filtered=cfg.rows.filter(row=>matchRow(row,cfg));
+ const active=hasActiveFilter(cfg);
+ $('filterReset').disabled=!active;
+ const pVals=filtered.map(r=>r[cfg.cols.pqty]).filter(v=>typeof v==='number'&&Number.isFinite(v));
+ const fVals=filtered.map(r=>r[cfg.cols.fqty]).filter(v=>typeof v==='number'&&Number.isFinite(v));
+ const dVals=filtered.map(r=>r[cfg.cols.diff]).filter(v=>typeof v==='number'&&Number.isFinite(v));
+ if(view==='orderDetail'){
+  $('filterSummary').textContent=`当前显示 ${filtered.length} / ${cfg.rows.length} 条金蝶订单｜有效未交付合计：${pVals.length?fmtNum(sumNums(pVals)):'-'}`;
+ }else{
+  $('filterSummary').textContent=`当前显示 ${filtered.length} / ${cfg.rows.length} 条｜金蝶剩余入库合计：${pVals.length?fmtNum(sumNums(pVals)):'-'}｜履约未交付合计：${fVals.length?fmtNum(sumNums(fVals)):'-'}｜差额合计：${dVals.length?fmtNum(sumNums(dVals)):'-'}`;
+ }
+ const {headers,wrap}=cfg;
+ const pages=Math.max(1,Math.ceil(filtered.length/100));page=Math.max(0,Math.min(page,pages-1));
  const table=document.createElement('table'),head=table.createTHead().insertRow(),body=table.createTBody();
  for(const label of headers){const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);}
- for(const values of rows.slice(page*100,(page+1)*100)){
-  const row=body.insertRow();
-  values.forEach((v,c)=>{const td=row.insertCell();td.textContent=v??'';if(wrap.has(headers[c]))td.className='note';});
+ if(!filtered.length){
+  const row=body.insertRow(),td=row.insertCell();td.colSpan=headers.length;td.className='muted';
+  td.textContent=active?'当前筛选条件下无匹配记录，可调整条件或点击“清空筛选”。':'暂无记录。';
+ }else{
+  for(const values of filtered.slice(page*100,(page+1)*100)){
+   const row=body.insertRow();
+   values.forEach((v,c)=>{const td=row.insertCell();td.textContent=v??'';if(wrap.has(headers[c]))td.className='note';});
+  }
  }
- $('preview').replaceChildren(table);$('pageInfo').textContent=`第 ${page+1} / ${pages} 页，共 ${rows.length} 条`;$('previous').disabled=page===0;$('next').disabled=page===pages-1;
+ $('preview').replaceChildren(table);
+ $('pageInfo').textContent=`第 ${page+1} / ${pages} 页，共 ${filtered.length} 条`+(active?`（总计 ${cfg.rows.length} 条）`:'');
+ $('previous').disabled=page===0;$('next').disabled=page===pages-1;
 }
 function choices(){
  $('choices').replaceChildren();$('choicePanel').hidden=!result.choices.length;$('choiceTitle').textContent=`供应商对应待确认（${result.choices.length} 项，可保留待核对下载）`;
@@ -74,10 +246,11 @@ function calculate(){
   $('dimensionWarnings').replaceChildren();
   for(const text of result.dimensionWarnings){const li=document.createElement('li');li.textContent=text;$('dimensionWarnings').append(li);}
   $('dimensionWarningPanel').hidden=!result.dimensionWarnings.length;
-  const s=result.stats,sc=s.stateCounts||{};
+  const s=result.stats,sc=s.stateCounts||{},mc=s.matchCounts||{};
   const stateSummary=`四态：未关闭+正常 ${sc['未关闭+正常']||0}，未关闭+业务关闭 ${sc['未关闭+业务关闭']||0}，已关闭+正常 ${sc['已关闭+正常']||0}，已关闭+业务关闭 ${sc['已关闭+业务关闭']||0}`;
-  $('counts').textContent=`采购 ${s.purchase} 条（未关闭 ${s.open}，已关闭 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；核心维度共 ${s.totalGroups} 组（一致 ${s.matched}，差异或待核对 ${result.detail.length}，涉及金蝶订单明细 ${s.orderDetailCount} 条）。`;
-  $('result').hidden=false;choices();table();$('status').textContent='核对完成，可下载。待核对数量及单边记录未按零处理。';
+  const matchSummary=`匹配基准：按采购订单号 ${mc['按采购订单号']||0}，按OA备货号 ${mc['按OA备货号']||0}；单号待校准 ${s.poCalibrationCount||0}，OA待校准 ${s.oaCalibrationCount||0}`;
+  $('counts').textContent=`采购 ${s.purchase} 条（未关闭 ${s.open}，已关闭 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；${matchSummary}；共 ${s.totalGroups} 组（一致 ${s.matched}，差异或待校准 ${result.detail.length}，涉及金蝶订单明细 ${s.orderDetailCount} 条）。`;
+  $('result').hidden=false;choices();table();$('status').textContent='核对完成，可直接在线筛选按单调整金蝶或下载结果。待核对数量及单边记录未按零处理。';
  }catch(e){clearResult();$('status').textContent='核对失败：'+e.message;}
  controls();
 }
@@ -153,6 +326,12 @@ for(const kind of Object.keys(refs)){
   slot.busy=false;showRef(kind);
  }
 }
+for(const {key,id} of FILTER_KEYS){
+ $(id).addEventListener('change',()=>{filters[key]=$(id).value;page=0;if(result)table();});
+}
+$('filterQuery').addEventListener('input',()=>{filters.query=$('filterQuery').value;page=0;if(result)table();});
+$('filterOnlyDiff').addEventListener('change',()=>{filters.onlyDiff=$('filterOnlyDiff').checked;page=0;if(result)table();});
+$('filterReset').addEventListener('click',()=>{resetFilters();page=0;if(result)table();});
 $('view').onchange=()=>{page=0;if(result)table();};$('previous').onclick=()=>{page--;table();};$('next').onclick=()=>{page++;table();};
 $('download').onclick=async()=>{
  if(anyBusy()||!result)return;busy=true;controls();$('status').textContent='正在保留原表并生成核对文件…';let url;

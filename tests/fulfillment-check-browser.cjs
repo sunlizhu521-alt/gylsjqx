@@ -7,18 +7,21 @@ function fixture(kind){
  const b=X.utils.book_new();
  if(kind==='purchase'){
   X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([
-   ['供应商','单据编号','事业部','运营','物料编码','采购数量','累计入库数量','剩余入库数量','关闭状态','业务关闭'],
-   ['合成甲公司','CGDD1','旧部门','张三','001',10,7,3,'未关闭','正常'],
-   ['合成甲公司','CGDD2','旧部门','张三','001',10,3,7,'未关闭','业务关闭'],
-   ['合成乙公司','CGDD3','国内事业部','李四','001',10,5,5,'已关闭','正常']
+   ['供应商','单据编号','OA备货流程号','事业部','运营','物料编码','采购数量','累计入库数量','剩余入库数量','关闭状态','业务关闭'],
+   ['合成甲公司','CGDD1','MDST-WCBH20260101001','旧部门','张三','001',10,10,0,'已关闭','业务关闭'],
+   ['合成甲公司','CGDD2','MDST-WCBH20260101001','旧部门','张三','001',10,3,7,'未关闭','业务关闭'],
+   ['合成乙公司','CGDD3','','国内事业部','李四','001',10,5,5,'已关闭','正常'],
+   ['合成甲公司','CGDD4','MDST-WCBH20260101004','销售部-工厂','无','002',20,10,10,'未关闭','正常']
   ]),'采购');
  }else{
   for(const name of ['徐英','操思敏','邢芳芳','李奇']){
-   const rows=name==='徐英'
-    ?[['事业部','销售分渠道','运营','供应商简称','采购订单号','物料编码','未交付数量'],
-      ['旧部门','旧渠道','张三','合成甲','CGDD1+CGDD2','001',10],
-      ['国内事业部','国内事业部','李四','合成乙','CGDD3','001',5]]
-    :[['事业部','销售分渠道','运营','供应商简称','采购订单号','物料编码','未交付数量']];
+   let rows=[['事业部','销售分渠道','运营','OA备货流程号','供应商简称','采购订单号','物料编码','未交付数量']];
+   if(name==='徐英'){
+    rows.push(['旧部门','旧渠道','张三','MDST-WCBH20260101001','合成甲','CGDD1+CGDD2','001',7]);
+    rows.push(['国内事业部','国内事业部','李四','MDST-WCBH20260101003','合成乙','CGDD3','001',5]);
+   }else if(name==='邢芳芳'){
+    rows=[['QA备货流程号','事业部','销售分渠道','供应商简称','物料编码','未交付数量'],['MDST-WCBH20260101004','销售部-工厂','销售部-工厂','合成甲','002',12]];
+   }
    X.utils.book_append_sheet(b,X.utils.aoa_to_sheet(rows),name);
   }
   const other=X.utils.aoa_to_sheet([['其他原表'],[12]]);other.A2.c=[{a:'合成',t:'原批注保留'}];X.utils.book_append_sheet(b,other,'保留页');
@@ -27,7 +30,7 @@ function fixture(kind){
 }
 const purchase=fixture('purchase'),fulfillment=fixture('fulfillment');
 const supplierFile=(suffix='一')=>makeXlsx([['供应商名录',[['供应商名称','供应商简称'],['合成甲公司','甲简称'+suffix],['合成乙公司','乙简称'+suffix]]]]);
-const productFile=()=>makeXlsx([['商品维度',[['物料编码','销售产品线','销售系列','SKU','金蝶名称'],['001','护理线','电动系列','SKU-001','电动护理床']]]]);
+const productFile=()=>makeXlsx([['商品维度',[['物料编码','销售产品线','销售系列','SKU','金蝶名称'],['001','护理线','电动系列','SKU-001','电动护理床'],['002','配件线','轮椅系列','SKU-002','轮椅配件']]]]);
 const rosterFile=()=>makeXlsx([['花名册',[['姓名','一级部门'],['张三','海外事业一部'],['李四','国内事业部']]]]);
 const channelsFile=()=>makeXlsx([['分渠道',[['运营','销售分渠道','事业部'],['张三','海外事业一部*欧盟组','海外事业一部']]]]);
 async function upload(scope,kind,data=kind==='purchase'?purchase:fulfillment){await scope.locator('#'+kind+'File:not([disabled])').setInputFiles({name:kind+'.xlsx',mimeType:mime,buffer:data});}
@@ -55,42 +58,60 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
    await frame.locator('#'+kind+'Reference').filter({hasText:kind+'.xlsx'}).waitFor();
   }
 
-  // 2. Upload purchase + fulfillment and check all 3 preview views + download 9-sheet workbook
+  // 2. Upload purchase + fulfillment and verify PO/OA calibration + all 3 views + live filters
   await upload(frame,'purchase');assert(await frame.locator('#download').isDisabled());
   await upload(frame,'fulfillment');await ready(frame);
-  assert.match(await frame.locator('#counts').innerText(),/采购 3 条.*未关闭 2.*已关闭 1.*一致 1/);
+  assert.match(await frame.locator('#counts').innerText(),/采购 4 条.*按采购订单号 2.*按OA备货号 1/);
+
   await frame.locator('#view').selectOption('summary');
   const summaryText=await frame.locator('#preview').innerText();
   assert.match(summaryText,/海外事业一部\*欧盟组/);
-  assert.match(summaryText,/护理线/);
-  assert.match(summaryText,/电动系列/);
-  assert.match(summaryText,/甲简称一/);
-  await frame.locator('#view').selectOption('detail');
-  assert.match(await frame.locator('#preview').innerText(),/已关闭异常/);
-  await frame.locator('#view').selectOption('orderDetail');
-  const orderText=await frame.locator('#preview').innerText();
-  assert.match(orderText,/未关闭\+业务关闭/);
-  assert.match(orderText,/已关闭\+正常/);
+  assert.match(summaryText,/MDST-WCBH20260101001/);
+  assert.match(summaryText,/已入库完毕\(已关闭\)1单\[CGDD1\]/);
+  assert.match(summaryText,/金蝶缺OA号/);
 
+  // Filter by OA calibration, PO receipt status calibration, match mode, state, OA keyword
+  await frame.locator('#filterOaCal').selectOption('金蝶缺OA号');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
+  assert.match(await frame.locator('#preview').innerText(),/乙简称一/);
+  await frame.locator('#filterReset').click();
+
+  await frame.locator('#filterPoCal').selectOption('多单含已入库完毕');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
+  assert.match(await frame.locator('#preview').innerText(),/CGDD1＋CGDD2/);
+  await frame.locator('#filterReset').click();
+
+  await frame.locator('#view').selectOption('detail');
+  assert(await frame.locator('#filterMatchModeWrap').isVisible());
+  await frame.locator('#filterMatchMode').selectOption('按OA备货号');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
+  assert.match(await frame.locator('#preview').innerText(),/目标采购数量=22/);
+  await frame.locator('#filterReset').click();
+
+  await frame.locator('#view').selectOption('orderDetail');
+  assert(await frame.locator('#filterOwnerWrap').isVisible());
+  await frame.locator('#filterQuery').fill('MDST-WCBH20260101004');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 4 条金蝶订单/);
+  assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
+  await frame.locator('#filterReset').click();
+
+  // 3. Download 9-sheet workbook and verify exact preservation + integer 0 format
   const first=await download(page,frame,1),book=X.read(first,{type:'buffer',cellNF:true});
   assert.deepEqual(book.SheetNames,['汇总','差异明细','金蝶订单明细','采购','徐英','操思敏','邢芳芳','李奇','保留页']);
   assert.equal(book.Sheets.差异明细.A2.v,'已关闭异常');
-  assert.equal(book.Sheets.差异明细.D2.v,'乙简称一');
-  assert.equal(book.Sheets.汇总.C3.v,'海外事业一部*欧盟组');
-  assert.equal(book.Sheets.汇总.E3.v,'护理线');
-  assert.equal(book.Sheets.汇总.F3.v,'电动系列');
+  assert.equal(book.Sheets.差异明细.E2.v,'乙简称一');
   for(const name of ['汇总','差异明细','金蝶订单明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'){assert.equal(cell.z,'0',name+' number format should be 0');}
   const a=await Z.loadAsync(fulfillment),b=await Z.loadAsync(first);
   for(const n of Object.keys(a.files).filter(n=>/^xl\/(worksheets|comments|drawings)\//.test(n)&&!a.files[n].dir))assert.equal(await a.file(n).async('base64'),await b.file(n).async('base64'),n);
 
-  // 3. Shared cache check: switch to 「订单履约表整理」 and confirm product/roster/channels are shared
+  // 4. Shared cache check with 「订单履约表整理」
   await page.locator('[data-tool="fulfillment"]').first().click();
   const fFrame=page.frameLocator('iframe[data-tool="fulfillment"]');
   await fFrame.locator('#product-reference').filter({hasText:'product.xlsx'}).waitFor();
   await fFrame.locator('#roster-reference').filter({hasText:'roster.xlsx'}).waitFor();
   await fFrame.locator('#channels-reference').filter({hasText:'channels.xlsx'}).waitFor();
 
-  // 4. Switch back, verify replacement, invalid upload blocking, clear cache, mobile layout
+  // 5. Switch back, verify replacement, invalid upload blocking, clear cache, mobile layout
   await page.locator('[data-tool="fulfillment-check"]').first().click();
   await upload(frame,'directory',supplierFile('二'));await ready(frame);
   await frame.locator('#view').selectOption('detail');
@@ -105,16 +126,14 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const dims=await frame.locator('body').evaluate(b=>[b.clientWidth,b.scrollWidth]);
   assert(dims[1]<=dims[0]+2,'page should not overflow on mobile');
   await page.setViewportSize({width:1440,height:950});
-  if(process.env.QA_SCREENSHOT)await page.screenshot({path:process.env.QA_SCREENSHOT,fullPage:true});
 
-  // Clean up remaining caches and verify reload stays clean
   for(const kind of ['product','roster','channels'])await frame.locator('#'+kind+'Clear').click();
   await page.reload({waitUntil:'networkidle'});
   await page.locator('[data-tool="fulfillment-check"]').first().click();
   await frame.locator('#productReference').filter({hasText:'尚未引用文件'}).waitFor();
 
   assert.deepEqual(errors,[]);
-  console.log('PASS: 4-table IndexedDB cache + shared cache, 4-state Kingdee comparison, 3 preview views, 9-sheet preservation, integer 0 format, mobile layout');
+  console.log('PASS: PO/OA calibration, golden-dimension summary, interactive filters, 4-table shared cache, 9-sheet preservation, integer 0 format, mobile layout');
   await browser.close();
  }catch(e){await browser.close();throw e;}
 })().catch(e=>{console.error(e);process.exitCode=1;});
