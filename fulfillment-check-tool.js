@@ -78,6 +78,7 @@ function classifyPoCal(raw){
  if(!raw)return [EMPTY_TOKEN];
  if(raw.includes('未关闭待关单'))return ['已入库完毕（未关闭待关单）'];
  if(raw.includes('已关闭'))return ['已入库完毕（已关闭）'];
+ if(raw.includes('剩余入库空'))return ['剩余入库空（不处理）'];
  if(raw.includes('在途'))return ['在途未完'];
  return ['单号状态异常'];
 }
@@ -121,7 +122,7 @@ function matchRow(row,cfg,skipKey=''){
  return true;
 }
 function syncFilterOptions(cfg){
- const statusOrder={'待核对':0,'已关闭异常':1,'数量差异':2,'仅采购':3,'仅履约':4,'一致':5};
+ const statusOrder={'待核对':0,'已关闭异常':1,'数量差异':2,'仅采购':3,'仅履约':4,'剩余入库空':5,'一致':6};
  const modeOrder={'按采购订单号':0,'按OA备货号':1,'仅采购':2,'仅履约':3,'待核对':4};
  const oaOrder={'OA号不一致':0,'金蝶缺OA号':1,'履约缺OA号':2,'仅履约有OA号':3,'仅金蝶有OA号':4,'双方均无OA号':5,'OA号一致':6};
  for(const {key,id,label,wrap} of FILTER_KEYS){

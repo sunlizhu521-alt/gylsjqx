@@ -77,7 +77,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const summaryText=await frame.locator('#preview').innerText();
   assert.match(summaryText,/海外事业一部\*欧盟组/);
   assert.match(summaryText,/MDST-WCBH20260101001/);
-  assert.match(summaryText,/CGDD1-001-删除/);
+  assert.match(summaryText,/删除采购订单号：CGDD1；保留采购订单号：CGDD2/);
   assert.match(summaryText,/CGDD4-002-补充采购订单号/);
   assert.match(summaryText,/金蝶缺OA号/);
 
