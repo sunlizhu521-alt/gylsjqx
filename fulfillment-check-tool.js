@@ -30,7 +30,7 @@ const FILTER_KEYS=[
  {key:'owner',id:'filterOwner',label:'全部运营',wrap:'filterOwnerWrap'}
 ];
 let result=null,busy=false,decisions={},page=0;
-let filters={status:'',merchandiser:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
+let filters={status:'',merchandiser:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false};
 const formatTime=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 const anyBusy=()=>busy||Object.values(sources).some(slot=>slot.busy)||Object.values(refs).some(slot=>slot.busy);
 const sumNums=values=>{let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));};
@@ -127,6 +127,10 @@ function rowNeedsAttention(row,cfg){
  return false;
 }
 function matchRow(row,cfg,skipKey=''){
+ if(filters.nonZeroPo){
+  const pq=row[cfg.cols.pqty];
+  if(typeof pq!=='number'||!Number.isFinite(pq)||pq===0)return false;
+ }
  if(filters.onlyDiff&&!rowNeedsAttention(row,cfg))return false;
  for(const {key} of FILTER_KEYS){
   if(key===skipKey)continue;
@@ -174,12 +178,13 @@ function syncFilterOptions(cfg){
  }
  $('filterQuery').value=filters.query;
  $('filterOnlyDiff').checked=filters.onlyDiff;
+ $('filterNonZeroPo').checked=filters.nonZeroPo;
 }
 function resetFilters(){
- filters={status:'',merchandiser:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
+ filters={status:'',merchandiser:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false};
 }
 function hasActiveFilter(cfg){
- return filters.onlyDiff||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&Boolean(filters[key]));
+ return filters.onlyDiff||filters.nonZeroPo||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&Boolean(filters[key]));
 }
 function controls(){
  const loading=anyBusy();
@@ -385,6 +390,7 @@ for(const {key,id} of FILTER_KEYS){
 }
 $('filterQuery').addEventListener('input',()=>{filters.query=$('filterQuery').value;page=0;if(result)table();});
 $('filterOnlyDiff').addEventListener('change',()=>{filters.onlyDiff=$('filterOnlyDiff').checked;page=0;if(result)table();});
+$('filterNonZeroPo').addEventListener('change',()=>{filters.nonZeroPo=$('filterNonZeroPo').checked;page=0;if(result)table();});
 $('filterReset').addEventListener('click',()=>{resetFilters();page=0;if(result)table();});
 $('view').onchange=()=>{page=0;if(result)table();};$('previous').onclick=()=>{page--;table();};$('next').onclick=()=>{page++;table();};
 $('download').onclick=async()=>{

@@ -75,6 +75,20 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(summaryText,/已入库完毕\(已关闭\)1单\[CGDD1\]/);
   assert.match(summaryText,/金蝶缺OA号/);
 
+  // Verify Kingdee 4-state rule card is visibly displayed below the download button
+  assert(await frame.locator('#kingdeeStateRules').isVisible());
+  assert.match(await frame.locator('#kingdeeStateRules').innerText(),/未关闭 \+ 业务关闭.*已关闭 \+ 正常.*已关闭 \+ 业务关闭/s);
+
+  // Filter by non-zero non-blank Kingdee remaining qty across summary & orderDetail
+  await frame.locator('#filterNonZeroPo').check();
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条/);
+  assert.doesNotMatch(await frame.locator('#preview').innerText(),/乙简称一/);
+  await frame.locator('#view').selectOption('orderDetail');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 4 条金蝶订单/);
+  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(4)').allInnerTexts(),['CGDD4','CGDD2']);
+  await frame.locator('#filterReset').click();
+  await frame.locator('#view').selectOption('summary');
+
   // Filter by merchandiser (sheet name), OA calibration, PO receipt status calibration, match mode, OA keyword
   await frame.locator('#filterMerchandiser').selectOption('邢芳芳');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
