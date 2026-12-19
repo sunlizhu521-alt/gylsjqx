@@ -72,11 +72,21 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const summaryHeaders=await frame.locator('#preview thead th').allInnerTexts();
   assert.equal(summaryHeaders[4],'OA备货流程号');
   assert.equal(summaryHeaders[5],'金蝶订单号');
+  for(const removed of ['金蝶四态分布','采购单号状态校准','OA号校准','履约采购订单号'])assert(!summaryHeaders.includes(removed));
   const summaryText=await frame.locator('#preview').innerText();
   assert.match(summaryText,/海外事业一部\*欧盟组/);
   assert.match(summaryText,/MDST-WCBH20260101001/);
-  assert.match(summaryText,/已入库完毕\(已关闭\)1单\[CGDD1\]/);
+  assert.match(summaryText,/CGDD1-001-剩余入库0-已关闭无需调整/);
   assert.match(summaryText,/金蝶缺OA号/);
+
+  // Verify upload panel collapses cleanly and result section fills page width
+  await frame.locator('#toggleUpload').click();
+  assert.equal(await frame.locator('#uploadPanel').evaluate(el=>el.open),false);
+  const fullWidth=await frame.locator('#result').evaluate(el=>el.getBoundingClientRect().width);
+  const bodyWidth=await frame.locator('body').evaluate(el=>el.clientWidth);
+  assert(fullWidth>=bodyWidth-48,'result section should fill page width');
+  await frame.locator('#toggleUpload').click();
+  assert.equal(await frame.locator('#uploadPanel').evaluate(el=>el.open),true);
 
   // Verify Kingdee 4-state rule card is visibly displayed below the download button
   assert(await frame.locator('#kingdeeStateRules').isVisible());
@@ -102,14 +112,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   await frame.locator('#filterReset').click();
   await frame.locator('#view').selectOption('summary');
 
-  await frame.locator('#filterOaCal').selectOption('金蝶缺OA号');
-  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
-  assert.match(await frame.locator('#preview').innerText(),/乙简称一/);
-  await frame.locator('#filterReset').click();
-
-  await frame.locator('#filterPoCal').selectOption('多单含已入库完毕');
-  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
-  assert.match(await frame.locator('#preview').innerText(),/CGDD1＋CGDD2/);
+  await frame.locator('#filterOnlyDiff').check();
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 3 \/ 3 条/);
   await frame.locator('#filterReset').click();
 
   await frame.locator('#view').selectOption('detail');
@@ -121,6 +125,10 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
 
   await frame.locator('#view').selectOption('orderDetail');
   assert(await frame.locator('#filterOwnerWrap').isVisible());
+  assert(await frame.locator('#filterStateWrap').isVisible());
+  await frame.locator('#filterState').selectOption('未关闭+业务关闭');
+  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(4)').allInnerTexts(),['CGDD2']);
+  await frame.locator('#filterReset').click();
   await frame.locator('#filterQuery').fill('MDST-WCBH20260101004');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 4 条金蝶订单/);
   assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
