@@ -58,9 +58,14 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
    await frame.locator('#'+kind+'Reference').filter({hasText:kind+'.xlsx'}).waitFor();
   }
 
-  // 2. Upload purchase + fulfillment and verify PO/OA calibration + all 3 views + live filters
+  // 2. Upload purchase + fulfillment, reload page and verify ALL 6 files restore from browser cache automatically
   await upload(frame,'purchase');assert(await frame.locator('#download').isDisabled());
   await upload(frame,'fulfillment');await ready(frame);
+  await page.reload({waitUntil:'networkidle'});
+  await page.locator('[data-tool="fulfillment-check"]').first().click();
+  await ready(frame);
+  await frame.locator('#purchaseReference').filter({hasText:'purchase.xlsx'}).waitFor();
+  await frame.locator('#fulfillmentReference').filter({hasText:'fulfillment.xlsx'}).waitFor();
   assert.match(await frame.locator('#counts').innerText(),/采购 4 条.*按采购订单号 2.*按OA备货号 1/);
 
   await frame.locator('#view').selectOption('summary');
@@ -127,13 +132,15 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert(dims[1]<=dims[0]+2,'page should not overflow on mobile');
   await page.setViewportSize({width:1440,height:950});
 
-  for(const kind of ['product','roster','channels'])await frame.locator('#'+kind+'Clear').click();
+  for(const kind of ['purchase','fulfillment','product','roster','channels'])await frame.locator('#'+kind+'Clear').click();
   await page.reload({waitUntil:'networkidle'});
   await page.locator('[data-tool="fulfillment-check"]').first().click();
+  await frame.locator('#purchaseReference').filter({hasText:'尚未引用文件'}).waitFor();
+  await frame.locator('#fulfillmentReference').filter({hasText:'尚未引用文件'}).waitFor();
   await frame.locator('#productReference').filter({hasText:'尚未引用文件'}).waitFor();
 
   assert.deepEqual(errors,[]);
-  console.log('PASS: PO/OA calibration, golden-dimension summary, interactive filters, 4-table shared cache, 9-sheet preservation, integer 0 format, mobile layout');
+  console.log('PASS: 6-file IndexedDB cache + reload restore, PO/OA calibration, golden-dimension summary, interactive filters, shared cache, 9-sheet preservation, integer 0 format, mobile layout');
   await browser.close();
  }catch(e){await browser.close();throw e;}
 })().catch(e=>{console.error(e);process.exitCode=1;});

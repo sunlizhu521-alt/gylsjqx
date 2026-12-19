@@ -5,10 +5,10 @@ main{margin:24px auto;max-width:1700px;padding:20px;min-width:0}section{margin:1
 </style></head><body><main>
 <a href="index.html">← 返回工具箱</a><h1>金蝶与订单履约比对</h1><p>以订单履约表的「事业部＋销售分渠道＋OA号＋供应商＋物料编码」数量为准，以采购订单号与OA备货流程号为基准校准多单入库状态与OA号，免下载直接筛选调整金蝶采购订单。</p>
 <section aria-label="上传来源文件">
-<h2>必传来源文件（每次上传）</h2>
+<h2>必传来源文件（自动缓存到浏览器，手动更新）</h2>
 <div class="uploads">
-<div><label for="purchaseFile">采购订单（金蝶）</label><input id="purchaseFile" type="file" accept=".xlsx" disabled><p id="purchaseReference" class="reference muted">尚未引用文件</p><button id="purchaseClear" class="secondary" hidden>移除采购订单</button></div>
-<div><label for="fulfillmentFile">订单履约表</label><input id="fulfillmentFile" type="file" accept=".xlsx" disabled><p id="fulfillmentReference" class="reference muted">尚未引用文件</p><button id="fulfillmentClear" class="secondary" hidden>移除订单履约表</button></div>
+<div><label for="purchaseFile">采购订单（金蝶）</label><input id="purchaseFile" type="file" accept=".xlsx" disabled><p id="purchaseReference" class="reference muted">正在恢复缓存…</p><button id="purchaseClear" class="secondary" hidden>移除并清除缓存</button></div>
+<div><label for="fulfillmentFile">订单履约表</label><input id="fulfillmentFile" type="file" accept=".xlsx" disabled><p id="fulfillmentReference" class="reference muted">正在恢复缓存…</p><button id="fulfillmentClear" class="secondary" hidden>移除并清除缓存</button></div>
 </div>
 <h3>可选参考维度表（自动缓存到浏览器，刷新后恢复）</h3>
 <p class="hint">花名册、销售分渠道维度表、商品维度表与「订单履约表整理」共享同一份浏览器缓存，上传一次两边通用；供应商名录自动缓存于本机浏览器。</p>
@@ -27,7 +27,7 @@ main{margin:24px auto;max-width:1700px;padding:20px;min-width:0}section{margin:1
 <li>以订单履约表未交付数量为准：核心差额＝履约未交付数量－金蝶有效剩余入库数量；1 对 1 明确对应时自动算出「金蝶目标采购数量＝金蝶累计入库数量＋履约未交付数量」并结合金蝶四态给出具体调整建议。</li>
 <li>金蝶四态口径（关闭状态：未关闭／已关闭；业务关闭：正常／业务关闭）：① 未关闭＋正常：采购数量＝订单数量、累计入库＝交付数量、剩余入库＝未交付数量；② 未关闭＋业务关闭：采购数量＝订单数量、累计入库＝交付数量、剩余入库＝未交付数量；③ 已关闭＋正常：采购数量≠订单数量、累计入库＝订单数量＝交付数量、未交付数量＝0；④ 已关闭＋业务关闭：采购数量＝订单数量、累计入库＝交付数量、未交付数量＝0。</li>
 <li>事业部、销售分渠道与商品维度：履约表优先读现成列，上传／缓存花名册与销售分渠道维度表后按「运营」统一映射两边归属；商品维度表按物料编码匹配「销售产品线」与「销售系列」；供应商名录按全称与简称对应，同简称不合并。</li>
-<li>网页「核对结果」支持多维度双向联动筛选与单号／OA号实时搜索，可免下载直接照单调整金蝶；下载结果包含「汇总、差异明细、金蝶订单明细、采购原表、履约全部原表」，保真保留原表，普通数值以整数格式 0 显示。</li>
+<li>网页「核对结果」支持多维度双向联动筛选与单号／OA号实时搜索，可免下载直接照单调整金蝶；采购订单、订单履约表及四张参考维度表均自动缓存于本机浏览器，刷新自动恢复，需要更新时重新上传覆盖即可。下载结果包含「汇总、差异明细、金蝶订单明细、采购原表、履约全部原表」，保真保留原表，普通数值以整数格式 0 显示。</li>
 </ul></details>
 <details id="choicePanel" hidden><summary id="choiceTitle">供应商对应待确认</summary><div id="choices"></div></details>
 <details id="directoryWarningPanel" hidden><summary>查看供应商名录提示</summary><ul id="directoryWarnings"></ul></details>

@@ -34,5 +34,6 @@ function referenceFile(key,action,value){return new Promise((resolve,reject)=>{
 window.FulfillmentCache={get:()=>run(),save:current=>run(current),replace:history=>run(null,history),replacePrevious:previous=>run(null,null,previous),
  getSupplierDivision:()=>referenceFile('supplier-division','get'),saveSupplierDivision:file=>referenceFile('supplier-division','put',file),removeSupplierDivision:()=>referenceFile('supplier-division','delete'),
  getSupplierDirectory:()=>referenceFile('supplier-directory','get'),saveSupplierDirectory:file=>referenceFile('supplier-directory','put',file),removeSupplierDirectory:()=>referenceFile('supplier-directory','delete'),
+ getCheckSource:kind=>referenceFile('check-source-'+kind,'get'),saveCheckSource:(kind,file)=>referenceFile('check-source-'+kind,'put',file),removeCheckSource:kind=>referenceFile('check-source-'+kind,'delete'),
  getDimension:kind=>referenceFile('dimension-'+kind,'get'),saveDimension:(kind,file)=>referenceFile('dimension-'+kind,'put',file),removeDimension:kind=>referenceFile('dimension-'+kind,'delete')};
 })();

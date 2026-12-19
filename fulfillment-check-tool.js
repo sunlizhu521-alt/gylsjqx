@@ -1,7 +1,11 @@
 (() => {
 'use strict';
 const $=id=>document.getElementById(id),C=window.FulfillmentCheckCore,D=window.FulfillmentDimensions,Cache=window.FulfillmentCache;
-const sources={purchase:null,fulfillment:null};
+const sourceMeta={
+ purchase:{label:'采购订单（金蝶）',load:()=>Cache?.getCheckSource('purchase'),save:f=>Cache?.saveCheckSource('purchase',f),remove:()=>Cache?.removeCheckSource('purchase')},
+ fulfillment:{label:'订单履约表',load:()=>Cache?.getCheckSource('fulfillment'),save:f=>Cache?.saveCheckSource('fulfillment',f),remove:()=>Cache?.removeCheckSource('fulfillment')}
+};
+const sources=Object.fromEntries(Object.keys(sourceMeta).map(k=>[k,{file:null,data:null,cached:false,busy:true}]));
 const refMeta={
  directory:{label:'供应商名录',load:()=>Cache?.getSupplierDirectory(),save:f=>Cache?.saveSupplierDirectory(f),remove:()=>Cache?.removeSupplierDirectory(),parse:(book,name)=>{const parsed=C.supplierDirectory({book,filename:name});return {book,filename:name,count:parsed.full.size};}},
  product:{label:'商品维度表',load:()=>Cache?.getDimension('product'),save:f=>Cache?.saveDimension('product',f),remove:()=>Cache?.removeDimension('product'),parse:(book,name)=>{const parsed=D.parse(book,'product',name);return {...parsed,count:parsed.records.length};}},
@@ -27,7 +31,7 @@ const FILTER_KEYS=[
 let result=null,busy=false,decisions={},page=0;
 let filters={status:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
 const formatTime=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
-const anyBusy=()=>busy||Object.values(refs).some(slot=>slot.busy);
+const anyBusy=()=>busy||Object.values(sources).some(slot=>slot.busy)||Object.values(refs).some(slot=>slot.busy);
 const sumNums=values=>{let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));};
 const fmtNum=v=>v===null||v===undefined||Number.isNaN(v)?'-':String(Math.round(v)===v?v:Number(v.toFixed(4)));
 const colIndex=(headers,name)=>{const i=headers.indexOf(name);return i>=0?i:undefined;};
@@ -228,11 +232,12 @@ function choices(){
 }
 function calculate(){
  if(Object.values(failures).some(Boolean)){clearResult();$('status').textContent='读取失败：'+Object.values(failures).filter(Boolean).join('；')+'。请重新上传或移除失败文件。';return;}
- if(!sources.purchase||!sources.fulfillment){$('status').textContent=anyBusy()?'正在恢复参考维度表缓存…':'请上传采购订单和订单履约表。';controls();return;}
+ if(anyBusy()){$('status').textContent='正在恢复浏览器缓存…';controls();return;}
+ if(!sources.purchase.data||!sources.fulfillment.data){$('status').textContent='请上传采购订单和订单履约表。';controls();return;}
  try{
   result=C.build({
-   purchase:sources.purchase,
-   fulfillment:sources.fulfillment,
+   purchase:sources.purchase.data,
+   fulfillment:sources.fulfillment.data,
    directory:refs.directory.data,
    product:refs.product.data,
    roster:refs.roster.data,
@@ -273,19 +278,62 @@ function checkRefFile(file){
  if(!book.SheetNames?.length)throw Error('文件中没有工作表');
  return book;
 }
+function showSource(kind,note=''){
+ const slot=sources[kind],input=$(kind+'File'),ref=$(kind+'Reference'),clear=$(kind+'Clear');
+ input.value='';
+ if(slot.file&&slot.data){
+  try{const dt=new DataTransfer();dt.items.add(new File([slot.file.bytes],slot.file.name,{lastModified:slot.file.lastModified}));input.files=dt.files;}catch(_){}
+  ref.textContent=`当前引用：${slot.file.name}\n缓存时间：${formatTime(slot.file.savedAt)}\n${note||'已自动缓存到浏览器，刷新后恢复；需要更新时请重新选择文件。'}`;
+ }else{
+  ref.textContent=note||'尚未引用文件';
+ }
+ clear.hidden=!slot.cached&&!failures[kind];
+}
+async function parseSourceFile(file){
+ if(!/\.xlsx$/i.test(file?.name||''))throw Error('请上传 .xlsx 原文件，以保留原工作表');
+ if(!(file.bytes instanceof ArrayBuffer)||!file.bytes.byteLength)throw Error('文件为空或缓存内容无效');
+ if(file.bytes.byteLength>60*1024*1024)throw Error('文件超过 60 MB，请缩小后上传');
+ const zip=await JSZip.loadAsync(file.bytes);if(!zip.file('xl/workbook.xml'))throw Error('不是有效的 Excel 工作簿');
+ const book=XLSX.read(file.bytes,{type:'array',cellNF:true,cellFormula:true,sheetStubs:true});
+ return {bytes:file.bytes,book,filename:file.name};
+}
 for(const kind of Object.keys(sources)){
+ const meta=sourceMeta[kind],slot=sources[kind];
  $(kind+'File').addEventListener('change',async()=>{
-  clearResult();sources[kind]=null;delete failures[kind];const file=$(kind+'File').files[0];$(kind+'Clear').hidden=!file;
-  if(!file){$(kind+'Reference').textContent='尚未引用文件';calculate();return;}
-  busy=true;controls();$(kind+'Reference').textContent=file.name+'\n引用时间：'+formatTime(new Date().toISOString());$('status').textContent='正在读取并核对…';
+  const file=$(kind+'File').files[0];if(!file)return;
+  clearResult();delete failures[kind];slot.busy=true;controls();$(kind+'Reference').textContent='正在读取并缓存：'+file.name;$('status').textContent='正在读取并核对…';
   try{
-   if(!/\.xlsx$/i.test(file.name))throw Error('请上传 .xlsx 原文件，以保留原工作表');if(file.size>60*1024*1024)throw Error('文件超过 60 MB，请缩小后上传');
-   const bytes=await file.arrayBuffer(),zip=await JSZip.loadAsync(bytes);if(!zip.file('xl/workbook.xml'))throw Error('不是有效的 Excel 工作簿');
-   const book=XLSX.read(bytes,{type:'array',cellNF:true,cellFormula:true,sheetStubs:true});
-   sources[kind]={bytes,book,filename:file.name};calculate();
-  }catch(e){failures[kind]=file.name+'：'+e.message;clearResult();$('status').textContent='读取失败：'+failures[kind];}finally{busy=false;controls();}
+   if(file.size>60*1024*1024)throw Error('文件超过 60 MB，请缩小后上传');
+   const next={name:file.name,bytes:await file.arrayBuffer(),lastModified:file.lastModified,savedAt:new Date().toISOString()};
+   const data=await parseSourceFile(next);
+   if(Cache)await meta.save(next);
+   slot.file=next;slot.data=data;slot.cached=true;
+   showSource(kind);
+  }catch(e){
+   failures[kind]=file.name+'：'+e.message;
+   showSource(kind,'新文件未保存：'+file.name+'；'+e.message+(slot.file?'。原缓存仍保留，请重新上传有效文件或清除缓存。':''));
+  }finally{slot.busy=false;calculate();}
  });
- $(kind+'Clear').onclick=()=>{clearResult();sources[kind]=null;delete failures[kind];$(kind+'File').value='';$(kind+'Reference').textContent='尚未引用文件';$(kind+'Clear').hidden=true;calculate();};
+ $(kind+'Clear').onclick=async()=>{
+  clearResult();delete failures[kind];slot.busy=true;controls();
+  try{
+   if(Cache)await meta.remove();
+   slot.file=null;slot.data=null;slot.cached=false;
+   showSource(kind,'已移除'+meta.label+'并清除浏览器缓存。');
+  }catch(e){
+   showSource(kind,'缓存清除失败：'+e.message+'。请重试。');
+  }finally{slot.busy=false;calculate();}
+ };
+ if(Cache){
+  meta.load().then(async file=>{
+   if(file){slot.cached=true;const data=await parseSourceFile(file);slot.file=file;slot.data=data;}
+   showSource(kind,file?'已从浏览器缓存恢复，刷新后自动保留；需要更新时请重新选择文件。':'');
+  }).catch(e=>{
+   slot.file=null;slot.data=null;showSource(kind,'缓存恢复失败：'+e.message+'。请重新上传或清除缓存。');
+  }).finally(()=>{slot.busy=false;calculate();});
+ }else{
+  slot.busy=false;showSource(kind);
+ }
 }
 for(const kind of Object.keys(refs)){
  const meta=refMeta[kind],slot=refs[kind];
@@ -336,7 +384,7 @@ $('view').onchange=()=>{page=0;if(result)table();};$('previous').onclick=()=>{pa
 $('download').onclick=async()=>{
  if(anyBusy()||!result)return;busy=true;controls();$('status').textContent='正在保留原表并生成核对文件…';let url;
  try{
-  const bytes=await window.FulfillmentCheckExport(sources.purchase.bytes,sources.fulfillment.bytes,result);
+  const bytes=await window.FulfillmentCheckExport(sources.purchase.data.bytes,sources.fulfillment.data.bytes,result);
   const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());let versions={};
   try{const saved=JSON.parse(localStorage.getItem(versionKey)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))versions=saved;}catch(_){}
   const old=Number(versions[date]),version=Math.max(Number.isSafeInteger(old)&&old>=0?old:0,memoryVersions[date]||0)+1;if(!Number.isSafeInteger(version))throw Error('版本号无效，请核实浏览器保存的版本');
