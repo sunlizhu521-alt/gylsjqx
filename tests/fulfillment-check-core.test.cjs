@@ -35,11 +35,11 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
   'CGDD3-002-剩余入库30-调整到0（仅调剩余入库，不改采购和入库数量）',
   'CGDD4-002-剩余入库70-调整到60（仅调剩余入库，不改采购和入库数量）'
  ]);
- const poCol=C.ORDER_DETAIL.indexOf('单据编号'),targetCol=C.ORDER_DETAIL.indexOf('金蝶目标剩余入库'),actCol=C.ORDER_DETAIL.indexOf('调整金蝶建议');
- assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD1')[targetCol],7);
- assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD2')[targetCol],5);
- assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD3')[targetCol],0);
- assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD4')[targetCol],60);
+ const poCol=C.ORDER_DETAIL.indexOf('单据编号'),actCol=C.ORDER_DETAIL.indexOf('调整金蝶建议');
+ assert.equal(g1.orderTargets.get('CGDD1'),7);
+ assert.equal(g2.orderTargets.get('CGDD2'),5);
+ assert.equal(g3.orderTargets.get('CGDD3'),0);
+ assert.equal(g3.orderTargets.get('CGDD4'),60);
  assert.match(r.orderDetail.find(row=>row[poCol]==='CGDD4')[actCol],/^CGDD4-002-剩余入库70-调整到60/);
  assert.equal(g1.merchandiser,'徐英');
  // 空白数量不提示单元格坐标（如 I2 / Q19152）

@@ -72,7 +72,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const summaryHeaders=await frame.locator('#preview thead th').allInnerTexts();
   assert.equal(summaryHeaders[4],'OA备货流程号');
   assert.equal(summaryHeaders[5],'金蝶订单号');
-  for(const removed of ['金蝶四态分布','采购单号状态校准','OA号校准','履约采购订单号'])assert(!summaryHeaders.includes(removed));
+  for(const removed of ['金蝶四态分布','采购单号状态校准','OA号校准','履约采购订单号','金蝶采购数量','金蝶累计入库数量','金蝶目标剩余入库'])assert(!summaryHeaders.includes(removed));
   const summaryText=await frame.locator('#preview').innerText();
   assert.match(summaryText,/海外事业一部\*欧盟组/);
   assert.match(summaryText,/MDST-WCBH20260101001/);
