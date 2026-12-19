@@ -116,7 +116,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert(await frame.locator('#filterMatchModeWrap').isVisible());
   await frame.locator('#filterMatchMode').selectOption('按OA备货号');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
-  assert.match(await frame.locator('#preview').innerText(),/目标采购数量=22/);
+  assert.match(await frame.locator('#preview').innerText(),/CGDD4-002-剩余入库10-添加2（调整到12）/);
   await frame.locator('#filterReset').click();
 
   await frame.locator('#view').selectOption('orderDetail');

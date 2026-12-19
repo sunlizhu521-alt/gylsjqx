@@ -12,21 +12,40 @@ const fu=(id='CGDD1',q=5,s='甲',code='001',division='国内事业部',channel='
 const build=(p,f,extra={})=>C.build({purchase:source(p,'po'),fulfillment:source(f,'f'),...extra});
 const makeBook=(headers,rows,filename='维度.xlsx')=>{const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([headers,...rows]),'Sheet1');return {book,filename};};
 
-test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分组，调单以履约数量为准算出目标采购数量',()=>{
+test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分组，按五条原则生成单号级换行调整建议且不含单元格坐标',()=>{
  const r=build(
   [po('CGDD1',4,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',10,6,'MDST-WCBH20260101001'),
-   po('CGDD2',8,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',12,4,'MDST-WCBH20260101002')],
+   po('CGDD2',8,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',12,4,'MDST-WCBH20260101002'),
+   po('CGDD3',30,'甲有限公司','002','未关闭','正常','国内事业部','运营甲',50,20,'MDST-WCBH20260101003'),
+   po('CGDD4',70,'甲有限公司','002','未关闭','正常','国内事业部','运营甲',90,20,'MDST-WCBH20260101003')],
   [fu('CGDD1',7,'甲','001','国内事业部','国内事业部','运营甲',3,'MDST-WCBH20260101001'),
-   fu('CGDD2',5,'甲','001','国内事业部','国内事业部','运营甲',7,'MDST-WCBH20260101002')]
+   fu('CGDD2',5,'甲','001','国内事业部','国内事业部','运营甲',7,'MDST-WCBH20260101002'),
+   fu('CGDD3+CGDD4',60,'甲','002','国内事业部','国内事业部','运营甲',40,'MDST-WCBH20260101003')]
  );
- assert.equal(r.summaryRecords.length,2,'不同OA备货号在汇总表分开统计');
- const g1=r.records.find(x=>x.poIds.includes('CGDD1')),g2=r.records.find(x=>x.poIds.includes('CGDD2'));
- assert.equal(g1.status,'数量差异');assert.equal(g1.difference,3);assert.equal(g1.targetOrderQty,13);assert.match(g1.action,/目标采购数量=13/);
- assert.equal(g2.status,'数量差异');assert.equal(g2.difference,-3);assert.equal(g2.targetOrderQty,9);assert.match(g2.action,/目标采购数量=9/);
- const poCol=C.ORDER_DETAIL.indexOf('单据编号'),targetCol=C.ORDER_DETAIL.indexOf('金蝶目标采购数量');
- assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD1')[targetCol],13);
- assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD2')[targetCol],9);
+ assert.equal(r.summaryRecords.length,3,'不同OA备货号在汇总表分开统计');
+ const g1=r.records.find(x=>x.poIds.includes('CGDD1')),g2=r.records.find(x=>x.poIds.includes('CGDD2')),g3=r.records.find(x=>x.poIds.includes('CGDD3'));
+ // 原则1：履约 > 金蝶剩余 => 添加差异数量
+ assert.equal(g1.status,'数量差异');assert.equal(g1.difference,3);assert.equal(g1.targetRemaining,7);
+ assert.equal(g1.action,'CGDD1-001-剩余入库4-添加3（调整到7）');
+ // 原则2&3：履约 < 金蝶剩余 => 仅调整剩余入库数量，不改采购和入库数量
+ assert.equal(g2.status,'数量差异');assert.equal(g2.difference,-3);assert.equal(g2.targetRemaining,5);
+ assert.match(g2.action,/^CGDD2-001-剩余入库8-调整到5（仅调剩余入库，不改采购和入库数量）$/);
+ // 原则4&5：多单拆分到具体采购订单号且每条自动换行
+ assert.deepEqual(g3.action.split('\n'),[
+  'CGDD3-002-剩余入库30-调整到0（仅调剩余入库，不改采购和入库数量）',
+  'CGDD4-002-剩余入库70-调整到60（仅调剩余入库，不改采购和入库数量）'
+ ]);
+ const poCol=C.ORDER_DETAIL.indexOf('单据编号'),targetCol=C.ORDER_DETAIL.indexOf('金蝶目标剩余入库'),actCol=C.ORDER_DETAIL.indexOf('调整金蝶建议');
+ assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD1')[targetCol],7);
+ assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD2')[targetCol],5);
+ assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD3')[targetCol],0);
+ assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD4')[targetCol],60);
+ assert.match(r.orderDetail.find(row=>row[poCol]==='CGDD4')[actCol],/^CGDD4-002-剩余入库70-调整到60/);
  assert.equal(g1.merchandiser,'徐英');
+ // 空白数量不提示单元格坐标（如 I2 / Q19152）
+ const blank=build([po('CGDD9','','甲有限公司','009','未关闭','正常')],[fu('CGDD9',5,'甲','009')]);
+ assert.doesNotMatch(blank.records[0].action,/[A-Z]+\d+：/);
+ assert.match(blank.records[0].action,/CGDD9-009-剩余入库空-数量为空，未按零处理/);
 });
 
 test('多采购订单号合并在一个单元格：逐单校准已入库完毕（已关闭／未关闭待关单）与在途，即使合计数一致也纳入校准明细',()=>{
@@ -85,7 +104,8 @@ test('邢芳芳无采购订单号列时自动以QA备货流程号（OA号）为�
  assert.equal(xing.matchMode,'按OA备货号');
  assert.equal(xing.status,'数量差异');
  assert.equal(xing.difference,1);
- assert.equal(xing.targetOrderQty,13);
+ assert.equal(xing.targetRemaining,6);
+ assert.equal(xing.action,'CGDD10-002-剩余入库5-添加1（调整到6）');
  const hintRec=r.records.find(x=>x.code==='003'&&x.status==='仅履约');
  assert.match(hintRec.action,/同OA备货流程号在金蝶查到单据：CGDD20/);
 });
@@ -107,8 +127,8 @@ test('金蝶四态口径：未关闭两态均取剩余入库，已关闭两态�
  assert.equal(byCode('001').status,'一致');assert.equal(byCode('001').pqty,5);
  assert.equal(byCode('002').status,'一致');assert.equal(byCode('002').pqty,3);
  assert.equal(byCode('003').status,'一致');assert.equal(byCode('003').pqty,0);assert.equal(byCode('003').difference,0);
- assert.equal(byCode('004').status,'已关闭异常');assert.equal(byCode('004').pqty,0);assert.equal(byCode('004').difference,4);assert.equal(byCode('004').targetOrderQty,16);
- assert.equal(byCode('005').status,'已关闭异常');assert.equal(byCode('005').pqty,0);assert.equal(byCode('005').difference,2);assert.equal(byCode('005').targetOrderQty,25);
+ assert.equal(byCode('004').status,'已关闭异常');assert.equal(byCode('004').pqty,0);assert.equal(byCode('004').difference,4);assert.equal(byCode('004').targetRemaining,4);
+ assert.equal(byCode('005').status,'已关闭异常');assert.equal(byCode('005').pqty,0);assert.equal(byCode('005').difference,2);assert.equal(byCode('005').targetRemaining,2);
  assert.equal(r.stats.stateCounts['未关闭+正常'],1);
  assert.equal(r.stats.stateCounts['未关闭+业务关闭'],1);
  assert.equal(r.stats.stateCounts['已关闭+正常'],2);

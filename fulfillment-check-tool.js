@@ -55,14 +55,14 @@ function viewConfig(view){
   const h=C.ORDER_DETAIL;
   return {
    rows:result.orderDetail,headers:h,
-   wrap:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','四态口径与调整建议','采购来源']),
+   wrap:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','调整金蝶建议','采购来源']),
    cols:{
     status:colIndex(h,'基准核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),oaCal:colIndex(h,'OA号校准'),
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),
-    productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'四态口径与调整建议')
+    productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'调整金蝶建议')
    },
    stateMode:'exact',poCalMode:'single',
-   searchCols:['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','四态口径与调整建议'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','调整金蝶建议'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  const h=C.SUMMARY;
