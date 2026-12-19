@@ -1,6 +1,12 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./vendor/jszip.min.js'),require('./fulfillment-check-core.js'));else root.FulfillmentCheckExport=factory(root.XLSX,root.JSZip,root.FulfillmentCheckCore);})(typeof globalThis!=='undefined'?globalThis:this,function(X,Zip,C){
 'use strict';
 const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main',R='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const RESULT_SHEETS=[
+ {name:'汇总',headers:C.SUMMARY,key:'summary',wrapHeaders:new Set(['金蝶四态分布','采购单据编号','履约采购订单号','建议金蝶更新动作'])},
+ {name:'差异明细',headers:C.DETAIL,key:'detail',wrapHeaders:new Set(['采购单据编号','履约采购订单号','金蝶采购订单组成','金蝶四态分布','采购来源','履约来源','匹配及维度依据','需要处理'])},
+ {name:'金蝶订单明细',headers:C.ORDER_DETAIL,key:'orderDetail',wrapHeaders:new Set(['四态口径与更新建议','采购来源'])}
+];
+const RESULT_NAMES=RESULT_SHEETS.map(s=>s.name);
 const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
 const dec=v=>v.replace(/&(amp|lt|gt|quot|apos|#x[0-9a-f]+|#\d+);/gi,(_,k)=>k[0]==='#'?String.fromCodePoint(parseInt(k.slice(k[1].toLowerCase()==='x'?2:1),k[1].toLowerCase()==='x'?16:10)):({amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"}[k]));
 const re=n=>new RegExp('<((?:[\\w.-]+:)?'+n+')\\b[^>]*?(?:/>|>[\\s\\S]*?</\\1\\s*>)','g');
@@ -51,25 +57,26 @@ function mergeStyles(base,donor,theme){
 function addResultStyles(xml,rows){
  let m=appendStyle(xml,'fonts','<font><sz val="11"/><name val="等线"/><color rgb="FF172033"/></font><font><b/><sz val="11"/><name val="等线"/><color rgb="FFFFFFFF"/></font>');xml=m.xml;const font=m.offset;
  m=appendStyle(xml,'fills','<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF315B9D"/><bgColor indexed="64"/></patternFill></fill>');xml=m.xml;const fill=m.offset;
- m=appendStyle(xml,'borders','<border>'+['left','right','top','bottom'].map(side=>`<${side} style="thin"><color rgb="FF404040"/></${side}>`).join('')+'<diagonal/></border>');xml=m.xml;const border=m.offset;
- const formats=new Map([['0.00',2]]);
+ m=appendStyle(xml,'borders','<border>'+['left','right','top','bottom'].map(side=>`<${side} style="thin"><color rgb="FFBFBFBF"/></${side}>`).join('')+'<diagonal/></border>');xml=m.xml;const border=m.offset;
+ // Built-in numFmtId 1 is '0' (integer display without decimal point or thousands separator), preserving exact numeric value.
+ const formats=new Map([['0',1]]);
  for(const row of rows)for(const value of row)if(typeof value==='number'){
   if(!Number.isFinite(value))throw Error('核对数量超出有效范围');
  }
- const xf=(header,wrap,format=49)=>`<xf numFmtId="${format}" fontId="${font+(header?1:0)}" fillId="${fill+(header?1:0)}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="${wrap?'left':'center'}" vertical="center" wrapText="${wrap?1:0}"/></xf>`;
+ const xf=(header,wrap,format=49)=>`<xf numFmtId="${format}" fontId="${font+(header?1:0)}" fillId="${fill+(header?1:0)}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="${wrap?1:0}"/></xf>`;
  m=appendStyle(xml,'cellXfs',xf(true,false)+xf(false,false)+xf(false,true)+[...formats.values()].map(id=>xf(false,false,id)).join(''));
  return {xml:m.xml,header:m.offset,text:m.offset+1,wrap:m.offset+2,numbers:new Map([...formats.keys()].map((format,i)=>[format,m.offset+3+i]))};
 }
 const width=v=>Math.max(...String(v??'').split('\n').map(line=>[...line].reduce((n,c)=>n+(c.codePointAt(0)>255?2:1),0)));
-function resultSheet(headers,rows,styles,detail){
- const data=[headers,...rows],notes=new Set(detail?[8,13,14,16]:[]);
- const widths=headers.map((h,c)=>Math.min(255,Math.max(width(h)+5,...rows.map(row=>Math.min(notes.has(c)?60:100,width(row[c])+3)))));
+function resultSheet(headers,rows,styles,wrapHeaders){
+ const data=[headers,...rows],notes=new Set(headers.map((h,c)=>wrapHeaders.has(h)?c:-1).filter(c=>c>=0));
+ const widths=headers.map((h,c)=>Math.min(255,Math.max(width(h)+5,...rows.map(row=>Math.min(notes.has(c)?56:80,width(row[c])+3)))));
  const cellText=v=>esc(String(v).replace(/_x[0-9a-f]{4}_/gi,m=>'_x005F_'+m.slice(1)).replace(/[\u0000-\u0008\u000B-\u001F]/g,''));
  const xml=data.map((row,r)=>{
-  const lines=r?Math.max(1,...row.map((v,c)=>notes.has(c)?String(v??'').split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(width(l)/(widths[c]-2))),0):1)):1;
+  const lines=r?Math.max(1,...row.map((v,c)=>notes.has(c)?String(v??'').split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(width(l)/Math.max(10,widths[c]-2))),0):1)):1;
   // Excel caps a row at 409 points; full text also remains in the cell and edit bar.
-  return `<row r="${r+1}" ht="${Math.min(409,Math.max(28,lines*16+8))}" customHeight="1">`+headers.map((_,c)=>{
-   const v=row[c],s=r===0?styles.header:typeof v==='number'?styles.numbers.get('0.00'):notes.has(c)?styles.wrap:styles.text,a=X.utils.encode_cell({r,c});
+  return `<row r="${r+1}" ht="${Math.min(409,Math.max(28,lines*17+8))}" customHeight="1">`+headers.map((_,c)=>{
+   const v=row[c],s=r===0?styles.header:typeof v==='number'?styles.numbers.get('0'):notes.has(c)?styles.wrap:styles.text,a=X.utils.encode_cell({r,c});
    if(v===null||v===undefined)return `<c r="${a}" s="${s}"/>`;
    if(typeof v==='number'){if(!Number.isFinite(v))throw Error('核对数量超出有效范围');return `<c r="${a}" s="${s}"><v>${v}</v></c>`;}
    if(String(v).length>32767)throw Error('核对说明超过 Excel 单元格上限，请缩小文件范围后重试');
@@ -91,12 +98,12 @@ async function packageInfo(bytes){
 return async function(purchaseBytes,fulfillmentBytes,result){
  if(!result?.canExport)throw Error('尚未完成核对');
  const base=await packageInfo(fulfillmentBytes),donor=await packageInfo(purchaseBytes),zip=base.zip;
- if(base.names.some(n=>['汇总','差异明细'].includes(n)))throw Error('履约原文件已有“汇总”或“差异明细”，请先重命名原工作表，避免覆盖原内容');
+ if(base.names.some(n=>RESULT_NAMES.includes(n)))throw Error('履约原文件已有“'+RESULT_NAMES.join('”“')+'”中的工作表，请先重命名原工作表，避免覆盖原内容');
  if((attr(first(base.wb,'workbookPr')||'<workbookPr/>','date1904')||'0')!==(attr(first(donor.wb,'workbookPr')||'<workbookPr/>','date1904')||'0'))throw Error('两份文件日期系统不同，无法保持原日期，请统一后上传');
  if(donor.relationships.some(r=>!/\/(worksheet|styles|sharedStrings|theme|calcChain|sheetMetadata)$/.test(attr(r,'Type'))))throw Error('采购文件包含外部连接或其他工作簿级功能，暂不能保真合并，请使用原始采购订单导出');
  const donorNames=tags(first(donor.wb,'definedNames'),'definedName');
  if(donorNames.some(n=>attr(n,'localSheetId')===null)||first(donor.wb,'externalReferences'))throw Error('采购文件含全局定义名称或外部引用，暂不能保真合并，请使用原始采购订单导出');
- const usedNames=new Set(['汇总','差异明细',...base.names].map(n=>n.toLowerCase())),names=donor.names.map(name=>{let next=name,i=1;while(usedNames.has(next.toLowerCase()))next=('采购-'+name).slice(0,27)+'-'+i++;usedNames.add(next.toLowerCase());return next;});
+ const usedNames=new Set([...RESULT_NAMES,...base.names].map(n=>n.toLowerCase())),names=donor.names.map(name=>{let next=name,i=1;while(usedNames.has(next.toLowerCase()))next=('采购-'+name).slice(0,27)+'-'+i++;usedNames.add(next.toLowerCase());return next;});
  // References that depend on worksheet indices or named ranges cannot be blindly moved between workbooks.
  const donorXml=await Promise.all(donor.sheetPaths.map(path=>read(donor.zip,path)));
  if(donorXml.some(x=>/<(?:\w+:)?c\b[^>]*\s(?:cm|vm)=/.test(x)))throw Error('采购表含动态数组或单元格元数据，暂不能保真合并');
@@ -105,7 +112,8 @@ return async function(purchaseBytes,fulfillmentBytes,result){
  if(donorXml.some(x=>/<(?:\w+:)?(?:extLst|tableParts)\b/.test(x)))throw Error('采购表含扩展或结构化表，暂不能保真合并，请使用原始采购订单导出');
  const stylePath=base.path('styles'),donorStyle=await read(donor.zip,donor.path('styles'));
  if(first(donorStyle,'colors')&&first(donorStyle,'colors')!==first(await read(zip,stylePath),'colors'))throw Error('采购表使用不同的自定义调色板，无法保持原颜色');
- const merged=mergeStyles(await read(zip,stylePath),donorStyle,donor.path('theme')?await read(donor.zip,donor.path('theme')):''),styles=addResultStyles(merged.xml,[...result.summary,...result.detail]);
+ const sheetRows=RESULT_SHEETS.map(s=>result[s.key]||[]);
+ const merged=mergeStyles(await read(zip,stylePath),donorStyle,donor.path('theme')?await read(donor.zip,donor.path('theme')):''),styles=addResultStyles(merged.xml,sheetRows.flat());
  const strings=donor.path('sharedStrings')?tags(await read(donor.zip,donor.path('sharedStrings')),'si'):[];
  let folder='xl/fulfillment-check-import/';while(Object.keys(zip.files).some(p=>p.startsWith(folder)))folder=folder.replace(/\/$/,'x/');
  let wb=base.wb,rels=base.rels,types=base.types;
@@ -117,8 +125,10 @@ return async function(purchaseBytes,fulfillmentBytes,result){
   const source=base.entries[0],rp=head(source).match(/\s((?:[\w.-]+:)?id)=/)?.[1]||'r:id';
   newEntries.push(`<${prefix(source)}sheet name="${esc(name)}" sheetId="${idStart+index}" ${rp}="${id}"${state?' state="'+esc(state)+'"':''}/>`);
  };
- for(const [index,name] of ['汇总','差异明细'].entries()){
-  const path=folder+'result'+index+'.xml';zip.file(path,resultSheet(index?C.DETAIL:C.SUMMARY,index?result.detail:result.summary,styles,Boolean(index)));register(name,path,index);
+ for(const [index,spec] of RESULT_SHEETS.entries()){
+  const path=folder+'result'+index+'.xml';
+  zip.file(path,resultSheet(spec.headers,sheetRows[index],styles,spec.wrapHeaders));
+  register(spec.name,path,index);
  }
  const copied=new Set(),allowed=new Set(['comments','vmlDrawing','drawing','image','printerSettings','hyperlink']);
  async function copyRelated(path){
@@ -149,22 +159,22 @@ return async function(purchaseBytes,fulfillmentBytes,result){
   xml=xml.replace(re('cfRule'),n=>attr(n,'dxfId')===null?n:set(n,'dxfId',+attr(n,'dxfId')+merged.dxfOffset));
   // Theme references in drawings require a drawing-level theme override; reject rather than change appearance.
   for(const part of copied)if(/drawings\/.*\.xml$/.test(part)&&/<(?:\w+:)?(?:schemeClr|fontRef)\b/.test(await read(donor.zip,part)))throw Error('采购图片或图形引用主题，暂不能保真迁移，请使用无主题图形的导出');
-  zip.file(folder+path,xml);register(names[i],folder+path,i+2,attr(donor.entries[i],'state'));
+  zip.file(folder+path,xml);register(names[i],folder+path,i+RESULT_SHEETS.length,attr(donor.entries[i],'state'));
  }
  const originalSheets=first(wb,'sheets');wb=wb.replace(originalSheets,head(originalSheets)+newEntries.join('')+body(originalSheets)+`</${prefix(originalSheets)}sheets>`);
  wb=wb.replace(re('definedName'),n=>attr(n,'localSheetId')===null?n:set(n,'localSheetId',+attr(n,'localSheetId')+newEntries.length));
- const localNames=donorNames.map(n=>{const i=+attr(n,'localSheetId');if(!names[i])throw Error('采购局部名称的工作表无效');if(names[i]!==donor.names[i])throw Error('采购表重名且含局部名称，请先重命名来源表，避免引用改变');return set(n,'localSheetId',i+2);}).join('');
+ const localNames=donorNames.map(n=>{const i=+attr(n,'localSheetId');if(!names[i])throw Error('采购局部名称的工作表无效');if(names[i]!==donor.names[i])throw Error('采购表重名且含局部名称，请先重命名来源表，避免引用改变');return set(n,'localSheetId',i+RESULT_SHEETS.length);}).join('');
  if(localNames){if(first(wb,'definedNames'))wb=append(wb,'definedNames',localNames);else wb=wb.replace(/<\/((?:[\w.-]+:)?sheets)>/,m=>m+'<definedNames>'+localNames+'</definedNames>');}
  wb=wb.replace(re('workbookView'),n=>set(set(n,'activeTab',0),'firstSheet',0));
  zip.file('xl/workbook.xml',wb);zip.file('xl/_rels/workbook.xml.rels',rels);zip.file(stylePath,styles.xml);zip.file('[Content_Types].xml',types);
  if(zip.file('docProps/app.xml')){
   let app=await read(zip,'docProps/app.xml'),titles=first(app,'TitlesOfParts'),vector=first(titles,'vector');
-  if(vector){const p=prefix(first(vector,'lpstr')||'<vt:lpstr>'),order=['汇总','差异明细',...names,...base.names];app=app.replace(vector,set(head(vector),'size',order.length)+order.map(n=>`<${p}lpstr>${esc(n)}</${p}lpstr>`).join('')+`</${prefix(vector)}vector>`);}
+  if(vector){const p=prefix(first(vector,'lpstr')||'<vt:lpstr>'),order=[...RESULT_NAMES,...names,...base.names];app=app.replace(vector,set(head(vector),'size',order.length)+order.map(n=>`<${p}lpstr>${esc(n)}</${p}lpstr>`).join('')+`</${prefix(vector)}vector>`);}
   const pairs=first(app,'HeadingPairs'),variants=tags(pairs,'variant');for(let i=0;i<variants.length-1;i++)if(dec(body(first(variants[i],'lpstr')))==='Worksheets'){const n=first(variants[i+1],'i4');app=app.replace(n,head(n)+(base.names.length+newEntries.length)+`</${prefix(n)}i4>`);}
   zip.file('docProps/app.xml',app);
  }
  const bytes=await zip.generateAsync({type:'uint8array',compression:'DEFLATE'}),check=X.read(bytes,{type:'array'});
- if(check.SheetNames.length!==base.names.length+donor.names.length+2||check.SheetNames[0]!=='汇总'||check.SheetNames[1]!=='差异明细')throw Error('导出工作表校验失败');
+ if(check.SheetNames.length!==base.names.length+donor.names.length+RESULT_SHEETS.length||RESULT_NAMES.some((n,i)=>check.SheetNames[i]!==n))throw Error('导出工作表校验失败');
  return bytes;
 };
 });

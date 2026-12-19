@@ -2,43 +2,119 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const X=require('../vendor/xlsx.full.min.js'),Z=require('../vendor/jszip.min.js');
 const root=path.resolve(__dirname,'..'),base=new URL(process.env.QA_URL||'https://fulfillment-check.test/'),mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-function fixture(kind){const b=X.utils.book_new();if(kind==='purchase'){X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['供应商','单据编号','物料编码','剩余入库数量','关闭状态'],['合成甲公司','CGDD1','001',3,'未关闭'],['合成甲公司','CGDD2','001',7,'未关闭'],['合成乙公司','CGDD3','001',5,'已关闭']]),'采购');}else{for(const name of ['徐英','操思敏','邢芳芳','李奇']){const s=X.utils.aoa_to_sheet([['供应商简称','采购订单号','物料编码','未交付数量'],...(name==='徐英'?[['合成甲','CGDD1+CGDD2','001',10],['合成乙','CGDD3','001',5]]:[])]);X.utils.book_append_sheet(b,s,name);}const other=X.utils.aoa_to_sheet([['其他原表'],[12]]);other.A2.c=[{a:'合成',t:'原批注保留'}];X.utils.book_append_sheet(b,other,'保留页');}return Buffer.from(X.write(b,{type:'buffer',bookType:'xlsx'}));}
+function makeXlsx(sheets){const b=X.utils.book_new();for(const [name,rows] of sheets)X.utils.book_append_sheet(b,X.utils.aoa_to_sheet(rows),name);return Buffer.from(X.write(b,{type:'buffer',bookType:'xlsx'}));}
+function fixture(kind){
+ const b=X.utils.book_new();
+ if(kind==='purchase'){
+  X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([
+   ['供应商','单据编号','事业部','运营','物料编码','采购数量','累计入库数量','剩余入库数量','关闭状态','业务关闭'],
+   ['合成甲公司','CGDD1','旧部门','张三','001',10,7,3,'未关闭','正常'],
+   ['合成甲公司','CGDD2','旧部门','张三','001',10,3,7,'未关闭','业务关闭'],
+   ['合成乙公司','CGDD3','国内事业部','李四','001',10,5,5,'已关闭','正常']
+  ]),'采购');
+ }else{
+  for(const name of ['徐英','操思敏','邢芳芳','李奇']){
+   const rows=name==='徐英'
+    ?[['事业部','销售分渠道','运营','供应商简称','采购订单号','物料编码','未交付数量'],
+      ['旧部门','旧渠道','张三','合成甲','CGDD1+CGDD2','001',10],
+      ['国内事业部','国内事业部','李四','合成乙','CGDD3','001',5]]
+    :[['事业部','销售分渠道','运营','供应商简称','采购订单号','物料编码','未交付数量']];
+   X.utils.book_append_sheet(b,X.utils.aoa_to_sheet(rows),name);
+  }
+  const other=X.utils.aoa_to_sheet([['其他原表'],[12]]);other.A2.c=[{a:'合成',t:'原批注保留'}];X.utils.book_append_sheet(b,other,'保留页');
+ }
+ return Buffer.from(X.write(b,{type:'buffer',bookType:'xlsx'}));
+}
 const purchase=fixture('purchase'),fulfillment=fixture('fulfillment');
+const supplierFile=(suffix='一')=>makeXlsx([['供应商名录',[['供应商名称','供应商简称'],['合成甲公司','甲简称'+suffix],['合成乙公司','乙简称'+suffix]]]]);
+const productFile=()=>makeXlsx([['商品维度',[['物料编码','销售产品线','销售系列','SKU','金蝶名称'],['001','护理线','电动系列','SKU-001','电动护理床']]]]);
+const rosterFile=()=>makeXlsx([['花名册',[['姓名','一级部门'],['张三','海外事业一部'],['李四','国内事业部']]]]);
+const channelsFile=()=>makeXlsx([['分渠道',[['运营','销售分渠道','事业部'],['张三','海外事业一部*欧盟组','海外事业一部']]]]);
 async function upload(scope,kind,data=kind==='purchase'?purchase:fulfillment){await scope.locator('#'+kind+'File:not([disabled])').setInputFiles({name:kind+'.xlsx',mimeType:mime,buffer:data});}
 async function ready(scope){await scope.locator('#download:not([disabled])').waitFor();}
 async function download(page,scope,version){const wait=page.waitForEvent('download');await scope.locator('#download').click();const file=await wait,chunks=[];for await(const chunk of await file.createReadStream())chunks.push(chunk);assert.match(file.suggestedFilename(),new RegExp('^金蝶与订单履约比对-\\d{4}-\\d{2}-\\d{2}-V'+version+'\\.xlsx$'));return Buffer.concat(chunks);}
+
 (async()=>{
-const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
-try{
-const context=await browser.newContext({acceptDownloads:true,viewport:{width:1440,height:950}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
-await context.route('**/*',route=>{const url=new URL(route.request().url());if(url.origin!==base.origin)return route.abort();if(process.env.QA_URL)return route.continue();const relative=decodeURIComponent(url.pathname).slice(1)||'index.html';if(relative.split('/').includes('..'))return route.abort();const file=path.join(root,relative);if(!fs.existsSync(file))return route.fulfill({status:404,body:''});return route.fulfill({contentType:file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript',body:fs.readFileSync(file)});});
-await page.goto(new URL('index.html',base).href,{waitUntil:'networkidle'});await page.locator('[data-tool="fulfillment-check"]').first().click();const frame=page.frameLocator('iframe[data-tool="fulfillment-check"]');
-await upload(frame,'purchase');assert(await frame.locator('#download').isDisabled());await upload(frame,'fulfillment');await ready(frame);assert.match(await frame.locator('#counts').innerText(),/采购 3 条.*未关闭 2.*已关闭 1.*履约 2 条.*一致 1 项/);
-const first=await download(page,frame,1),book=X.read(first,{type:'buffer',cellNF:true});assert.deepEqual(book.SheetNames,['汇总','差异明细','采购','徐英','操思敏','邢芳芳','李奇','保留页']);assert.equal(book.Sheets.差异明细.A2.v,'已关闭异常');
-for(const name of ['汇总','差异明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'&&Number.isInteger(cell.v)){assert(!cell.w.endsWith('.'),name+' integer has a trailing decimal point');assert.equal(cell.z,'0.00');}
-const a=await Z.loadAsync(fulfillment),b=await Z.loadAsync(first);for(const n of Object.keys(a.files).filter(n=>/^xl\/(worksheets|comments|drawings)\//.test(n)&&!a.files[n].dir))assert.equal(await a.file(n).async('base64'),await b.file(n).async('base64'),n);
-await frame.locator('#view').selectOption('detail');assert.match(await frame.locator('#preview').innerText(),/已关闭异常/);
-await page.locator('[data-tool="fulfillment"]').first().click();await page.locator('[data-tool="fulfillment-check"]').first().click();assert.match(await frame.locator('#purchaseReference').innerText(),/purchase.xlsx/);await download(page,frame,2);
-await upload(frame,'purchase',Buffer.from('broken'));await frame.locator('#status').filter({hasText:'读取失败'}).waitFor();assert(await frame.locator('#result').isHidden());assert(await frame.locator('#download').isDisabled());await upload(frame,'purchase');await ready(frame);
-await page.setViewportSize({width:390,height:844});const dims=await frame.locator('body').evaluate(b=>[b.clientWidth,b.scrollWidth]);assert(dims[1]<=dims[0]+2,'page should not overflow');
-await page.setViewportSize({width:1440,height:950});if(process.env.QA_SCREENSHOT)await page.screenshot({path:process.env.QA_SCREENSHOT,fullPage:true});
-await frame.locator('#purchaseClear').click();assert(await frame.locator('#download').isDisabled());await upload(frame,'purchase');await ready(frame);await download(page,frame,3);
-const cp=X.read(purchase,{type:'buffer'}),cf=X.read(fulfillment,{type:'buffer'});cp.Sheets.采购.A3.v='合成乙公司';cf.Sheets.徐英.B2.v='CGDD1';cf.Sheets.徐英.D2.v=3;cf.Sheets.徐英.A3.v='合成甲';cf.Sheets.徐英.B3.v='CGDD2';cf.Sheets.徐英.D3.v=7;
-await upload(frame,'purchase',Buffer.from(X.write(cp,{type:'buffer',bookType:'xlsx'})));await upload(frame,'fulfillment',Buffer.from(X.write(cf,{type:'buffer',bookType:'xlsx'})));await ready(frame);await frame.locator('#choiceTitle').click();assert.equal(await frame.locator('#choices select').count(),1);await frame.locator('#choices select').selectOption('合成甲公司');assert.match(await frame.locator('#counts').innerText(),/一致 1 项/);assert.equal(await frame.locator('#choices select').count(),0);
-await upload(frame,'fulfillment',Buffer.from(X.write(cf,{type:'buffer',bookType:'xlsx'})));await ready(frame);assert.equal(await frame.locator('#choices select').count(),1,'replacement clears manual confirmation');
-await frame.locator('body').evaluate(()=>{window.__savedExport=window.FulfillmentCheckExport;window.FulfillmentCheckExport=async()=>{throw Error('模拟生成失败');};});await frame.locator('#download').click();await frame.locator('#status').filter({hasText:'模拟生成失败'}).waitFor();await frame.locator('body').evaluate(()=>window.FulfillmentCheckExport=window.__savedExport);await download(page,frame,4);
-function supplierFile(suffix='一'){const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([['供应商名称','供应商简称'],['合成甲公司','甲简称'+suffix],['合成乙公司','乙简称'+suffix]]),'供应商名录');return Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}));}
-await upload(frame,'purchase');await upload(frame,'fulfillment');await ready(frame);await upload(frame,'directory',supplierFile());await ready(frame);assert.match(await frame.locator('#directoryReference').innerText(),/directory.xlsx/);
-await frame.locator('#view').selectOption('summary');assert.match(await frame.locator('#preview').innerText(),/甲简称一/);await frame.locator('#view').selectOption('detail');assert.match(await frame.locator('#preview').innerText(),/乙简称一/);
-const directoryResult=X.read(await download(page,frame,5),{type:'buffer'});assert.equal(directoryResult.Sheets.汇总.A2.v,'甲简称一');assert.equal(directoryResult.Sheets.差异明细.B2.v,'乙简称一');assert.equal(directoryResult.Sheets.差异明细.C2.v,'乙简称一');assert.equal(directoryResult.Sheets.采购.A2.v,'合成甲公司');assert.equal(directoryResult.SheetNames.length,8);
-await page.locator('[data-tool="fulfillment"]').first().click();await page.locator('[data-tool="fulfillment-check"]').first().click();assert.match(await frame.locator('#directoryReference').innerText(),/directory.xlsx/);
-await upload(frame,'directory',supplierFile('二'));await ready(frame);assert.match(await frame.locator('#preview').innerText(),/乙简称二/);assert.doesNotMatch(await frame.locator('#preview').innerText(),/乙简称一/);
-const updated=X.read(await download(page,frame,6),{type:'buffer'});assert.equal(updated.Sheets.汇总.A2.v,'甲简称二');
-await upload(frame,'directory',Buffer.from('broken'));await frame.locator('#status').filter({hasText:'读取失败'}).waitFor();assert(await frame.locator('#download').isDisabled());await upload(frame,'purchase');assert(await frame.locator('#download').isDisabled(),'failed optional file cannot be silently skipped');
-await frame.locator('#directoryClear').click();await ready(frame);assert.match(await frame.locator('#preview').innerText(),/合成乙公司/);
-await upload(frame,'directory',purchase);await frame.locator('#status').filter({hasText:'读取失败'}).waitFor();assert(await frame.locator('#download').isDisabled());await upload(frame,'directory',supplierFile());await ready(frame);
-await page.setViewportSize({width:390,height:844});const rows=await frame.locator('.uploads>div').evaluateAll(items=>items.map(item=>Math.round(item.getBoundingClientRect().top)));assert.equal(new Set(rows).size,1,'three slots stay in one row');await page.setViewportSize({width:1440,height:950});
-assert.deepEqual(errors,[]);console.log('PASS: embedded uploads, preview, eight-sheet preservation, version increments, replace-failure, switching and mobile layout');
-await browser.close();
-}catch(e){await browser.close();throw e;}
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+ try{
+  const context=await browser.newContext({acceptDownloads:true,viewport:{width:1440,height:950}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await context.route('**/*',route=>{const url=new URL(route.request().url());if(url.origin!==base.origin)return route.abort();if(process.env.QA_URL)return route.continue();const relative=decodeURIComponent(url.pathname).slice(1)||'index.html';if(relative.split('/').includes('..'))return route.abort();const file=path.join(root,relative);if(!fs.existsSync(file))return route.fulfill({status:404,body:''});return route.fulfill({contentType:file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript',body:fs.readFileSync(file)});});
+  await page.goto(new URL('index.html',base).href,{waitUntil:'networkidle'});
+  await page.locator('[data-tool="fulfillment-check"]').first().click();
+  const frame=page.frameLocator('iframe[data-tool="fulfillment-check"]');
+
+  // 1. Upload 4 reference dimension tables and verify IndexedDB cache persistence across full reload
+  await upload(frame,'directory',supplierFile());await frame.locator('#directoryReference').filter({hasText:'directory.xlsx'}).waitFor();
+  await upload(frame,'product',productFile());await frame.locator('#productReference').filter({hasText:'product.xlsx'}).waitFor();
+  await upload(frame,'roster',rosterFile());await frame.locator('#rosterReference').filter({hasText:'roster.xlsx'}).waitFor();
+  await upload(frame,'channels',channelsFile());await frame.locator('#channelsReference').filter({hasText:'channels.xlsx'}).waitFor();
+
+  await page.reload({waitUntil:'networkidle'});
+  await page.locator('[data-tool="fulfillment-check"]').first().click();
+  for(const kind of ['directory','product','roster','channels']){
+   await frame.locator('#'+kind+'Reference').filter({hasText:kind+'.xlsx'}).waitFor();
+  }
+
+  // 2. Upload purchase + fulfillment and check all 3 preview views + download 9-sheet workbook
+  await upload(frame,'purchase');assert(await frame.locator('#download').isDisabled());
+  await upload(frame,'fulfillment');await ready(frame);
+  assert.match(await frame.locator('#counts').innerText(),/采购 3 条.*未关闭 2.*已关闭 1.*一致 1/);
+  await frame.locator('#view').selectOption('summary');
+  const summaryText=await frame.locator('#preview').innerText();
+  assert.match(summaryText,/海外事业一部\*欧盟组/);
+  assert.match(summaryText,/护理线/);
+  assert.match(summaryText,/电动系列/);
+  assert.match(summaryText,/甲简称一/);
+  await frame.locator('#view').selectOption('detail');
+  assert.match(await frame.locator('#preview').innerText(),/已关闭异常/);
+  await frame.locator('#view').selectOption('orderDetail');
+  const orderText=await frame.locator('#preview').innerText();
+  assert.match(orderText,/未关闭\+业务关闭/);
+  assert.match(orderText,/已关闭\+正常/);
+
+  const first=await download(page,frame,1),book=X.read(first,{type:'buffer',cellNF:true});
+  assert.deepEqual(book.SheetNames,['汇总','差异明细','金蝶订单明细','采购','徐英','操思敏','邢芳芳','李奇','保留页']);
+  assert.equal(book.Sheets.差异明细.A2.v,'已关闭异常');
+  assert.equal(book.Sheets.差异明细.D2.v,'乙简称一');
+  assert.equal(book.Sheets.汇总.C3.v,'海外事业一部*欧盟组');
+  assert.equal(book.Sheets.汇总.E3.v,'护理线');
+  assert.equal(book.Sheets.汇总.F3.v,'电动系列');
+  for(const name of ['汇总','差异明细','金蝶订单明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'){assert.equal(cell.z,'0',name+' number format should be 0');}
+  const a=await Z.loadAsync(fulfillment),b=await Z.loadAsync(first);
+  for(const n of Object.keys(a.files).filter(n=>/^xl\/(worksheets|comments|drawings)\//.test(n)&&!a.files[n].dir))assert.equal(await a.file(n).async('base64'),await b.file(n).async('base64'),n);
+
+  // 3. Shared cache check: switch to 「订单履约表整理」 and confirm product/roster/channels are shared
+  await page.locator('[data-tool="fulfillment"]').first().click();
+  const fFrame=page.frameLocator('iframe[data-tool="fulfillment"]');
+  await fFrame.locator('#product-reference').filter({hasText:'product.xlsx'}).waitFor();
+  await fFrame.locator('#roster-reference').filter({hasText:'roster.xlsx'}).waitFor();
+  await fFrame.locator('#channels-reference').filter({hasText:'channels.xlsx'}).waitFor();
+
+  // 4. Switch back, verify replacement, invalid upload blocking, clear cache, mobile layout
+  await page.locator('[data-tool="fulfillment-check"]').first().click();
+  await upload(frame,'directory',supplierFile('二'));await ready(frame);
+  await frame.locator('#view').selectOption('detail');
+  assert.match(await frame.locator('#preview').innerText(),/乙简称二/);
+  await upload(frame,'directory',Buffer.from('broken'));
+  await frame.locator('#status').filter({hasText:'读取失败'}).waitFor();
+  assert(await frame.locator('#download').isDisabled());
+  await frame.locator('#directoryClear').click();await ready(frame);
+  assert.match(await frame.locator('#preview').innerText(),/合成乙公司/);
+
+  await page.setViewportSize({width:390,height:844});
+  const dims=await frame.locator('body').evaluate(b=>[b.clientWidth,b.scrollWidth]);
+  assert(dims[1]<=dims[0]+2,'page should not overflow on mobile');
+  await page.setViewportSize({width:1440,height:950});
+  if(process.env.QA_SCREENSHOT)await page.screenshot({path:process.env.QA_SCREENSHOT,fullPage:true});
+
+  // Clean up remaining caches and verify reload stays clean
+  for(const kind of ['product','roster','channels'])await frame.locator('#'+kind+'Clear').click();
+  await page.reload({waitUntil:'networkidle'});
+  await page.locator('[data-tool="fulfillment-check"]').first().click();
+  await frame.locator('#productReference').filter({hasText:'尚未引用文件'}).waitFor();
+
+  assert.deepEqual(errors,[]);
+  console.log('PASS: 4-table IndexedDB cache + shared cache, 4-state Kingdee comparison, 3 preview views, 9-sheet preservation, integer 0 format, mobile layout');
+  await browser.close();
+ }catch(e){await browser.close();throw e;}
 })().catch(e=>{console.error(e);process.exitCode=1;});

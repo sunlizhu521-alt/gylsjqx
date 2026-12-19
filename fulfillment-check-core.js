@@ -1,14 +1,23 @@
-(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./fulfillment-validation.js'));else root.FulfillmentCheckCore=factory(root.XLSX,root.FulfillmentValidation);})(typeof globalThis!=='undefined'?globalThis:this,function(X,V){
+(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./fulfillment-validation.js'),require('./fulfillment-dimensions.js'));else root.FulfillmentCheckCore=factory(root.XLSX,root.FulfillmentValidation,root.FulfillmentDimensions);})(typeof globalThis!=='undefined'?globalThis:this,function(X,V,D){
 'use strict';
 const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
-const SUMMARY=['供应商','采购剩余入库数量有效值合计','履约未交付数量有效值合计','已匹配差额','一致项数','数量差异项数','待核对项数','仅采购项数','仅履约项数','已关闭异常项数'];
-const DETAIL=['核对结果','供应商','履约供应商','物料编码','SKU','物料名称','采购单据编号','履约采购订单号','采购订单组成','采购剩余入库数量','履约未交付数量','差额','关闭状态','采购来源','履约来源','匹配依据','需要处理'];
+const SUMMARY=['核对结果','事业部','销售分渠道','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购数量','金蝶累计入库数量','金蝶剩余入库数量','履约未交付数量','差额','金蝶四态分布','采购单据编号','履约采购订单号','建议金蝶更新动作'];
+const DETAIL=['核对结果','事业部','销售分渠道','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购单据编号','履约采购订单号','金蝶采购订单组成','金蝶剩余入库数量','履约未交付数量','差额','金蝶四态分布','采购来源','履约来源','匹配及维度依据','需要处理'];
+const ORDER_DETAIL=['维度核对结果','单据编号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','所属维度履约未交付','所属维度差额','四态口径与更新建议','采购来源'];
+const STATUS_ORDER={'待核对':0,'已关闭异常':1,'数量差异':2,'仅采购':3,'仅履约':4,'一致':5};
+const STATE_RULES={
+ '未关闭+正常':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
+ '未关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
+ '已关闭+正常':'采购数量≠订单数量，累计入库数量=订单数量=交付数量，未交付数量=0',
+ '已关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，未交付数量=0'
+};
 const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
+const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
 const key=(...parts)=>JSON.stringify(parts);
 const unique=values=>[...new Set(values.filter(v=>v!==''&&v!=null))];
 function sum(values){let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));}
 function orders(value){
- const s=norm(value).toUpperCase();if(!s||['/','无','未下单','未提交'].includes(s))return {ids:[],error:'采购订单号为空或未填写有效编号'};
+ const s=norm(value).toUpperCase();if(!s||['/','无','未下单','未提交','-'].includes(s))return {ids:[],error:'采购订单号为空或未填写有效编号'};
  const ids=s.match(/CGDD\d+/g);
  if(ids){const rest=s.replace(/CGDD\d+/g,'').replace(/[+、,;；/|&\-()]/g,'');return {ids:unique(ids).sort(),error:rest?'订单号中含无法识别的内容：'+rest:''};}
  const parts=s.split(/[+、,;；/|&]/);if(parts.every(p=>/^[A-Z0-9][A-Z0-9_-]*$/.test(p)))return {ids:unique(parts).sort(),error:''};
@@ -21,7 +30,37 @@ function number(value){
  if(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s))return number(Number(s));
  throw Error('数量不是明确数值：'+value);
 }
-const aliases={supplier:['供应商','供应商名称','供应商简称'],code:['物料编码'],order:['采购订单号','单据编号'],qty:['剩余入库数量','未交付数量'],closed:['关闭状态'],sku:['SKU'],name:['物料名称']};
+function optionalNumber(value){
+ if(value==null||String(value).trim()==='')return null;
+ try{return number(value);}catch(_){return null;}
+}
+function poStateInfo(closed,bizClosed){
+ if(closed==='未关闭'&&bizClosed==='正常')return {label:'未关闭+正常',isClosed:false,rule:STATE_RULES['未关闭+正常']};
+ if(closed==='未关闭'&&bizClosed==='业务关闭')return {label:'未关闭+业务关闭',isClosed:false,rule:STATE_RULES['未关闭+业务关闭']};
+ if(closed==='已关闭'&&bizClosed==='正常')return {label:'已关闭+正常',isClosed:true,rule:STATE_RULES['已关闭+正常']};
+ if(closed==='已关闭'&&bizClosed==='业务关闭')return {label:'已关闭+业务关闭',isClosed:true,rule:STATE_RULES['已关闭+业务关闭']};
+ if(closed==='未关闭')return {label:'未关闭',isClosed:false,rule:STATE_RULES['未关闭+正常']};
+ if(closed==='已关闭')return {label:'已关闭',isClosed:true,rule:STATE_RULES['已关闭+业务关闭']};
+ return {label:closed||bizClosed||'未知状态',isClosed:false,rule:''};
+}
+const aliases={
+ supplier:['供应商','供应商名称','供应商简称'],
+ code:['物料编码'],
+ order:['采购订单号','单据编号'],
+ qty:['剩余入库数量','未交付数量'],
+ closed:['关闭状态'],
+ bizClosed:['业务关闭'],
+ orderQty:['采购数量'],
+ receivedQty:['累计入库数量'],
+ shippedQty:['已发货数量'],
+ division:['事业部'],
+ channel:['销售分渠道'],
+ owner:['运营'],
+ productLine:['销售产品线','产品线'],
+ series:['销售系列','系列'],
+ sku:['SKU'],
+ name:['物料名称']
+};
 function parse(input,kind){
  if(!input?.book)throw Error('请上传'+(kind==='po'?'采购订单':'订单履约表'));
  const book=input.book,read=V.createReader(book),rows=[],problems=[];
@@ -40,35 +79,67 @@ function parse(input,kind){
   for(const [r,columns] of [...headerRows].sort((a,b)=>a[0]-b[0])){
    const f={};for(const [field,names] of Object.entries(aliases)){
     const allowed=field==='qty'?[kind==='po'?'剩余入库数量':'未交付数量']:names;
-    const matches=[...columns].filter(([,v])=>allowed.includes(v));if(matches.length===1)f[field]=matches[0][0];else if(matches.length>1)f[field]=-1;
+    let matches=[...columns].filter(([,v])=>allowed.includes(v));
+    if(matches.length>1&&['productLine','series'].includes(field)){
+     const exact=matches.filter(([,v])=>v===names[0]);
+     if(exact.length===1)matches=exact;
+    }
+    if(matches.length===1)f[field]=matches[0][0];else if(matches.length>1)f[field]=-1;
    }
    if(f.code!==undefined&&f.qty!==undefined){header=r;fields=f;break;}
   }
   if(header===undefined){if(kind==='fulfillment')throw Error(input.filename+' / '+name+'：找不到物料编码、未交付数量表头');continue;}
   found++;
   for(const field of ['supplier','code','qty',...(kind==='po'?['order','closed']:[])])if(fields[field]==null||fields[field]<0)throw Error(input.filename+' / '+name+'：'+aliases[field].join('／')+'表头缺失或重复');
+  const hasBizClosed=kind==='po'&&fields.bizClosed>=0;
   const rowNumbers=unique(cells.filter(([,c])=>c.v!=null&&c.v!==''||c.f).map(([a])=>X.utils.decode_cell(a).r)).filter(r=>r>header).sort((a,b)=>a-b);
   for(const r of rowNumbers){
-   const issues=[],address=f=>fields[f]>=0?X.utils.encode_cell({r,c:fields[f]}):'',get=f=>{
+   const issues=[],address=f=>fields[f]>=0?X.utils.encode_cell({r,c:fields[f]}):'',get=(f,strict=true)=>{
     const a=address(f);if(!a)return '';
     let cell=sheet[a];const merge=(sheet['!merges']||[]).find(m=>m.s.c<=fields[f]&&fields[f]<=m.e.c&&m.s.r<=r&&r<=m.e.r);
-    if(merge){if(f==='qty'&&r>merge.s.r)return 0;cell=sheet[X.utils.encode_cell(merge.s)];}
+    if(merge){if(['qty','orderQty','receivedQty','shippedQty'].includes(f)&&r>merge.s.r)return 0;cell=sheet[X.utils.encode_cell(merge.s)];}
     if(!cell)return '';
-    try{if(cell.f||cell.F||cell.D)return read(name,merge?X.utils.encode_cell(merge.s):a);if(cell.t==='e')throw Error('错误值 '+(cell.w||cell.v));return ['code','order'].includes(f)&&typeof cell.v==='number'&&cell.z&&cell.z!=='General'?X.utils.format_cell(cell):cell.v??'';}
-    catch(e){issues.push(a+'：'+e.message);return '';}
+    try{if(cell.f||cell.F||cell.D)return read(name,merge?X.utils.encode_cell(merge.s):a);if(cell.t==='e')throw Error('错误值 '+(cell.w||cell.v));return ['code','order','sku'].includes(f)&&typeof cell.v==='number'&&cell.z&&cell.z!=='General'?X.utils.format_cell(cell):cell.v??'';}
+    catch(e){if(strict)issues.push(a+'：'+e.message);return '';}
    };
-   const rawSupplier=String(get('supplier')).trim(),code=norm(get('code')),rawOrder=String(get('order')).trim(),rawQty=get('qty');
+   const rawSupplier=String(get('supplier')).trim(),rawCode=String(get('code')).trim(),code=cleanCode(rawCode),rawOrder=String(get('order',kind==='po')).trim(),rawQty=get('qty');
    const line=contents.get(r)||[];
    if(!code&&!rawOrder&&(!rawSupplier||/^(合计|总计|小计)$/.test(rawSupplier))&&line.some(s=>/^(合计|总计|小计)$/.test(s)))continue;
    if(!rawSupplier&&!code&&!rawOrder&&(rawQty===''||rawQty==null))continue;
    if(!rawSupplier)issues.push('供应商为空');if(!code)issues.push('物料编码为空');
-   const parsed=orders(rawOrder);if(parsed.error)issues.push(parsed.error);
-   if(kind==='po'&&parsed.ids.length!==1)issues.push('采购来源单据编号不是一个明确编号');
-   let qty=null;try{qty=number(rawQty);if(qty<0)issues.push('数量为负数，请核实源记录');}catch(e){issues.push((address('qty')||'数量列')+'：'+e.message);}
+   const parsed=orders(rawOrder);
+   if(kind==='po'){
+    if(parsed.error)issues.push(parsed.error);
+    if(parsed.ids.length!==1)issues.push('采购来源单据编号不是一个明确编号');
+   }
    const closed=kind==='po'?norm(get('closed')):'';
+   const bizClosed=hasBizClosed?norm(get('bizClosed')):'';
    if(kind==='po'&&!['未关闭','已关闭'].includes(closed))issues.push('关闭状态为空或不是未关闭／已关闭');
-   rows.push({id:kind+':'+name+':'+(r+1),kind,sheet:name,row:r+1,rawSupplier,supplier:norm(rawSupplier),code,rawOrder,ids:parsed.ids,qty,closed,sku:String(get('sku')),name:String(get('name')),issues,
-    source:input.filename+' / '+name+' 第 '+(r+1)+' 行（'+address('qty')+'）'});
+   if(hasBizClosed&&!['正常','业务关闭'].includes(bizClosed))issues.push('业务关闭为空或不是正常／业务关闭');
+   let qty=null;
+   if(kind==='po'&&closed==='已关闭'){
+    qty=optionalNumber(rawQty);
+   }else{
+    try{qty=number(rawQty);if(qty<0)issues.push('数量为负数，请核实源记录');}catch(e){issues.push((address('qty')||'数量列')+'：'+e.message);}
+   }
+   const orderQty=kind==='po'?optionalNumber(get('orderQty',false)):null;
+   const receivedQty=kind==='po'?optionalNumber(get('receivedQty',false)):null;
+   const shippedQty=kind==='fulfillment'?optionalNumber(get('shippedQty',false)):null;
+   const state=kind==='po'?poStateInfo(closed,bizClosed):null;
+   const effectiveQty=kind==='po'?(closed==='已关闭'?0:qty):qty;
+   rows.push({
+    id:kind+':'+name+':'+(r+1),kind,sheet:name,row:r+1,
+    rawSupplier,supplier:norm(rawSupplier),code,rawCode,rawOrder,ids:parsed.ids,
+    qty,effectiveQty,orderQty,receivedQty,shippedQty,
+    closed,bizClosed,stateLabel:state?.label||'',stateRule:state?.rule||'',
+    rawDivision:String(get('division',false)).trim(),rawChannel:String(get('channel',false)).trim(),owner:String(get('owner',false)).trim(),
+    division:'',channel:'',
+    rawProductLine:String(get('productLine',false)).trim(),rawSeries:String(get('series',false)).trim(),
+    productLine:'',series:'',
+    sku:String(get('sku',false)).trim(),name:String(get('name',false)).trim(),
+    dimBasis:[],dimNotes:[],issues,
+    source:input.filename+' / '+name+' 第 '+(r+1)+' 行（'+address('qty')+'）'
+   });
   }
  }
  if(!found)throw Error(input.filename+'：未找到含物料编码、剩余入库数量的采购明细表');
@@ -111,9 +182,52 @@ function supplierDirectory(input){
  const display=(value,fallback)=>{const n=identity(value),entry=full.get(n);return entry?(entry.shorts.size===1?[...entry.shorts.values()][0]:entry.name):fallback;};
  return {identity,display,full,warnings};
 }
-function build({purchase,fulfillment,directory,decisions={}}){
+function ensureDimension(input,kind){
+ if(!input)return null;
+ if(input.byName&&input.kind===kind)return input;
+ if(input.book)return D.parse(input.book,kind,input.filename||'');
+ throw Error('维度表格式无效：'+kind);
+}
+function stateDistribution(rows){
+ if(!rows.length)return '';
+ const counts=new Map();
+ for(const r of rows){const label=r.stateLabel||'未知';counts.set(label,(counts.get(label)||0)+1);}
+ return [...counts.entries()].map(([label,count])=>`${label}(${count})`).join('；');
+}
+function sumOptional(rows,field){
+ const values=rows.map(r=>r[field]).filter(v=>v!==null&&v!==undefined);
+ return values.length?sum(values):null;
+}
+function buildAction({status,fqty,pqty,diff,purchase,issues}){
+ if(status==='待核对')return unique(issues).join('；');
+ if(status==='一致')return '';
+ const hasOpenBizClosed=purchase.some(r=>r.closed==='未关闭'&&r.bizClosed==='业务关闭');
+ const openBizNote=hasOpenBizClosed?'（含“未关闭+业务关闭”行，需一并核对整单关闭状态）':'';
+ if(status==='已关闭异常'){
+  const states=stateDistribution(purchase);
+  return `金蝶订单已关闭（${states}，有效未交付=0），但履约仍有未交付 ${fqty}；请核实金蝶是否需反关闭／补下订单，或核销履约未交付`;
+ }
+ if(status==='数量差异'){
+  if(fqty===0&&pqty>0)return `履约未交付为 0，金蝶未关闭剩余入库 ${pqty}；建议核实入库后在金蝶执行关闭／业务关闭或核减采购数量${openBizNote}`;
+  if(diff>0)return `履约未交付比金蝶多 ${diff}；建议核查金蝶是否漏下采购单、多计入库或需调增采购数量${openBizNote}`;
+  return `金蝶剩余入库比履约多 ${Math.abs(diff)}；建议核查金蝶是否漏做入库、需调减采购数量或执行关闭${openBizNote}`;
+ }
+ if(status==='仅采购'){
+  if(pqty===0)return `金蝶存在未关闭订单但剩余入库为 0，履约未匹配到该事业部／渠道记录；建议确认后在金蝶执行关闭${openBizNote}`;
+  return `金蝶存在未关闭订单（剩余入库 ${pqty}），履约对应事业部／渠道下未找到记录；请核实履约是否遗漏、渠道归属是否一致，或金蝶订单应关闭${openBizNote}`;
+ }
+ if(status==='仅履约'){
+  if(fqty===0)return '履约未交付为 0，金蝶未找到对应事业部／渠道／供应商／物料订单；可核实是否历史已结案或归属差异';
+  return `履约未交付 ${fqty}，金蝶未找到对应事业部／渠道／供应商／物料订单；请核实是否漏下金蝶单、供应商对应或事业部／渠道归属差异`;
+ }
+ return '';
+}
+function build({purchase,fulfillment,directory=null,product=null,roster=null,channels=null,decisions={}}){
  const p=parse(purchase,'po').rows,f=parse(fulfillment,'fulfillment').rows;
  const catalog=supplierDirectory(directory);
+ const productDim=ensureDimension(product,'product');
+ const rosterDim=ensureDimension(roster,'roster');
+ const channelsDim=ensureDimension(channels,'channels');
  // Keep the full company identity as the key: shared short names must not merge companies.
  for(const row of [...p,...f]){const name=catalog.identity(row.supplier);if(name){row.supplier=name;row.directoryMatched=true;}}
  const suppliers=new Map();for(const row of p)if(row.supplier&&!suppliers.has(row.supplier))suppliers.set(row.supplier,row.rawSupplier);
@@ -134,52 +248,146 @@ function build({purchase,fulfillment,directory,decisions={}}){
   aliasesMap.set(supplier,{canonical,basis});
  }
  for(const r of f){const a=aliasesMap.get(r.supplier);r.canonical=a?.canonical||r.supplier;r.basis=a?.basis||'';if(!a?.canonical&&r.supplier)r.issues.push('供应商对应关系待确认');}
- const groups=new Map();for(const r of f){const k=r.ids.length&&r.code&&r.supplier?key(r.canonical,r.code,r.ids):r.id;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
- const work=[...groups.values()].map(rows=>{
-  const first=rows[0],candidates=unique(first.ids.flatMap(id=>(byOrderCode.get(key(id,first.code))||[]).filter(r=>r.supplier===first.canonical)));
-  return {rows,first,candidates,issues:unique(rows.flatMap(r=>r.issues))};
+ for(const r of p){r.canonical=r.supplier;r.basis=r.directoryMatched?'供应商名录：全称与简称对应':'';}
+
+ const dimNoteCounts=new Map();
+ const noteDim=(category,text)=>{if(!text)return;const k=category+'：'+text;dimNoteCounts.set(k,(dimNoteCounts.get(k)||0)+1);};
+ for(const row of [...p,...f]){
+  const ownerRes=D.resolveOwner({
+   owner:row.owner,division:row.rawDivision,channel:row.rawChannel,
+   roster:rosterDim,channels:channelsDim,fallbackChannelToDivision:row.kind==='po'
+  });
+  row.division=ownerRes.division;row.channel=ownerRes.channel;
+  if(ownerRes.basis)row.dimBasis.push(ownerRes.basis);
+  if(ownerRes.note){row.dimNotes.push(ownerRes.note);noteDim(row.kind==='po'?'采购归属':'履约归属',ownerRes.note);}
+  const prodRes=D.resolveProduct(row.code,{productLine:row.rawProductLine,series:row.rawSeries,product:productDim});
+  row.productLine=prodRes.productLine;row.series=prodRes.series;
+  if(!row.sku&&prodRes.sku)row.sku=prodRes.sku;
+  if(!row.name&&prodRes.itemName)row.name=prodRes.itemName;
+  if(prodRes.basis)row.dimBasis.push(prodRes.basis);
+  if(prodRes.note){row.dimNotes.push(prodRes.note);noteDim('商品维度',prodRes.note);}
+ }
+
+ const groups=new Map();
+ const addToGroup=(k,bucket,row)=>{if(!groups.has(k))groups.set(k,{purchase:[],fulfillment:[]});groups.get(k)[bucket].push(row);};
+ for(const r of f){
+  const validKey=r.canonical&&r.code&&!r.issues.length;
+  addToGroup(validKey?key(r.division,r.channel,r.canonical,r.code):r.id,'fulfillment',r);
+ }
+ for(const r of p){
+  const validKey=r.canonical&&r.code&&!r.issues.length;
+  addToGroup(validKey?key(r.division,r.channel,r.canonical,r.code):r.id,'purchase',r);
+ }
+
+ const records=[];
+ const aggregate=(rows,field='effectiveQty')=>rows.length&&rows.every(r=>r[field]!==null)?sum(rows.map(r=>r[field])):null;
+ for(const g of groups.values()){
+  const prs=g.purchase,frs=g.fulfillment;
+  const openPrs=prs.filter(r=>r.closed==='未关闭'),closedPrs=prs.filter(r=>r.closed==='已关闭');
+  // Pure historical closed PO lines with no corresponding fulfillment rows are skipped.
+  if(!frs.length&&!openPrs.length&&prs.every(r=>r.closed==='已关闭'&&!r.issues.length))continue;
+  const first=frs[0]||prs[0];
+  const supplier=first.canonical||first.supplier||'';
+  const supplierName=display(supplier,suppliers.get(supplier)||first.rawSupplier);
+  const issues=unique([...frs.flatMap(r=>r.issues),...prs.filter(r=>r.closed!=='已关闭'||r.issues.some(m=>/关闭状态|业务关闭|单据编号|供应商|物料编码/.test(m))).flatMap(r=>r.issues)]);
+  const fq=frs.length?aggregate(frs,'qty'):null;
+  const pq=!prs.length?null:openPrs.length?aggregate(openPrs,'effectiveQty'):(closedPrs.length?0:null);
+  const qtySourceRows=openPrs.length?openPrs:prs;
+  const orderQtySum=sumOptional(qtySourceRows,'orderQty');
+  const receivedQtySum=sumOptional(qtySourceRows,'receivedQty');
+  let status,difference=null;
+  if(issues.length){status='待核对';}
+  else if(!prs.length){status='仅履约';}
+  else if(!frs.length){status='仅采购';}
+  else if(!openPrs.length&&closedPrs.length){
+   difference=fq===0?0:fq;
+   status=fq===0?'一致':'已关闭异常';
+  }else{
+   difference=sum([fq,-pq]);
+   status=difference===0?'一致':'数量差异';
+  }
+  const action=buildAction({status,fqty:fq,pqty:pq,diff:difference,purchase:prs,issues});
+  const all=[...frs,...prs];
+  const division=unique(all.map(x=>x.division)).join('、');
+  const channel=unique(all.map(x=>x.channel)).join('、');
+  const productLine=unique(all.map(x=>x.productLine)).join('、');
+  const series=unique(all.map(x=>x.series)).join('、');
+  const code=unique(all.map(x=>x.code)).join('、');
+  const sku=unique(all.map(x=>x.sku)).join('、');
+  const name=unique(all.map(x=>x.name)).join('、');
+  const basis=unique([...all.map(x=>x.basis),...all.flatMap(x=>x.dimBasis),...all.flatMap(x=>x.dimNotes)]).join('；');
+  records.push({
+   status,division,channel,supplier,supplierName,productLine,series,code,sku,name,
+   purchase:prs,fulfillment:frs,
+   orderQtySum,receivedQtySum,pqty:pq,fqty:fq,difference,
+   stateDist:stateDistribution(prs),
+   basis,action
+  });
+ }
+
+ records.sort((a,b)=>{
+  const s=(STATUS_ORDER[a.status]??9)-(STATUS_ORDER[b.status]??9);
+  if(s!==0)return s;
+  return (a.division.localeCompare(b.division,'zh-CN')||a.channel.localeCompare(b.channel,'zh-CN')||a.supplierName.localeCompare(b.supplierName,'zh-CN')||a.code.localeCompare(b.code));
  });
- const claims=new Map();for(const g of work)for(const r of g.candidates){if(!claims.has(r.id))claims.set(r.id,[]);claims.get(r.id).push(g);}
- const used=new Set(),records=[];
- const aggregate=rows=>rows.length&&rows.every(r=>r.qty!==null)?sum(rows.map(r=>r.qty)):null;
- const add=(status,prs,frs,extra={})=>{
-  const first=frs[0]||prs[0],supplier=frs[0]?.canonical||first?.supplier||'',pq=extra.pqty??null,fq=aggregate(frs);
-  const record={status,supplier,supplierName:display(supplier,suppliers.get(supplier)||first?.rawSupplier),purchase:prs,fulfillment:frs,pqty:pq,fqty:fq,difference:extra.difference??null,basis:frs[0]?.basis||'',action:extra.action||'',...extra};records.push(record);return record;
+
+ const summary=records.map(r=>[
+  r.status,r.division,r.channel,r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
+  r.orderQtySum,r.receivedQtySum,r.pqty,r.fqty,r.difference,
+  r.stateDist,unique(r.purchase.flatMap(x=>x.ids)).join('＋'),unique(r.fulfillment.map(x=>x.rawOrder)).join('；'),r.action
+ ]);
+ const detail=records.filter(r=>r.status!=='一致').map(r=>[
+  r.status,r.division,r.channel,r.supplierName,
+  unique(r.fulfillment.map(x=>directory?display(x.canonical,suppliers.get(x.canonical)||x.rawSupplier):x.rawSupplier)).join('、'),
+  r.productLine,r.series,r.code,r.sku,r.name,
+  unique(r.purchase.flatMap(x=>x.ids)).join('＋'),
+  unique(r.fulfillment.map(x=>x.rawOrder)).join('；'),
+  r.purchase.map(x=>`${x.rawOrder}（${x.stateLabel}｜采购:${x.orderQty??'-'}｜入库:${x.receivedQty??'-'}｜剩余:${x.qty??'空'}｜有效未交付:${x.effectiveQty??'空'}；${x.sheet}!${x.row}）`).join('\n'),
+  r.pqty,r.fqty,r.difference,r.stateDist,
+  r.purchase.map(x=>x.source).join('\n'),
+  r.fulfillment.map(x=>x.source).join('\n'),
+  r.basis,r.action
+ ]);
+ const orderDetail=[];
+ for(const r of records){
+  for(const x of r.purchase){
+   const rowAction=x.stateRule+(r.action?'；'+r.action:'');
+   orderDetail.push([
+    r.status,x.rawOrder,x.closed,x.bizClosed,x.stateLabel,
+    x.division,x.channel,x.owner,r.supplierName,
+    x.productLine,x.series,x.code,x.sku,x.name,
+    x.orderQty,x.receivedQty,x.qty,x.effectiveQty,
+    r.fqty,r.difference,rowAction,x.source
+   ]);
+  }
+ }
+
+ const stateCounts={'未关闭+正常':0,'未关闭+业务关闭':0,'已关闭+正常':0,'已关闭+业务关闭':0};
+ for(const x of p)if(x.stateLabel in stateCounts)stateCounts[x.stateLabel]++;
+ const dimensionWarnings=[...dimNoteCounts.entries()].map(([msg,count])=>`${msg}（共 ${count} 行）`);
+ const statusCounts=Object.fromEntries(Object.keys(STATUS_ORDER).map(s=>[s,0]));
+ for(const r of records)statusCounts[r.status]=(statusCounts[r.status]||0)+1;
+ return {
+  summary,detail,orderDetail,records,choices,
+  directoryWarnings:catalog.warnings,dimensionWarnings,
+  purchaseRows:p,fulfillmentRows:f,
+  stats:{
+   purchase:p.length,
+   open:p.filter(r=>r.closed==='未关闭').length,
+   closed:p.filter(r=>r.closed==='已关闭').length,
+   stateCounts,
+   fulfillment:f.length,
+   totalGroups:records.length,
+   matched:statusCounts['一致'],
+   diffCount:statusCounts['数量差异'],
+   closedAnomalyCount:statusCounts['已关闭异常'],
+   onlyPurchaseCount:statusCounts['仅采购'],
+   onlyFulfillmentCount:statusCounts['仅履约'],
+   pendingCount:statusCounts['待核对'],
+   orderDetailCount:orderDetail.length
+  },
+  canExport:true
  };
- for(const g of work){
-  const {rows,first,candidates}=g,issues=[...g.issues];
-  const overlap=candidates.some(r=>claims.get(r.id).length>1);
-  if(overlap)issues.push('订单集合与其他履约记录重叠，请明确数量归属，未分摊采购数量');
-  const complete=first.ids.every(id=>candidates.some(r=>r.ids.includes(id)));
-  if(candidates.length&&!complete)issues.push('部分采购订单编号未找到，请补全来源订单');
-  if(!candidates.length&&first.ids.some(id=>(byOrderCode.get(key(id,first.code))||[]).length))issues.push('同编号、物料的供应商不一致，请核实双方供应商');
-  const valid=candidates.filter(r=>r.closed==='未关闭');
-  // Closed rows provide identity only; their cached quantity is never counted.
-  for(const r of candidates.filter(r=>r.closed!=='已关闭'))issues.push(...r.issues);
-  if(!overlap)candidates.forEach(r=>used.add(r.id));
-  if(issues.length){add('待核对',candidates,rows,{pqty:overlap?null:aggregate(valid),action:unique(issues).join('；')});continue;}
-  if(!candidates.length){add('仅履约',[],rows,{action:'采购订单未找到该供应商、物料及订单，请核实订单编号或导出范围'});continue;}
-  const fq=aggregate(rows);
-  if(candidates.every(r=>r.closed==='已关闭')){add(fq!==0?'已关闭异常':'一致',candidates,rows,{pqty:0,difference:fq===0?0:null,action:fq!==0?'采购订单已关闭，但履约仍有未交付数量；请确认关闭是否正确及履约是否需要更新':''});continue;}
-  const pq=aggregate(valid),diff=sum([fq,-pq]);
-  add(diff===0?'一致':'数量差异',candidates,rows,{pqty:pq,difference:diff,action:diff?'核对双方数量；采购只计算未关闭订单，差额＝履约未交付－采购剩余入库':''});
- }
- const remaining=new Map();for(const r of p){if(used.has(r.id)||r.closed==='已关闭')continue;const k=r.ids.length===1?key(r.supplier,r.code,r.ids):r.id;if(!remaining.has(k))remaining.set(k,[]);remaining.get(k).push(r);}
- for(const rows of remaining.values()){
-  const issues=unique(rows.flatMap(r=>r.issues));if(rows.some(r=>claims.has(r.id)))issues.push('关联的履约订单集合重叠，请明确对应行，未重复分配数量');
-  add(issues.length?'待核对':'仅采购',rows,[],{pqty:aggregate(rows.filter(r=>r.closed==='未关闭')),action:issues.join('；')||'履约四个人员表中未找到对应订单，请核实是否遗漏或由其他人员负责'});
- }
- const totals=new Map(),get=supplier=>{if(!totals.has(supplier))totals.set(supplier,{supplier,name:suppliers.get(supplier)||f.find(r=>r.canonical===supplier)?.rawSupplier||'（供应商为空）',p:[],f:[],diff:[],counts:{}});return totals.get(supplier);};
- for(const r of p)if(r.closed!=='已关闭'){const g=get(r.supplier);if(r.closed==='未关闭'&&r.qty!==null)g.p.push(r.qty);}
- for(const r of f){const g=get(r.canonical);if(r.qty!==null)g.f.push(r.qty);}
- for(const r of records){const g=get(r.supplier);g.counts[r.status]=(g.counts[r.status]||0)+1;if(r.difference!==null)g.diff.push(r.difference);}
- const summary=[...totals.values()].map(g=>[display(g.supplier,g.name),g.p.length?sum(g.p):null,g.f.length?sum(g.f):null,g.diff.length?sum(g.diff):null,...['一致','数量差异','待核对','仅采购','仅履约','已关闭异常'].map(s=>g.counts[s]||0)]);
- const detail=records.filter(r=>r.status!=='一致').map(r=>{
-  const all=[...r.fulfillment,...r.purchase],join=field=>unique(all.map(x=>x[field])).join('、');
-  return [r.status,r.supplierName,unique(r.fulfillment.map(x=>directory?display(x.canonical,suppliers.get(x.canonical)||x.rawSupplier):x.rawSupplier)).join('、'),join('code'),join('sku'),join('name'),unique(r.purchase.flatMap(x=>x.ids)).join('＋'),unique(r.fulfillment.map(x=>x.rawOrder)).join('；'),
-   r.purchase.map(x=>x.rawOrder+'：'+(x.qty===null?'数量空白或异常':x.qty)+'（'+x.closed+'；'+x.sheet+'!'+x.row+'）').join('\n'),r.pqty,r.fqty,r.difference,unique(r.purchase.map(x=>x.closed)).join('、'),r.purchase.map(x=>x.source).join('\n'),r.fulfillment.map(x=>x.source).join('\n'),r.basis,r.action];
- });
- return {summary,detail,records,choices,directoryWarnings:catalog.warnings,purchaseRows:p,fulfillmentRows:f,stats:{purchase:p.length,open:p.filter(r=>r.closed==='未关闭').length,closed:p.filter(r=>r.closed==='已关闭').length,fulfillment:f.length,matched:records.filter(r=>r.status==='一致').length},canExport:true};
 }
-return {build,parse,supplierDirectory,orders,number,norm,SUMMARY,DETAIL};
+return {build,parse,supplierDirectory,poStateInfo,orders,number,norm,SUMMARY,DETAIL,ORDER_DETAIL,STATE_RULES};
 });

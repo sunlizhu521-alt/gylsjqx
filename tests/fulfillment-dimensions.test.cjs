@@ -72,11 +72,13 @@ test('商品系列按物料编码映射两期，共用汇总与系列分组；�
  assert.equal(D.parse(alias,'product').seriesByCode.get('0001'),'系列A');
 });
 
-test('同系列两物料等量增减分别列出，数字编码保留前导零并读取维度表 SKU 和金蝶名称',()=>{
- const d=D.parse(book(['物料编码','销售系列','领星SKU','SKU','金蝶名称'],[['001','系列A','其他SKU','TEST-1','样品甲'],['002','系列A','忽略','TEST-2','样品乙']]),'product');
+test('同系列两物料等量增减分别列出，数字编码保留前导零并读取维度表 SKU、金蝶名称和销售产品线',()=>{
+ const d=D.parse(book(['物料编码','销售产品线','销售系列','领星SKU','SKU','金蝶名称'],[['001','产品线A','系列A','其他SKU','TEST-1','样品甲'],['002','产品线B','系列A','忽略','TEST-2','样品乙']]),'product');
  const period=(a,b)=>({rows:[['001',a],['002',b]].map(([code,qty])=>source('甲',{'物料编码':code,'未交付数量':qty}).rows[0])});
  const before=D.apply(period(5,8),{product:d}),now=D.apply(period(8,5),{product:d});
  const comparison=C.seriesComparison(before,now,true);
  assert.deepEqual(comparison.map(row=>row.slice(4,9).map(cell=>cell.v)),[['系列A','001',5,8,3],['系列A','002',8,5,-3]]);
  assert.deepEqual(d.detailsByCode.get('001'),{code:'001',sku:'TEST-1',name:'样品甲'});
+ assert.equal(d.productLineByCode.get('001'),'产品线A');
+ assert.equal(d.productLineByCode.get('002'),'产品线B');
 });

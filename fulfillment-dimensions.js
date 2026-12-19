@@ -19,8 +19,8 @@ function parse(book,kind,filename=''){
     if(!headings.has(key))headings.set(key,[]);
     headings.get(key).push(c);
    }
-   const aliases=kind==='product'?{'销售系列':['销售系列','系列'],'名称':['金蝶名称','物料名称','名称']}:{};
-   const keys=kind==='product'?[...required,'SKU','名称']:required;
+   const aliases=kind==='product'?{'销售系列':['销售系列','系列'],'销售产品线':['销售产品线','产品线'],'名称':['金蝶名称','物料名称','名称']}:{};
+   const keys=kind==='product'?[...required,'销售产品线','SKU','名称']:required;
    const names=keys.map(key=>(aliases[key]||[key]).find(candidate=>headings.has(candidate)));
    if(!required.every((key,i)=>names[i]))continue;
    columns=new Map();
@@ -41,7 +41,7 @@ function parse(book,kind,filename=''){
    if(kind==='channels'&&read('事业部')!==overseas)continue;
    const values=kind==='roster'?value.split(/[/／、;；\n]+/).map(text).filter(valid):(valid(value)?[value]:[]);
    const record={name,values,source};
-   if(kind==='product'){record.sku=read('SKU');record.itemName=read('名称');}
+   if(kind==='product'){record.productLine=valid(read('销售产品线'))?read('销售产品线'):'';record.sku=read('SKU');record.itemName=read('名称');}
    records.push(record);
    if(!byName.has(name))byName.set(name,[]);byName.get(name).push(record);
   }
@@ -50,12 +50,14 @@ function parse(book,kind,filename=''){
  if(!records.length)throw Error('没有有效的'+({roster:'姓名',channels:'海外事业一部运营',product:'物料编码'}[kind])+'记录');
  const data={filename,kind,records,byName};
  if(kind==='product'){
-  data.seriesByCode=new Map();data.detailsByCode=new Map();
+  data.seriesByCode=new Map();data.productLineByCode=new Map();data.detailsByCode=new Map();
   for(const [code,entries] of byName){
    const values=new Set(entries.map(entry=>entry.values[0]));
+   const lines=new Set(entries.map(entry=>entry.productLine));
    const unique=key=>entries.every(entry=>entry[key]===entries[0][key])?entries[0][key]:'';
    data.detailsByCode.set(code,{code,sku:unique('sku'),name:unique('itemName')});
    if(values.size===1&&entries[0].values.length)data.seriesByCode.set(code,entries[0].values[0]);
+   if(lines.size===1&&entries[0].productLine)data.productLineByCode.set(code,entries[0].productLine);
   }
  }
  return data;
@@ -106,5 +108,72 @@ function apply(result,{roster=null,channels=null,product=null}={}){
  });
  return {...result,rows,dimensionReview:review};
 }
-return {parse,apply};
+function resolveOwner({owner='',division='',channel='',roster=null,channels=null,fallbackChannelToDivision=false}={}){
+ const name=text(owner);
+ let nextDivision=valid(division)?text(division):'';
+ let nextChannel=valid(channel)?text(channel):'';
+ const notes=[],bases=[];
+ const lookup=data=>{
+  const matches=data?.byName.get(name)||[];
+  return {values:[...new Set(matches.flatMap(r=>r.values))],sources:matches.map(r=>r.source).join('；'),incomplete:matches.some(r=>!r.values.length)};
+ };
+ if(roster||channels){
+  if(!valid(name)){
+   notes.push('运营为空或占位，保留原事业部／分渠道');
+  }else{
+   let rosterResolved=false;
+   if(roster){
+    const match=lookup(roster);
+    if(!match.values.length){
+     notes.push('花名册未找到运营“'+name+'”，按离职／未收录保留原归属');
+    }else if(match.values.length!==1||match.incomplete){
+     notes.push('花名册中“'+name+'”部门不唯一（'+match.values.join('／')+'），保留原归属');
+    }else{
+     nextDivision=match.values[0];bases.push('花名册→'+nextDivision);rosterResolved=true;
+     if(nextDivision!==overseas){
+      nextChannel=nextDivision;
+      return {division:nextDivision,channel:nextChannel,basis:bases.join('；'),note:notes.join('；')};
+     }
+    }
+   }
+   if(nextDivision===overseas){
+    if(channels){
+     const match=lookup(channels);
+     if(match.values.length===1&&!match.incomplete){
+      nextChannel=match.values[0];bases.push('分渠道表→'+nextChannel);
+     }else{
+      notes.push('分渠道表未唯一命中海外事业一部运营“'+name+'”，保留原分渠道');
+     }
+    }else if(rosterResolved||!nextChannel){
+     notes.push('未上传海外事业一部销售分渠道表，保留原分渠道');
+    }
+   }
+  }
+ }
+ if(!nextChannel&&nextDivision&&(fallbackChannelToDivision||nextDivision!==overseas))nextChannel=nextDivision;
+ return {division:nextDivision,channel:nextChannel,basis:bases.join('；'),note:notes.join('；')};
+}
+function resolveProduct(code='',{productLine='',series='',product=null}={}){
+ const key=text(code),origLine=valid(productLine)?text(productLine):'',origSeries=valid(series)?text(series):'';
+ if(!product)return {productLine:origLine,series:origSeries,sku:'',itemName:'',basis:'',note:''};
+ if(!key)return {productLine:origLine,series:origSeries,sku:'',itemName:'',basis:'',note:'物料编码为空，未匹配商品维度表'};
+ const entries=product.byName.get(key)||[];
+ if(!entries.length)return {productLine:origLine,series:origSeries,sku:'',itemName:'',basis:'',note:'商品维度表未找到物料编码 '+key};
+ const seriesValue=product.seriesByCode.get(key),lineValue=product.productLineByCode?.get(key),details=product.detailsByCode?.get(key)||{};
+ const notes=[],bases=[];
+ let nextSeries=origSeries,nextLine=origLine;
+ if(seriesValue!==undefined){nextSeries=seriesValue;bases.push('商品维度→系列');}
+ else{
+  const candidates=[...new Set(entries.flatMap(e=>e.values))];
+  notes.push(candidates.length>1?'商品维度表销售系列不唯一':'商品维度表销售系列为空');
+ }
+ if(lineValue!==undefined){nextLine=lineValue;bases.push('商品维度→产品线');}
+ else if(entries.some(e=>e.productLine!=='')){
+  const candidates=[...new Set(entries.map(e=>e.productLine).filter(Boolean))];
+  if(candidates.length>1)notes.push('商品维度表销售产品线不唯一');
+  else notes.push('商品维度表部分行销售产品线为空');
+ }
+ return {productLine:nextLine,series:nextSeries,sku:details.sku||'',itemName:details.name||'',basis:bases.join('；'),note:notes.join('；')};
+}
+return {parse,apply,resolveOwner,resolveProduct};
 });
