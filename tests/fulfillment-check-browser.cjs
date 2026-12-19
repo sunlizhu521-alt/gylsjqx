@@ -74,6 +74,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.equal(summaryHeaders[5],'金蝶订单号');
   assert.equal(summaryHeaders.at(-1),'建议履约表动作');
   for(const removed of ['金蝶四态分布','采购单号状态校准','OA号校准','履约采购订单号','金蝶采购数量','金蝶累计入库数量','金蝶目标剩余入库'])assert(!summaryHeaders.includes(removed));
+  const statusOptions=await frame.locator('#filterStatus option').allInnerTexts();
+  assert(!statusOptions.some(t=>/待核对|已关闭异常|仅采购|仅履约|剩余入库空/.test(t)),'filterStatus should only contain 一致/数量差异/信息异常');
   const summaryText=await frame.locator('#preview').innerText();
   assert.match(summaryText,/海外事业一部\*欧盟组/);
   assert.match(summaryText,/MDST-WCBH20260101001/);
@@ -99,8 +101,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条/);
   assert.doesNotMatch(await frame.locator('#preview').innerText(),/乙简称一/);
   await frame.locator('#view').selectOption('orderDetail');
-  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 4 条金蝶订单/);
-  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(4)').allInnerTexts(),['CGDD4','CGDD2']);
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 2 条金蝶订单/);
+  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(4)').allInnerTexts(),['CGDD2','CGDD4']);
   await frame.locator('#filterReset').click();
   await frame.locator('#view').selectOption('summary');
 
@@ -109,7 +111,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
   assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
   await frame.locator('#view').selectOption('orderDetail');
-  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 4 条金蝶订单/);
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 2 条金蝶订单/);
   assert.match(await frame.locator('#preview').innerText(),/邢芳芳/);
   await frame.locator('#filterReset').click();
   await frame.locator('#view').selectOption('summary');
@@ -133,7 +135,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(4)').allInnerTexts(),['CGDD2']);
   await frame.locator('#filterReset').click();
   await frame.locator('#filterQuery').fill('MDST-WCBH20260101004');
-  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 4 条金蝶订单/);
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 2 条金蝶订单/);
   assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
   await frame.locator('#filterReset').click();
 
@@ -142,9 +144,9 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.deepEqual(book.SheetNames,['汇总','差异明细','金蝶订单明细','采购','徐英','操思敏','邢芳芳','李奇','保留页']);
   assert.equal(book.Sheets.汇总.E1.v,'OA备货流程号');
   assert.equal(book.Sheets.汇总.F1.v,'金蝶订单号');
-  assert.equal(book.Sheets.差异明细.A2.v,'已关闭异常');
+  assert.equal(book.Sheets.差异明细.A2.v,'数量差异');
   assert.equal(book.Sheets.差异明细.C2.v,'徐英');
-  assert.equal(book.Sheets.差异明细.H2.v,'CGDD3');
+  assert.equal(book.Sheets.差异明细.H2?.v??'','');
   assert.equal(book.Sheets.差异明细.I2.v,'乙简称一');
   for(const name of ['汇总','差异明细','金蝶订单明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'){assert.equal(cell.z,'0',name+' number format should be 0');}
   const a=await Z.loadAsync(fulfillment),b=await Z.loadAsync(first);
