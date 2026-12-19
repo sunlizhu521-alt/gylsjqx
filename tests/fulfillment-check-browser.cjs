@@ -75,7 +75,16 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(summaryText,/已入库完毕\(已关闭\)1单\[CGDD1\]/);
   assert.match(summaryText,/金蝶缺OA号/);
 
-  // Filter by OA calibration, PO receipt status calibration, match mode, state, OA keyword
+  // Filter by merchandiser (sheet name), OA calibration, PO receipt status calibration, match mode, OA keyword
+  await frame.locator('#filterMerchandiser').selectOption('邢芳芳');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
+  assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
+  await frame.locator('#view').selectOption('orderDetail');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 4 条金蝶订单/);
+  assert.match(await frame.locator('#preview').innerText(),/邢芳芳/);
+  await frame.locator('#filterReset').click();
+  await frame.locator('#view').selectOption('summary');
+
   await frame.locator('#filterOaCal').selectOption('金蝶缺OA号');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
   assert.match(await frame.locator('#preview').innerText(),/乙简称一/);
@@ -104,7 +113,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const first=await download(page,frame,1),book=X.read(first,{type:'buffer',cellNF:true});
   assert.deepEqual(book.SheetNames,['汇总','差异明细','金蝶订单明细','采购','徐英','操思敏','邢芳芳','李奇','保留页']);
   assert.equal(book.Sheets.差异明细.A2.v,'已关闭异常');
-  assert.equal(book.Sheets.差异明细.E2.v,'乙简称一');
+  assert.equal(book.Sheets.差异明细.C2.v,'徐英');
+  assert.equal(book.Sheets.差异明细.F2.v,'乙简称一');
   for(const name of ['汇总','差异明细','金蝶订单明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'){assert.equal(cell.z,'0',name+' number format should be 0');}
   const a=await Z.loadAsync(fulfillment),b=await Z.loadAsync(first);
   for(const n of Object.keys(a.files).filter(n=>/^xl\/(worksheets|comments|drawings)\//.test(n)&&!a.files[n].dir))assert.equal(await a.file(n).async('base64'),await b.file(n).async('base64'),n);

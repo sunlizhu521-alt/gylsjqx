@@ -17,6 +17,7 @@ const failures={},versionKey='fulfillment-check-export-versions',memoryVersions=
 const EMPTY_TOKEN='__EMPTY__';
 const FILTER_KEYS=[
  {key:'status',id:'filterStatus',label:'全部核对结果'},
+ {key:'merchandiser',id:'filterMerchandiser',label:'全部跟单员'},
  {key:'matchMode',id:'filterMatchMode',label:'全部匹配基准',wrap:'filterMatchModeWrap'},
  {key:'poCal',id:'filterPoCal',label:'全部单号入库状态'},
  {key:'oaCal',id:'filterOaCal',label:'全部OA号校准'},
@@ -29,7 +30,7 @@ const FILTER_KEYS=[
  {key:'owner',id:'filterOwner',label:'全部运营',wrap:'filterOwnerWrap'}
 ];
 let result=null,busy=false,decisions={},page=0;
-let filters={status:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
+let filters={status:'',merchandiser:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
 const formatTime=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 const anyBusy=()=>busy||Object.values(sources).some(slot=>slot.busy)||Object.values(refs).some(slot=>slot.busy);
 const sumNums=values=>{let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));};
@@ -42,12 +43,12 @@ function viewConfig(view){
    rows:result.detail,headers:h,
    wrap:new Set(['采购单据编号','采购单号状态校准','金蝶OA备货号','履约OA备货号','OA号校准','履约采购订单号','金蝶采购订单组成','金蝶四态分布','采购来源','履约来源','匹配及维度依据','调整金蝶建议']),
    cols:{
-    status:colIndex(h,'核对结果'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'采购单号状态校准'),oaCal:colIndex(h,'OA号校准'),
+    status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'采购单号状态校准'),oaCal:colIndex(h,'OA号校准'),
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
     series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态分布'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'调整金蝶建议')
    },
    stateMode:'dist',poCalMode:'summary',
-   searchCols:['核对结果','匹配基准','事业部','销售分渠道','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购单据编号','采购单号状态校准','金蝶OA备货号','履约OA备货号','OA号校准','履约采购订单号','金蝶采购订单组成','金蝶四态分布','调整金蝶建议'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['核对结果','匹配基准','跟单员','事业部','销售分渠道','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购单据编号','采购单号状态校准','金蝶OA备货号','履约OA备货号','OA号校准','履约采购订单号','金蝶采购订单组成','金蝶四态分布','调整金蝶建议'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  if(view==='orderDetail'){
@@ -56,12 +57,12 @@ function viewConfig(view){
    rows:result.orderDetail,headers:h,
    wrap:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','四态口径与调整建议','采购来源']),
    cols:{
-    status:colIndex(h,'基准核对结果'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),oaCal:colIndex(h,'OA号校准'),
+    status:colIndex(h,'基准核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),oaCal:colIndex(h,'OA号校准'),
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),
     productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'四态口径与调整建议')
    },
    stateMode:'exact',poCalMode:'single',
-   searchCols:['基准核对结果','匹配基准','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','四态口径与调整建议'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','OA号校准','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','四态口径与调整建议'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  const h=C.SUMMARY;
@@ -69,12 +70,12 @@ function viewConfig(view){
   rows:result.summary,headers:h,
   wrap:new Set(['金蝶四态分布','采购单据编号','采购单号状态校准','OA备货流程号','OA号校准','履约采购订单号','建议金蝶更新动作']),
   cols:{
-   status:colIndex(h,'核对结果'),poCal:colIndex(h,'采购单号状态校准'),oaCal:colIndex(h,'OA号校准'),
+   status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),poCal:colIndex(h,'采购单号状态校准'),oaCal:colIndex(h,'OA号校准'),
    division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
    series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态分布'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'建议金蝶更新动作')
   },
   stateMode:'dist',poCalMode:'summary',
-  searchCols:['核对结果','事业部','销售分渠道','OA备货流程号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶四态分布','采购单据编号','采购单号状态校准','OA号校准','履约采购订单号','建议金蝶更新动作'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+  searchCols:['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶四态分布','采购单据编号','采购单号状态校准','OA号校准','履约采购订单号','建议金蝶更新动作'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
  };
 }
 function classifyPoCal(raw,mode){
@@ -110,6 +111,11 @@ function rowValuesForKey(row,cfg,key){
  }
  if(key==='poCal')return classifyPoCal(raw,cfg.poCalMode);
  if(key==='oaCal')return classifyOaCal(raw);
+ if(key==='merchandiser'){
+  if(!raw)return [EMPTY_TOKEN];
+  const sheets=raw.split('、').map(s=>s.trim()).filter(Boolean);
+  return sheets.length?sheets:[EMPTY_TOKEN];
+ }
  return [raw||EMPTY_TOKEN];
 }
 function rowNeedsAttention(row,cfg){
@@ -170,7 +176,7 @@ function syncFilterOptions(cfg){
  $('filterOnlyDiff').checked=filters.onlyDiff;
 }
 function resetFilters(){
- filters={status:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
+ filters={status:'',merchandiser:'',matchMode:'',poCal:'',oaCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false};
 }
 function hasActiveFilter(cfg){
  return filters.onlyDiff||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&Boolean(filters[key]));

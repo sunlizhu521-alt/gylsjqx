@@ -23,9 +23,10 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  const g1=r.records.find(x=>x.poIds.includes('CGDD1')),g2=r.records.find(x=>x.poIds.includes('CGDD2'));
  assert.equal(g1.status,'数量差异');assert.equal(g1.difference,3);assert.equal(g1.targetOrderQty,13);assert.match(g1.action,/目标采购数量=13/);
  assert.equal(g2.status,'数量差异');assert.equal(g2.difference,-3);assert.equal(g2.targetOrderQty,9);assert.match(g2.action,/目标采购数量=9/);
- const targetCol=C.ORDER_DETAIL.indexOf('金蝶目标采购数量');
- assert.equal(r.orderDetail.find(row=>row[2]==='CGDD1')[targetCol],13);
- assert.equal(r.orderDetail.find(row=>row[2]==='CGDD2')[targetCol],9);
+ const poCol=C.ORDER_DETAIL.indexOf('单据编号'),targetCol=C.ORDER_DETAIL.indexOf('金蝶目标采购数量');
+ assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD1')[targetCol],13);
+ assert.equal(r.orderDetail.find(row=>row[poCol]==='CGDD2')[targetCol],9);
+ assert.equal(g1.merchandiser,'徐英');
 });
 
 test('多采购订单号合并在一个单元格：逐单校准已入库完毕（已关闭／未关闭待关单）与在途，即使合计数一致也纳入校准明细',()=>{
@@ -45,9 +46,10 @@ test('多采购订单号合并在一个单元格：逐单校准已入库完毕�
  assert.match(rec.poCal.text,/已入库完毕\(未关闭待关单\)1单\[CGDD2\]/);
  assert.match(rec.poCal.text,/在途1单\[CGDD3\(剩20\)\]/);
  assert.equal(r.detail.length,1,'数量一致但需校准单号状态的记录也会进入差异明细');
- assert.equal(r.orderDetail.find(x=>x[2]==='CGDD1')[3],'已入库完毕（已关闭）');
- assert.equal(r.orderDetail.find(x=>x[2]==='CGDD2')[3],'已入库完毕（未关闭待关单）');
- assert.equal(r.orderDetail.find(x=>x[2]==='CGDD3')[3],'在途未完（剩20）');
+ const poCol=C.ORDER_DETAIL.indexOf('单据编号'),receiptCol=C.ORDER_DETAIL.indexOf('单据入库状态');
+ assert.equal(r.orderDetail.find(x=>x[poCol]==='CGDD1')[receiptCol],'已入库完毕（已关闭）');
+ assert.equal(r.orderDetail.find(x=>x[poCol]==='CGDD2')[receiptCol],'已入库完毕（未关闭待关单）');
+ assert.equal(r.orderDetail.find(x=>x[poCol]==='CGDD3')[receiptCol],'在途未完（剩20）');
 });
 
 test('OA号校准：精准识别OA号一致、金蝶缺OA号、履约缺OA号与OA号不一致',()=>{
@@ -79,6 +81,7 @@ test('邢芳芳无采购订单号列时自动以QA备货流程号（OA号）为�
  f.book.Sheets.邢芳芳=X.utils.aoa_to_sheet([['QA备货流程号','供应商简称','物料编码','事业部','销售分渠道','未交付数量'],['MDST-WCBH20260918001','甲','002','销售部-工厂','销售部-工厂',6]]);
  const r=C.build({purchase:p,fulfillment:f});
  const xing=r.records.find(x=>x.code==='002');
+ assert.equal(xing.merchandiser,'邢芳芳');
  assert.equal(xing.matchMode,'按OA备货号');
  assert.equal(xing.status,'数量差异');
  assert.equal(xing.difference,1);
