@@ -166,11 +166,12 @@ function hasActiveFilter(cfg){
  return filters.onlyDiff||filters.nonZeroPo||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&Boolean(filters[key]));
 }
 function updateUploadSummary(){
- const panel=$('uploadPanel'),summary=$('uploadPanelSummary'),toggle=$('toggleUpload');
+ const section=$('uploadSection'),panel=$('uploadPanel'),summary=$('uploadPanelSummary'),toggle=$('toggleUpload');
  const loadedSources=Object.values(sources).filter(s=>s.data).length;
  const loadedRefs=Object.values(refs).filter(s=>s.data).length;
  if(summary)summary.textContent=`必传来源文件与参考维度表（必传 ${loadedSources}/2，参考 ${loadedRefs}/4，自动缓存到浏览器，手动更新）`;
- if(toggle&&panel)toggle.textContent=panel.open?'收起上传区，专注比对':'展开上传区（更新文件）';
+ const isExpanded=Boolean(panel&&panel.open&&(!section||!section.hidden));
+ if(toggle)toggle.textContent=isExpanded?'收起上传区，专注比对':'展开上传区（更新文件）';
 }
 function controls(){
  const loading=anyBusy();
@@ -184,6 +185,8 @@ function clearResult(){
  result=null;decisions={};page=0;resetFilters();
  $('preview').replaceChildren();$('choices').replaceChildren();$('directoryWarnings').replaceChildren();$('dimensionWarnings').replaceChildren();
  $('result').hidden=$('choicePanel').hidden=$('directoryWarningPanel').hidden=$('dimensionWarningPanel').hidden=true;
+ if($('uploadSection'))$('uploadSection').hidden=false;
+ if($('uploadPanel'))$('uploadPanel').open=true;
  controls();
 }
 function table(){
@@ -394,8 +397,24 @@ $('filterOnlyDiff').addEventListener('change',()=>{filters.onlyDiff=$('filterOnl
 $('filterNonZeroPo').addEventListener('change',()=>{filters.nonZeroPo=$('filterNonZeroPo').checked;page=0;if(result)table();});
 $('filterReset').addEventListener('click',()=>{resetFilters();page=0;if(result)table();});
 if($('toggleUpload')&&$('uploadPanel')){
- $('toggleUpload').addEventListener('click',()=>{$('uploadPanel').open=!$('uploadPanel').open;updateUploadSummary();});
- $('uploadPanel').addEventListener('toggle',updateUploadSummary);
+ $('toggleUpload').addEventListener('click',()=>{
+  const section=$('uploadSection'),panel=$('uploadPanel');
+  const isExpanded=panel.open&&(!section||!section.hidden);
+  if(isExpanded){
+   panel.open=false;
+   if(section&&result)section.hidden=true;
+  }else{
+   if(section)section.hidden=false;
+   panel.open=true;
+  }
+  updateUploadSummary();
+ });
+ $('uploadPanel').addEventListener('toggle',()=>{
+  const section=$('uploadSection'),panel=$('uploadPanel');
+  if(!panel.open&&section&&result)section.hidden=true;
+  else if(panel.open&&section)section.hidden=false;
+  updateUploadSummary();
+ });
 }
 $('view').onchange=()=>{page=0;if(result)table();};$('previous').onclick=()=>{page--;table();};$('next').onclick=()=>{page++;table();};
 $('download').onclick=async()=>{

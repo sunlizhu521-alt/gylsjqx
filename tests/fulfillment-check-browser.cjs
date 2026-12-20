@@ -99,13 +99,18 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const ownerStyle=await frame.locator('#preview td.owner-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
   assert.equal(ownerStyle.ws,'pre','each owner name should stay on its own line');assert(ownerStyle.w>=54&&ownerStyle.w<=90,'owner column width should stay compact around 3 CJK chars');
 
-  // Verify upload panel collapses cleanly and result section fills page width
+  // Verify keyword search sits before filterStatus, and collapsing hides the entire upload/rules section leaving only results
+  const firstFilterInputId=await frame.locator('#filterPanel .field').first().locator('input,select').getAttribute('id');
+  assert.equal(firstFilterInputId,'filterQuery','keyword search should appear before 核对结果 filter');
   await frame.locator('#toggleUpload').click();
   assert.equal(await frame.locator('#uploadPanel').evaluate(el=>el.open),false);
+  assert.equal(await frame.locator('#uploadSection').isVisible(),false,'collapsing upload area should hide entire upload section');
+  assert.equal(await frame.locator('#kingdeeStateRules').isVisible(),false,'collapsing upload area should also hide Kingdee state rules');
   const fullWidth=await frame.locator('#result').evaluate(el=>el.getBoundingClientRect().width);
   const bodyWidth=await frame.locator('body').evaluate(el=>el.clientWidth);
   assert(fullWidth>=bodyWidth-48,'result section should fill page width');
   await frame.locator('#toggleUpload').click();
+  assert.equal(await frame.locator('#uploadSection').isVisible(),true);
   assert.equal(await frame.locator('#uploadPanel').evaluate(el=>el.open),true);
 
   // Verify Kingdee 4-state rule card is visibly displayed below the download button
