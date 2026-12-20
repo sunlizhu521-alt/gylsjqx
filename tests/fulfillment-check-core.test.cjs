@@ -287,9 +287,11 @@ test('邢芳芳无采购订单号列时自动以QA备货流程号（OA号）为�
   '1. 【CGDD10】整单方案：无需关闭，在原单CGDD10添加对应物料差异数量',
   '   · 002（本行）：剩余入库5 → 原采购订单变更（原采购订单数量由12调整到13）'
  ]);
- const hintRec=r.records.find(x=>x.code==='003'&&x.matchMode==='仅履约');
- assert.equal(hintRec.status,'数量差异');
- assert.match(hintRec.action,/同OA备货流程号在金蝶查到单据：CGDD20/);
+ const hintRec=r.records.find(x=>x.code==='003');
+ assert.equal(hintRec.status,'单号有误');
+ assert.equal(hintRec.difference,0);
+ assert.match(hintRec.action,/金蝶数量一致（无需调整金蝶）；履约采购订单号填写有误：CGDD9999（金蝶同OA正确单号：CGDD20）/);
+ assert.match(hintRec.fulfillmentAction,/履约采购订单号填写有误：请将 CGDD9999 修正为 CGDD20/);
 });
 
 test('金蝶四态口径：未关闭两态均取剩余入库，已关闭两态未交付均按 0 计',()=>{
@@ -600,6 +602,49 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(kzyRes.summaryRecords.find(r=>r.code==='1003130004').status,'一致');
  assert.equal(kzyRes.stats.outsourceOrderCount,2);
  assert.equal(kzyRes.stats.diffCount,0);
+ // 履约表采购订单号笔误（如 CGDD014999 vs 金蝶 CGDD014998），但同 OA + 同物料 + 同供应商在金蝶查到未占用单据且数量一致 => 自动按 OA 关联并标「单号有误」强校验提醒，金蝶免改数量
+ const oaFallbackRes=build(
+  [po('CGDD014998',7,'甲有限公司','1822070090','未关闭','正常','国内事业部','甲',250,243,'MDST-WCBH20260914001')],
+  [fu('CGDD014999',7,'甲','1822070090','国内事业部','国内事业部','甲',243,'MDST-WCBH20260914001')]
+ );
+ assert.equal(oaFallbackRes.summaryRecords.length,1);
+ const fbRec=oaFallbackRes.summaryRecords[0];
+ assert.equal(fbRec.status,'单号有误');
+ assert.equal(oaFallbackRes.stats.wrongPoCount,1);
+ assert.equal(oaFallbackRes.stats.diffCount,0);
+ assert.equal(fbRec.pqty,7);
+ assert.equal(fbRec.fqty,7);
+ assert.equal(fbRec.difference,0);
+ assert.deepEqual(fbRec.displayPoIds,['CGDD014998']);
+ assert.equal(fbRec.action,'1. 金蝶数量一致（无需调整金蝶）；履约采购订单号填写有误：CGDD014999（金蝶同OA正确单号：CGDD014998）');
+ assert.equal(fbRec.fulfillmentAction,'1. 履约采购订单号填写有误：请将 CGDD014999 修正为 CGDD014998（按同OA号 MDST-WCBH20260914001 校验）');
+ // 多行共享已关闭／0剩余／空剩余旧单（CGDD004824、CGDD010983）且有效单 CGDD011660 与履约数量一致 => 不误判重叠与数量差异
+ const sharedClosedRes=build(
+  [po('CGDD004824',0,'甲有限公司','M950','已关闭','业务关闭','国内事业部','甲',50,50,'MDST-OA950'),
+   po('CGDD010983','','甲有限公司','M950','未关闭','正常','国内事业部','甲',30,30,'MDST-OA950'),
+   po('CGDD011660',15,'甲有限公司','M950','未关闭','正常','国内事业部','甲',25,10,'MDST-OA950')],
+  [fu('CGDD004824+CGDD010983+CGDD011660',15,'甲','M950','国内事业部','国内事业部','甲',90,'MDST-OA950'),
+   fu('CGDD004824+CGDD010983',0,'甲','M950','国内事业部','国内事业部','甲',80,'MDST-OA950')]
+ );
+ assert.equal(sharedClosedRes.summaryRecords.length,1);
+ assert.equal(sharedClosedRes.summaryRecords[0].status,'一致');
+ assert.equal(sharedClosedRes.summaryRecords[0].pqty,15);
+ assert.equal(sharedClosedRes.summaryRecords[0].fqty,15);
+ assert.equal(sharedClosedRes.summaryRecords[0].difference,0);
+ assert.equal(sharedClosedRes.stats.diffCount,0);
+ // 同组内两行共享同一张有剩余数量的在途单，但组内去重后金蝶剩余总计与履约总计一致 => 汇总核对结果判「一致」
+ const groupSelfOverlap=build(
+  [po('CGDD004824',10,'甲有限公司','M951','未关闭','正常','国内事业部','甲',20,10,'MDST-OA951'),
+   po('CGDD010983',5,'甲有限公司','M951','未关闭','正常','国内事业部','甲',10,5,'MDST-OA951'),
+   po('CGDD011660',15,'甲有限公司','M951','未关闭','正常','国内事业部','甲',25,10,'MDST-OA951')],
+  [fu('CGDD004824+CGDD010983+CGDD011660',20,'甲','M951','国内事业部','国内事业部','甲',0,'MDST-OA951'),
+   fu('CGDD004824+CGDD010983',10,'甲','M951','国内事业部','国内事业部','甲',0,'MDST-OA951')]
+ );
+ assert.equal(groupSelfOverlap.summaryRecords.length,1);
+ assert.equal(groupSelfOverlap.summaryRecords[0].status,'一致');
+ assert.equal(groupSelfOverlap.summaryRecords[0].pqty,30);
+ assert.equal(groupSelfOverlap.summaryRecords[0].fqty,30);
+ assert.equal(groupSelfOverlap.summaryRecords[0].difference,0);
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
