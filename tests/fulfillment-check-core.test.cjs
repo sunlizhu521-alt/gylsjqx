@@ -384,6 +384,31 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   [fu('CGDD910',5,'甲','M910','国内事业部','国内事业部','张青青+钟佳燕+张燕婷',0,'MDST-OA11')]
  );
  assert.equal(multiOwner.summary[0][C.SUMMARY.indexOf('运营')],'张青青\n钟佳燕\n张燕婷');
+ // 多 OA + 多金蝶采购订单号（单行合并与同组跨行汇总）：以金蝶采购订单剩余入库校准，剩余为 0 的采购订单号一律建议履约表删除并保留有效单号
+ const multiPoOaMerged=build(
+  [po('CGDD012604',0,'甲有限公司','M920','未关闭','正常','国内事业部','张青青',50,50,'MDST-WCBH20260309002'),
+   po('CGDD013661',0,'甲有限公司','M920','未关闭','正常','国内事业部','张青青',40,40,'MDST-WCBH20260311009'),
+   po('CGDD013662',20,'甲有限公司','M920','未关闭','正常','国内事业部','张青青',30,10,'MDST-WCBH20260312002'),
+   po('CGDD013663',30,'甲有限公司','M920','未关闭','正常','国内事业部','张青青',30,0,'MDST-WCBH20260312002')],
+  [fu('CGDD012604+CGDD013661+CGDD013662+CGDD013663',50,'甲','M920','国内事业部','国内事业部','张青青',100,'MDST-WCBH20260309002+MDST-WCBH20260311009+MDST-WCBH20260312002')]
+ );
+ assert.equal(multiPoOaMerged.summaryRecords.length,1);
+ assert.deepEqual(multiPoOaMerged.summaryRecords[0].fulfillmentAction.split('\n'),[
+  '1. 删除采购订单号：CGDD012604、CGDD013661',
+  '2. 保留采购订单号：CGDD013662、CGDD013663'
+ ]);
+ const multiPoOaSplit=build(
+  [po('CGDD012604',0,'甲有限公司','M920','未关闭','正常','国内事业部','张青青',50,50,'MDST-WCBH20260309002'),
+   po('CGDD013661',0,'甲有限公司','M920','未关闭','正常','国内事业部','张青青',40,40,'MDST-WCBH20260311009'),
+   po('CGDD013662',20,'甲有限公司','M920','未关闭','正常','国内事业部','张青青',30,10,'MDST-WCBH20260312002'),
+   po('CGDD013663',30,'甲有限公司','M920','未关闭','正常','国内事业部','张青青',30,0,'MDST-WCBH20260312002')],
+  [fu('CGDD012604+CGDD013661',0,'甲','M920','国内事业部','国内事业部','张青青',90,'MDST-WCBH20260309002+MDST-WCBH20260311009+MDST-WCBH20260312002'),
+   fu('CGDD013662+CGDD013663',50,'甲','M920','国内事业部','国内事业部','张青青',10,'MDST-WCBH20260309002+MDST-WCBH20260311009+MDST-WCBH20260312002')]
+ );
+ assert.equal(multiPoOaSplit.summaryRecords.length,1);
+ const splitLines=multiPoOaSplit.summaryRecords[0].fulfillmentAction.split('\n');
+ assert.equal(splitLines[0],'1. 删除采购订单号：CGDD012604、CGDD013661');
+ assert.equal(splitLines[1],'2. 保留采购订单号：CGDD013662、CGDD013663');
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
