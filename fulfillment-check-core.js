@@ -361,6 +361,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   const numericOpen=e.openRows.filter(r=>r.qty!==null);
   e.isBlankOnly=e.openRows.length>0&&e.openRows.every(r=>r.blankQty);
   e.rem=e.isBlankOnly?null:(numericOpen.length===e.openRows.length&&e.openRows.length?sum(numericOpen.map(r=>r.qty)):(e.closedRows.length&&!e.openRows.length?0:null));
+  e.orderQty=sumOptional(numericOpen.length?numericOpen:e.openRows,'orderQty');
   e.isClosedOnly=e.openRows.length===0&&e.closedRows.length>0;
   e.bizNote=e.bizClosed?'（已业务关闭，若需继续入库须先取消业务关闭）':'';
  }
@@ -503,19 +504,22 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    if(poEntries.length>1)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
   }
   if(diff>0){
-   // Principle 1: fulfillment > Kingdee remaining => add delta on the purchase order (latest open PO when multiple).
+   // Principle 1: fulfillment > Kingdee remaining => change PO order quantity by adding delta on the purchase order (latest open PO when multiple).
+   const fmtAdd=(rem,add,orderQty,next,bizNote)=>orderQty!==null
+    ?`剩余入库${rem} → 原采购订单变更（原采购订单数量由${orderQty}调整到${sum([orderQty,add])}${bizNote}）`
+    :`剩余入库${rem} → 原采购订单变更（原采购订单数量增加${add}，总剩余入库到${next}${bizNote}）`;
    const targetEntry=activeOpen.length?activeOpen[activeOpen.length-1]:(zeroOpen.length?zeroOpen[zeroOpen.length-1]:poEntries[poEntries.length-1]);
    for(const e of activeOpen){
     if(e===targetEntry){
      const next=sum([e.rem,diff]);
-     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem} → 原采购订单添加${diff}（原单调整总剩余入库到${next}）${e.bizNote}`,next);
+     addOrderLine(e.poId,`${e.poId}-${itemCode}-${fmtAdd(e.rem,diff,e.orderQty,next,e.bizNote)}`,next);
     }else{
      addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-调整到${e.rem}（保持不变）`,e.rem);
     }
    }
    if(!activeOpen.length&&targetEntry){
     const next=sum([targetEntry.rem||0,diff]);
-    addOrderLine(targetEntry.poId,`${targetEntry.poId}-${itemCode}-剩余入库${targetEntry.rem??0} → 原采购订单添加${diff}（原单调整总剩余入库到${next}）${targetEntry.bizNote}`,next);
+    addOrderLine(targetEntry.poId,`${targetEntry.poId}-${itemCode}-${fmtAdd(targetEntry.rem??0,diff,targetEntry.orderQty,next,targetEntry.bizNote)}`,next);
    }
   }else if(diff<0){
    // Principles 2 & 3: fulfillment < Kingdee remaining => reduce ONLY remaining receipt qty down to fulfillment qty; for multiple POs deduct from earliest PO first.
@@ -761,6 +765,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    item.isBlankOnly=item.openRows.length>0&&item.openRows.every(r=>r.blankQty);
    const numericOpen=item.openRows.filter(r=>!r.blankQty);
    item.rem=item.isBlankOnly?null:(numericOpen.length&&numericOpen.every(r=>r.qty!==null)?sum(numericOpen.map(r=>r.qty)):(item.closedRows.length&&!item.openRows.length?0:null));
+   item.orderQty=sumOptional(numericOpen.length?numericOpen:item.openRows,'orderQty');
    item.newQty=item.rem;
    item.reduced=false;
    item.onlyPurchase=false;
@@ -858,7 +863,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   if(item.rem!==null&&item.newQty!==null&&item.newQty>item.rem){
    const add=sum([item.newQty,-item.rem]);
    if(info.wholeClose&&info.rebuildCodes.has(item.code))return `  · ${item.code}${tag}：剩余入库${item.rem} → 调整到${item.newQty}（随整单关闭，合并新建数量${item.newQty}，含添加${add}${bizNote}）`;
-   return `  · ${item.code}${tag}：剩余入库${item.rem} → 原采购订单添加${add}（原单调整总剩余入库到${item.newQty}${bizNote}）`;
+   if(item.orderQty!==null)return `  · ${item.code}${tag}：剩余入库${item.rem} → 原采购订单变更（原采购订单数量由${item.orderQty}调整到${sum([item.orderQty,add])}${bizNote}）`;
+   return `  · ${item.code}${tag}：剩余入库${item.rem} → 原采购订单变更（原采购订单数量增加${add}，总剩余入库到${item.newQty}${bizNote}）`;
   }
   if(item.rem!==null&&item.rem>0){
    if(info.wholeClose)return `  · ${item.code}${tag}：剩余入库${item.rem}，履约一致${item.rem}（随整单关闭转入新单，新建${item.rem}）`;
