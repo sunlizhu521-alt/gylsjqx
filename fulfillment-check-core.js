@@ -4,7 +4,7 @@ const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
 const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶剩余入库数量','履约未交付数量','差额','建议金蝶更新动作','建议履约表动作','来源位置'];
 const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','金蝶剩余入库数量','履约未交付数量','差额','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'];
 const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','调整金蝶建议','建议履约表动作','来源位置'];
-const STATUS_ORDER={'信息异常':0,'数量差异':1,'一致':2};
+const STATUS_ORDER={'信息异常':0,'数量差异':1,'策备订单':2,'一致':3};
 const STATE_RULES={
  '未关闭+正常':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
  '未关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
@@ -370,6 +370,15 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   }
  };
 
+ if(planKind==='策备订单'){
+  emitBlankOrders();
+  const filteredIssues=issues.filter(m=>m!=='物料编码为空');
+  const note=code?'策备订单（销售分渠道为大合同）':'策备订单（销售分渠道为大合同，无具体物料编码）';
+  const allNotes=unique([note,...lines,...filteredIssues,...bizNotes,extraHint,poOaLine]);
+  addSharedFulfillmentOaAndMatch();
+  return {action:allNotes.join('\n'),fulfillmentAction:unique(fulfillmentLines).join('\n'),perOrder,perOrderFulfillment,orderTargets,targetRemaining:null};
+ }
+
  if(planKind==='信息异常'){
   emitBlankOrders();
   const allIssues=unique([...lines,...issues,...bizNotes,extraHint,poOaLine]);
@@ -566,10 +575,11 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   if(prodRes.note){row.dimNotes.push(prodRes.note);noteDim('商品维度',prodRes.note);}
  }
 
+ const isBigContractChannel=row=>norm(row?.channel)==='大合同'||norm(row?.rawChannel)==='大合同';
  // Group fulfillment rows by primary key: 采购订单号 first, then OA备货流程号.
  const fGroups=new Map();
  for(const r of f){
-  let matchMode=r.issues.length?'信息异常':'仅履约',gk=r.id;
+  let matchMode=r.issues.length?(isBigContractChannel(r)?'策备订单':'信息异常'):'仅履约',gk=r.id;
   if(r.canonical&&r.code&&!r.issues.length&&!r.supplierUnresolved){
    if(r.ids.length){matchMode='按采购订单号';gk=key('po',r.canonical,r.code,r.ids);}
    else if(r.oaIds.length){matchMode='按OA备货号';gk=key('oa',r.canonical,r.code,r.oaIds);}
@@ -659,9 +669,11 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const hasExtraRemovablePo=(allCandidatePoIds.length>1&&(closedPrs.length>0||blankOpenPrs.length>0))||(allCandidatePoIds.length>1&&numericOpenPrs.some(x=>x.effectiveQty===0));
   const fiveDimConsistent=matchMode==='按采购订单号'&&!missingPoIds.length&&!missingOaIds.length&&!hasExtraRemovablePo&&!divMismatch&&!chMismatch&&!oaCal.needsCheck;
 
+  const isReserveOrder=[...rows,...candidates].some(isBigContractChannel);
   let planKind,status,difference=null;
   if(dataIssues.length){
-   planKind='信息异常';status='信息异常';
+   planKind=isReserveOrder?'策备订单':'信息异常';
+   status=planKind;
   }else if(overlap){
    planKind='重叠';status='数量差异';
   }else if(!candidates.length){
@@ -678,7 +690,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    if(difference===0){planKind='一致';status=fiveDimConsistent&&!bizNotes.length?'一致':'数量差异';}
    else{planKind='数量差异';status='数量差异';}
   }
-  const effectiveMatchMode=planKind==='仅履约'?'仅履约':(planKind==='信息异常'&&matchMode==='信息异常'?'信息异常':matchMode);
+  const effectiveMatchMode=planKind==='仅履约'?'仅履约':(planKind==='策备订单'?'策备订单':(planKind==='信息异常'&&matchMode==='信息异常'?'信息异常':matchMode));
   const plan=buildPerOrderPlan({planKind,matchMode:effectiveMatchMode,code:first.code,fqty:fq,pqty:pq,diff:difference,purchase:candidates,fulfillment:rows,issues:dataIssues,bizNotes,missingPoIds,extraHint,oaHits,poCal,oaCal});
   const hasBlankOrder=blankOpenPrs.length>0;
   pushRecord({status,planKind,matchMode:effectiveMatchMode,prs:candidates,frs:rows,pqty:pq,fqty:fq,difference,orderQtySum,receivedQtySum,targetRemaining:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction,extraBasis:hasBlankOrder?'含剩余入库空单据（不处理）':''});
@@ -699,11 +711,12 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const pq=allBlankOpen?null:(numericOpenPrs.length?aggregate(numericOpenPrs,'effectiveQty'):null);
   const orderQtySum=sumOptional(openPrs.length?openPrs:prs,'orderQty');
   const receivedQtySum=sumOptional(openPrs.length?openPrs:prs,'receivedQty');
-  const planKind=dataIssues.length?'信息异常':(allBlankOpen?'剩余入库空':'仅采购');
-  const status=dataIssues.length?'信息异常':'数量差异';
+  const isReserveOrder=prs.some(isBigContractChannel);
+  const planKind=dataIssues.length?(isReserveOrder?'策备订单':'信息异常'):(allBlankOpen?'剩余入库空':'仅采购');
+  const status=dataIssues.length?(isReserveOrder?'策备订单':'信息异常'):'数量差异';
   const poCal=calibratePoOrders(prs,[]),oaCal=calibrateOa(prs,[]);
-  const plan=buildPerOrderPlan({planKind,matchMode:'仅采购',code:prs[0]?.code||'',fqty:null,pqty:pq,diff:null,purchase:prs,fulfillment:[],issues:dataIssues,poCal,oaCal});
-  pushRecord({status,planKind,matchMode:'仅采购',prs,frs:[],pqty:pq,fqty:null,difference:null,orderQtySum,receivedQtySum,targetRemaining:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction});
+  const plan=buildPerOrderPlan({planKind,matchMode:planKind==='策备订单'?'策备订单':'仅采购',code:prs[0]?.code||'',fqty:null,pqty:pq,diff:null,purchase:prs,fulfillment:[],issues:dataIssues,poCal,oaCal});
+  pushRecord({status,planKind,matchMode:planKind==='策备订单'?'策备订单':'仅采购',prs,frs:[],pqty:pq,fqty:null,difference:null,orderQtySum,receivedQtySum,targetRemaining:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction});
  }
 
  // Cross-material whole-PO linkage & per-PO grouped instructions (showing how each PO and its other material lines should be handled).
@@ -950,8 +963,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const receivedQtySum=sumOptional(qtySource,'receivedQty');
   const pVals=recs.map(r=>r.pqty).filter(v=>v!==null),fVals=recs.map(r=>r.fqty).filter(v=>v!==null),dVals=recs.map(r=>r.difference).filter(v=>v!==null);
   const pqty=pVals.length?sum(pVals):null,fqty=fVals.length?sum(fVals):null;
-  const difference=dVals.length?sum(dVals):(pqty!==null&&fqty!==null&&worstStatus!=='信息异常'?sum([fqty,-pqty]):null);
-  const targetRemaining=worstStatus==='信息异常'?null:(fqty!==null?fqty:(recs.every(r=>r.planKind==='仅采购')?0:null));
+  const difference=dVals.length?sum(dVals):(pqty!==null&&fqty!==null&&worstStatus!=='信息异常'&&worstStatus!=='策备订单'?sum([fqty,-pqty]):null);
+  const targetRemaining=(worstStatus==='信息异常'||worstStatus==='策备订单')?null:(fqty!==null?fqty:(recs.every(r=>r.planKind==='仅采购')?0:null));
   const poCalCategories=unique(recs.map(r=>r.poCal.category).filter(c=>c&&c!=='无金蝶单据'));
   const poCalTexts=unique(recs.filter(r=>r.poCal.needsCheck).map(r=>r.poCal.text));
   const oaCalTexts=unique(recs.filter(r=>r.oaCal.needsCheck).map(r=>r.oaCal.text));
@@ -1026,7 +1039,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
 
  const stateCounts={'未关闭+正常':0,'未关闭+业务关闭':0,'已关闭+正常':0,'已关闭+业务关闭':0};
  for(const x of p)if(x.stateLabel in stateCounts)stateCounts[x.stateLabel]++;
- const matchCounts={'按采购订单号':0,'按OA备货号':0,'仅采购':0,'仅履约':0,'信息异常':0};
+ const matchCounts={'按采购订单号':0,'按OA备货号':0,'仅采购':0,'仅履约':0,'策备订单':0,'信息异常':0};
  for(const r of records)if(r.matchMode in matchCounts)matchCounts[r.matchMode]++;
  const dimensionWarnings=[...dimNoteCounts.entries()].map(([msg,count])=>`${msg}（共 ${count} 行）`);
  const statusCounts=Object.fromEntries(Object.keys(STATUS_ORDER).map(s=>[s,0]));
@@ -1048,6 +1061,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    poCalibrationCount:records.filter(r=>r.poCal.needsCheck).length,
    oaCalibrationCount:records.filter(r=>r.oaCal.needsCheck).length,
    diffCount:statusCounts['数量差异'],
+   reserveOrderCount:statusCounts['策备订单'],
    errorCount:statusCounts['信息异常'],
    closedAnomalyCount:0,
    onlyPurchaseCount:records.filter(r=>r.planKind==='仅采购').length,

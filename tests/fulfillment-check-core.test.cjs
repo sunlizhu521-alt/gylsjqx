@@ -315,6 +315,20 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(totalRes.purchaseRows.length,1);
  assert.equal(totalRes.stats.errorCount,0);
  assert.equal(totalRes.records.length,1);
+ // 销售分渠道为「大合同」且无具体物料编码 => 归为「策备订单」，不算信息异常
+ const reserveRes=build(
+  [po('CGDD100',10,'甲有限公司','M100','未关闭','正常','国内事业部','甲',10,0,'MDST-OA1')],
+  [fu('CGDD200',20,'甲','','国内事业部','大合同','甲',0,'MDST-OA2'),
+   fu('CGDD201',5,'甲','','国内事业部','普通渠道','甲',0,'MDST-OA3')]
+ );
+ const reserveRec=reserveRes.records.find(x=>x.channel==='大合同');
+ const normalBadRec=reserveRes.records.find(x=>x.channel==='普通渠道');
+ assert.equal(reserveRec.status,'策备订单');
+ assert.match(reserveRec.action,/策备订单（销售分渠道为大合同，无具体物料编码）/);
+ assert.doesNotMatch(reserveRec.action,/物料编码为空/);
+ assert.equal(normalBadRec.status,'信息异常');
+ assert.equal(reserveRes.stats.reserveOrderCount,1);
+ assert.equal(reserveRes.stats.errorCount,1);
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
