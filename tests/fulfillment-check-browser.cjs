@@ -115,9 +115,9 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.equal(await frame.locator('#uploadSection').isVisible(),true);
   assert.equal(await frame.locator('#uploadPanel').evaluate(el=>el.open),true);
 
-  // Verify Kingdee 4-state rule card is visibly displayed below the download button
+  // Verify Kingdee state rule card (including 业务终止) is visibly displayed below the download button
   assert(await frame.locator('#kingdeeStateRules').isVisible());
-  assert.match(await frame.locator('#kingdeeStateRules').innerText(),/未关闭 \+ 业务关闭.*已关闭 \+ 正常.*已关闭 \+ 业务关闭/s);
+  assert.match(await frame.locator('#kingdeeStateRules').innerText(),/未关闭 \+ 业务关闭.*已关闭 \+ 正常.*已关闭 \+ 业务关闭.*业务终止/s);
 
   // Filter by non-zero non-blank Kingdee remaining qty across summary & orderDetail
   await frame.locator('#filterNonZeroPo').check();

@@ -79,7 +79,7 @@ test('单号唯一不能掩盖供应商名称冲突，页面与差异明细均�
   for(const q of [0,5]){
    const r=build([po('CGDD1',q,a)],[fu('CGDD1',q,b)],{directory});
    assert.equal(r.detail.length,1);
-   for(const note of [r.summary[0][16],r.detail[0][23],r.orderDetail[0][25]]){
+   for(const note of [r.summary[0][C.SUMMARY.indexOf('建议金蝶更新动作')],r.detail[0][C.DETAIL.indexOf('调整金蝶建议')],r.orderDetail[0][C.ORDER_DETAIL.indexOf('调整金蝶建议')]]){
     assert.match(note,/供应商名称差异/);assert.ok(note.includes(a)&&note.includes(b));
    }
   }
@@ -870,5 +870,54 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
+});
+test('金蝶「业务终止」状态：只要业务终止=业务终止，未交付一律按0计且视同已完结不参与在途调单',()=>{
+ const pBook=makeBook(
+  ['单据编号','OA备货流程号','事业部','运营','供应商','物料编码','采购数量','累计入库数量','剩余入库数量','关闭状态','业务关闭','业务终止'],
+  [
+   // 1) 未关闭 + 正常 + 业务终止，履约无记录 => 有效剩余=0，视同已完结，不进「仅采购」也不进 orderDetail
+   ['CGDDT1','MDST-OAT1','国内事业部','甲','甲有限公司','MT01',50,10,40,'未关闭','正常','业务终止'],
+   // 2) 未关闭 + 业务关闭 + 业务终止，履约也为0 => 双零免调「一致」
+   ['CGDDT2','MDST-OAT2','国内事业部','甲','甲有限公司','MT02',30,10,20,'未关闭','业务关闭','业务终止'],
+   // 3) 多单合并：CGDDT3(未关闭+正常+业务终止) + CGDDT4(未关闭+正常+正常, 剩15)，履约=15 => 一致且建议履约删掉已终止单 CGDDT3
+   ['CGDDT3','MDST-OAT3','国内事业部','甲','甲有限公司','MT03',20,0,20,'未关闭','正常','业务终止'],
+   ['CGDDT4','MDST-OAT3','国内事业部','甲','甲有限公司','MT03',20,5,15,'未关闭','正常','正常'],
+   // 4) 履约仍有未交付12，但唯一金蝶单已业务终止 => 数量差异，金蝶有效剩余=0，提示原单已业务终止建议新建
+   ['CGDDT5','MDST-OAT5','国内事业部','甲','甲有限公司','MT05',20,8,12,'未关闭','正常','业务终止'],
+   // 5) 业务终止列为非法值 => 信息异常
+   ['CGDDT6','MDST-OAT6','国内事业部','甲','甲有限公司','MT06',10,0,10,'未关闭','正常','已作废']
+  ],
+  '采购含业务终止.xlsx'
+ );
+ const fBook=source([
+  fu('CGDDT2',0,'甲','MT02','国内事业部','国内事业部','甲',10,'MDST-OAT2'),
+  fu('CGDDT3+CGDDT4',15,'甲','MT03','国内事业部','国内事业部','甲',5,'MDST-OAT3'),
+  fu('CGDDT5',12,'甲','MT05','国内事业部','国内事业部','甲',8,'MDST-OAT5'),
+  fu('CGDDT6',10,'甲','MT06','国内事业部','国内事业部','甲',0,'MDST-OAT6')
+ ],'f');
+ const res=C.build({purchase:pBook,fulfillment:fBook});
+ assert.equal(res.summaryRecords.find(r=>r.code==='MT01'),undefined,'已业务终止且履约无记录的单据不作为仅采购差异出现');
+ const r2=res.summaryRecords.find(r=>r.code==='MT02');
+ assert.equal(r2.status,'一致');assert.equal(r2.pqty,0);assert.equal(r2.fqty,0);assert.equal(r2.difference,0);assert.equal(r2.action,'');
+ const r3=res.summaryRecords.find(r=>r.code==='MT03');
+ assert.equal(r3.status,'一致');assert.equal(r3.pqty,15);assert.equal(r3.fqty,15);assert.equal(r3.difference,0);
+ assert.deepEqual(r3.poIds,['CGDDT4']);
+ assert.match(r3.action,/CGDDT3-MT03-剩余入库0-已业务终止，不处理/);
+ assert.match(r3.fulfillmentAction,/删除采购订单号：CGDDT3/);
+ assert.match(r3.fulfillmentAction,/保留采购订单号：CGDDT4/);
+ const r5=res.summaryRecords.find(r=>r.code==='MT05');
+ assert.equal(r5.status,'数量差异');assert.equal(r5.pqty,0);assert.equal(r5.fqty,12);assert.equal(r5.difference,12);
+ assert.match(r5.action,/原单CGDDT5已业务终止，建议按履约新建采购订单数量12/);
+ const r6=res.summaryRecords.find(r=>r.code==='MT06');
+ assert.equal(r6.status,'信息异常');assert.match(r6.action,/业务终止为空或不是正常／业务终止/);
+ // orderDetail 只含未关闭且未终止的行（CGDDT4 与非法值行 CGDDT6），不含已业务终止行 CGDDT1/2/3/5
+ const odIds=res.orderDetail.map(row=>row[C.ORDER_DETAIL.indexOf('单据编号')]);
+ assert(odIds.includes('CGDDT4'));
+ for(const termId of ['CGDDT1','CGDDT2','CGDDT3','CGDDT5'])assert(!odIds.includes(termId),termId+' 已业务终止不应出现在待调金蝶订单明细');
+ assert.equal(res.orderDetail.find(row=>row[C.ORDER_DETAIL.indexOf('单据编号')]==='CGDDT4')[C.ORDER_DETAIL.indexOf('业务终止')],'正常');
+ assert.equal(res.stats.terminated,4);
+ assert.equal(res.stats.stateCounts['业务终止'],4);
+ assert.equal(C.poStateInfo('未关闭','正常','业务终止').isClosed,true);
+ assert.equal(C.poStateInfo('未关闭','正常','业务终止').label,'未关闭+正常+业务终止');
 });
 module.exports={source,po,fu,makeBook};

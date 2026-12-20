@@ -3,14 +3,18 @@
 const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
 const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','运营','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶剩余入库数量','履约未交付数量','差额','建议金蝶更新动作','建议履约表动作','来源位置'];
 const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','运营','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','金蝶剩余入库数量','履约未交付数量','差额','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'];
-const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','调整金蝶建议','建议履约表动作','来源位置'];
+const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','业务终止','金蝶状态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','调整金蝶建议','建议履约表动作','来源位置'];
 const STATUS_ORDER={'信息异常':0,'数量差异':1,'单号有误':2,'OA号不一致':3,'委外订单':4,'策备订单':5,'一致':6};
 const STATE_RULES={
- '未关闭+正常':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
- '未关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
+ '未关闭+正常':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量（业务终止=正常）',
+ '未关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量（业务终止=正常）',
  '已关闭+正常':'采购数量≠订单数量，累计入库数量=订单数量=交付数量，未交付数量=0',
- '已关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，未交付数量=0'
+ '已关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，未交付数量=0',
+ '业务终止':'业务终止=业务终止（无论关闭状态／业务关闭），未交付数量=0，视同已完结不参与在途调单'
 };
+const isTerminatedRow=r=>r?.bizTerminated==='业务终止';
+const isClosedRow=r=>r?.closed==='已关闭'||isTerminatedRow(r);
+const isOpenRow=r=>r?.closed==='未关闭'&&!isTerminatedRow(r);
 const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
 const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
 const key=(...parts)=>JSON.stringify(parts);
@@ -94,16 +98,23 @@ function optionalNumber(value){
  if(value==null||String(value).trim()==='')return null;
  try{return number(value);}catch(_){return null;}
 }
-function poStateInfo(closed,bizClosed){
- if(closed==='未关闭'&&bizClosed==='正常')return {label:'未关闭+正常',isClosed:false,rule:STATE_RULES['未关闭+正常']};
- if(closed==='未关闭'&&bizClosed==='业务关闭')return {label:'未关闭+业务关闭',isClosed:false,rule:STATE_RULES['未关闭+业务关闭']};
- if(closed==='已关闭'&&bizClosed==='正常')return {label:'已关闭+正常',isClosed:true,rule:STATE_RULES['已关闭+正常']};
- if(closed==='已关闭'&&bizClosed==='业务关闭')return {label:'已关闭+业务关闭',isClosed:true,rule:STATE_RULES['已关闭+业务关闭']};
- if(closed==='未关闭')return {label:'未关闭',isClosed:false,rule:STATE_RULES['未关闭+正常']};
- if(closed==='已关闭')return {label:'已关闭',isClosed:true,rule:STATE_RULES['已关闭+业务关闭']};
- return {label:closed||bizClosed||'未知状态',isClosed:false,rule:''};
+function poStateInfo(closed,bizClosed='',bizTerminated=''){
+ const terminated=bizTerminated==='业务终止';
+ let baseLabel='',baseRule='',baseClosed=false;
+ if(closed==='未关闭'&&bizClosed==='正常'){baseLabel='未关闭+正常';baseRule=STATE_RULES['未关闭+正常'];}
+ else if(closed==='未关闭'&&bizClosed==='业务关闭'){baseLabel='未关闭+业务关闭';baseRule=STATE_RULES['未关闭+业务关闭'];}
+ else if(closed==='已关闭'&&bizClosed==='正常'){baseLabel='已关闭+正常';baseClosed=true;baseRule=STATE_RULES['已关闭+正常'];}
+ else if(closed==='已关闭'&&bizClosed==='业务关闭'){baseLabel='已关闭+业务关闭';baseClosed=true;baseRule=STATE_RULES['已关闭+业务关闭'];}
+ else if(closed==='未关闭'){baseLabel='未关闭';baseRule=STATE_RULES['未关闭+正常'];}
+ else if(closed==='已关闭'){baseLabel='已关闭';baseClosed=true;baseRule=STATE_RULES['已关闭+业务关闭'];}
+ else{baseLabel=closed||bizClosed||'未知状态';}
+ if(terminated){
+  return {label:baseLabel&&baseLabel!=='未知状态'?`${baseLabel}+业务终止`:'业务终止',isClosed:true,isTerminated:true,rule:STATE_RULES['业务终止']};
+ }
+ return {label:baseLabel,isClosed:baseClosed,isTerminated:false,rule:baseRule};
 }
 function singleOrderReceiptStatus(row){
+ if(isTerminatedRow(row))return '已终止（业务终止）';
  if(row.closed==='已关闭')return '已入库完毕（已关闭）';
  if(row.closed==='未关闭'){
   if(row.blankQty)return '剩余入库空（不处理）';
@@ -122,12 +133,15 @@ function calibratePoOrders(prs,frs){
   if(!byPo.has(id))byPo.set(id,[]);
   byPo.get(id).push(r);
  }
- const doneClosed=[],doneOpen=[],inTransit=[],blankOnly=[],uncertain=[];
+ const doneClosed=[],doneTerminated=[],doneOpen=[],inTransit=[],blankOnly=[],uncertain=[];
  for(const [id,rows] of byPo){
-  const openRows=rows.filter(r=>r.closed==='未关闭');
+  const openRows=rows.filter(isOpenRow);
   const numericOpen=openRows.filter(r=>!r.blankQty);
-  if(rows.every(r=>r.closed==='已关闭'))doneClosed.push(id);
-  else if(rows.some(r=>r.closed!=='未关闭'&&r.closed!=='已关闭')||numericOpen.some(r=>r.qty===null))uncertain.push(id);
+  if(rows.every(isClosedRow)){
+   if(rows.every(isTerminatedRow))doneTerminated.push(id);
+   else doneClosed.push(id);
+  }
+  else if(rows.some(r=>!isOpenRow(r)&&!isClosedRow(r))||numericOpen.some(r=>r.qty===null))uncertain.push(id);
   else if(openRows.length&&!numericOpen.length)blankOnly.push(id);
   else{
    const openQty=sum(numericOpen.map(r=>r.qty));
@@ -135,9 +149,11 @@ function calibratePoOrders(prs,frs){
    else inTransit.push(`${id}(剩${openQty})`);
   }
  }
+ const doneFinished=[...doneClosed,...doneTerminated];
  const isMulti=byPo.size>1||frs.some(r=>r.ids.length>1);
  const parts=[];
  if(doneClosed.length)parts.push(`已入库完毕(已关闭)${doneClosed.length}单[${doneClosed.join('、')}]`);
+ if(doneTerminated.length)parts.push(`已业务终止${doneTerminated.length}单[${doneTerminated.join('、')}]`);
  if(doneOpen.length)parts.push(`已入库完毕(未关闭待关单)${doneOpen.length}单[${doneOpen.join('、')}]`);
  if(inTransit.length)parts.push(`在途${inTransit.length}单[${inTransit.join('、')}]`);
  if(blankOnly.length)parts.push(`剩余入库空${blankOnly.length}单[${blankOnly.join('、')}]`);
@@ -147,11 +163,11 @@ function calibratePoOrders(prs,frs){
  let needsCheck=false;
  if(uncertain.length){category='单号状态异常';needsCheck=true;}
  else if(doneOpen.length){category='含未关闭待关单';needsCheck=true;}
- else if(isMulti&&doneClosed.length&&inTransit.length){category='多单含已入库完毕';needsCheck=true;}
- else if(doneClosed.length&&!inTransit.length){category='已全部入库完毕';needsCheck=isMulti;}
- else if(blankOnly.length&&!inTransit.length&&!doneClosed.length&&!doneOpen.length){category='剩余入库空';needsCheck=false;}
- const hint=doneOpen.length?'；剩余为0的未关闭单建议金蝶关单':(isMulti&&doneClosed.length&&inTransit.length?'；已入库完毕单号建议从履约表核销移除':'');
- return {category,text:prefix+parts.join('；')+hint,needsCheck,doneClosed,doneOpen,inTransit,blankOnly};
+ else if(isMulti&&doneFinished.length&&inTransit.length){category='多单含已入库完毕';needsCheck=true;}
+ else if(doneFinished.length&&!inTransit.length){category='已全部入库完毕';needsCheck=isMulti;}
+ else if(blankOnly.length&&!inTransit.length&&!doneFinished.length&&!doneOpen.length){category='剩余入库空';needsCheck=false;}
+ const hint=doneOpen.length?'；剩余为0的未关闭单建议金蝶关单':(isMulti&&doneFinished.length&&inTransit.length?'；已入库完毕单号建议从履约表核销移除':'');
+ return {category,text:prefix+parts.join('；')+hint,needsCheck,doneClosed,doneTerminated,doneOpen,inTransit,blankOnly};
 }
 function calibrateOa(prs,frs){
  const pOa=unique(prs.flatMap(r=>r.oaIds)).sort();
@@ -180,6 +196,7 @@ const aliases={
  qty:['剩余入库数量','未交付数量'],
  closed:['关闭状态'],
  bizClosed:['业务关闭'],
+ bizTerminated:['业务终止'],
  orderQty:['采购数量'],
  receivedQty:['累计入库数量'],
  shippedQty:['已发货数量'],
@@ -224,6 +241,7 @@ function parse(input,kind){
   found++;
   for(const field of ['supplier','code','qty',...(kind==='po'?['order','closed']:[])])if(fields[field]==null||fields[field]<0)throw Error(input.filename+' / '+name+'：'+aliases[field].join('／')+'表头缺失或重复');
   const hasBizClosed=kind==='po'&&fields.bizClosed>=0;
+  const hasBizTerminated=kind==='po'&&fields.bizTerminated>=0;
   const rowNumbers=unique(cells.filter(([,c])=>c.v!=null&&c.v!==''||c.f||(c.w!=null&&c.w!=='')).map(([a])=>X.utils.decode_cell(a).r)).filter(r=>r>header).sort((a,b)=>a-b);
   for(const r of rowNumbers){
    const issues=[],softNotes=[],address=f=>fields[f]>=0?X.utils.encode_cell({r,c:fields[f]}):'',get=(f,strict=true)=>{
@@ -256,10 +274,13 @@ function parse(input,kind){
    }
    const closed=kind==='po'?norm(get('closed')):'';
    const bizClosed=hasBizClosed?norm(get('bizClosed')):'';
+   const bizTerminated=hasBizTerminated?norm(get('bizTerminated')):'';
    if(kind==='po'&&!['未关闭','已关闭'].includes(closed))issues.push('关闭状态为空或不是未关闭／已关闭');
    if(hasBizClosed&&!['正常','业务关闭'].includes(bizClosed))issues.push('业务关闭为空或不是正常／业务关闭');
+   if(hasBizTerminated&&!['正常','业务终止'].includes(bizTerminated))issues.push('业务终止为空或不是正常／业务终止');
+   const rowClosed=kind==='po'&&isClosedRow({closed,bizTerminated});
    let qty=null,blankQty=false;
-   if(kind==='po'&&closed==='已关闭'){
+   if(rowClosed){
     qty=optionalNumber(rawQty);
    }else if(kind==='po'&&(rawQty===''||rawQty==null)){
     blankQty=true;qty=null;
@@ -270,15 +291,15 @@ function parse(input,kind){
    const orderQty=kind==='po'?optionalNumber(get('orderQty',false)):null;
    const receivedQty=kind==='po'?optionalNumber(get('receivedQty',false)):null;
    const shippedQty=kind==='fulfillment'?optionalNumber(get('shippedQty',false)):null;
-   const state=kind==='po'?poStateInfo(closed,bizClosed):null;
-   const effectiveQty=kind==='po'?(closed==='已关闭'?0:(blankQty?0:qty)):qty;
-   const receiptStatus=kind==='po'?singleOrderReceiptStatus({closed,qty,blankQty}):'';
+   const state=kind==='po'?poStateInfo(closed,bizClosed,bizTerminated):null;
+   const effectiveQty=kind==='po'?(rowClosed?0:(blankQty?0:qty)):qty;
+   const receiptStatus=kind==='po'?singleOrderReceiptStatus({closed,bizTerminated,qty,blankQty}):'';
    rows.push({
     id:kind+':'+name+':'+(r+1),kind,sheet:name,row:r+1,
     rawSupplier,supplier:norm(rawSupplier),code,rawCode,
     rawOrder,ids:parsedOrder.ids,rawOa,oaIds:parsedOa.ids,oaNote:parsedOa.note,
     qty,blankQty,effectiveQty,orderQty,receivedQty,shippedQty,
-    closed,bizClosed,stateLabel:state?.label||'',stateRule:state?.rule||'',receiptStatus,
+    closed,bizClosed,bizTerminated,stateLabel:state?.label||'',stateRule:state?.rule||'',receiptStatus,
     rawDivision:String(get('division',false)).trim(),rawChannel:String(get('channel',false)).trim(),owner:String(get('owner',false)).trim(),
     division:'',channel:'',
     rawProductLine:String(get('productLine',false)).trim(),rawSeries:String(get('series',false)).trim(),
@@ -386,9 +407,9 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   if(!byPo.has(poId))byPo.set(poId,{poId,rows:[],openRows:[],closedRows:[],bizClosed:false,hasBlankQty:false});
   const entry=byPo.get(poId);
   entry.rows.push(r);
-  if(r.closed==='未关闭')entry.openRows.push(r);else entry.closedRows.push(r);
-  if(r.closed==='未关闭'&&r.bizClosed==='业务关闭')entry.bizClosed=true;
-  if(r.closed==='未关闭'&&r.blankQty)entry.hasBlankQty=true;
+  if(isOpenRow(r))entry.openRows.push(r);else entry.closedRows.push(r);
+  if(isOpenRow(r)&&r.bizClosed==='业务关闭')entry.bizClosed=true;
+  if(isOpenRow(r)&&r.blankQty)entry.hasBlankQty=true;
  }
  const poEntries=[...byPo.values()].sort((a,b)=>a.poId.localeCompare(b.poId));
  for(const e of poEntries){
@@ -398,6 +419,8 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   e.rem=e.isBlankOnly?null:(numericOpen.length&&!badOpen.length?sum(numericOpen.map(r=>r.qty)):(e.closedRows.length&&!e.openRows.length?0:null));
   e.orderQty=sumOptional(numericOpen.length?numericOpen:e.openRows,'orderQty');
   e.isClosedOnly=e.openRows.length===0&&e.closedRows.length>0;
+  e.hasTerminated=e.closedRows.some(isTerminatedRow);
+  e.isTerminatedOnly=e.isClosedOnly&&e.closedRows.every(isTerminatedRow);
   e.bizNote=e.bizClosed?'（已业务关闭，若需继续入库须先取消业务关闭）':'';
  }
  const poLabel=poEntries.filter(e=>!e.isClosedOnly).map(e=>e.poId).join('＋')||poEntries.map(e=>e.poId).join('＋')||'履约';
@@ -483,7 +506,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   emitBlankOrders();
   if(isMultiPo){
    for(const e of closedOnly){
-    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-已关闭，不处理`,0);
+    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-${e.isTerminatedOnly?'已业务终止':'已关闭'}，不处理`,0);
     addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
    }
   }
@@ -533,8 +556,9 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
  }
 
  if(planKind==='已关闭补单'){
-  // Closed Kingdee POs cannot be adjusted; treat as no open Kingdee qty and advise creating a new PO per fulfillment.
-  lines.push(`无未关闭金蝶单-${itemCode}-添加${fqty}（原单${poEntries.map(e=>e.poId).join('、')}已关闭，建议按履约新建采购订单数量${fqty}）`);
+  // Closed or business-terminated Kingdee POs cannot be adjusted; treat as no open Kingdee qty and advise creating a new PO per fulfillment.
+  const stateWord=poEntries.length&&poEntries.every(e=>e.isTerminatedOnly)?'已业务终止':(poEntries.some(e=>e.hasTerminated)?'已关闭／已业务终止':'已关闭');
+  lines.push(`无未关闭金蝶单-${itemCode}-添加${fqty}（原单${poEntries.map(e=>e.poId).join('、')}${stateWord}，建议按履约新建采购订单数量${fqty}）`);
   for(const e of poEntries)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
   appendExtraNotes();
   addSharedFulfillmentOaAndMatch();
@@ -545,7 +569,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   emitBlankOrders();
   if(isMultiPo){
    for(const e of closedOnly){
-    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-已关闭，不处理`,0);
+    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-${e.isTerminatedOnly?'已业务终止':'已关闭'}，不处理`,0);
     addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
    }
   }
@@ -810,7 +834,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const claimedBeforeDim=new Set(work.flatMap(g=>g.candidates.map(r=>r.id)));
  const byNoOaDim=new Map();
  for(const row of p){
-  if(claimedBeforeDim.has(row.id)||row.closed!=='未关闭'||row.oaIds.length||row.issues.length||!row.canonical||!row.code)continue;
+  if(claimedBeforeDim.has(row.id)||!isOpenRow(row)||row.oaIds.length||row.issues.length||!row.canonical||!row.code)continue;
   const dk=key(row.division,row.channel,row.canonical,row.code);
   if(!byNoOaDim.has(dk))byNoOaDim.set(dk,[]);
   byNoOaDim.get(dk).push(row);
@@ -846,8 +870,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const sku=unique(all.map(x=>x.sku)).join('、');
   const name=unique(all.map(x=>x.name)).join('、');
   const basis=unique([matchMode,extraBasis,...all.map(x=>x.basis),...all.flatMap(x=>x.dimBasis),...all.flatMap(x=>x.dimNotes)]).join('；');
-  // Closed Kingdee POs are excluded from adjustable Kingdee PO calculation, while displayPoIds falls back to fulfillment PO numbers so the 金蝶订单号 column is never blank when fulfillment provides them.
-  const openPoIds=unique(prs.filter(x=>x.closed!=='已关闭').flatMap(x=>x.ids));
+  // Closed or business-terminated Kingdee POs are excluded from adjustable Kingdee PO calculation, while displayPoIds falls back to fulfillment PO numbers so the 金蝶订单号 column is never blank when fulfillment provides them.
+  const openPoIds=unique(prs.filter(x=>!isClosedRow(x)).flatMap(x=>x.ids));
   const fulfillmentPoIds=unique(frs.flatMap(x=>x.ids));
   const displayPoIds=openPoIds.length?openPoIds:fulfillmentPoIds;
   records.push({
@@ -867,7 +891,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   });
  };
 
- const isEffectiveOverlapRow=r=>r.closed==='未关闭'&&!r.blankQty&&r.effectiveQty>0;
+ const isEffectiveOverlapRow=r=>isOpenRow(r)&&!r.blankQty&&r.effectiveQty>0;
  for(const g of work){
   const {matchMode,rows,first,candidates}=g,dataIssues=[...g.issues],bizNotes=[...g.softNotes];
   const overlap=candidates.some(r=>isEffectiveOverlapRow(r)&&claims.get(r.id).length>1);
@@ -885,9 +909,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    }
   }
   if(!candidates.length&&matchMode==='按OA备货号'&&first.oaIds.some(oa=>(byOaCode.get(key(oa,first.code))||[]).length))bizNotes.push('同OA备货流程号、物料的供应商不一致，请核实双方供应商');
-  for(const r of candidates)if(r.closed!=='已关闭'||r.issues.some(m=>/关闭状态|业务关闭|单据编号|供应商|物料编码/.test(m)))dataIssues.push(...r.issues);
+  for(const r of candidates)if(!isClosedRow(r)||r.issues.some(m=>/关闭状态|业务关闭|业务终止|单据编号|供应商|物料编码/.test(m)))dataIssues.push(...r.issues);
   if(!overlap)candidates.forEach(r=>used.add(r.id));
-  const openPrs=candidates.filter(r=>r.closed==='未关闭'),closedPrs=candidates.filter(r=>r.closed==='已关闭');
+  const openPrs=candidates.filter(isOpenRow),closedPrs=candidates.filter(isClosedRow);
   const numericOpenPrs=openPrs.filter(r=>!r.blankQty),blankOpenPrs=openPrs.filter(r=>r.blankQty);
   const fq=rows.some(invalidFulfillmentQty)?null:aggregate(rows,'qty');
   const allBlankOpen=openPrs.length>0&&numericOpenPrs.length===0;
@@ -942,14 +966,14 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
 
  const remaining=new Map();
  for(const r of p){
-  if(used.has(r.id)||claims.has(r.id)||(r.closed==='已关闭'&&!r.issues.length))continue;
+  if(used.has(r.id)||claims.has(r.id)||(isClosedRow(r)&&!r.issues.length))continue;
   const k=r.ids.length===1&&r.canonical&&r.code&&!r.issues.length?key('po-only',r.canonical,r.code,r.ids,r.oaIds):r.id;
   if(!remaining.has(k))remaining.set(k,[]);
   remaining.get(k).push(r);
  }
  for(const prs of remaining.values()){
   const dataIssues=unique(prs.flatMap(r=>r.issues));
-  const openPrs=prs.filter(r=>r.closed==='未关闭');
+  const openPrs=prs.filter(isOpenRow);
   const numericOpenPrs=openPrs.filter(r=>!r.blankQty);
   const allBlankOpen=openPrs.length>0&&numericOpenPrs.length===0;
   const pq=allBlankOpen?null:(numericOpenPrs.length?aggregate(numericOpenPrs,'effectiveQty'):null);
@@ -972,8 +996,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const byCode=poMaterials.get(poId);
   if(!byCode.has(x.code))byCode.set(x.code,{code:x.code,openRows:[],closedRows:[],bizClosed:false});
   const item=byCode.get(x.code);
-  if(x.closed==='未关闭')item.openRows.push(x);else item.closedRows.push(x);
-  if(x.closed==='未关闭'&&x.bizClosed==='业务关闭')item.bizClosed=true;
+  if(isOpenRow(x))item.openRows.push(x);else item.closedRows.push(x);
+  if(isOpenRow(x)&&x.bizClosed==='业务关闭')item.bizClosed=true;
  }
  for(const byCode of poMaterials.values()){
   for(const item of byCode.values()){
@@ -1228,7 +1252,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const summaryRecords=[...dimGroups.values()].map(g=>{
   const recs=g.recs;
   const allPrs=unique(recs.flatMap(r=>r.purchase));
-  const openPrs=allPrs.filter(r=>r.closed==='未关闭');
+  const openPrs=allPrs.filter(isOpenRow);
   const allFrs=unique(recs.flatMap(r=>r.fulfillment));
   const qtySource=openPrs.length?openPrs:allPrs;
   const orderQtySum=sumOptional(qtySource,'orderQty');
@@ -1238,7 +1262,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const recSet=new Set(recs);
   const externalOverlap=hasOverlapRec&&allPrs.some(pr=>isEffectiveOverlapRow(pr)&&records.some(other=>!recSet.has(other)&&other.purchase.includes(pr)));
   const numericOpenAll=openPrs.filter(r=>!r.blankQty&&r.effectiveQty!==null);
-  const closedAll=allPrs.filter(r=>r.closed==='已关闭');
+  const closedAll=allPrs.filter(isClosedRow);
   let pqty=pVals.length?sum(pVals):null;
   const fqty=fVals.length?sum(fVals):null;
   if(hasOverlapRec&&externalOverlap){
@@ -1282,7 +1306,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     const id=x.ids[0];
     if(!id)continue;
     if(!poRemMap.has(id))poRemMap.set(id,{open:[],closed:[]});
-    if(x.closed==='未关闭')poRemMap.get(id).open.push(x);else poRemMap.get(id).closed.push(x);
+    if(isOpenRow(x))poRemMap.get(id).open.push(x);else poRemMap.get(id).closed.push(x);
    }
    const delSet=new Set(),otherLines=[];
    for(const line of rawFulfillmentLines){
@@ -1312,7 +1336,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    }
   }
   const fulfillmentAction=numberActionItems(finalFulfillmentLines.join('\n'));
-  const visiblePrs=allPrs.filter(x=>x.closed!=='已关闭'||x.issues?.length);
+  const visiblePrs=allPrs.filter(x=>!isClosedRow(x)||x.issues?.length);
   const locationText=formatLocations(allFrs,visiblePrs);
   const ownerText=formatOwners((allFrs.length?allFrs:allPrs).map(x=>x.owner))||formatOwners([...allFrs,...allPrs].map(x=>x.owner));
   return {
@@ -1344,7 +1368,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  // Include non-consistent items AND consistent items that require PO receipt status, OA, or dimension calibration.
  const detailRecords=records.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction));
  const detail=detailRecords.map(r=>{
-  const visiblePrs=r.purchase.filter(x=>x.closed!=='已关闭'||x.issues?.length);
+  const visiblePrs=r.purchase.filter(x=>!isClosedRow(x)||x.issues?.length);
   return [
    r.status,r.matchMode,r.merchandiser,r.division,r.channel,r.owner,r.poOaIds.join('\n'),r.fOaIds.join('\n'),r.displayPoIds.join('\n'),r.supplierName,
    unique(r.fulfillment.map(x=>directory?display(x.canonical,suppliers.get(x.canonical)||x.rawSupplier):x.rawSupplier)).join('、'),
@@ -1361,8 +1385,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const orderDetail=[],orderDetailSearch=[];
  for(const r of records){
   for(const x of r.purchase){
-   // Closed Kingdee POs are not shown as adjustable Kingdee order detail rows.
-   if(x.closed==='已关闭')continue;
+   // Closed or business-terminated Kingdee POs are not shown as adjustable Kingdee order detail rows.
+   if(isClosedRow(x))continue;
    const poId=x.ids[0]||x.rawOrder||'无单号';
    const hasExplicitOwn=Boolean(r.perOrder?.has(poId));
    const ownLines=r.perOrder?.get(poId)||[];
@@ -1374,7 +1398,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    orderDetail.push([
     r.status,r.matchMode,r.merchandiser,x.rawOrder,x.receiptStatus,
     x.oaIds.join('\n')||x.rawOa,r.fOaIds.join('\n'),
-    x.closed,x.bizClosed,x.stateLabel,
+    x.closed,x.bizClosed,x.bizTerminated,x.stateLabel,
     x.division,x.channel,formatOwners([x.owner]),r.supplierName,
     x.productLine,x.series,x.code,x.sku,x.name,
     x.orderQty,x.receivedQty,x.qty,x.effectiveQty,
@@ -1385,23 +1409,27 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   }
  }
 
- const stateCounts={'未关闭+正常':0,'未关闭+业务关闭':0,'已关闭+正常':0,'已关闭+业务关闭':0};
- for(const x of p)if(x.stateLabel in stateCounts)stateCounts[x.stateLabel]++;
+ const stateCounts={'未关闭+正常':0,'未关闭+业务关闭':0,'已关闭+正常':0,'已关闭+业务关闭':0,'业务终止':0};
+ for(const x of p){
+  if(isTerminatedRow(x))stateCounts['业务终止']++;
+  else if(x.stateLabel in stateCounts)stateCounts[x.stateLabel]++;
+ }
  const matchCounts={'按采购订单号':0,'按OA备货号':0,'按核心维度':0,'仅采购':0,'仅履约':0,'策备订单':0,'信息异常':0};
  for(const r of records)if(r.matchMode in matchCounts)matchCounts[r.matchMode]++;
  const dimensionWarnings=[...dimNoteCounts.entries()].map(([msg,count])=>`${msg}（共 ${count} 行）`);
  const statusCounts=Object.fromEntries(Object.keys(STATUS_ORDER).map(s=>[s,0]));
  for(const r of records)statusCounts[r.status]=(statusCounts[r.status]||0)+1;
  const coveredFulfillmentIds=new Set(records.flatMap(r=>r.fulfillment.map(x=>x.id)));
- const coveredOpenPurchaseIds=new Set(records.flatMap(r=>r.purchase.filter(x=>x.closed==='未关闭').map(x=>x.id)));
+ const coveredOpenPurchaseIds=new Set(records.flatMap(r=>r.purchase.filter(isOpenRow).map(x=>x.id)));
  return {
   summary,detail,orderDetail,summarySearch,detailSearch,orderDetailSearch,records,summaryRecords,choices,
   directoryWarnings:catalog.warnings,dimensionWarnings,
   purchaseRows:p,fulfillmentRows:f,
   stats:{
    purchase:p.length,
-   open:p.filter(r=>r.closed==='未关闭').length,
-   closed:p.filter(r=>r.closed==='已关闭').length,
+   open:p.filter(isOpenRow).length,
+   closed:p.filter(isClosedRow).length,
+   terminated:p.filter(isTerminatedRow).length,
    coveredFulfillmentRows:coveredFulfillmentIds.size,
    coveredOpenPurchaseRows:coveredOpenPurchaseIds.size,
    stateCounts,matchCounts,

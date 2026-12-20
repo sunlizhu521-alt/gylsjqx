@@ -25,7 +25,7 @@ const FILTER_KEYS=[
  {key:'supplier',id:'filterSupplier',label:'全部供应商'},
  {key:'productLine',id:'filterProductLine',label:'全部销售产品线'},
  {key:'series',id:'filterSeries',label:'全部销售系列'},
- {key:'state',id:'filterState',label:'全部金蝶四态',wrap:'filterStateWrap'},
+ {key:'state',id:'filterState',label:'全部金蝶状态',wrap:'filterStateWrap'},
  {key:'owner',id:'filterOwner',label:'全部运营',wrap:'filterOwnerWrap'}
 ];
 let result=null,busy=false,decisions={},page=0;
@@ -63,7 +63,7 @@ function buildRowKeys(view,cfg){
  const keyCols=(view==='detail'
   ?['匹配基准','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','物料编码','来源位置']
   :view==='orderDetail'
-   ?['单据编号','物料编码','关闭状态','业务关闭','来源位置']
+   ?['单据编号','物料编码','关闭状态','业务关闭','业务终止','来源位置']
    :['事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','物料编码','来源位置']
  ).map(n=>colIndex(cfg.headers,n)).filter(i=>i!==undefined);
  const seen=new Map();
@@ -106,9 +106,9 @@ function viewConfig(view){
    cols:{
     status:colIndex(h,'基准核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),
-    productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
+    productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶状态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
    },
-   searchCols:['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','业务终止','金蝶状态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  const h=C.SUMMARY;
@@ -126,6 +126,7 @@ function viewConfig(view){
 function classifyPoCal(raw){
  if(!raw)return [EMPTY_TOKEN];
  if(raw.includes('未关闭待关单'))return ['已入库完毕（未关闭待关单）'];
+ if(raw.includes('业务终止'))return ['已终止（业务终止）'];
  if(raw.includes('已关闭'))return ['已入库完毕（已关闭）'];
  if(raw.includes('剩余入库空'))return ['剩余入库空（不处理）'];
  if(raw.includes('在途'))return ['在途未完'];
@@ -345,9 +346,9 @@ function calculate(){
   for(const text of result.dimensionWarnings){const li=document.createElement('li');li.textContent=text;$('dimensionWarnings').append(li);}
   $('dimensionWarningPanel').hidden=!result.dimensionWarnings.length;
   const s=result.stats,sc=s.stateCounts||{},mc=s.matchCounts||{};
-  const stateSummary=`四态：未关闭+正常 ${sc['未关闭+正常']||0}，未关闭+业务关闭 ${sc['未关闭+业务关闭']||0}，已关闭+正常 ${sc['已关闭+正常']||0}，已关闭+业务关闭 ${sc['已关闭+业务关闭']||0}`;
+  const stateSummary=`状态：未关闭+正常 ${sc['未关闭+正常']||0}，未关闭+业务关闭 ${sc['未关闭+业务关闭']||0}，已关闭+正常 ${sc['已关闭+正常']||0}，已关闭+业务关闭 ${sc['已关闭+业务关闭']||0}，业务终止 ${sc['业务终止']||0}`;
   const matchSummary=`匹配基准：按采购订单号 ${mc['按采购订单号']||0}，按OA备货号 ${mc['按OA备货号']||0}；单号待校准 ${s.poCalibrationCount||0}，OA待校准 ${s.oaCalibrationCount||0}`;
-  $('counts').textContent=`采购 ${s.purchase} 条（未关闭 ${s.open}，已关闭 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；${matchSummary}；共 ${s.totalGroups} 组（一致 ${s.matched}，数量差异 ${s.diffCount}，单号有误 ${s.wrongPoCount||0}，OA号不一致 ${s.oaMismatchCount||0}，委外订单 ${s.outsourceOrderCount||0}，策备订单 ${s.reserveOrderCount||0}，信息异常 ${s.errorCount||0}，涉及未关闭金蝶订单明细 ${s.orderDetailCount} 条）。`;
+  $('counts').textContent=`采购 ${s.purchase} 条（在途未关闭 ${s.open}，已关闭/终止 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；${matchSummary}；共 ${s.totalGroups} 组（一致 ${s.matched}，数量差异 ${s.diffCount}，单号有误 ${s.wrongPoCount||0}，OA号不一致 ${s.oaMismatchCount||0}，委外订单 ${s.outsourceOrderCount||0}，策备订单 ${s.reserveOrderCount||0}，信息异常 ${s.errorCount||0}，涉及未关闭未终止金蝶订单明细 ${s.orderDetailCount} 条）。`;
   $('result').hidden=false;choices();table();$('status').textContent='核对完成，可直接在线筛选按单调整金蝶或下载结果（核对结果分为一致、数量差异、单号有误、OA号不一致、委外订单、策备订单、信息异常七类）。';
  }catch(e){clearResult();$('status').textContent='核对失败：'+e.message;}
  controls();

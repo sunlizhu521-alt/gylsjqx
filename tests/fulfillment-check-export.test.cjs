@@ -5,7 +5,7 @@ const result={
  canExport:true,
  summary:[['数量差异','徐英','国内事业部','国内事业部','运营甲','MDST-OA1','CGDD1','甲','护理线','系列A','001','SKU1','名称1',0.3,0.5,0.2,'1. CGDD1-001-剩余入库0.3 → 原采购订单变更（原采购订单数量由10调整到10.2）','','订单履约表｜徐英｜第2行\n采购订单表｜采购｜第2行']],
  detail:[['数量差异','按采购订单号','徐英','国内事业部','国内事业部','运营甲','MDST-OA1','MDST-OA1','CGDD1','甲','甲','护理线','系列A','001','SKU1','名称1','CGDD1（未关闭+正常）',0.3,0.5,0.2,'采购订单表｜采购｜第2行','订单履约表｜徐英｜第2行','按采购订单号','1. CGDD1-001-剩余入库0.3 → 原采购订单变更（原采购订单数量由10调整到10.2）','','订单履约表｜徐英｜第2行\n采购订单表｜采购｜第2行']],
- orderDetail:[['数量差异','按采购订单号','徐英','CGDD1','在途未完（剩0.3）','MDST-OA1','MDST-OA1','未关闭','正常','未关闭+正常','国内事业部','国内事业部','运营甲','甲','护理线','系列A','001','SKU1','名称1',10,9.7,0.3,0.3,0.5,0.2,'CGDD1-001-剩余入库0.3-添加0.2（调整到0.5）','','订单履约表｜徐英｜第2行\n采购订单表｜采购｜第2行']]
+ orderDetail:[['数量差异','按采购订单号','徐英','CGDD1','在途未完（剩0.3）','MDST-OA1','MDST-OA1','未关闭','正常','正常','未关闭+正常','国内事业部','国内事业部','运营甲','甲','护理线','系列A','001','SKU1','名称1',10,9.7,0.3,0.3,0.5,0.2,'CGDD1-001-剩余入库0.3-添加0.2（调整到0.5）','','订单履约表｜徐英｜第2行\n采购订单表｜采购｜第2行']]
 };
 const section=(xml,n)=>(xml.match(new RegExp('<'+n+'\\b[^>]*>([\\s\\S]*?)</'+n+'>'))||[])[1]||'';
 
@@ -32,7 +32,7 @@ test('三张结果表先于全部原表；原母包非元数据部分逐字保�
  assert.equal(read.Sheets.汇总.A1.s.fgColor.rgb,'315B9D');
  assert.equal(read.Sheets.汇总['!autofilter'].ref,'A1:S2');
  assert.equal(read.Sheets.差异明细['!autofilter'].ref,'A1:Z2');
- assert.equal(read.Sheets.金蝶订单明细['!autofilter'].ref,'A1:AB2');
+ assert.equal(read.Sheets.金蝶订单明细['!autofilter'].ref,'A1:AC2');
  const styles=await z.file('xl/styles.xml').async('string'),original=await source.file('xl/styles.xml').async('string');
  for(const name of ['fonts','fills','borders','cellXfs'])assert(section(styles,name).startsWith(section(original,name)),name);
  const types=await z.file('[Content_Types].xml').async('string'),parts=[...types.matchAll(/PartName="([^"]+)"/g)].map(m=>m[1]);

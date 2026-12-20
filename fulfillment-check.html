@@ -22,23 +22,24 @@
 </div>
 <div class="actions"><button id="download" disabled>下载核对结果</button><p id="status" role="status" aria-live="polite">正在加载工具…</p></div>
 <div id="kingdeeStateRules" class="state-card" aria-label="金蝶采购订单状态组合与数量关系">
-<p class="state-card-title">金蝶采购订单状态组合与数量关系（关闭状态：未关闭／已关闭；业务关闭：正常／业务关闭）</p>
+<p class="state-card-title">金蝶采购订单状态组合与数量关系（关闭状态：未关闭／已关闭；业务关闭：正常／业务关闭；业务终止：正常／业务终止）</p>
 <ul>
-<li><strong>未关闭 + 业务关闭</strong>：采购数量 ＝ 订单数量，累计入库数量 ＝ 交付数量，<strong>剩余入库数量 ＝ 未交付数量</strong></li>
-<li><strong>未关闭 + 正常</strong>：采购数量 ＝ 订单数量，累计入库数量 ＝ 交付数量，<strong>剩余入库数量 ＝ 未交付数量</strong></li>
-<li><strong>已关闭 + 正常</strong>：采购数量 ≠ 订单数量，累计入库数量 ＝ 订单数量 ＝ 交付数量，<strong>未交付数量 ＝ 0</strong>（有效剩余入库按 0 计）</li>
-<li><strong>已关闭 + 业务关闭</strong>：采购数量 ＝ 订单数量，累计入库数量 ＝ 交付数量，<strong>未交付数量 ＝ 0</strong>（有效剩余入库按 0 计）</li>
+<li><strong>未关闭 + 业务关闭 + 正常（未终止）</strong>：采购数量 ＝ 订单数量，累计入库数量 ＝ 交付数量，<strong>剩余入库数量 ＝ 未交付数量</strong></li>
+<li><strong>未关闭 + 正常 + 正常（未终止）</strong>：采购数量 ＝ 订单数量，累计入库数量 ＝ 交付数量，<strong>剩余入库数量 ＝ 未交付数量</strong></li>
+<li><strong>已关闭 + 正常 + 正常（未终止）</strong>：采购数量 ≠ 订单数量，累计入库数量 ＝ 订单数量 ＝ 交付数量，<strong>未交付数量 ＝ 0</strong>（有效剩余入库按 0 计）</li>
+<li><strong>已关闭 + 业务关闭 + 正常（未终止）</strong>：采购数量 ＝ 订单数量，累计入库数量 ＝ 交付数量，<strong>未交付数量 ＝ 0</strong>（有效剩余入库按 0 计）</li>
+<li><strong>业务终止 ＝ 业务终止</strong>（无论关闭状态／业务关闭）：<strong>未交付数量 ＝ 0</strong>（视同已完结，不参与在途剩余入库计算与调单）</li>
 </ul>
 <p class="state-tip">说明：依据上述状态组合与数量关系，勾选下方「只要金蝶剩余入库非0且非空」即可只保留有效剩余入库数量非 0 且非空白的记录。</p>
 </div>
-<details><summary>查看核对与金蝶四态规则</summary><ul>
+<details><summary>查看核对与金蝶状态规则</summary><ul>
 <li>只比较徐英、操思敏、邢芳芳、李奇的工作表（兼容人员名后日期），自动跳过孙立柱、大合同、策备物料等其他工作表。</li>
 <li>核心目标：以订单履约表的「事业部＋销售分渠道＋OA号＋供应商＋物料编码」未交付数量为准，校准并调整金蝶采购订单单据。</li>
 <li>同一采购单同一物料按 OA 分别列出差额，再合计计算调单数量。差额相抵时保留各 OA 的差异，采购总量不变。未交付数量空白或异常时，先核实数量，暂不调整该物料。供应商名称冲突会在差异明细中提示双方名称。</li>
 <li>调单匹配基准：同供应商与物料编码下，优先按「采购订单号」匹配（多单号合并单元格自动拆号核查，未查到的老单不阻塞有效单比对）；无采购订单号时自动改按「OA备货流程号」（兼容邢芳芳的 QA备货流程号）匹配；若履约采购订单号填错在金蝶查不到但同 OA 查到未占用金蝶单号，自动按 OA 关联比对并标为「单号有误」强提醒修正履约单号。核对结果分为「一致」、「数量差异」（仅真正存在数量差异的记录）、「单号有误」（数量一致但履约采购订单号填错）、「OA号不一致」（数量一致但双方 OA 备货流程号不一致／缺漏，仅做提示）、「委外订单」（康之源的数量差异）、「策备订单」（销售分渠道为大合同且无具体物料编码）与「信息异常」（仅脏数据）七类，金蝶已关闭单据不作为待调单体现。</li>
 <li>多单入库完结与 OA 号双校准：① 拆分合并单元格内的多个采购订单号，逐单标明「已入库完毕（已关闭）」「已入库完毕（未关闭待关单，剩余=0）」「在途未完（剩余数量）」；② 逐集合比对金蝶 OA 号与履约运营备货 OA 号，标出「OA号一致／金蝶缺OA号／履约缺OA号／OA号不一致」。即使数量一致，存在单号或 OA 待校准项也会纳入差异明细。</li>
 <li>调整金蝶原则与格式（按 1、2、3 分条展示，先给【采购订单号】整单方案，再逐物料行写明变更）：① 履约数量＞金蝶剩余入库时，原采购订单变更增加采购数量；② 履约数量＜金蝶剩余入库（含归 0）时，统一「下推金蝶变更单」，写明原采购数量由 X 改为 Y、剩余入库数量为 Z，原采购订单号保留不变（仅剩余归 0 的单号在履约表建议删除）；③ 剩余入库空统一提示「剩余入库空，不处理」，金蝶与履约均为 0 时免调整。</li>
-<li>金蝶四态口径（关闭状态：未关闭／已关闭；业务关闭：正常／业务关闭）：① 未关闭＋正常：采购数量＝订单数量、累计入库＝交付数量、剩余入库＝未交付数量；② 未关闭＋业务关闭：采购数量＝订单数量、累计入库＝交付数量、剩余入库＝未交付数量；③ 已关闭＋正常：采购数量≠订单数量、累计入库＝订单数量＝交付数量、未交付数量＝0；④ 已关闭＋业务关闭：采购数量＝订单数量、累计入库＝交付数量、未交付数量＝0。</li>
+<li>金蝶状态口径（关闭状态：未关闭／已关闭；业务关闭：正常／业务关闭；业务终止：正常／业务终止）：① 只要业务终止＝业务终止，无论关闭状态／业务关闭，未交付数量一律＝0，视同已完结不参与在途调单；② 业务终止＝正常时按四态计：未关闭＋正常与未关闭＋业务关闭取剩余入库＝未交付数量，已关闭＋正常与已关闭＋业务关闭未交付数量均＝0。</li>
 <li>事业部、销售分渠道与商品维度：履约表优先读现成列，上传／缓存花名册与销售分渠道维度表后按「运营」统一映射两边归属；商品维度表按物料编码匹配「销售产品线」与「销售系列」；供应商名录按全称与简称对应，同简称不合并。</li>
 <li>网页「核对结果」支持多维度双向联动筛选与单号／OA号实时搜索，可免下载直接照单调整金蝶；采购订单、订单履约表及四张参考维度表均自动缓存于本机浏览器，刷新自动恢复，需要更新时重新上传覆盖即可。下载结果包含「汇总、差异明细、金蝶订单明细、采购原表、履约全部原表」，保真保留原表，普通数值以整数格式 0 显示。</li>
 </ul></details>
@@ -60,7 +61,7 @@
 <div class="field"><label for="filterSupplier">供应商</label><select id="filterSupplier"></select></div>
 <div class="field"><label for="filterProductLine">销售产品线</label><select id="filterProductLine"></select></div>
 <div class="field"><label for="filterSeries">销售系列</label><select id="filterSeries"></select></div>
-<div class="field" id="filterStateWrap" hidden><label for="filterState">金蝶四态</label><select id="filterState"></select></div>
+<div class="field" id="filterStateWrap" hidden><label for="filterState">金蝶状态</label><select id="filterState"></select></div>
 <div class="field" id="filterOwnerWrap" hidden><label for="filterOwner">运营</label><select id="filterOwner"></select></div>
 </div>
 <div class="filter-bar"><div class="filter-bar-left"><label class="filter-toggle"><input id="filterNonZeroPo" type="checkbox"> 只要金蝶剩余入库非0且非空</label><label class="filter-toggle"><input id="filterOnlyDiff" type="checkbox"> 只看需处理（数量差异／单号有误／OA号不一致／信息异常）</label><label class="filter-toggle"><input id="filterShowAdjusted" type="checkbox"> <span id="filterShowAdjustedLabel">显示已调整（0）</span></label><button id="filterReset" class="secondary" type="button">清空筛选</button></div><p id="filterSummary" class="filter-summary"></p></div>
