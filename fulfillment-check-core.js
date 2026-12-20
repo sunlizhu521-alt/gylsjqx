@@ -478,7 +478,10 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    }else if(e.rem===0){
     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-调整到0（履约无记录，建议金蝶关闭）`,0);
    }else if(e.rem!==null){
-    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-调整到0（仅调剩余入库，履约无记录，建议关闭）${e.bizNote}`,0);
+    const changeText=e.orderQty!==null
+     ?`原采购数量${e.orderQty}改为${sum([e.orderQty,-e.rem])}，剩余入库数量为0（履约无记录${e.bizNote}）`
+     :`原采购数量减少${e.rem}，剩余入库数量为0（履约无记录${e.bizNote}）`;
+    addOrderLine(e.poId,`${e.poId}-${itemCode}-${changeText}`,0);
     addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-核实是否漏记（金蝶剩余入库${e.rem}）`);
    }
   }
@@ -527,16 +530,18 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
     addOrderLine(targetEntry.poId,`${targetEntry.poId}-${itemCode}-${fmtAdd(targetEntry.rem??0,diff,targetEntry.orderQty,next,targetEntry.bizNote)}`,next);
    }
   }else if(diff<0){
-   // Principles 2 & 3: fulfillment < Kingdee remaining => reduce ONLY remaining receipt qty down to fulfillment qty; for multiple POs deduct from earliest PO first.
+   // Principles 2 & 3: fulfillment < Kingdee remaining => push Kingdee PO change order to adjust order quantity down; deduct from earliest PO first.
+   const fmtReduce=(cut,orderQty,next,bizNote)=>orderQty!==null
+    ?`原采购数量${orderQty}改为${sum([orderQty,-cut])}，剩余入库数量为${next}${bizNote}`
+    :`原采购数量减少${cut}，剩余入库数量为${next}${bizNote}`;
    let toReduce=Math.abs(diff);
    for(const e of activeOpen){
     const cut=Math.min(e.rem,toReduce);
     const next=sum([e.rem,-cut]);
     toReduce=sum([toReduce,-cut]);
     if(cut>0){
-     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-调整到${next}（仅调剩余入库，不改采购和入库数量）${e.bizNote}`,next);
+     addOrderLine(e.poId,`${e.poId}-${itemCode}-${fmtReduce(cut,e.orderQty,next,e.bizNote)}`,next);
      if(next===0)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
-     else addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-更新为新增采购订单号`);
     }else{
      addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-调整到${e.rem}（保持不变）`,e.rem);
     }
@@ -803,76 +808,45 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const noFulfillOpen=items.filter(i=>i.onlyPurchase&&i.rem!==null&&i.rem>0);
   const blankItems=items.filter(i=>i.isBlankOnly);
   const hasReduced=reducedKeep.length>0||reducedZero.length>0;
-  let mode='none',planText='',rebuildCodes=new Set(),wholeClose=false;
-  const fmtList=arr=>arr.map(x=>`${x.code}数量${x.newQty}`).join('、');
+  let mode='none',planText='';
   if(hasReduced){
-   if(!consistentKeep.length&&!addedItems.length){
-    // Rule 2: no other material has matched fulfillment qty => close the whole PO.
-    wholeClose=true;
-    if(reducedKeep.length){
-     mode='whole-close-rebuild';
-     rebuildCodes=new Set(reducedKeep.map(x=>x.code));
-     planText=`整单关闭${poId}，新建采购订单（${fmtList(reducedKeep)}）`;
-    }else{
-     mode='whole-close-only';
-     planText=`整单关闭${poId}（无保留数量，无需新建采购订单）`;
-    }
-   }else if(consistentKeep.length&&!addedItems.length){
-    // Rule 1: other materials have matched consistent fulfillment qty => row-close only the reduced/zero line(s).
-    mode='row-close-partial';
-    rebuildCodes=new Set(reducedKeep.map(x=>x.code));
-    planText=reducedKeep.length
-     ?`行关闭${poId}中调少／归0物料行并新建采购订单（${fmtList(reducedKeep)}）；同单其他一致物料保留原单不动`
-     :`仅行关闭${poId}中归0物料行，同单其他一致物料保留原单不动`;
-   }else if(!consistentKeep.length&&addedItems.length){
-    // Rule 3a: other materials also have qty mismatch and no consistent rows to keep => close whole PO and rebuild all needed items together.
-    wholeClose=true;
-    mode='whole-close-rebuild-all';
-    const merged=[...reducedKeep,...addedItems];
-    rebuildCodes=new Set(merged.map(x=>x.code));
-    planText=`整单关闭${poId}并合并新建采购订单（${fmtList(merged)}）`;
-   }else{
-    // Rule 3b: mixed consistent rows + reduced rows + added rows => whole-PO coordinated plan.
-    mode='whole-coordinated';
-    rebuildCodes=new Set(reducedKeep.map(x=>x.code));
-    planText=`整单统筹调整${poId}：行关闭调少／归0行`+(reducedKeep.length?`并新建采购订单（${fmtList(reducedKeep)}）`:'')+`，调大行在原单添加差额，其余一致行保留原单不动`;
-   }
+   mode='change-order';
+   planText='下推金蝶变更单';
   }else if(addedItems.length){
    mode='add-only';
    planText=`无需关闭，在原单${poId}添加对应物料差异数量`;
   }else if(noFulfillOpen.length&&!consistentKeep.length){
-   mode='po-only-close';
-   wholeClose=true;
-   planText=`整单无履约对应数量，核实后整单关闭${poId}`;
+   mode='po-only-change';
+   planText='下推金蝶变更单';
   }else if(blankItems.length&&!consistentKeep.length&&!noFulfillOpen.length){
    mode='blank-only';
    planText=`剩余入库空，不处理`;
   }
-  poPlanSummary.set(poId,{items,reducedKeep,reducedZero,addedItems,consistentKeep,noFulfillOpen,blankItems,hasReduced,mode,planText,rebuildCodes,wholeClose});
+  poPlanSummary.set(poId,{items,reducedKeep,reducedZero,addedItems,consistentKeep,noFulfillOpen,blankItems,hasReduced,mode,planText});
  }
  const formatPoLine=(poId,item,info,isSelf)=>{
   const tag=isSelf?'（本行）':'（同单）';
   const bizNote=item.bizClosed?'，已业务关闭需先取消':'';
   if(item.isBlankOnly)return `  · ${item.code}${tag}：剩余入库空，不处理`;
   if(item.onlyPurchase){
-   if(item.rem===0)return `  · ${item.code}${tag}：剩余入库0，履约无对应数量（关闭）`;
-   if(item.rem>0)return info.wholeClose
-    ?`  · ${item.code}${tag}：剩余入库${item.rem}，履约无对应数量（随整单关闭；如仍需收货请一并建入新单）`
-    :`  · ${item.code}${tag}：剩余入库${item.rem}，履约无对应数量（核实后行关闭）`;
+   if(item.rem===0)return `  · ${item.code}${tag}：剩余入库0，履约无对应数量（无需变更）`;
+   if(item.rem>0){
+    if(item.orderQty!==null)return `  · ${item.code}${tag}：原采购数量${item.orderQty}改为${sum([item.orderQty,-item.rem])}，剩余入库数量为0（履约无对应数量${bizNote}）`;
+    return `  · ${item.code}${tag}：原采购数量减少${item.rem}，剩余入库数量为0（履约无对应数量${bizNote}）`;
+   }
    return '';
   }
   if(item.reduced){
-   if(item.newQty===0)return `  · ${item.code}${tag}：剩余入库${item.rem} → 调整到0（${info.wholeClose?'随整单关闭':'行关闭本行'}${bizNote}）`;
-   return `  · ${item.code}${tag}：剩余入库${item.rem} → 调整到${item.newQty}（${info.wholeClose?'随整单关闭':'行关闭本行'}，新建采购订单数量${item.newQty}${bizNote}）`;
+   const cut=sum([item.rem,-item.newQty]);
+   if(item.orderQty!==null)return `  · ${item.code}${tag}：原采购数量${item.orderQty}改为${sum([item.orderQty,-cut])}，剩余入库数量为${item.newQty}${bizNote}`;
+   return `  · ${item.code}${tag}：原采购数量减少${cut}，剩余入库数量为${item.newQty}${bizNote}`;
   }
   if(item.rem!==null&&item.newQty!==null&&item.newQty>item.rem){
    const add=sum([item.newQty,-item.rem]);
-   if(info.wholeClose&&info.rebuildCodes.has(item.code))return `  · ${item.code}${tag}：剩余入库${item.rem} → 调整到${item.newQty}（随整单关闭，合并新建数量${item.newQty}，含添加${add}${bizNote}）`;
    if(item.orderQty!==null)return `  · ${item.code}${tag}：剩余入库${item.rem} → 原采购订单变更（原采购订单数量由${item.orderQty}调整到${sum([item.orderQty,add])}${bizNote}）`;
    return `  · ${item.code}${tag}：剩余入库${item.rem} → 原采购订单变更（原采购订单数量增加${add}，总剩余入库到${item.newQty}${bizNote}）`;
   }
   if(item.rem!==null&&item.rem>0){
-   if(info.wholeClose)return `  · ${item.code}${tag}：剩余入库${item.rem}，履约一致${item.rem}（随整单关闭转入新单，新建${item.rem}）`;
    return `  · ${item.code}${tag}：剩余入库${item.rem}，履约一致${item.rem}（保留原单不动）`;
   }
   return '';
@@ -906,18 +880,11 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     r.perOrder.set(poId,unique(block));
     groupedLines.push(...unique(block));
     updatedAny=true;
-    // Sync fulfillment action accurately: only rows that actually move to a new PO need "更新为新增采购订单号".
-    if(r.fulfillment.length){
-     if(info.rebuildCodes.has(item.code)){
-      const fl=`${poId}-${item.code}-更新为新增采购订单号`;
-      if(!ownFLines.includes(fl))ownFLines.push(fl);
-      if(!fLines.includes(fl))fLines.push(fl);
-      if(r.status==='一致')r.needsCalibration=true;
-     }else if(item.reduced&&item.newQty===0){
-      const fl=`${poId}-${item.code}-删除`;
-      if(!ownFLines.includes(fl))ownFLines.push(fl);
-      if(!fLines.includes(fl))fLines.push(fl);
-     }
+    // Sync fulfillment action accurately: only rows reduced to 0 need PO removal; changed POs keep the original PO number.
+    if(r.fulfillment.length&&item.reduced&&item.newQty===0){
+     const fl=`${poId}-${item.code}-删除`;
+     if(!ownFLines.includes(fl))ownFLines.push(fl);
+     if(!fLines.includes(fl))fLines.push(fl);
     }
     r.perOrderFulfillment.set(poId,unique(ownFLines));
    }else{
