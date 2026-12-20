@@ -4,7 +4,7 @@ const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
 const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','运营','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶剩余入库数量','履约未交付数量','差额','建议金蝶更新动作','建议履约表动作','来源位置'];
 const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','运营','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','金蝶剩余入库数量','履约未交付数量','差额','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'];
 const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','调整金蝶建议','建议履约表动作','来源位置'];
-const STATUS_ORDER={'信息异常':0,'数量差异':1,'策备订单':2,'一致':3};
+const STATUS_ORDER={'信息异常':0,'数量差异':1,'OA号不一致':2,'策备订单':3,'一致':4};
 const STATE_RULES={
  '未关闭+正常':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
  '未关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
@@ -729,6 +729,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const hasExtraRemovablePo=(allCandidatePoIds.length>1&&(closedPrs.length>0||blankOpenPrs.length>0))||(allCandidatePoIds.length>1&&numericOpenPrs.some(x=>x.effectiveQty===0));
   const fiveDimConsistent=matchMode==='按采购订单号'&&!missingPoIds.length&&!missingOaIds.length&&!hasExtraRemovablePo&&!divMismatch&&!chMismatch&&!oaCal.needsCheck;
 
+  const zeroDiffStatus=oaCal.needsCheck?'OA号不一致':'一致';
   const bothZero=!dataIssues.length&&!overlap&&candidates.length>0&&pq===0&&fq===0;
   const isReserveOrder=[...rows,...candidates].some(isBigContractChannel);
   let planKind,status,difference=null;
@@ -743,15 +744,15 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   }else if(!candidates.length){
    planKind='仅履约';status='数量差异';
   }else if(allBlankOpen){
-   if(fq===0){planKind='一致';difference=0;status=fiveDimConsistent&&!bizNotes.length?'一致':'数量差异';}
+   if(fq===0){planKind='一致';difference=0;status=zeroDiffStatus;}
    else{planKind='剩余入库空';status='数量差异';difference=null;}
   }else if(!numericOpenPrs.length&&closedPrs.length){
    difference=fq===0?0:fq;
-   if(fq===0){planKind='一致';status=fiveDimConsistent&&!bizNotes.length?'一致':'数量差异';}
+   if(fq===0){planKind='一致';status=zeroDiffStatus;}
    else{planKind='已关闭补单';status='数量差异';}
   }else{
    difference=sum([fq,-pq]);
-   if(difference===0){planKind='一致';status=fiveDimConsistent&&!bizNotes.length?'一致':'数量差异';}
+   if(difference===0){planKind='一致';status=zeroDiffStatus;}
    else{planKind='数量差异';status='数量差异';}
   }
   const effectiveMatchMode=planKind==='仅履约'?'仅履约':(planKind==='策备订单'?'策备订单':(planKind==='信息异常'&&matchMode==='信息异常'?'信息异常':matchMode));
@@ -1118,8 +1119,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   r.status,r.merchandiser,r.division,r.channel,r.owner,(r.oaKey?r.oaKey.split('＋'):r.oaIds).join('\n'),r.poIds.join('\n'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
   r.pqty,r.fqty,r.difference,r.action,r.fulfillmentAction,r.location
  ]);
- // Include non-consistent items AND consistent items that require PO receipt status or OA calibration.
- const detail=records.filter(r=>r.status!=='一致'||r.needsCalibration).map(r=>{
+ // Include non-consistent items AND consistent items that require PO receipt status, OA, or dimension calibration.
+ const detail=records.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction)).map(r=>{
   const visiblePrs=r.purchase.filter(x=>x.closed!=='已关闭'||x.issues?.length);
   return [
    r.status,r.matchMode,r.merchandiser,r.division,r.channel,r.owner,r.poOaIds.join('\n'),r.fOaIds.join('\n'),r.poIds.join('\n'),r.supplierName,
@@ -1183,6 +1184,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    poCalibrationCount:records.filter(r=>r.poCal.needsCheck).length,
    oaCalibrationCount:records.filter(r=>r.oaCal.needsCheck).length,
    diffCount:statusCounts['数量差异'],
+   oaMismatchCount:statusCounts['OA号不一致'],
    reserveOrderCount:statusCounts['策备订单'],
    errorCount:statusCounts['信息异常'],
    closedAnomalyCount:0,

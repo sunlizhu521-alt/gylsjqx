@@ -93,7 +93,8 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
    po('CGDD011660',15,'甲有限公司','1015010088','未关闭','正常')],
   [fu('CGDD004824+CGDD010983+CGDD011660',15,'甲','1015010088')]
  );
- assert.equal(tri.records[0].status,'数量差异');
+ assert.equal(tri.records[0].status,'一致');
+ assert.equal(tri.records[0].difference,0);
  assert.deepEqual(tri.records[0].poIds,['CGDD010983','CGDD011660']);
  assert.deepEqual(tri.records[0].fulfillmentAction.split('\n'),[
   '1. 删除采购订单号：CGDD004824、CGDD010983',
@@ -104,7 +105,7 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
   [po('CGDD014570',10,'甲有限公司','1015010099','未关闭','正常')],
   [fu('CGDD014570+CGDD014510',10,'甲','1015010099')]
  );
- assert.equal(partial.records[0].status,'数量差异');
+ assert.equal(partial.records[0].status,'一致');
  assert.equal(partial.records[0].difference,0);
  assert.match(partial.records[0].action,/金蝶未查到采购订单号：CGDD014510/);
  assert.deepEqual(partial.records[0].fulfillmentAction.split('\n'),[
@@ -131,7 +132,7 @@ test('整单方案统一为下推金蝶变更单：调少／归0／同单多物�
  const rec110=r1.records.find(x=>x.code==='1015010110');
  const rec065=r1.records.find(x=>x.code==='1015010065');
  const rec999=r1.records.find(x=>x.code==='1015010999');
- assert.equal(rec110.status,'数量差异');
+ assert.equal(rec110.status,'一致');
  assert.equal(rec110.difference,0);
  // 每张采购订单的整单方案只保留在唯一主承载行（优先调少／需变更行）：CGDD013725 留在 1015010065，CGDD012015 留在 1015010999，1015010110 不重复建议金蝶更新动作
  assert.deepEqual(rec065.action.split('\n'),[
@@ -222,7 +223,7 @@ test('多采购订单号合并在一个单元格：逐单校准已入库完毕�
  );
  assert.equal(r.records.length,1);
  const rec=r.records[0];
- assert.equal(rec.status,'数量差异');
+ assert.equal(rec.status,'一致');
  assert.equal(rec.difference,0);
  assert.equal(rec.poCal.category,'含未关闭待关单');
  assert.equal(rec.needsCalibration,true);
@@ -250,11 +251,22 @@ test('OA号校准：精准识别OA号一致、金蝶缺OA号、履约缺OA号与
  );
  const byCode=code=>r.records.find(x=>x.code===code);
  assert.equal(byCode('001').status,'一致');assert.equal(byCode('001').oaCal.category,'OA号一致');assert.equal(byCode('001').needsCalibration,false);
- assert.equal(byCode('002').status,'数量差异');assert.equal(byCode('002').oaCal.category,'金蝶缺OA号');assert.match(byCode('002').oaCal.text,/MDST-WCBH20260101002/);assert.match(byCode('002').action,/金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20260101002，建议金蝶补填）/);
- assert.equal(byCode('003').status,'数量差异');assert.equal(byCode('003').oaCal.category,'履约缺OA号');assert.match(byCode('003').oaCal.text,/MDST-WCBH20260101003/);
- assert.equal(byCode('004').status,'数量差异');assert.equal(byCode('004').oaCal.category,'OA号不一致');assert.match(byCode('004').oaCal.text,/履约多出\[MDST-WCBH20260101004\]/);assert.match(byCode('004').oaCal.text,/金蝶多出\[MDST-WCBH20260101099\]/);
+ assert.equal(byCode('002').status,'OA号不一致');assert.equal(byCode('002').oaCal.category,'金蝶缺OA号');assert.match(byCode('002').oaCal.text,/MDST-WCBH20260101002/);assert.match(byCode('002').action,/金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20260101002，建议金蝶补填）/);
+ assert.equal(byCode('003').status,'OA号不一致');assert.equal(byCode('003').oaCal.category,'履约缺OA号');assert.match(byCode('003').oaCal.text,/MDST-WCBH20260101003/);
+ assert.equal(byCode('004').status,'OA号不一致');assert.equal(byCode('004').oaCal.category,'OA号不一致');assert.match(byCode('004').oaCal.text,/履约多出\[MDST-WCBH20260101004\]/);assert.match(byCode('004').oaCal.text,/金蝶多出\[MDST-WCBH20260101099\]/);
  assert.equal(r.stats.oaCalibrationCount,3);
+ assert.equal(r.stats.oaMismatchCount,3);
+ assert.equal(r.stats.diffCount,0,'数量一致的 OA 不一致记录不归入数量差异');
  assert.equal(r.detail.length,3,'OA待校准项均进入差异明细');
+ // 履约表 OA 备货流程号多于金蝶 OA 号（如多出 MDST-GYLTB20260907235）且数量一致 => 归为「OA号不一致」仅提示，不归「数量差异」
+ const extraFuOa=build(
+  [po('CGDD501',20,'甲有限公司','M501','未关闭','正常','国内事业部','甲',20,0,'MDST-WCBH20260113002')],
+  [fu('CGDD501',20,'甲','M501','国内事业部','国内事业部','甲',0,'MDST-WCBH20260113002+MDST-GYLTB20260907235')]
+ );
+ assert.equal(extraFuOa.summaryRecords[0].status,'OA号不一致');
+ assert.equal(extraFuOa.stats.oaMismatchCount,1);
+ assert.equal(extraFuOa.stats.diffCount,0);
+ assert.match(extraFuOa.summaryRecords[0].action,/履约多出\[MDST-GYLTB20260907235\]/);
 });
 
 test('邢芳芳无采购订单号列时自动以QA备货流程号（OA号）为基准匹配，单号未命中时用OA反查线索',()=>{
@@ -321,13 +333,15 @@ test('商品维度表、花名册与分渠道表映射两边归属与产品线�
  assert.equal(r.records[0].channel,'海外事业一部*欧盟组');
  assert.equal(r.records[0].productLine,'护理线');
  assert.equal(r.records[0].series,'电动床系列');
- // 事业部不一致即使数量相同也不算一致，归为数量差异
+ // 数量一致仅事业部不一致时不再归入数量差异，但仍在动作与差异明细中保留事业部不一致提示
  const divDiff=build(
   [po('CGDD1',5,'甲有限公司','001','未关闭','正常','国内事业部','甲',10,5,'MDST-OA1')],
   [fu('CGDD1',5,'甲','001','海外事业一部','海外事业一部','甲',5,'MDST-OA1')]
  );
- assert.equal(divDiff.records[0].status,'数量差异');
+ assert.equal(divDiff.records[0].status,'一致');
+ assert.equal(divDiff.stats.diffCount,0);
  assert.match(divDiff.records[0].action,/事业部不一致/);
+ assert.equal(divDiff.detail.length,1);
  const overlap=build(
   [po('CGDD1',3,'甲有限公司','001'),po('CGDD2',7,'甲有限公司','001')],
   [fu('CGDD1+CGDD2',10,'甲','001'),fu('CGDD1',3,'甲','001')]

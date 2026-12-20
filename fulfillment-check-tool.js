@@ -172,7 +172,7 @@ function matchRow(row,cfg,skipKey='',rowKey=''){
  return true;
 }
 function syncFilterOptions(cfg,rowKeys){
- const statusOrder={'信息异常':0,'数量差异':1,'策备订单':2,'一致':3};
+ const statusOrder={'信息异常':0,'数量差异':1,'OA号不一致':2,'策备订单':3,'一致':4};
  const modeOrder={'按采购订单号':0,'按OA备货号':1,'仅采购':2,'仅履约':3,'策备订单':4,'信息异常':5};
  const oaOrder={'OA号不一致':0,'金蝶缺OA号':1,'履约缺OA号':2,'仅履约有OA号':3,'仅金蝶有OA号':4,'双方均无OA号':5,'OA号一致':6};
  for(const {key,id,label,wrap} of FILTER_KEYS){
@@ -340,8 +340,8 @@ function calculate(){
   const s=result.stats,sc=s.stateCounts||{},mc=s.matchCounts||{};
   const stateSummary=`四态：未关闭+正常 ${sc['未关闭+正常']||0}，未关闭+业务关闭 ${sc['未关闭+业务关闭']||0}，已关闭+正常 ${sc['已关闭+正常']||0}，已关闭+业务关闭 ${sc['已关闭+业务关闭']||0}`;
   const matchSummary=`匹配基准：按采购订单号 ${mc['按采购订单号']||0}，按OA备货号 ${mc['按OA备货号']||0}；单号待校准 ${s.poCalibrationCount||0}，OA待校准 ${s.oaCalibrationCount||0}`;
-  $('counts').textContent=`采购 ${s.purchase} 条（未关闭 ${s.open}，已关闭 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；${matchSummary}；共 ${s.totalGroups} 组（一致 ${s.matched}，数量差异 ${s.diffCount}，策备订单 ${s.reserveOrderCount||0}，信息异常 ${s.errorCount||0}，涉及未关闭金蝶订单明细 ${s.orderDetailCount} 条）。`;
-  $('result').hidden=false;choices();table();$('status').textContent='核对完成，可直接在线筛选按单调整金蝶或下载结果（仅保留一致、数量差异、策备订单、信息异常四类结果）。';
+  $('counts').textContent=`采购 ${s.purchase} 条（未关闭 ${s.open}，已关闭 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；${matchSummary}；共 ${s.totalGroups} 组（一致 ${s.matched}，数量差异 ${s.diffCount}，OA号不一致 ${s.oaMismatchCount||0}，策备订单 ${s.reserveOrderCount||0}，信息异常 ${s.errorCount||0}，涉及未关闭金蝶订单明细 ${s.orderDetailCount} 条）。`;
+  $('result').hidden=false;choices();table();$('status').textContent='核对完成，可直接在线筛选按单调整金蝶或下载结果（核对结果分为一致、数量差异、OA号不一致、策备订单、信息异常五类）。';
  }catch(e){clearResult();$('status').textContent='核对失败：'+e.message;}
  controls();
 }

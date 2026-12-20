@@ -125,7 +125,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.doesNotMatch(await frame.locator('#preview').innerText(),/乙简称一/);
   await frame.locator('#view').selectOption('orderDetail');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 2 条金蝶订单/);
-  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(5)').allInnerTexts(),['CGDD2','CGDD4']);
+  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(5)').allInnerTexts(),['CGDD4','CGDD2']);
   await frame.locator('#filterReset').click();
   await frame.locator('#view').selectOption('summary');
 
