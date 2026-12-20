@@ -502,6 +502,19 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert.equal(rec.channel,'全球招商事业部');
   assert.equal(rec.action,'');
  }
+ // 履约表填了采购订单号但金蝶未查到／全部已关闭／带中文后缀（如 CGDD013030-待关闭）时，核对结果「金蝶订单号」列回退展示履约采购订单号，不出现空白
+ const poDisplayFallback=build(
+  [po('CGDD010810',0,'优乐步有限公司','1002030096','已关闭','业务关闭','海外事业一部','范俊',253,253,'MDST-WCBH20260306001'),
+   po('CGDD013030',50,'迈锐有限公司','1015010072','未关闭','正常','海外事业二部','钟佳燕',50,0,'MDST-WCBH20260512002')],
+  [fu('CGDD010810',10,'优乐步','1002030096','海外事业一部','海外事业一部','范俊',243,'MDST-WCBH20260306001'),
+   fu('CGDD012654',50,'优乐步','1002030113','海外事业二部','海外事业二部','钟佳燕',0,'MDST-WCBH20260512002'),
+   fu('CGDD013030-待关闭',50,'迈锐','1015010072','海外事业二部','海外事业二部','钟佳燕',0,'MDST-WCBH20260512002')]
+ );
+ const poColIdx=C.SUMMARY.indexOf('金蝶订单号'),codeColIdx=C.SUMMARY.indexOf('物料编码');
+ assert.equal(poDisplayFallback.summary.find(r=>r[codeColIdx]==='1002030096')[poColIdx],'CGDD010810','已关闭金蝶单回退显示履约采购订单号');
+ assert.equal(poDisplayFallback.summary.find(r=>r[codeColIdx]==='1002030113')[poColIdx],'CGDD012654','仅履约未查到金蝶单时回退显示履约采购订单号');
+ assert.equal(poDisplayFallback.summary.find(r=>r[codeColIdx]==='1015010072')[poColIdx],'CGDD013030','带中文备注的采购订单号应正常提取并匹配');
+ assert.equal(poDisplayFallback.records.find(r=>r.code==='1015010072').status,'一致');
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);

@@ -196,7 +196,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.equal(book.Sheets.汇总.G1.v,'金蝶订单号');
   assert.equal(book.Sheets.差异明细.A2.v,'数量差异');
   assert.equal(book.Sheets.差异明细.C2.v,'徐英');
-  assert.equal(book.Sheets.差异明细.I2?.v??'','');
+  assert.equal(book.Sheets.差异明细.I2?.v??'','CGDD3');
   assert.equal(book.Sheets.差异明细.J2.v,'乙简称一');
   for(const name of ['汇总','差异明细','金蝶订单明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'){assert.equal(cell.z,'0',name+' number format should be 0');}
   const a=await Z.loadAsync(fulfillment),b=await Z.loadAsync(first);
