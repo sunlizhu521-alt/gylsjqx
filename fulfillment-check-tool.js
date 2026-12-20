@@ -35,7 +35,9 @@ const anyBusy=()=>busy||Object.values(sources).some(slot=>slot.busy)||Object.val
 const sumNums=values=>{let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));};
 const fmtNum=v=>v===null||v===undefined||Number.isNaN(v)?'-':String(Math.round(v)===v?v:Number(v.toFixed(4)));
 const ACTION_HEADERS=new Set(['建议金蝶更新动作','调整金蝶建议','建议履约表动作']);
-const COMPACT_NOTE_HEADERS=new Set(['金蝶订单号','OA备货流程号','金蝶OA备货号','履约OA备货号','来源位置','采购来源','履约来源','单据入库状态']);
+const OA_CODE_HEADERS=new Set(['OA备货流程号','金蝶OA备货号','履约OA备货号']);
+const PO_CODE_HEADERS=new Set(['金蝶订单号']);
+const COMPACT_NOTE_HEADERS=new Set(['来源位置','采购来源','履约来源','单据入库状态']);
 const colIndex=(headers,name)=>{const i=headers.indexOf(name);return i>=0?i:undefined;};
 function viewConfig(view){
  if(view==='detail'){
@@ -45,10 +47,10 @@ function viewConfig(view){
    wrap:new Set(['金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置']),
    cols:{
     status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),
-    division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
+    division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
     series:colIndex(h,'销售系列'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
    },
-   searchCols:['核对结果','匹配基准','跟单员','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['核对结果','匹配基准','跟单员','事业部','销售分渠道','运营','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  if(view==='orderDetail'){
@@ -70,10 +72,10 @@ function viewConfig(view){
   wrap:new Set(['金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置']),
   cols:{
    status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),
-   division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
+   division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
    series:colIndex(h,'销售系列'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'建议金蝶更新动作'),fAction:colIndex(h,'建议履约表动作')
   },
-  searchCols:['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','建议金蝶更新动作','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+  searchCols:['核对结果','跟单员','事业部','销售分渠道','运营','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','建议金蝶更新动作','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
  };
 }
 function classifyPoCal(raw){
@@ -89,10 +91,10 @@ function rowValuesForKey(row,cfg,key){
  if(col===undefined)return [];
  const raw=String(row[col]??'').trim();
  if(key==='poCal')return classifyPoCal(raw);
- if(key==='merchandiser'){
+ if(key==='merchandiser'||key==='owner'){
   if(!raw)return [EMPTY_TOKEN];
-  const sheets=raw.split('、').map(s=>s.trim()).filter(Boolean);
-  return sheets.length?sheets:[EMPTY_TOKEN];
+  const parts=raw.split('、').map(s=>s.trim()).filter(Boolean);
+  return parts.length?parts:[EMPTY_TOKEN];
  }
  return [raw||EMPTY_TOKEN];
 }
@@ -200,7 +202,12 @@ function table(){
  const {headers,wrap}=cfg;
  const pages=Math.max(1,Math.ceil(filtered.length/100));page=Math.max(0,Math.min(page,pages-1));
  const table=document.createElement('table'),head=table.createTHead().insertRow(),body=table.createTBody();
- for(const label of headers){const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);}
+ for(const label of headers){
+  const th=document.createElement('th');th.scope='col';th.textContent=label;
+  if(OA_CODE_HEADERS.has(label))th.className='oa-col';
+  else if(PO_CODE_HEADERS.has(label))th.className='po-col';
+  head.append(th);
+ }
  if(!filtered.length){
   const row=body.insertRow(),td=row.insertCell();td.colSpan=headers.length;td.className='muted';
   td.textContent=active?'当前筛选条件下无匹配记录，可调整条件或点击“清空筛选”。':'暂无记录。';
@@ -211,6 +218,8 @@ function table(){
     const td=row.insertCell(),header=headers[c];
     td.textContent=v??'';
     if(ACTION_HEADERS.has(header))td.className='action-col';
+    else if(OA_CODE_HEADERS.has(header))td.className='oa-col';
+    else if(PO_CODE_HEADERS.has(header))td.className='po-col';
     else if(COMPACT_NOTE_HEADERS.has(header))td.className='compact-note';
     else if(wrap.has(header))td.className='note';
    });

@@ -70,8 +70,11 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
 
   await frame.locator('#view').selectOption('summary');
   const summaryHeaders=await frame.locator('#preview thead th').allInnerTexts();
-  assert.equal(summaryHeaders[4],'OA备货流程号');
-  assert.equal(summaryHeaders[5],'金蝶订单号');
+  assert.equal(summaryHeaders[3],'销售分渠道');
+  assert.equal(summaryHeaders[4],'运营');
+  assert.equal(summaryHeaders[5],'OA备货流程号');
+  assert.equal(summaryHeaders[6],'金蝶订单号');
+  assert(await frame.locator('#filterOwnerWrap').isVisible(),'summary view should show 运营 filter');
   assert.equal(summaryHeaders.at(-2),'建议履约表动作');
   assert.equal(summaryHeaders.at(-1),'来源位置');
   for(const removed of ['金蝶四态分布','采购单号状态校准','OA号校准','履约采购订单号','金蝶采购数量','金蝶累计入库数量','金蝶目标剩余入库'])assert(!summaryHeaders.includes(removed));
@@ -89,6 +92,10 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const actionStyle=await frame.locator('#preview td.action-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
   assert.equal(actionStyle.ws,'pre','single action item must not wrap mid-line');
   assert(actionStyle.w>=340,'action column should be wide enough');
+  const oaStyle=await frame.locator('#preview td.oa-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
+  const poStyle=await frame.locator('#preview td.po-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
+  assert.equal(oaStyle.ws,'pre-wrap');assert(oaStyle.w>=170&&oaStyle.w<=195,'OA column width should match one MDST code');
+  assert.equal(poStyle.ws,'pre-wrap');assert(poStyle.w>=95&&poStyle.w<=120,'PO column width should match one CGDD code');
 
   // Verify upload panel collapses cleanly and result section fills page width
   await frame.locator('#toggleUpload').click();
@@ -149,12 +156,13 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   // 3. Download 9-sheet workbook and verify exact preservation + integer 0 format
   const first=await download(page,frame,1),book=X.read(first,{type:'buffer',cellNF:true});
   assert.deepEqual(book.SheetNames,['汇总','差异明细','金蝶订单明细','采购','徐英','操思敏','邢芳芳','李奇','保留页']);
-  assert.equal(book.Sheets.汇总.E1.v,'OA备货流程号');
-  assert.equal(book.Sheets.汇总.F1.v,'金蝶订单号');
+  assert.equal(book.Sheets.汇总.E1.v,'运营');
+  assert.equal(book.Sheets.汇总.F1.v,'OA备货流程号');
+  assert.equal(book.Sheets.汇总.G1.v,'金蝶订单号');
   assert.equal(book.Sheets.差异明细.A2.v,'数量差异');
   assert.equal(book.Sheets.差异明细.C2.v,'徐英');
-  assert.equal(book.Sheets.差异明细.H2?.v??'','');
-  assert.equal(book.Sheets.差异明细.I2.v,'乙简称一');
+  assert.equal(book.Sheets.差异明细.I2?.v??'','');
+  assert.equal(book.Sheets.差异明细.J2.v,'乙简称一');
   for(const name of ['汇总','差异明细','金蝶订单明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'){assert.equal(cell.z,'0',name+' number format should be 0');}
   const a=await Z.loadAsync(fulfillment),b=await Z.loadAsync(first);
   for(const n of Object.keys(a.files).filter(n=>/^xl\/(worksheets|comments|drawings)\//.test(n)&&!a.files[n].dir))assert.equal(await a.file(n).async('base64'),await b.file(n).async('base64'),n);

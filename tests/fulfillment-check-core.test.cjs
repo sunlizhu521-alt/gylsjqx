@@ -55,6 +55,8 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  const locCol=C.SUMMARY.indexOf('来源位置');
  assert(locCol>=0);
  const sum002=r.summary.find(row=>row[C.SUMMARY.indexOf('物料编码')]==='002');
+ assert.equal(sum002[C.SUMMARY.indexOf('运营')],'运营甲');
+ assert.equal(sum002[C.SUMMARY.indexOf('金蝶订单号')],'CGDD3\nCGDD4');
  assert.equal(sum002[locCol],'订单履约表｜徐英｜第4行\n采购订单表｜Sheet1｜第4、5行');
  assert.doesNotMatch(sum002[locCol],/\.xlsx|\b[A-Z]+\d+\b/);
  // 空白数量不入待核对：履约未交付>0 归类为「数量差异」，履约=0且五维一致直接算「一致」，仅采购空剩余归类为「数量差异」
