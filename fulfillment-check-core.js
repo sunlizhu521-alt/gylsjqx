@@ -4,7 +4,7 @@ const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
 const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','运营','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶剩余入库数量','履约未交付数量','差额','建议金蝶更新动作','建议履约表动作','来源位置'];
 const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','运营','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','金蝶剩余入库数量','履约未交付数量','差额','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'];
 const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','调整金蝶建议','建议履约表动作','来源位置'];
-const STATUS_ORDER={'信息异常':0,'数量差异':1,'OA号不一致':2,'策备订单':3,'一致':4};
+const STATUS_ORDER={'信息异常':0,'数量差异':1,'OA号不一致':2,'委外订单':3,'策备订单':4,'一致':5};
 const STATE_RULES={
  '未关闭+正常':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
  '未关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
@@ -25,6 +25,7 @@ const isGlobalInvestOwner=owner=>{
  const names=String(owner??'').split(/[\s+＋、,，;；/\\\-—–\r\n]+/).map(s=>norm(s)).filter(Boolean);
  return names.length>0&&names.every(n=>GLOBAL_INVEST_OWNERS.has(n));
 };
+const isOutsourceSupplier=(...values)=>values.some(v=>norm(v).includes('康之源'));
 const formatOwners=values=>unique(values.flatMap(v=>String(v??'').split(/[+＋、,，;；/\r\n]+/).map(s=>s.trim()).filter(Boolean))).join('\n');
 function stripActionNumbers(text){
  if(!text)return '';
@@ -779,6 +780,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const first=frs[0]||prs[0],all=[...frs,...prs];
   const supplier=first.canonical||first.supplier||'';
   const supplierName=display(supplier,suppliers.get(supplier)||first.rawSupplier);
+  const finalStatus=status==='数量差异'&&isOutsourceSupplier(supplier,supplierName,...all.map(x=>x.rawSupplier),...all.map(x=>x.supplier))?'委外订单':status;
   const merchandiser=unique(frs.map(x=>x.sheet)).join('、');
   const division=unique((frs.length?frs:prs).map(x=>x.division)).join('、')||unique(all.map(x=>x.division)).join('、');
   const channel=unique((frs.length?frs:prs).map(x=>x.channel)).join('、')||unique(all.map(x=>x.channel)).join('、');
@@ -794,7 +796,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const fulfillmentPoIds=unique(frs.flatMap(x=>x.ids));
   const displayPoIds=openPoIds.length?openPoIds:fulfillmentPoIds;
   records.push({
-   status,planKind,matchMode,merchandiser,division,channel,owner,supplier,supplierName,productLine,series,code,sku,name,
+   status:finalStatus,planKind,matchMode,merchandiser,division,channel,owner,supplier,supplierName,productLine,series,code,sku,name,
    purchase:prs,fulfillment:frs,
    orderQtySum,receivedQtySum,pqty,fqty,difference,targetRemaining,perOrder,perOrderFulfillment,orderTargets,
    stateDist:stateDistribution(prs),
@@ -1315,6 +1317,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    oaCalibrationCount:records.filter(r=>r.oaCal.needsCheck).length,
    diffCount:statusCounts['数量差异'],
    oaMismatchCount:statusCounts['OA号不一致'],
+   outsourceOrderCount:statusCounts['委外订单'],
    reserveOrderCount:statusCounts['策备订单'],
    errorCount:statusCounts['信息异常'],
    closedAnomalyCount:0,

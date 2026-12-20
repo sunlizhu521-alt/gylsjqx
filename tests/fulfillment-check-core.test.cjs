@@ -587,6 +587,19 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert.equal(r651.pqty,8);
   assert.equal(r651.fqty,8);
  }
+ // 供应商「康之源」（含全称含康之源）的数量差异核对结果归为「委外订单」，一致项仍保持「一致」
+ const kzyRes=build(
+  [po('CGDD940',10,'浙江康之源医疗器械有限公司','1003130005','未关闭','正常','国内事业部','贺慧',10,0,'MDST-WCBH20261013001'),
+   po('CGDD941',20,'浙江康之源医疗器械有限公司','1003130004','未关闭','正常','国内事业部','贺慧',20,0,'MDST-WCBH20261013002')],
+  [fu('CGDD940',115,'康之源','1003130005','国内事业部','国内事业部','贺慧',0,'MDST-WCBH20261013001'),
+   fu('',683,'康之源','1003100033','国内事业部','国内事业部','贺慧',0,''),
+   fu('CGDD941',20,'康之源','1003130004','国内事业部','国内事业部','贺慧',0,'MDST-WCBH20261013002')]
+ );
+ assert.equal(kzyRes.summaryRecords.find(r=>r.code==='1003130005').status,'委外订单');
+ assert.equal(kzyRes.summaryRecords.find(r=>r.code==='1003100033').status,'委外订单');
+ assert.equal(kzyRes.summaryRecords.find(r=>r.code==='1003130004').status,'一致');
+ assert.equal(kzyRes.stats.outsourceOrderCount,2);
+ assert.equal(kzyRes.stats.diffCount,0);
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
