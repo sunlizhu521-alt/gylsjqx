@@ -15,6 +15,7 @@ const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
 const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
 const key=(...parts)=>JSON.stringify(parts);
 const unique=values=>[...new Set(values.filter(v=>v!==''&&v!=null))];
+const SUPPLIER_ALIAS_GROUPS=[['广州足步','足步']];
 const GLOBAL_INVEST_DIV='全球招商事业部';
 const GLOBAL_INVEST_OWNERS=new Set(['陈晓霞','回晓玲','汪雨琪','王慕翔']);
 const isDmeBu=v=>{const s=norm(v).toUpperCase();return s==='DMEBU'||s==='DMEBU事业部';};
@@ -585,8 +586,46 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const productDim=ensureDimension(product,'product');
  const rosterDim=ensureDimension(roster,'roster');
  const channelsDim=ensureDimension(channels,'channels');
- // Keep the full company identity as the key: shared short names must not merge companies.
- for(const row of [...p,...f]){const name=catalog.identity(row.supplier);if(name){row.supplier=name;row.directoryMatched=true;}}
+ // Keep the full company identity as the key: shared short names must not merge companies, except explicit business-equivalent alias groups (e.g. 广州足步 ↔ 足步).
+ const aliasGroupMembers=SUPPLIER_ALIAS_GROUPS.map(group=>{
+  const shorts=new Set(group.map(norm));
+  const members=new Set(shorts);
+  for(const s of shorts){
+   const dirSet=catalog.short.get(s);
+   if(dirSet)for(const fullName of dirSet)members.add(fullName);
+  }
+  for(const row of [...p,...f]){
+   const rawN=norm(row.rawSupplier),curN=norm(row.supplier);
+   if(shorts.has(rawN)||shorts.has(curN)||[...shorts].some(s=>rawN.includes(s)||curN.includes(s))){
+    const id=catalog.identity(row.supplier)||curN;
+    if(id)members.add(id);
+    if(rawN)members.add(rawN);
+   }
+  }
+  return {shorts,members};
+ });
+ const findAliasGroup=(...values)=>{
+  const normed=values.map(v=>norm(v)).filter(Boolean);
+  return aliasGroupMembers.find(g=>normed.some(v=>g.members.has(v)))||null;
+ };
+ for(const row of [...p,...f]){
+  let name=catalog.identity(row.supplier);
+  if(!name){
+   const g=findAliasGroup(row.supplier,row.rawSupplier);
+   if(g){
+    const dirMatches=unique([...g.shorts].flatMap(s=>[...(catalog.short.get(s)||[])]));
+    if(dirMatches.length===1)name=dirMatches[0];
+   }
+  }
+  if(name){row.supplier=name;row.directoryMatched=true;}
+ }
+ for(const g of aliasGroupMembers){
+  for(const row of [...p,...f]){
+   if(g.members.has(norm(row.rawSupplier))||g.members.has(norm(row.supplier))){
+    if(row.supplier)g.members.add(row.supplier);
+   }
+  }
+ }
  const suppliers=new Map();for(const row of p)if(row.supplier&&!suppliers.has(row.supplier))suppliers.set(row.supplier,row.rawSupplier);
  const display=(supplier,fallback)=>catalog.display(supplier,fallback||'（供应商为空）');
  const byOrderCode=new Map(),byOaCode=new Map();
@@ -616,6 +655,18 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  for(const r of f){
   const a=aliasesMap.get(r.supplier);
   let canonical=a?.canonical||'',basis=a?.basis||'';
+  const aliasGroup=findAliasGroup(r.supplier,r.rawSupplier,canonical);
+  // If row belongs to an explicit alias group (e.g. 广州足步 ↔ 足步), align per row to the exact Kingdee supplier on that PO/OA even when directory mapped to the sibling entity.
+  if(aliasGroup&&r.code){
+   const rowOrderSups=unique(r.ids.flatMap(id=>(byOrderCode.get(key(id,r.code))||[]).map(x=>x.supplier))).filter(s=>aliasGroup.members.has(s));
+   const rowOaSups=!rowOrderSups.length?unique(r.oaIds.flatMap(oa=>(byOaCode.get(key(oa,r.code))||[]).map(x=>x.supplier))).filter(s=>aliasGroup.members.has(s)):[];
+   if(rowOrderSups.length===1){canonical=rowOrderSups[0];basis='同供应商别名按单据编号精确对应金蝶供应商';}
+   else if(rowOaSups.length===1){canonical=rowOaSups[0];basis='同供应商别名按OA备货流程号精确对应金蝶供应商';}
+   else if(!canonical){
+    const groupPoSups=[...suppliers.keys()].filter(s=>aliasGroup.members.has(s));
+    if(groupPoSups.length===1){canonical=groupPoSups[0];basis='同供应商别名对应唯一金蝶供应商';}
+   }
+  }
   // When one short name maps to multiple full supplier names (e.g. two legal entities sharing one short name), resolve accurately per row by its own PO/OA + material code.
   if(!canonical&&r.supplier&&r.code){
    const dirCandidates=catalog.short.get(r.supplier);

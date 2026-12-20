@@ -536,6 +536,21 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert.equal(rec1687.pqty,40);
   assert.equal(rec1687.supplierName,'广州市足步医疗器械有限公司');
  }
+ // 「广州足步」与「足步」互为同一供应商：即使名录分别绑定两家全称或仅录了「足步」，也能按 CGDD014483 准确读出金蝶剩余入库 50
+ const splitAliasDir=makeBook(['供应商名称','供应商简称'],[['广州市足步医疗器械有限公司','广州足步'],['广东足步智能科技有限公司','足步']],'名录.xlsx');
+ const singleAliasDir=makeBook(['供应商名称','供应商简称'],[['广东足步智能科技有限公司','足步']],'名录.xlsx');
+ for(const directory of [splitAliasDir,singleAliasDir]){
+  const zubuRes=build(
+   [po('CGDD014483',50,'广东足步智能科技有限公司','1002030089','未关闭','正常','海外事业二部','钟佳燕',50,0,'MDST-WCBH20260512002')],
+   [fu('CGDD014483',50,'广州足步','1002030089','海外事业二部','海外事业二部','钟佳燕',0,'MDST-WCBH20260512002')],
+   {directory}
+  );
+  const rec=zubuRes.summaryRecords.find(r=>r.poIds.includes('CGDD014483'));
+  assert.equal(rec.status,'一致');
+  assert.equal(rec.pqty,50);
+  assert.equal(rec.fqty,50);
+  assert.equal(rec.difference,0);
+ }
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
