@@ -15,7 +15,7 @@ const makeBook=(headers,rows,filename='维度.xlsx')=>{const book=X.utils.book_n
 const oaA='MDST-WCBH20260101001',oaB='MDST-WCBH20260101002';
 const purchaseLine=(q,oa=oaA,received=0)=>po('CGDD1',q,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',q+received,received,oa);
 const fulfillmentLine=(q,oa=oaA,id='CGDD1')=>fu(id,q,'甲','001','国内事业部','国内事业部','运营甲',0,oa);
-const actions=result=>[...result.summary.map(r=>r[16]),...result.detail.map(r=>r[23]),...result.orderDetail.map(r=>r[25])].join('\n');
+const actions=result=>[...result.summary.map(r=>r[C.SUMMARY.indexOf('建议金蝶更新动作')]),...result.detail.map(r=>r[C.DETAIL.indexOf('调整金蝶建议')]),...result.orderDetail.map(r=>r[C.ORDER_DETAIL.indexOf('调整金蝶建议')])].join('\n');
 
 test('未交付数量异常仍关联原采购行，不能把未知数量当作零或用部分数量调单',()=>{
  for(const bad of [null,'','  ','abc',-1])for(const id of ['CGDD1',''])for(const valid of [[],[fulfillmentLine(3,oaA,id)]]){
@@ -919,5 +919,29 @@ test('金蝶「业务终止」状态：只要业务终止=业务终止，未交�
  assert.equal(res.stats.stateCounts['业务终止'],4);
  assert.equal(C.poStateInfo('未关闭','正常','业务终止').isClosed,true);
  assert.equal(C.poStateInfo('未关闭','正常','业务终止').label,'未关闭+正常+业务终止');
+});
+test('履约未交付数量为空或 0 且金蝶剩余入库有数量时，跟单员显示为「仅金蝶有」',()=>{
+ const res=build(
+  [
+   po('CGDDK1',25,'甲有限公司','MK01','未关闭','正常','国内事业部','甲',25,0,'MDST-OAK1'), // 仅金蝶有(履约无记录)
+   po('CGDDK2',15,'甲有限公司','MK02','未关闭','正常','国内事业部','甲',20,5,'MDST-OAK2'), // 履约未交付=0，金蝶剩15
+   po('CGDDK3',0,'甲有限公司','MK03','未关闭','正常','国内事业部','甲',10,10,'MDST-OAK3'), // 双零免调：金蝶剩0，保留原跟单员
+   po('CGDDK4',12,'甲有限公司','MK04','未关闭','正常','国内事业部','甲',20,8,'MDST-OAK4')  // 履约有数量10，保留原跟单员
+  ],
+  [
+   fu('CGDDK2',0,'甲','MK02','国内事业部','国内事业部','甲',5,'MDST-OAK2'),
+   fu('CGDDK3',0,'甲','MK03','国内事业部','国内事业部','甲',10,'MDST-OAK3'),
+   fu('CGDDK4',10,'甲','MK04','国内事业部','国内事业部','甲',8,'MDST-OAK4')
+  ]
+ );
+ const byCode=code=>res.summaryRecords.find(r=>r.code===code);
+ assert.equal(byCode('MK01').merchandiser,'仅金蝶有');
+ assert.equal(byCode('MK02').merchandiser,'仅金蝶有');
+ assert.equal(byCode('MK03').merchandiser,'徐英');
+ assert.equal(byCode('MK04').merchandiser,'徐英');
+ const odMerch=code=>res.orderDetail.find(row=>row[C.ORDER_DETAIL.indexOf('物料编码')]===code)[C.ORDER_DETAIL.indexOf('跟单员')];
+ assert.equal(odMerch('MK01'),'仅金蝶有');
+ assert.equal(odMerch('MK02'),'仅金蝶有');
+ assert.equal(odMerch('MK04'),'徐英');
 });
 module.exports={source,po,fu,makeBook};

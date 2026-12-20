@@ -31,6 +31,12 @@ const isGlobalInvestOwner=owner=>{
 };
 const isOutsourceSupplier=(...values)=>values.some(v=>norm(v).includes('康之源'));
 const formatOwners=values=>unique(values.flatMap(v=>String(v??'').split(/[+＋、,，;；/\r\n]+/).map(s=>s.trim()).filter(Boolean))).join('\n');
+const formatMerchandiser=(frs,fqty,pqty)=>{
+ const hasKingdeeQty=typeof pqty==='number'&&Number.isFinite(pqty)&&pqty>0;
+ const isFulfillmentEmptyOrZero=fqty===null||fqty===undefined||fqty===0;
+ if(isFulfillmentEmptyOrZero&&hasKingdeeQty)return '仅金蝶有';
+ return unique(frs.map(x=>x.sheet)).join('、');
+};
 function stripActionNumbers(text){
  if(!text)return '';
  return String(text).split('\n').map(line=>line.replace(/^\d+\.\s+/,'')).join('\n');
@@ -860,7 +866,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const supplier=first.canonical||first.supplier||'';
   const supplierName=display(supplier,suppliers.get(supplier)||first.rawSupplier);
   const finalStatus=status==='数量差异'&&isOutsourceSupplier(supplier,supplierName,...all.map(x=>x.rawSupplier),...all.map(x=>x.supplier))?'委外订单':status;
-  const merchandiser=unique(frs.map(x=>x.sheet)).join('、');
+  const merchandiser=formatMerchandiser(frs,fqty,pqty);
   const division=unique((frs.length?frs:prs).map(x=>x.division)).join('、')||unique(all.map(x=>x.division)).join('、');
   const channel=unique((frs.length?frs:prs).map(x=>x.channel)).join('、')||unique(all.map(x=>x.channel)).join('、');
   const owner=formatOwners((frs.length?frs:prs).map(x=>x.owner))||formatOwners(all.map(x=>x.owner));
@@ -1340,7 +1346,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const locationText=formatLocations(allFrs,visiblePrs);
   const ownerText=formatOwners((allFrs.length?allFrs:allPrs).map(x=>x.owner))||formatOwners([...allFrs,...allPrs].map(x=>x.owner));
   return {
-   status:worstStatus,merchandiser:unique(allFrs.map(x=>x.sheet)).join('、'),division:g.division,channel:g.channel,owner:ownerText,oaKey:g.oaKey,supplier:g.supplier,supplierName:g.supplierName,
+   status:worstStatus,merchandiser:formatMerchandiser(allFrs,fqty,pqty),division:g.division,channel:g.channel,owner:ownerText,oaKey:g.oaKey,supplier:g.supplier,supplierName:g.supplierName,
    productLine:unique(recs.map(r=>r.productLine)).join('、'),series:unique(recs.map(r=>r.series)).join('、'),
    code:g.code,sku:unique(recs.map(r=>r.sku)).join('、'),name:unique(recs.map(r=>r.name)).join('、'),
    orderQtySum,receivedQtySum,pqty,fqty,difference:finalDifference,targetRemaining,
