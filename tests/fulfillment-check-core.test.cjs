@@ -515,6 +515,27 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(poDisplayFallback.summary.find(r=>r[codeColIdx]==='1002030113')[poColIdx],'CGDD012654','仅履约未查到金蝶单时回退显示履约采购订单号');
  assert.equal(poDisplayFallback.summary.find(r=>r[codeColIdx]==='1015010072')[poColIdx],'CGDD013030','带中文备注的采购订单号应正常提取并匹配');
  assert.equal(poDisplayFallback.records.find(r=>r.code==='1015010072').status,'一致');
+ // 同简称对应两家供应商（如「广州足步」对应两家全称）：逐行按采购订单号精确对应准确供应商全称，读出 CGDD014483 剩余入库 50 且保留各自供应商全称不合并
+ const twoSupDir=makeBook(['供应商名称','供应商简称'],[['广州市足步医疗器械有限公司','广州足步'],['广州足步智能科技有限公司','广州足步']],'名录.xlsx');
+ for(const directory of [null,twoSupDir]){
+  const twoSupRes=build(
+   [po('CGDD011687',40,'广州市足步医疗器械有限公司','1002030089','未关闭','正常','海外事业一部','范俊',60,20,'MDST-WCBH20260306001'),
+    po('CGDD014483',50,'广州足步智能科技有限公司','1002030089','未关闭','正常','海外事业二部','钟佳燕',50,0,'MDST-WCBH20260512002')],
+   [fu('CGDD011687',40,'广州足步','1002030089','海外事业一部','海外事业一部','范俊',20,'MDST-WCBH20260306001'),
+    fu('CGDD014483',50,'广州足步','1002030089','海外事业二部','海外事业二部','钟佳燕',0,'MDST-WCBH20260512002')],
+   {directory}
+  );
+  assert.equal(twoSupRes.choices.length,0,'两行均按单据编号精确确定唯一供应商全称，不应再卡在供应商待确认');
+  const rec4483=twoSupRes.summaryRecords.find(r=>r.poIds.includes('CGDD014483'));
+  const rec1687=twoSupRes.summaryRecords.find(r=>r.poIds.includes('CGDD011687'));
+  assert.equal(rec4483.status,'一致');
+  assert.equal(rec4483.pqty,50);
+  assert.equal(rec4483.fqty,50);
+  assert.equal(rec4483.supplierName,'广州足步智能科技有限公司','同简称对应多家公司时应展示准确供应商全称');
+  assert.equal(rec1687.status,'一致');
+  assert.equal(rec1687.pqty,40);
+  assert.equal(rec1687.supplierName,'广州市足步医疗器械有限公司');
+ }
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);

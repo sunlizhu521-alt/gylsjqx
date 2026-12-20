@@ -320,8 +320,16 @@ function supplierDirectory(input){
  }
  for(const [s,names] of short)if(names.size>1)warnings.push('简称“'+s+'”对应多家供应商，按全称分别核对，不按简称合并。'+[...names].map(n=>full.get(n).name+'（'+full.get(n).sources.join('；')+'）').join('；'));
  const identity=value=>{const n=norm(value);if(full.has(n))return n;const candidates=short.get(n);return candidates?.size===1?[...candidates][0]:'';};
- const display=(value,fallback)=>{const n=identity(value),entry=full.get(n);return entry?(entry.shorts.size===1?[...entry.shorts.values()][0]:entry.name):fallback;};
- return {identity,display,full,warnings};
+ const display=(value,fallback)=>{
+  const n=identity(value),entry=full.get(n);
+  if(!entry)return fallback;
+  if(entry.shorts.size===1){
+   const [shortKey,shortLabel]=[...entry.shorts.entries()][0];
+   if((short.get(shortKey)?.size||0)===1)return shortLabel;
+  }
+  return entry.name;
+ };
+ return {identity,display,full,short,warnings};
 }
 function ensureDimension(input,kind){
  if(!input)return null;
@@ -602,10 +610,36 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   else if(!orderEvidence.length&&oaEvidence.length===1){canonical=oaEvidence[0];basis='OA备货流程号＋物料编码唯一对应供应商';}
   else if(!evidence.length&&contains.length===1){canonical=contains[0];basis='简称唯一包含于采购供应商全称';}
   else if(!candidates.length){canonical=supplier;basis='以订单履约表供应商为基准（金蝶暂无该供应商）';}
-  if(!canonical)choices.push({supplier,label:source[0].rawSupplier,candidates:candidates.map(n=>({value:n,label:suppliers.get(n),sources:unique(p.filter(r=>r.supplier===n&&source.some(s=>s.code===r.code&&(s.ids.some(id=>r.ids.includes(id))||s.oaIds.some(oa=>r.oaIds.includes(oa))))).map(r=>r.source))})),sources:source.map(r=>r.source),reason:evidence.length>1?'同单号／OA号与物料对应多个供应商':'没有唯一供应商对应关系'});
-  aliasesMap.set(supplier,{canonical,basis});
+  aliasesMap.set(supplier,{canonical,basis,candidates,evidence});
  }
- for(const r of f){const a=aliasesMap.get(r.supplier);r.canonical=a?.canonical||r.supplier;r.basis=a?.basis||'';r.supplierUnresolved=Boolean(!a?.canonical&&r.supplier);if(r.supplierUnresolved)r.softNotes.push('供应商对应关系待确认');}
+ const unresolvedBySupplier=new Map();
+ for(const r of f){
+  const a=aliasesMap.get(r.supplier);
+  let canonical=a?.canonical||'',basis=a?.basis||'';
+  // When one short name maps to multiple full supplier names (e.g. two legal entities sharing one short name), resolve accurately per row by its own PO/OA + material code.
+  if(!canonical&&r.supplier&&r.code){
+   const dirCandidates=catalog.short.get(r.supplier);
+   const filterAllowed=list=>dirCandidates?.size?list.filter(s=>dirCandidates.has(s)):list;
+   const rowOrderSups=filterAllowed(unique(r.ids.flatMap(id=>(byOrderCode.get(key(id,r.code))||[]).map(x=>x.supplier))));
+   const rowOaSups=!rowOrderSups.length?filterAllowed(unique(r.oaIds.flatMap(oa=>(byOaCode.get(key(oa,r.code))||[]).map(x=>x.supplier)))):[];
+   if(rowOrderSups.length===1){canonical=rowOrderSups[0];basis='单据编号＋物料编码逐行精确对应供应商全称';}
+   else if(rowOaSups.length===1){canonical=rowOaSups[0];basis='OA备货流程号＋物料编码逐行精确对应供应商全称';}
+  }
+  r.canonical=canonical||r.supplier;
+  r.basis=basis;
+  r.supplierUnresolved=Boolean(!canonical&&r.supplier);
+  if(r.supplierUnresolved){
+   r.softNotes.push('供应商对应关系待确认');
+   if(!unresolvedBySupplier.has(r.supplier))unresolvedBySupplier.set(r.supplier,[]);
+   unresolvedBySupplier.get(r.supplier).push(r);
+  }
+ }
+ for(const [supplier,unresolvedRows] of unresolvedBySupplier){
+  const a=aliasesMap.get(supplier);
+  const candidates=a?.candidates||[];
+  const evidence=a?.evidence||[];
+  choices.push({supplier,label:unresolvedRows[0].rawSupplier,candidates:candidates.map(n=>({value:n,label:suppliers.get(n),sources:unique(p.filter(r=>r.supplier===n&&unresolvedRows.some(s=>s.code===r.code&&(s.ids.some(id=>r.ids.includes(id))||s.oaIds.some(oa=>r.oaIds.includes(oa))))).map(r=>r.source))})),sources:unresolvedRows.map(r=>r.source),reason:evidence.length>1?'同单号／OA号与物料对应多个供应商':'没有唯一供应商对应关系'});
+ }
  for(const r of p){r.canonical=r.supplier;r.basis=r.directoryMatched?'供应商名录：全称与简称对应':'';}
 
  const dimNoteCounts=new Map();
