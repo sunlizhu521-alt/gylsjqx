@@ -202,13 +202,16 @@ function parse(input,kind){
     try{if(cell.f||cell.F||cell.D)return read(name,merge?X.utils.encode_cell(merge.s):a);if(cell.t==='e')throw Error('错误值 '+(cell.w||cell.v));return ['code','order','oa','sku'].includes(f)&&typeof cell.v==='number'&&cell.z&&cell.z!=='General'?X.utils.format_cell(cell):cell.v??'';}
     catch(e){if(strict)issues.push((kind==='po'?'金蝶':'履约')+'公式读取失败：'+e.message);return '';}
    };
+   const isTotalLabel=v=>/^(?:合计|总计|小计)(?:[:：].*|\(.*\)|（.*）)?$/.test(norm(v));
    const rawSupplier=String(get('supplier')).trim(),rawCode=String(get('code')).trim(),code=cleanCode(rawCode);
-   const rawOrder=String(get('order',kind==='po')).trim(),rawOa=String(get('oa',false)).trim(),rawQty=get('qty');
+   const rawOrder=String(get('order',kind==='po')).trim(),rawOa=String(get('oa',false)).trim();
+   const parsedOrder=orders(rawOrder),parsedOa=oaNumbers(rawOa);
    const line=contents.get(r)||[];
-   if(!code&&!rawOrder&&!rawOa&&(!rawSupplier||/^(合计|总计|小计)$/.test(rawSupplier))&&line.some(s=>/^(合计|总计|小计)$/.test(s)))continue;
+   const firstCell=sheet[X.utils.encode_cell({r,c:0})]?.v??'';
+   if((isTotalLabel(firstCell)||line.some(isTotalLabel))&&!parsedOrder.ids.length&&!parsedOa.ids.length&&(!code||isTotalLabel(code))&&(!rawOrder||isTotalLabel(rawOrder))&&(!rawSupplier||isTotalLabel(rawSupplier)))continue;
+   const rawQty=get('qty');
    if(!rawSupplier&&!code&&!rawOrder&&!rawOa&&(rawQty===''||rawQty==null))continue;
    if(!rawSupplier)issues.push('供应商为空');if(!code)issues.push('物料编码为空');
-   const parsedOrder=orders(rawOrder),parsedOa=oaNumbers(rawOa);
    if(kind==='po'){
     if(parsedOrder.error)issues.push(parsedOrder.error);
     if(parsedOrder.ids.length!==1)issues.push('采购来源单据编号不是一个明确编号');

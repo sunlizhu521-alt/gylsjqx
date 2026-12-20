@@ -303,6 +303,18 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert(bad.records.some(x=>x.status==='信息异常'&&x.merchandiser&&x.action.includes('负数')));
  assert(bad.records.every(x=>['一致','数量差异','信息异常'].includes(x.status)));
  assert(bad.summaryRecords.every(x=>['一致','数量差异','信息异常'].includes(x.status)));
+ // 采购订单表第一列（如单据编号列或首列）为「合计」／「合计：」的汇总行直接跳过，不归入信息异常
+ const poTotalBook=X.utils.book_new();
+ X.utils.book_append_sheet(poTotalBook,X.utils.aoa_to_sheet([
+  ['单据编号','供应商','物料编码','剩余入库数量','关闭状态','业务关闭'],
+  ['CGDD100','甲有限公司','M100',10,'未关闭','正常'],
+  ['合计','','',10,'',''],
+  ['合计：','','',10,'','']
+ ]),'Sheet1');
+ const totalRes=C.build({purchase:{book:poTotalBook,filename:'采购订单.xlsx'},fulfillment:source([fu('CGDD100',10,'甲','M100','国内事业部','国内事业部','甲',10,'')],'f')});
+ assert.equal(totalRes.purchaseRows.length,1);
+ assert.equal(totalRes.stats.errorCount,0);
+ assert.equal(totalRes.records.length,1);
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
