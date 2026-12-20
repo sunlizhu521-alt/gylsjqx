@@ -84,9 +84,9 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
   '2. 【CGDD013725】整单方案：剩余入库空，不处理',
   '   · 1015010069（本行）：剩余入库空，不处理'
  ]);
- assert.equal(blankPos.fulfillmentAction,'1. 删除采购订单号：CGDD012015、CGDD013725（无保留采购订单号）');
+ assert.equal(blankPos.fulfillmentAction,'');
  assert.equal(blankZero.action,'1. CGDD012016-1015010070-剩余入库空，不处理');
- assert.equal(blankZero.fulfillmentAction,'1. 删除采购订单号：CGDD012016（无保留采购订单号）');
+ assert.equal(blankZero.fulfillmentAction,'');
  assert.equal(blankPoOnly.action,'1. CGDD012017-1015010071-剩余入库空，不处理');
  // 三单合并中前两单已关闭/剩余空需删除、第三单有效保留 => 单号集合未完全一致归「数量差异」，明确分条列出删留单号且已关闭单不体现在金蝶订单号列
  const tri=build(
@@ -409,6 +409,15 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  const splitLines=multiPoOaSplit.summaryRecords[0].fulfillmentAction.split('\n');
  assert.equal(splitLines[0],'1. 删除采购订单号：CGDD012604、CGDD013661');
  assert.equal(splitLines[1],'2. 保留采购订单号：CGDD013662、CGDD013663');
+ // 单采购订单号（如 CGDD010093 调少归 0 / 无可保留采购订单号）时，建议履约表动作留空，不提示「删除采购订单号（无保留采购订单号）」
+ const singleZeroReduce=build(
+  [po('CGDD010093',20,'甲有限公司','M921','未关闭','正常','国内事业部','张青青',50,30,'MDST-OA93')],
+  [fu('CGDD010093',0,'甲','M921','国内事业部','国内事业部','张青青',50,'MDST-OA93')]
+ );
+ assert.equal(singleZeroReduce.summaryRecords.length,1);
+ assert.equal(singleZeroReduce.summaryRecords[0].fulfillmentAction,'');
+ assert.equal(singleZeroReduce.records[0].fulfillmentAction,'');
+ assert.equal(singleZeroReduce.orderDetail[0][C.ORDER_DETAIL.indexOf('建议履约表动作')],'');
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);

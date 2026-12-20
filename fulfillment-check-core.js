@@ -931,21 +931,22 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const rebuildIds=allOrderIds.filter(id=>rebuildSet.has(id)).concat([...rebuildSet].filter(id=>!allOrderIds.includes(id)));
   const keepIds=allOrderIds.filter(id=>!deleteSet.has(id)&&!rebuildSet.has(id));
   if(deleteIds.length||rebuildIds.length){
+   const canDelete=deleteIds.length>0&&(keepIds.length>0||rebuildIds.length>0);
    const parts=[];
-   if(deleteIds.length)parts.push(`删除采购订单号：${deleteIds.join('、')}`+(!keepIds.length&&!rebuildIds.length?'（无保留采购订单号）':''));
-   if(keepIds.length)parts.push(`保留采购订单号：${keepIds.join('、')}`);
+   if(canDelete)parts.push(`删除采购订单号：${deleteIds.join('、')}`);
+   if((canDelete||rebuildIds.length)&&keepIds.length)parts.push(`保留采购订单号：${keepIds.join('、')}`);
    if(rebuildIds.length)parts.push(`更新为新增采购订单号：${rebuildIds.join('、')}`);
    r.fulfillmentAction=unique([...parts,...otherLines]).join('\n');
    for(const poId of r.poIds){
     const perOther=(r.perOrderFulfillment?.get(poId)||[]).filter(l=>!(r.code&&(l.endsWith(delSuffix)||l.endsWith(rebSuffix))));
     const own=[];
-    if(deleteSet.has(poId)){
-     own.push(`删除采购订单号：${poId}`+(!keepIds.length&&!rebuildIds.length?'（无保留采购订单号）':''));
+    if(canDelete&&deleteSet.has(poId)){
+     own.push(`删除采购订单号：${poId}`);
      if(keepIds.length)own.push(`保留采购订单号：${keepIds.join('、')}`);
     }else if(rebuildSet.has(poId)){
      own.push(`更新为新增采购订单号：${poId}`);
      if(keepIds.length)own.push(`保留采购订单号：${keepIds.join('、')}`);
-    }else if(keepIds.includes(poId)){
+    }else if((canDelete||rebuildIds.length)&&keepIds.includes(poId)){
      own.push(`保留采购订单号：${poId}`);
     }
     r.perOrderFulfillment.set(poId,unique([...own,...perOther]));
@@ -956,6 +957,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  for(const r of records){
   r.action=numberActionItems(r.action);
   r.fulfillmentAction=numberActionItems(r.fulfillmentAction);
+  r.needsCalibration=r.planKind==='双零免调'?false:Boolean(r.poCal.needsCheck||r.oaCal.needsCheck||r.fulfillmentAction);
  }
 
  records.sort((a,b)=>{
@@ -1023,9 +1025,12 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    if(delSet.size){
     const delIds=groupOrderIds.filter(id=>delSet.has(id)).concat([...delSet].filter(id=>!groupOrderIds.includes(id)));
     const keepIds=groupOrderIds.filter(id=>!delSet.has(id));
-    const parts=[`删除采购订单号：${delIds.join('、')}`+(!keepIds.length?'（无保留采购订单号）':'')];
-    if(keepIds.length)parts.push(`保留采购订单号：${keepIds.join('、')}`);
-    finalFulfillmentLines=unique([...parts,...otherLines]);
+    if(keepIds.length){
+     const parts=[`删除采购订单号：${delIds.join('、')}`,`保留采购订单号：${keepIds.join('、')}`];
+     finalFulfillmentLines=unique([...parts,...otherLines]);
+    }else{
+     finalFulfillmentLines=unique(otherLines);
+    }
    }
   }
   const fulfillmentAction=numberActionItems(finalFulfillmentLines.join('\n'));
