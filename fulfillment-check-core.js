@@ -1217,14 +1217,13 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   if(hasOverlapRec&&!externalOverlap&&allPrs.length){
    pqty=numericOpenAll.length?sum(numericOpenAll.map(r=>r.effectiveQty)):(closedAll.length&&!openPrs.length?0:null);
   }
-  const difference=hasOverlapRec&&!externalOverlap
-   ?(pqty!==null&&fqty!==null?sum([fqty,-pqty]):null)
-   :(dVals.length?sum(dVals):(pqty!==null&&fqty!==null?sum([fqty,-pqty]):null));
+  const hasValidBothQty=pqty!==null&&fqty!==null&&(!hasOverlapRec||!externalOverlap);
+  const difference=hasValidBothQty
+   ?sum([fqty,-pqty])
+   :(dVals.length?sum(dVals):null);
   let worstStatus=recs.reduce((best,r)=>(STATUS_ORDER[r.status]??9)<(STATUS_ORDER[best]??9)?r.status:best,'一致');
-  const allOnlyOverlapOrZeroDiff=recs.every(r=>r.planKind==='重叠'||r.status==='一致'||r.status==='OA号不一致'||r.status==='单号有误');
-  const hasOppositeSignedSubDiffs=recs.some(r=>typeof r.difference==='number'&&r.difference>0)&&recs.some(r=>typeof r.difference==='number'&&r.difference<0);
-  const allOnlyPoFuSplit=recs.every(r=>r.planKind==='仅履约'||r.planKind==='仅采购'||r.planKind==='重叠'||r.status==='一致'||r.status==='OA号不一致'||r.status==='单号有误');
-  if(difference===0&&worstStatus==='数量差异'&&((hasOverlapRec&&!externalOverlap&&allOnlyOverlapOrZeroDiff)||(!hasOppositeSignedSubDiffs&&allOnlyPoFuSplit&&pqty!==null&&fqty!==null))){
+  const resolvedZeroDiff=hasValidBothQty&&difference===0&&(worstStatus==='数量差异'||worstStatus==='委外订单');
+  if(resolvedZeroDiff){
    const anyWrongPo=recs.some(r=>r.status==='单号有误');
    const anyOaMismatch=recs.some(r=>r.oaCal?.needsCheck||r.status==='OA号不一致');
    worstStatus=anyWrongPo?'单号有误':(anyOaMismatch?'OA号不一致':'一致');
@@ -1235,7 +1234,13 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const poCalTexts=unique(recs.filter(r=>r.poCal.needsCheck).map(r=>r.poCal.text));
   const oaCalTexts=unique(recs.filter(r=>r.oaCal.needsCheck).map(r=>r.oaCal.text));
   const oaCalCategories=unique(recs.map(r=>r.oaCal.category));
-  const actions=unique(recs.map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean));
+  const hasSplitCancelOut=resolvedZeroDiff
+   &&recs.some(r=>r.planKind==='仅履约'||r.planKind==='已关闭补单')
+   &&recs.some(r=>r.planKind==='仅采购')
+   &&!recs.some(r=>r.planKind==='数量差异');
+  const actions=hasSplitCancelOut
+   ?unique(recs.filter(r=>r.planKind==='剩余入库空').map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean))
+   :unique(recs.map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean));
   const action=numberActionItems(actions.join('\n'));
   const rawFulfillmentLines=unique(recs.flatMap(r=>stripActionNumbers(String(r.fulfillmentAction||'')).split('\n').filter(Boolean)));
   // Calibrate multi-PO summary groups by Kingdee remaining receipt qty: any PO with 0 remaining qty should be removed from fulfillment sheet.
