@@ -94,8 +94,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert(actionStyle.w>=340,'action column should be wide enough');
   const oaStyle=await frame.locator('#preview td.oa-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
   const poStyle=await frame.locator('#preview td.po-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
-  assert.equal(oaStyle.ws,'pre-wrap');assert(oaStyle.w>=170&&oaStyle.w<=195,'OA column width should match one MDST code');
-  assert.equal(poStyle.ws,'pre-wrap');assert(poStyle.w>=95&&poStyle.w<=120,'PO column width should match one CGDD code');
+  assert.equal(oaStyle.ws,'pre','each MDST OA number must stay intact on its own line');assert(oaStyle.w>=185&&oaStyle.w<=230,'OA column width should fit one MDST code without breaking');
+  assert.equal(poStyle.ws,'pre','each CGDD PO number must stay intact on its own line');assert(poStyle.w>=100&&poStyle.w<=130,'PO column width should fit one CGDD code without breaking');
 
   // Verify upload panel collapses cleanly and result section fills page width
   await frame.locator('#toggleUpload').click();

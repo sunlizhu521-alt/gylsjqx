@@ -69,7 +69,7 @@ function addResultStyles(xml,rows){
 }
 const width=v=>Math.max(...String(v??'').split('\n').map(line=>[...line].reduce((n,c)=>n+(c.codePointAt(0)>255?2:1),0)));
 const ACTION_EXPORT_HEADERS=new Set(['建议金蝶更新动作','调整金蝶建议','建议履约表动作']);
-const FIXED_EXPORT_WIDTHS={'OA备货流程号':23,'金蝶OA备货号':23,'履约OA备货号':23,'金蝶订单号':14};
+const FIXED_EXPORT_WIDTHS={'OA备货流程号':26,'金蝶OA备货号':26,'履约OA备货号':26,'金蝶订单号':15};
 function resultSheet(headers,rows,styles,wrapHeaders){
  const data=[headers,...rows],notes=new Set(headers.map((h,c)=>wrapHeaders.has(h)?c:-1).filter(c=>c>=0));
  const widths=headers.map((h,c)=>{
