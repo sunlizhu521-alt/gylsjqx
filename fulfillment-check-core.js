@@ -63,21 +63,23 @@ function formatLocations(fulfillmentRows=[],purchaseRows=[]){
 }
 function sum(values){let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));}
 function orders(value){
- const s=norm(value).toUpperCase();if(!s||['/','无','未下单','未提交','-'].includes(s))return {ids:[],error:'采购订单号为空或未填写有效编号'};
+ const raw=String(value??'').normalize('NFKC').trim().toUpperCase();
+ const s=raw.replace(/\s+/g,'');if(!s||['/','无','未下单','未提交','-'].includes(s))return {ids:[],error:'采购订单号为空或未填写有效编号'};
  const ids=s.match(/CGDD\d+/g);
  if(ids){const rest=s.replace(/CGDD\d+/g,'').replace(/[+、,;；/|&\-()]/g,'');return {ids:unique(ids).sort(),error:rest?'订单号中含无法识别的内容：'+rest:''};}
- const parts=s.split(/[+、,;；/|&]/);if(parts.every(p=>/^[A-Z0-9][A-Z0-9_-]*$/.test(p)))return {ids:unique(parts).sort(),error:''};
+ const parts=raw.split(/[\s+、,;；/|&]+/).filter(Boolean);if(parts.length&&parts.every(p=>/^[A-Z0-9][A-Z0-9_-]*$/.test(p)))return {ids:unique(parts).sort(),error:''};
  return {ids:[],error:'采购订单号无法识别：'+value};
 }
 function oaNumbers(value){
- const s=norm(value).toUpperCase();
- if(!s||['/','无','未下单','未提交','-'].includes(s))return {ids:[],note:''};
- const mdst=s.match(/MDST-[A-Z0-9]+/g);
+ const raw=String(value??'').normalize('NFKC').trim().toUpperCase();
+ const compact=raw.replace(/\s+/g,'');
+ if(!compact||['/','无','未下单','未提交','-'].includes(compact))return {ids:[],note:''};
+ const mdst=raw.match(/MDST-(?:(?!MDST-)[A-Z0-9])+/g);
  if(mdst){
-  const rest=s.replace(/MDST-[A-Z0-9]+/g,'').replace(/[+、,;；/|&\-()]/g,'');
+  const rest=raw.replace(/MDST-(?:(?!MDST-)[A-Z0-9])+/g,'').replace(/[\s+、,;；/|&\-()]/g,'');
   return {ids:unique(mdst).sort(),note:rest?'OA备货流程号含附加说明：'+rest:''};
  }
- const parts=s.split(/[+、,;；/|&]/).filter(Boolean);
+ const parts=raw.split(/[\s+、,;；/|&]+/).filter(Boolean);
  if(parts.length&&parts.every(p=>/^[A-Z0-9][A-Z0-9_-]{3,}$/.test(p)&&/\d/.test(p)))return {ids:unique(parts).sort(),note:''};
  return {ids:[],note:'OA备货流程号无标准编号：'+String(value).trim()};
 }

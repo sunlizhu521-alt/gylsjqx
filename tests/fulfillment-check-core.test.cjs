@@ -662,6 +662,19 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert.equal(rec.action,'');
  }
  assert.equal(histRes.stats.diffCount,0);
+ // 多 OA 备货流程号用换行、空格或无分隔符粘连时，不吞掉下一个单号开头的 MDST，能完整拆出全部 OA 号
+ for(const rawOa of [
+  'MDST-WCBH20260708001\nMDST-WCBH20260709002',
+  'MDST-WCBH20260708001 MDST-WCBH20260709002',
+  'MDST-WCBH20260708001MDST-WCBH20260709002'
+ ]){
+  const oaSplitRes=build(
+   [po('CGDD960',10,'甲有限公司','M960','未关闭','正常','国内事业部','甲',10,0,'MDST-WCBH20260708001+MDST-WCBH20260709002')],
+   [fu('CGDD960',10,'甲','M960','国内事业部','国内事业部','甲',0,rawOa)]
+  );
+  assert.equal(oaSplitRes.summaryRecords[0].status,'一致');
+  assert.equal(oaSplitRes.summary[0][C.SUMMARY.indexOf('OA备货流程号')],'MDST-WCBH20260708001\nMDST-WCBH20260709002');
+ }
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
