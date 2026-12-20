@@ -15,6 +15,13 @@ const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
 const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
 const key=(...parts)=>JSON.stringify(parts);
 const unique=values=>[...new Set(values.filter(v=>v!==''&&v!=null))];
+const GLOBAL_INVEST_DIV='全球招商事业部';
+const GLOBAL_INVEST_OWNERS=new Set(['陈晓霞','回晓玲','汪雨琪','王慕翔']);
+const isDmeBu=v=>{const s=norm(v).toUpperCase();return s==='DMEBU'||s==='DMEBU事业部';};
+const isGlobalInvestOwner=owner=>{
+ const names=String(owner??'').split(/[\s+＋、,，;；/\\\-—–\r\n]+/).map(s=>norm(s)).filter(Boolean);
+ return names.length>0&&names.every(n=>GLOBAL_INVEST_OWNERS.has(n));
+};
 const formatOwners=values=>unique(values.flatMap(v=>String(v??'').split(/[+＋、,，;；/\r\n]+/).map(s=>s.trim()).filter(Boolean))).join('\n');
 function stripActionNumbers(text){
  if(!text)return '';
@@ -604,13 +611,21 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const dimNoteCounts=new Map();
  const noteDim=(category,text)=>{if(!text)return;const k=category+'：'+text;dimNoteCounts.set(k,(dimNoteCounts.get(k)||0)+1);};
  for(const row of [...p,...f]){
-  const ownerRes=D.resolveOwner({
-   owner:row.owner,division:row.rawDivision,channel:row.rawChannel,
-   roster:rosterDim,channels:channelsDim,fallbackChannelToDivision:row.kind==='po'
-  });
-  row.division=ownerRes.division;row.channel=ownerRes.channel;
-  if(ownerRes.basis)row.dimBasis.push(ownerRes.basis);
-  if(ownerRes.note){row.dimNotes.push(ownerRes.note);noteDim(row.kind==='po'?'采购归属':'履约归属',ownerRes.note);}
+  if(isGlobalInvestOwner(row.owner)){
+   row.division=GLOBAL_INVEST_DIV;
+   row.channel=GLOBAL_INVEST_DIV;
+   row.dimBasis.push('全球招商事业部运营→'+GLOBAL_INVEST_DIV);
+  }else{
+   const ownerRes=D.resolveOwner({
+    owner:row.owner,division:row.rawDivision,channel:row.rawChannel,
+    roster:rosterDim,channels:channelsDim,fallbackChannelToDivision:row.kind==='po'
+   });
+   row.division=isDmeBu(ownerRes.division)?GLOBAL_INVEST_DIV:ownerRes.division;
+   row.channel=isDmeBu(ownerRes.channel)?GLOBAL_INVEST_DIV:ownerRes.channel;
+   if(row.division===GLOBAL_INVEST_DIV&&!row.channel)row.channel=GLOBAL_INVEST_DIV;
+   if(ownerRes.basis)row.dimBasis.push(ownerRes.basis);
+   if(ownerRes.note){row.dimNotes.push(ownerRes.note);noteDim(row.kind==='po'?'采购归属':'履约归属',ownerRes.note);}
+  }
   const prodRes=D.resolveProduct(row.code,{productLine:row.rawProductLine,series:row.rawSeries,product:productDim});
   row.productLine=prodRes.productLine;row.series=prodRes.series;
   if(!row.sku&&prodRes.sku)row.sku=prodRes.sku;

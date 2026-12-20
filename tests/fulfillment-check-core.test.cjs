@@ -472,6 +472,22 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert.equal(rec.channel,'海外事业一部*欧洲部*亚马逊欧盟组');
   assert.equal(rec.action,'');
  }
+ // 陈晓霞-回晓玲、汪雨琪-王慕翔 以及 DME BU 均归属全球招商事业部，不再误报事业部／销售分渠道不一致
+ const globalInvest=build(
+  [po('CGDD931',10,'甲有限公司','M931','未关闭','正常','全球招商事业部','陈晓霞-回晓玲',10,0,'MDST-OA931'),
+   po('CGDD932',12,'甲有限公司','M932','未关闭','正常','全球招商事业部','汪雨琪-王慕翔',12,0,'MDST-OA932'),
+   po('CGDD933',15,'甲有限公司','M933','未关闭','正常','全球招商事业部','某运营',15,0,'MDST-OA933')],
+  [fu('CGDD931',10,'甲','M931','DME BU','DME BU','回晓玲',0,'MDST-OA931'),
+   fu('CGDD932',12,'甲','M932','其他旧部','其他旧渠道','王慕翔',0,'MDST-OA932'),
+   fu('CGDD933',15,'甲','M933','DME BU事业部','DME BU','某运营',0,'MDST-OA933')]
+ );
+ for(const code of ['M931','M932','M933']){
+  const rec=globalInvest.records.find(r=>r.code===code);
+  assert.equal(rec.status,'一致',code+' 应归属全球招商事业部并判定一致');
+  assert.equal(rec.division,'全球招商事业部');
+  assert.equal(rec.channel,'全球招商事业部');
+  assert.equal(rec.action,'');
+ }
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
