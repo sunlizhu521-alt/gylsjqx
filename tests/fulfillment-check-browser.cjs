@@ -72,11 +72,15 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const summaryHeaders=await frame.locator('#preview thead th').allInnerTexts();
   assert.equal(summaryHeaders[4],'OA备货流程号');
   assert.equal(summaryHeaders[5],'金蝶订单号');
-  assert.equal(summaryHeaders.at(-1),'建议履约表动作');
+  assert.equal(summaryHeaders.at(-2),'建议履约表动作');
+  assert.equal(summaryHeaders.at(-1),'来源位置');
   for(const removed of ['金蝶四态分布','采购单号状态校准','OA号校准','履约采购订单号','金蝶采购数量','金蝶累计入库数量','金蝶目标剩余入库'])assert(!summaryHeaders.includes(removed));
   const statusOptions=await frame.locator('#filterStatus option').allInnerTexts();
   assert(!statusOptions.some(t=>/待核对|已关闭异常|仅采购|仅履约|剩余入库空/.test(t)),'filterStatus should only contain 一致/数量差异/信息异常');
   const summaryText=await frame.locator('#preview').innerText();
+  assert.match(summaryText,/订单履约表｜徐英｜第2行/);
+  assert.match(summaryText,/采购订单表｜采购｜第3行/);
+  assert.doesNotMatch(summaryText,/\.xlsx/);
   assert.match(summaryText,/海外事业一部\*欧盟组/);
   assert.match(summaryText,/MDST-WCBH20260101001/);
   assert.match(summaryText,/删除采购订单号：CGDD1；保留采购订单号：CGDD2/);

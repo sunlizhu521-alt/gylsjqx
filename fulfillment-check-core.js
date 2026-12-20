@@ -1,9 +1,9 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./fulfillment-validation.js'),require('./fulfillment-dimensions.js'));else root.FulfillmentCheckCore=factory(root.XLSX,root.FulfillmentValidation,root.FulfillmentDimensions);})(typeof globalThis!=='undefined'?globalThis:this,function(X,V,D){
 'use strict';
 const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
-const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶剩余入库数量','履约未交付数量','差额','建议金蝶更新动作','建议履约表动作'];
-const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','金蝶剩余入库数量','履约未交付数量','差额','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作'];
-const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','调整金蝶建议','建议履约表动作','采购来源'];
+const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶剩余入库数量','履约未交付数量','差额','建议金蝶更新动作','建议履约表动作','来源位置'];
+const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','金蝶剩余入库数量','履约未交付数量','差额','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'];
+const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','调整金蝶建议','建议履约表动作','来源位置'];
 const STATUS_ORDER={'信息异常':0,'数量差异':1,'一致':2};
 const STATE_RULES={
  '未关闭+正常':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量',
@@ -15,6 +15,24 @@ const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
 const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
 const key=(...parts)=>JSON.stringify(parts);
 const unique=values=>[...new Set(values.filter(v=>v!==''&&v!=null))];
+function formatLocations(fulfillmentRows=[],purchaseRows=[]){
+ const lines=[];
+ const emit=(tableLabel,rows)=>{
+  const bySheet=new Map();
+  for(const r of rows){
+   if(!r||!r.sheet||!r.row)continue;
+   if(!bySheet.has(r.sheet))bySheet.set(r.sheet,new Set());
+   bySheet.get(r.sheet).add(r.row);
+  }
+  for(const [sheet,rowSet] of bySheet){
+   const nums=[...rowSet].sort((a,b)=>a-b).join('、');
+   lines.push(`${tableLabel}｜${sheet}｜第${nums}行`);
+  }
+ };
+ emit('订单履约表',fulfillmentRows);
+ emit('采购订单表',purchaseRows);
+ return lines.join('\n');
+}
 function sum(values){let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));}
 function orders(value){
  const s=norm(value).toUpperCase();if(!s||['/','无','未下单','未提交','-'].includes(s))return {ids:[],error:'采购订单号为空或未填写有效编号'};
@@ -939,6 +957,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const action=actions.join('\n');
   const fulfillmentActions=unique(recs.flatMap(r=>String(r.fulfillmentAction||'').split('\n').filter(Boolean)));
   const fulfillmentAction=fulfillmentActions.join('\n');
+  const visiblePrs=allPrs.filter(x=>x.closed!=='已关闭'||x.issues?.length);
+  const locationText=formatLocations(allFrs,visiblePrs);
   return {
    status:worstStatus,merchandiser:unique(allFrs.map(x=>x.sheet)).join('、'),division:g.division,channel:g.channel,oaKey:g.oaKey,supplier:g.supplier,supplierName:g.supplierName,
    productLine:unique(recs.map(r=>r.productLine)).join('、'),series:unique(recs.map(r=>r.series)).join('、'),
@@ -950,7 +970,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    oaIds:unique(recs.flatMap(r=>r.oaIds)),
    oaCalSummary:oaCalTexts.length?oaCalTexts.join('｜'):oaCalCategories.join('；'),
    rawFulfillmentOrders:unique(allFrs.map(x=>x.rawOrder)),
-   action,fulfillmentAction
+   action,fulfillmentAction,location:locationText
   };
  }).sort((a,b)=>{
   const s=(STATUS_ORDER[a.status]??9)-(STATUS_ORDER[b.status]??9);
@@ -960,19 +980,23 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
 
  const summary=summaryRecords.map(r=>[
   r.status,r.merchandiser,r.division,r.channel,r.oaKey||r.oaIds.join('＋'),r.poIds.join('＋'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
-  r.pqty,r.fqty,r.difference,r.action,r.fulfillmentAction
+  r.pqty,r.fqty,r.difference,r.action,r.fulfillmentAction,r.location
  ]);
  // Include non-consistent items AND consistent items that require PO receipt status or OA calibration.
- const detail=records.filter(r=>r.status!=='一致'||r.needsCalibration).map(r=>[
-  r.status,r.matchMode,r.merchandiser,r.division,r.channel,r.poOaIds.join('＋'),r.fOaIds.join('＋'),r.poIds.join('＋'),r.supplierName,
-  unique(r.fulfillment.map(x=>directory?display(x.canonical,suppliers.get(x.canonical)||x.rawSupplier):x.rawSupplier)).join('、'),
-  r.productLine,r.series,r.code,r.sku,r.name,
-  r.purchase.map(x=>`${x.rawOrder}${x.oaIds.length?'['+x.oaIds.join('+')+']':''}（${x.receiptStatus}｜${x.stateLabel}｜采购:${x.orderQty??'-'}｜入库:${x.receivedQty??'-'}｜剩余:${x.qty??'空'}；${x.sheet} 第${x.row}行）`).join('\n'),
-  r.pqty,r.fqty,r.difference,
-  r.purchase.map(x=>x.source).join('\n'),
-  r.fulfillment.map(x=>x.source).join('\n'),
-  r.basis,r.action,r.fulfillmentAction
- ]);
+ const detail=records.filter(r=>r.status!=='一致'||r.needsCalibration).map(r=>{
+  const visiblePrs=r.purchase.filter(x=>x.closed!=='已关闭'||x.issues?.length);
+  return [
+   r.status,r.matchMode,r.merchandiser,r.division,r.channel,r.poOaIds.join('＋'),r.fOaIds.join('＋'),r.poIds.join('＋'),r.supplierName,
+   unique(r.fulfillment.map(x=>directory?display(x.canonical,suppliers.get(x.canonical)||x.rawSupplier):x.rawSupplier)).join('、'),
+   r.productLine,r.series,r.code,r.sku,r.name,
+   r.purchase.map(x=>`${x.rawOrder}${x.oaIds.length?'['+x.oaIds.join('+')+']':''}（${x.receiptStatus}｜${x.stateLabel}｜采购:${x.orderQty??'-'}｜入库:${x.receivedQty??'-'}｜剩余:${x.qty??'空'}；${x.sheet} 第${x.row}行）`).join('\n'),
+   r.pqty,r.fqty,r.difference,
+   formatLocations([],visiblePrs),
+   formatLocations(r.fulfillment,[]),
+   r.basis,r.action,r.fulfillmentAction,
+   formatLocations(r.fulfillment,visiblePrs)
+  ];
+ });
  const orderDetail=[];
  for(const r of records){
   for(const x of r.purchase){
@@ -991,7 +1015,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     x.division,x.channel,x.owner,r.supplierName,
     x.productLine,x.series,x.code,x.sku,x.name,
     x.orderQty,x.receivedQty,x.qty,x.effectiveQty,
-    r.fqty,r.difference,rowAction,rowFulfillmentAction,x.source
+    r.fqty,r.difference,rowAction,rowFulfillmentAction,
+    formatLocations(r.fulfillment,[x])
    ]);
   }
  }

@@ -51,6 +51,12 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  assert.equal(g3.orderTargets.get('CGDD4'),60);
  assert.match(r.orderDetail.find(row=>row[poCol]==='CGDD4')[actCol],/【CGDD4】整单方案：整单关闭CGDD4/);
  assert.equal(g1.merchandiser,'徐英');
+ // 汇总表新增「来源位置」列：简单写明哪个表、哪个sheet、第几行，不含文件名后缀和字母坐标
+ const locCol=C.SUMMARY.indexOf('来源位置');
+ assert(locCol>=0);
+ const sum002=r.summary.find(row=>row[C.SUMMARY.indexOf('物料编码')]==='002');
+ assert.equal(sum002[locCol],'订单履约表｜徐英｜第4行\n采购订单表｜Sheet1｜第4、5行');
+ assert.doesNotMatch(sum002[locCol],/\.xlsx|\b[A-Z]+\d+\b/);
  // 空白数量不入待核对：履约未交付>0 归类为「数量差异」，履约=0且五维一致直接算「一致」，仅采购空剩余归类为「数量差异」
  const blank=build(
   [po('CGDD012015','','甲有限公司','1015010069','未关闭','正常'),

@@ -40,38 +40,38 @@ function viewConfig(view){
   const h=C.DETAIL;
   return {
    rows:result.detail,headers:h,
-   wrap:new Set(['金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作']),
+   wrap:new Set(['金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置']),
    cols:{
     status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
     series:colIndex(h,'销售系列'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
    },
-   searchCols:['核对结果','匹配基准','跟单员','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','调整金蝶建议','建议履约表动作'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['核对结果','匹配基准','跟单员','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  if(view==='orderDetail'){
   const h=C.ORDER_DETAIL;
   return {
    rows:result.orderDetail,headers:h,
-   wrap:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','调整金蝶建议','建议履约表动作','采购来源']),
+   wrap:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','调整金蝶建议','建议履约表动作','来源位置']),
    cols:{
     status:colIndex(h,'基准核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),
     productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶四态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
    },
-   searchCols:['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','调整金蝶建议','建议履约表动作'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','金蝶四态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  const h=C.SUMMARY;
  return {
   rows:result.summary,headers:h,
-  wrap:new Set(['金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作']),
+  wrap:new Set(['金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置']),
   cols:{
    status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),
    division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
    series:colIndex(h,'销售系列'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'建议金蝶更新动作'),fAction:colIndex(h,'建议履约表动作')
   },
-  searchCols:['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','建议金蝶更新动作','建议履约表动作'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+  searchCols:['核对结果','跟单员','事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','建议金蝶更新动作','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
  };
 }
 function classifyPoCal(raw){
