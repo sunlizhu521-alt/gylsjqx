@@ -13,7 +13,7 @@ const refMeta={
  channels:{label:'销售分渠道维度表',load:()=>Cache?.getDimension('channels'),save:f=>Cache?.saveDimension('channels',f),remove:()=>Cache?.removeDimension('channels'),parse:(book,name)=>{const parsed=D.parse(book,'channels',name);return {...parsed,count:parsed.records.length};}}
 };
 const refs=Object.fromEntries(Object.keys(refMeta).map(k=>[k,{file:null,data:null,cached:false,busy:true}]));
-const failures={},versionKey='fulfillment-check-export-versions',memoryVersions={};
+const failures={},versionKey='fulfillment-check-export-versions',adjustedStorageKey='fulfillment-check-adjusted-rows',memoryVersions={};
 const EMPTY_TOKEN='__EMPTY__';
 const FILTER_KEYS=[
  {key:'status',id:'filterStatus',label:'全部核对结果'},
@@ -29,7 +29,51 @@ const FILTER_KEYS=[
  {key:'owner',id:'filterOwner',label:'全部运营',wrap:'filterOwnerWrap'}
 ];
 let result=null,busy=false,decisions={},page=0;
-let filters={status:'',merchandiser:'',matchMode:'',poCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false};
+let adjustedKeys=new Set(),adjustedSignature='';
+let filters={status:'',merchandiser:'',matchMode:'',poCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false,showAdjusted:false};
+const currentSourceSignature=()=>{
+ const p=sources.purchase.file,f=sources.fulfillment.file;
+ if(!p||!f)return '';
+ return `${p.name}|${p.lastModified}|${p.bytes?.byteLength||0}|${p.savedAt||''}||${f.name}|${f.lastModified}|${f.bytes?.byteLength||0}|${f.savedAt||''}`;
+};
+function clearAdjustedState(persist=true){
+ adjustedKeys=new Set();
+ adjustedSignature='';
+ if(persist){try{localStorage.removeItem(adjustedStorageKey);}catch(_){}}
+}
+function saveAdjustedState(){
+ const sig=currentSourceSignature();
+ if(!sig)return;
+ adjustedSignature=sig;
+ try{localStorage.setItem(adjustedStorageKey,JSON.stringify({signature:sig,keys:[...adjustedKeys]}));}catch(_){}
+}
+function syncAdjustedStateWithSources(){
+ const sig=currentSourceSignature();
+ if(!sig){clearAdjustedState(false);return;}
+ if(adjustedSignature===sig)return;
+ adjustedSignature=sig;
+ adjustedKeys=new Set();
+ try{
+  const raw=JSON.parse(localStorage.getItem(adjustedStorageKey)||'null');
+  if(raw&&raw.signature===sig&&Array.isArray(raw.keys))adjustedKeys=new Set(raw.keys.map(String));
+  else localStorage.removeItem(adjustedStorageKey);
+ }catch(_){}
+}
+function buildRowKeys(view,cfg){
+ const keyCols=(view==='detail'
+  ?['匹配基准','事业部','销售分渠道','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','物料编码','来源位置']
+  :view==='orderDetail'
+   ?['单据编号','物料编码','关闭状态','业务关闭','来源位置']
+   :['事业部','销售分渠道','OA备货流程号','金蝶订单号','供应商','物料编码','来源位置']
+ ).map(n=>colIndex(cfg.headers,n)).filter(i=>i!==undefined);
+ const seen=new Map();
+ return cfg.rows.map(row=>{
+  const base=`${view}|${keyCols.map(c=>String(row[c]??'').trim()).join('\x1f')}`;
+  const seq=(seen.get(base)||0)+1;
+  seen.set(base,seq);
+  return seq===1?base:`${base}#${seq}`;
+ });
+}
 const formatTime=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 const anyBusy=()=>busy||Object.values(sources).some(slot=>slot.busy)||Object.values(refs).some(slot=>slot.busy);
 const sumNums=values=>{let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));};
@@ -105,7 +149,8 @@ function rowNeedsAttention(row,cfg){
  if(cfg.cols.fAction!==undefined&&String(row[cfg.cols.fAction]??'').trim()!=='')return true;
  return false;
 }
-function matchRow(row,cfg,skipKey=''){
+function matchRow(row,cfg,skipKey='',rowKey=''){
+ if(!filters.showAdjusted&&rowKey&&adjustedKeys.has(rowKey))return false;
  if(filters.nonZeroPo){
   const pq=row[cfg.cols.pqty];
   if(typeof pq!=='number'||!Number.isFinite(pq)||pq===0)return false;
@@ -126,7 +171,7 @@ function matchRow(row,cfg,skipKey=''){
  }
  return true;
 }
-function syncFilterOptions(cfg){
+function syncFilterOptions(cfg,rowKeys){
  const statusOrder={'信息异常':0,'数量差异':1,'策备订单':2,'一致':3};
  const modeOrder={'按采购订单号':0,'按OA备货号':1,'仅采购':2,'仅履约':3,'策备订单':4,'信息异常':5};
  const oaOrder={'OA号不一致':0,'金蝶缺OA号':1,'履约缺OA号':2,'仅履约有OA号':3,'仅金蝶有OA号':4,'双方均无OA号':5,'OA号一致':6};
@@ -135,8 +180,9 @@ function syncFilterOptions(cfg){
   if(wrap)$(wrap).hidden=!available;
   if(!available){select.replaceChildren(new Option(label,''));select.value='';continue;}
   const counts=new Map();
-  for(const row of cfg.rows){
-   if(!matchRow(row,cfg,key))continue;
+  for(let i=0;i<cfg.rows.length;i++){
+   const row=cfg.rows[i];
+   if(!matchRow(row,cfg,key,rowKeys[i]))continue;
    for(const v of new Set(rowValuesForKey(row,cfg,key)))counts.set(v,(counts.get(v)||0)+1);
   }
   const current=filters[key];
@@ -158,12 +204,13 @@ function syncFilterOptions(cfg){
  $('filterQuery').value=filters.query;
  $('filterOnlyDiff').checked=filters.onlyDiff;
  $('filterNonZeroPo').checked=filters.nonZeroPo;
+ if($('filterShowAdjusted'))$('filterShowAdjusted').checked=filters.showAdjusted;
 }
 function resetFilters(){
- filters={status:'',merchandiser:'',matchMode:'',poCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false};
+ filters={status:'',merchandiser:'',matchMode:'',poCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false,showAdjusted:false};
 }
 function hasActiveFilter(cfg){
- return filters.onlyDiff||filters.nonZeroPo||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&Boolean(filters[key]));
+ return filters.onlyDiff||filters.nonZeroPo||filters.showAdjusted||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&Boolean(filters[key]));
 }
 function updateUploadSummary(){
  const section=$('uploadSection'),panel=$('uploadPanel'),summary=$('uploadPanelSummary'),toggle=$('toggleUpload');
@@ -191,33 +238,56 @@ function clearResult(){
 }
 function table(){
  const view=$('view').value,cfg=viewConfig(view);
- syncFilterOptions(cfg);
- const filtered=cfg.rows.filter(row=>matchRow(row,cfg));
+ const rowKeys=buildRowKeys(view,cfg);
+ const viewAdjustedCount=rowKeys.filter(k=>adjustedKeys.has(k)).length;
+ if($('filterShowAdjustedLabel'))$('filterShowAdjustedLabel').textContent=`显示已调整（${viewAdjustedCount}）`;
+ syncFilterOptions(cfg,rowKeys);
+ const filteredItems=[];
+ for(let i=0;i<cfg.rows.length;i++){
+  if(matchRow(cfg.rows[i],cfg,'',rowKeys[i]))filteredItems.push({row:cfg.rows[i],key:rowKeys[i]});
+ }
+ const filtered=filteredItems.map(item=>item.row);
  const active=hasActiveFilter(cfg);
  $('filterReset').disabled=!active;
  const pVals=filtered.map(r=>r[cfg.cols.pqty]).filter(v=>typeof v==='number'&&Number.isFinite(v));
  const fVals=filtered.map(r=>r[cfg.cols.fqty]).filter(v=>typeof v==='number'&&Number.isFinite(v));
  const dVals=filtered.map(r=>r[cfg.cols.diff]).filter(v=>typeof v==='number'&&Number.isFinite(v));
+ const hiddenAdjustedNote=!filters.showAdjusted&&viewAdjustedCount?`｜已调整隐藏 ${viewAdjustedCount} 条`:'';
  if(view==='orderDetail'){
-  $('filterSummary').textContent=`当前显示 ${filtered.length} / ${cfg.rows.length} 条金蝶订单｜有效未交付合计：${pVals.length?fmtNum(sumNums(pVals)):'-'}`;
+  $('filterSummary').textContent=`当前显示 ${filtered.length} / ${cfg.rows.length} 条金蝶订单${hiddenAdjustedNote}｜有效未交付合计：${pVals.length?fmtNum(sumNums(pVals)):'-'}`;
  }else{
-  $('filterSummary').textContent=`当前显示 ${filtered.length} / ${cfg.rows.length} 条｜金蝶剩余入库合计：${pVals.length?fmtNum(sumNums(pVals)):'-'}｜履约未交付合计：${fVals.length?fmtNum(sumNums(fVals)):'-'}｜差额合计：${dVals.length?fmtNum(sumNums(dVals)):'-'}`;
+  $('filterSummary').textContent=`当前显示 ${filtered.length} / ${cfg.rows.length} 条${hiddenAdjustedNote}｜金蝶剩余入库合计：${pVals.length?fmtNum(sumNums(pVals)):'-'}｜履约未交付合计：${fVals.length?fmtNum(sumNums(fVals)):'-'}｜差额合计：${dVals.length?fmtNum(sumNums(dVals)):'-'}`;
  }
  const {headers,wrap}=cfg;
- const pages=Math.max(1,Math.ceil(filtered.length/100));page=Math.max(0,Math.min(page,pages-1));
- const table=document.createElement('table'),head=table.createTHead().insertRow(),body=table.createTBody();
+ const pages=Math.max(1,Math.ceil(filteredItems.length/100));page=Math.max(0,Math.min(page,pages-1));
+ const tableEl=document.createElement('table'),head=tableEl.createTHead().insertRow(),body=tableEl.createTBody();
+ const adjTh=document.createElement('th');adjTh.scope='col';adjTh.textContent='是否调整';adjTh.className='adjusted-col';
+ head.append(adjTh);
  for(const label of headers){
   const th=document.createElement('th');th.scope='col';th.textContent=label;
   if(OA_CODE_HEADERS.has(label))th.className='oa-col';
   else if(PO_CODE_HEADERS.has(label))th.className='po-col';
   head.append(th);
  }
- if(!filtered.length){
-  const row=body.insertRow(),td=row.insertCell();td.colSpan=headers.length;td.className='muted';
-  td.textContent=active?'当前筛选条件下无匹配记录，可调整条件或点击“清空筛选”。':'暂无记录。';
+ if(!filteredItems.length){
+  const row=body.insertRow(),td=row.insertCell();td.colSpan=headers.length+1;td.className='muted';
+  td.textContent=!filters.showAdjusted&&viewAdjustedCount&&!active
+   ?`本视图已调整隐藏 ${viewAdjustedCount} 条，可勾选“显示已调整”查看，或重新上传采购订单与订单履约表重新校验。`
+   :active?'当前筛选条件下无匹配记录，可调整条件或点击“清空筛选”。':'暂无记录。';
  }else{
-  for(const values of filtered.slice(page*100,(page+1)*100)){
+  for(const {row:values,key:rowKey} of filteredItems.slice(page*100,(page+1)*100)){
    const row=body.insertRow();
+   const isAdjusted=adjustedKeys.has(rowKey);
+   if(isAdjusted)row.className='row-adjusted';
+   const adjTd=row.insertCell();adjTd.className='adjusted-col';
+   const cb=document.createElement('input');cb.type='checkbox';cb.className='adjusted-check';cb.checked=isAdjusted;
+   cb.setAttribute('aria-label',isAdjusted?'取消已调整标记':'标记为已调整');
+   cb.addEventListener('change',()=>{
+    if(cb.checked)adjustedKeys.add(rowKey);else adjustedKeys.delete(rowKey);
+    saveAdjustedState();
+    table();
+   });
+   adjTd.append(cb);
    values.forEach((v,c)=>{
     const td=row.insertCell(),header=headers[c];
     td.textContent=v??'';
@@ -230,8 +300,8 @@ function table(){
    });
   }
  }
- $('preview').replaceChildren(table);
- $('pageInfo').textContent=`第 ${page+1} / ${pages} 页，共 ${filtered.length} 条`+(active?`（总计 ${cfg.rows.length} 条）`:'');
+ $('preview').replaceChildren(tableEl);
+ $('pageInfo').textContent=`第 ${page+1} / ${pages} 页，共 ${filteredItems.length} 条`+(active||viewAdjustedCount?`（总计 ${cfg.rows.length} 条）`:'');
  $('previous').disabled=page===0;$('next').disabled=page===pages-1;
 }
 function choices(){
@@ -260,6 +330,7 @@ function calculate(){
    decisions
   });
   page=0;
+  syncAdjustedStateWithSources();
   $('directoryWarnings').replaceChildren();
   for(const text of result.directoryWarnings){const li=document.createElement('li');li.textContent=text;$('directoryWarnings').append(li);}
   $('directoryWarningPanel').hidden=!result.directoryWarnings.length;
@@ -323,6 +394,7 @@ for(const kind of Object.keys(sources)){
    const data=await parseSourceFile(next);
    if(Cache)await meta.save(next);
    slot.file=next;slot.data=data;slot.cached=true;
+   clearAdjustedState(true);
    showSource(kind);
   }catch(e){
    failures[kind]=file.name+'：'+e.message;
@@ -334,6 +406,7 @@ for(const kind of Object.keys(sources)){
   try{
    if(Cache)await meta.remove();
    slot.file=null;slot.data=null;slot.cached=false;
+   clearAdjustedState(true);
    showSource(kind,'已移除'+meta.label+'并清除浏览器缓存。');
   }catch(e){
    showSource(kind,'缓存清除失败：'+e.message+'。请重试。');
@@ -395,6 +468,7 @@ for(const {key,id} of FILTER_KEYS){
 $('filterQuery').addEventListener('input',()=>{filters.query=$('filterQuery').value;page=0;if(result)table();});
 $('filterOnlyDiff').addEventListener('change',()=>{filters.onlyDiff=$('filterOnlyDiff').checked;page=0;if(result)table();});
 $('filterNonZeroPo').addEventListener('change',()=>{filters.nonZeroPo=$('filterNonZeroPo').checked;page=0;if(result)table();});
+if($('filterShowAdjusted'))$('filterShowAdjusted').addEventListener('change',()=>{filters.showAdjusted=$('filterShowAdjusted').checked;page=0;if(result)table();});
 $('filterReset').addEventListener('click',()=>{resetFilters();page=0;if(result)table();});
 if($('toggleUpload')&&$('uploadPanel')){
  $('toggleUpload').addEventListener('click',()=>{

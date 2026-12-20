@@ -70,10 +70,12 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
 
   await frame.locator('#view').selectOption('summary');
   const summaryHeaders=await frame.locator('#preview thead th').allInnerTexts();
-  assert.equal(summaryHeaders[3],'销售分渠道');
-  assert.equal(summaryHeaders[4],'运营');
-  assert.equal(summaryHeaders[5],'OA备货流程号');
-  assert.equal(summaryHeaders[6],'金蝶订单号');
+  assert.equal(summaryHeaders[0],'是否调整');
+  assert.equal(summaryHeaders[1],'核对结果');
+  assert.equal(summaryHeaders[4],'销售分渠道');
+  assert.equal(summaryHeaders[5],'运营');
+  assert.equal(summaryHeaders[6],'OA备货流程号');
+  assert.equal(summaryHeaders[7],'金蝶订单号');
   assert(await frame.locator('#filterOwnerWrap').isVisible(),'summary view should show 运营 filter');
   assert.equal(summaryHeaders.at(-2),'建议履约表动作');
   assert.equal(summaryHeaders.at(-1),'来源位置');
@@ -123,7 +125,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.doesNotMatch(await frame.locator('#preview').innerText(),/乙简称一/);
   await frame.locator('#view').selectOption('orderDetail');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 2 条金蝶订单/);
-  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(4)').allInnerTexts(),['CGDD2','CGDD4']);
+  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(5)').allInnerTexts(),['CGDD2','CGDD4']);
   await frame.locator('#filterReset').click();
   await frame.locator('#view').selectOption('summary');
 
@@ -153,12 +155,38 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert(await frame.locator('#filterOwnerWrap').isVisible());
   assert(await frame.locator('#filterStateWrap').isVisible());
   await frame.locator('#filterState').selectOption('未关闭+业务关闭');
-  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(4)').allInnerTexts(),['CGDD2']);
+  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(5)').allInnerTexts(),['CGDD2']);
   await frame.locator('#filterReset').click();
   await frame.locator('#filterQuery').fill('MDST-WCBH20260101004');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 2 条金蝶订单/);
   assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
   await frame.locator('#filterReset').click();
+
+  // Verify "是否调整" checkbox hides adjusted row, survives reload, can be revealed, and resets on re-upload of purchase/fulfillment
+  await frame.locator('#view').selectOption('summary');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 3 \/ 3 条/);
+  await frame.locator('#preview tbody tr input.adjusted-check').first().click();
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条｜已调整隐藏 1 条/);
+  assert.equal(await frame.locator('#filterShowAdjustedLabel').innerText(),'显示已调整（1）');
+  await page.reload({waitUntil:'networkidle'});
+  await page.locator('[data-tool="fulfillment-check"]').first().click();
+  await ready(frame);
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条｜已调整隐藏 1 条/);
+  await frame.locator('#filterShowAdjusted').check();
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 3 \/ 3 条/);
+  assert.equal(await frame.locator('#preview tbody tr.row-adjusted input.adjusted-check:checked').count(),1);
+  await frame.locator('#filterShowAdjusted').uncheck();
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条｜已调整隐藏 1 条/);
+  // Re-uploading purchase clears adjusted flags and re-validates all rows
+  await upload(frame,'purchase');await ready(frame);
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 3 \/ 3 条/);
+  assert.equal(await frame.locator('#filterShowAdjustedLabel').innerText(),'显示已调整（0）');
+  // Re-uploading fulfillment also clears adjusted flags
+  await frame.locator('#preview tbody tr input.adjusted-check').first().click();
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条｜已调整隐藏 1 条/);
+  await upload(frame,'fulfillment');await ready(frame);
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 3 \/ 3 条/);
+  assert.equal(await frame.locator('#filterShowAdjustedLabel').innerText(),'显示已调整（0）');
 
   // 3. Download 9-sheet workbook and verify exact preservation + integer 0 format
   const first=await download(page,frame,1),book=X.read(first,{type:'buffer',cellNF:true});
