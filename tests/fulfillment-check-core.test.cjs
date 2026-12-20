@@ -329,6 +329,28 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(normalBadRec.status,'信息异常');
  assert.equal(reserveRes.stats.reserveOrderCount,1);
  assert.equal(reserveRes.stats.errorCount,1);
+ // 金蝶剩余入库数量和履约未交付数量都是 0 => 直接算一致，金蝶不用调整／不新建，履约表也不用调整（即使同单有其他调少物料或 OA 不同）
+ const zeroRes=build(
+  [po('CGDD800',0,'甲有限公司','Z1','未关闭','正常','国内事业部','甲',50,50,'MDST-OA-OLD'),
+   po('CGDD800',40,'甲有限公司','Z2','未关闭','正常','国内事业部','甲',40,0,'MDST-OA-OLD'),
+   po('CGDD801',0,'甲有限公司','Z3','未关闭','正常','国内事业部','甲',10,10,'MDST-OA1'),
+   po('CGDD802',0,'甲有限公司','Z3','已关闭','业务关闭','国内事业部','甲',20,20,'MDST-OA1')],
+  [fu('CGDD800',0,'甲','Z1','国内事业部','国内事业部','甲',50,'MDST-OA-NEW'),
+   fu('CGDD800',15,'甲','Z2','国内事业部','国内事业部','甲',0,'MDST-OA-OLD'),
+   fu('CGDD801+CGDD802',0,'甲','Z3','国内事业部','国内事业部','甲',30,'MDST-OA1')]
+ );
+ const z1=zeroRes.records.find(x=>x.code==='Z1');
+ const z2=zeroRes.records.find(x=>x.code==='Z2');
+ const z3=zeroRes.records.find(x=>x.code==='Z3');
+ assert.equal(z1.status,'一致');
+ assert.equal(z1.action,'');
+ assert.equal(z1.fulfillmentAction,'');
+ assert.equal(z1.needsCalibration,false);
+ assert.doesNotMatch(z2.action,/Z1/);
+ assert.equal(z3.status,'一致');
+ assert.equal(z3.action,'');
+ assert.equal(z3.fulfillmentAction,'');
+ assert.equal(zeroRes.detail.length,1);
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
