@@ -881,12 +881,12 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const sortedPoIds=[...r.poIds].sort();
   for(const poId of sortedPoIds){
    const info=poPlanSummary.get(poId),item=poMaterials.get(poId)?.get(r.code);
-   if(!info||!item)continue;
+   if(!info||!item||info.mode==='blank-only')continue;
    if(!shouldShowStructured(r,poId,info,item,sortedPoIds))continue;
    const rank=poPrimaryRank(r,item);
    const prev=poPrimaryRecord.get(poId);
    if(!prev||rank[0]<prev.rank[0]||(rank[0]===prev.rank[0]&&(rank[1]<prev.rank[1]||(rank[1]===prev.rank[1]&&rank[2].localeCompare(prev.rank[2])<0)))){
-    poPrimaryRecord.set(poId,{rec:r,rank});
+    poPrimaryRecord.set(poId,{rec:r,code:item.code||r.code||'',rank});
    }
   }
  }
@@ -905,11 +905,15 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    }
    const ownLines=[...(r.perOrder?.get(poId)||[])];
    const ownFLines=[...(r.perOrderFulfillment?.get(poId)||[])];
-   const primary=poPrimaryRecord.get(poId)?.rec;
+   const primaryInfo=poPrimaryRecord.get(poId);
+   const primary=primaryInfo?.rec;
    const structured=shouldShowStructured(r,poId,info,item,sortedPoIds);
    if(primary&&primary!==r){
-    // Another row already carries the complete whole-PO plan for this PO; suppress duplicate Kingdee actions here to avoid double editing.
-    r.perOrder.set(poId,[]);
+    // Another row already carries the complete whole-PO plan for this PO; point to that material code instead of duplicating Kingdee actions.
+    const primaryCode=primaryInfo.code;
+    const mergeHint=primaryCode&&primaryCode!==(item.code||r.code)?`【${poId}】与物料${primaryCode}合并调整`:`【${poId}】已在同单其他行合并调整`;
+    r.perOrder.set(poId,[mergeHint]);
+    groupedLines.push(mergeHint);
     updatedAny=true;
     if(r.fulfillment.length&&item.reduced&&item.newQty===0){
      const fl=`${poId}-${item.code}-删除`;
@@ -917,7 +921,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
      if(!fLines.includes(fl))fLines.push(fl);
     }
     r.perOrderFulfillment.set(poId,unique(ownFLines));
-   }else if(structured){
+   }else if(structured&&!(info.mode==='blank-only'&&sortedPoIds.length>1)){
     const block=[`【${poId}】整单方案：${info.planText}`];
     const selfLine=formatPoLine(poId,item,info,true);
     if(selfLine)block.push(selfLine);
