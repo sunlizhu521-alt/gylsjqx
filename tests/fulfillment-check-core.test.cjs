@@ -132,16 +132,21 @@ test('整单方案统一为下推金蝶变更单：调少／归0／同单多物�
  );
  const rec110=r1.records.find(x=>x.code==='1015010110');
  const rec065=r1.records.find(x=>x.code==='1015010065');
+ const rec999=r1.records.find(x=>x.code==='1015010999');
  assert.equal(rec110.status,'数量差异');
  assert.equal(rec110.difference,0);
- assert.deepEqual(rec110.action.split('\n'),[
-  '1. 【CGDD012015】整单方案：下推金蝶变更单',
-  '   · 1015010110（本行）：剩余入库空，不处理',
-  '   · 1015010999（同单）：原采购数量30改为15，剩余入库数量为0（履约无对应数量）',
-  '2. 【CGDD013725】整单方案：下推金蝶变更单',
-  '   · 1015010110（本行）：剩余入库20，履约一致20（保留原单不动）',
-  '   · 1015010065（同单）：原采购数量80改为60，剩余入库数量为30'
+ // 每张采购订单的整单方案只保留在唯一主承载行（优先调少／需变更行）：CGDD013725 留在 1015010065，CGDD012015 留在 1015010999，1015010110 不重复建议金蝶更新动作
+ assert.deepEqual(rec065.action.split('\n'),[
+  '1. 【CGDD013725】整单方案：下推金蝶变更单',
+  '   · 1015010065（本行）：原采购数量80改为60，剩余入库数量为30',
+  '   · 1015010110（同单）：剩余入库20，履约一致20（保留原单不动）'
  ]);
+ assert.deepEqual(rec999.action.split('\n'),[
+  '1. 【CGDD012015】整单方案：下推金蝶变更单',
+  '   · 1015010999（本行）：原采购数量30改为15，剩余入库数量为0（履约无对应数量）',
+  '   · 1015010110（同单）：剩余入库空，不处理'
+ ]);
+ assert.equal(rec110.action,'','同单其他物料行不再重复输出 CGDD012015 / CGDD013725 整单方案，避免金蝶重复操作');
  // 1015010110 留在原单 CGDD013725 不动，履约删空剩余的 CGDD012015 并明确保留 CGDD013725；1015010065 下推变更单原单号不变
  assert.deepEqual(rec110.fulfillmentAction.split('\n'),[
   '1. 删除采购订单号：CGDD012015',
@@ -174,8 +179,34 @@ test('整单方案统一为下推金蝶变更单：调少／归0／同单多物�
   '   · M1（本行）：原采购数量50改为30，剩余入库数量为30',
   '   · M2（同单）：剩余入库15 → 原采购订单变更（原采购订单数量由25调整到35）'
  ]);
+ assert.equal(r3.records.find(x=>x.code==='M2').action,'','同单 M2 不再重复给出 CGDD700 整单方案');
  assert.equal(r3.records.find(x=>x.code==='M1').fulfillmentAction,'');
  assert.equal(r3.records.find(x=>x.code==='M2').fulfillmentAction,'');
+
+ // 情形4：同单 4 物料（含 CGDD012015 剩余空 + CGDD013725 调少/调大/一致/剩余空）=> CGDD013725 整单方案全局只出现一次（落在调少行 1015010065），其余 3 行不重复建议 CGDD013725
+ const r4=build(
+  [po('CGDD012015','','甲有限公司','1015010110','未关闭','正常','全球招商事业部','甲',20,20,'MDST-OA1'),
+   po('CGDD012015','','甲有限公司','1015010069','未关闭','正常','全球招商事业部','甲',10,10,'MDST-OA2'),
+   po('CGDD013725',25,'甲有限公司','1015010065','未关闭','正常','全球招商事业部','甲',25,0,'MDST-OA1'),
+   po('CGDD013725',10,'甲有限公司','1015010068','未关闭','正常','全球招商事业部','甲',10,0,'MDST-OA1'),
+   po('CGDD013725','','甲有限公司','1015010069','未关闭','正常','全球招商事业部','甲',10,10,'MDST-OA2'),
+   po('CGDD013725',20,'甲有限公司','1015010110','未关闭','正常','全球招商事业部','甲',20,0,'MDST-OA1')],
+  [fu('CGDD013725',0,'甲','1015010065','全球招商事业部','全球招商事业部','甲',0,'MDST-OA1'),
+   fu('CGDD013725',17,'甲','1015010068','全球招商事业部','全球招商事业部','甲',0,'MDST-OA1'),
+   fu('CGDD012015+CGDD013725',0,'甲','1015010069','全球招商事业部','全球招商事业部','甲',10,'MDST-OA2+MDST-GYLTB20260907235'),
+   fu('CGDD012015+CGDD013725',20,'甲','1015010110','全球招商事业部','全球招商事业部','甲',20,'MDST-OA1+MDST-GYLTB20261117258')]
+ );
+ const withPlan3725=r4.summaryRecords.filter(x=>x.action.includes('【CGDD013725】整单方案'));
+ assert.equal(withPlan3725.length,1,'CGDD013725 整单方案在核对结果中只应出现一次');
+ assert.equal(withPlan3725[0].code,'1015010065');
+ const withPlan2015=r4.summaryRecords.filter(x=>x.action.includes('【CGDD012015】整单方案'));
+ assert.equal(withPlan2015.length,1,'CGDD012015 整单方案在核对结果中只应出现一次');
+ assert.equal(withPlan2015[0].code,'1015010069');
+ assert.doesNotMatch(r4.summaryRecords.find(x=>x.code==='1015010068').action,/CGDD013725/);
+ assert.doesNotMatch(r4.summaryRecords.find(x=>x.code==='1015010069').action,/CGDD013725/);
+ assert.doesNotMatch(r4.summaryRecords.find(x=>x.code==='1015010110').action,/CGDD013725|CGDD012015/);
+ assert.match(r4.summaryRecords.find(x=>x.code==='1015010110').action,/OA校准/);
+ assert.match(r4.summaryRecords.find(x=>x.code==='1015010069').action,/OA校准/);
 });
 
 test('多采购订单号合并在一个单元格：逐单校准已入库完毕（已关闭／未关闭待关单）与在途，即使合计数一致也纳入校准明细',()=>{

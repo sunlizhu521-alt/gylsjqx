@@ -861,6 +861,35 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   }
   return '';
  };
+ // Pick a single primary record for each PO that has an actionable whole-PO plan so the same PO's Kingdee update action is never duplicated across sibling rows.
+ const shouldShowStructured=(r,poId,info,item,sortedPoIds)=>{
+  const hasRelevantOthers=info.items.some(o=>o.code!==item.code&&(o.isBlankOnly||(o.rem!==null&&o.rem>0)||(o.newQty!==null&&o.newQty>0)));
+  const showStructured=Boolean(info.planText&&(info.hasReduced||hasRelevantOthers||sortedPoIds.length>1||(r.status!=='一致'&&info.mode!=='blank-only')));
+  return showStructured&&!(r.status==='一致'&&!info.hasReduced&&!r.needsCalibration&&!item.isBlankOnly&&sortedPoIds.length===1);
+ };
+ const poPrimaryRank=(r,item)=>{
+  const actionRank=item.reduced?0
+   :(!item.onlyPurchase&&!item.isBlankOnly&&item.rem!==null&&item.newQty!==null&&item.newQty>item.rem)?1
+   :(item.onlyPurchase&&item.rem!==null&&item.rem>0)?2
+   :3;
+  const fulfillRank=r.fulfillment.length?0:1;
+  return [actionRank,fulfillRank,String(item.code||'')];
+ };
+ const poPrimaryRecord=new Map();
+ for(const r of records){
+  if(!r.poIds.length||r.planKind==='双零免调')continue;
+  const sortedPoIds=[...r.poIds].sort();
+  for(const poId of sortedPoIds){
+   const info=poPlanSummary.get(poId),item=poMaterials.get(poId)?.get(r.code);
+   if(!info||!item)continue;
+   if(!shouldShowStructured(r,poId,info,item,sortedPoIds))continue;
+   const rank=poPrimaryRank(r,item);
+   const prev=poPrimaryRecord.get(poId);
+   if(!prev||rank[0]<prev.rank[0]||(rank[0]===prev.rank[0]&&(rank[1]<prev.rank[1]||(rank[1]===prev.rank[1]&&rank[2].localeCompare(prev.rank[2])<0)))){
+    poPrimaryRecord.set(poId,{rec:r,rank});
+   }
+  }
+ }
  for(const r of records){
   if(!r.poIds.length||r.planKind==='双零免调')continue;
   const oaLine=formatPoOaLine(r.oaCal);
@@ -876,17 +905,25 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    }
    const ownLines=[...(r.perOrder?.get(poId)||[])];
    const ownFLines=[...(r.perOrderFulfillment?.get(poId)||[])];
-   // Show whole-PO header + per-line breakdown whenever PO has a plan (reduction, multi-material, or multi-PO row).
-   const hasRelevantOthers=info.items.some(o=>o.code!==item.code&&(o.isBlankOnly||(o.rem!==null&&o.rem>0)||(o.newQty!==null&&o.newQty>0)));
-   const showStructured=info.planText&&(info.hasReduced||hasRelevantOthers||sortedPoIds.length>1||(r.status!=='一致'&&info.mode!=='blank-only'));
-   if(showStructured&&!(r.status==='一致'&&!info.hasReduced&&!r.needsCalibration&&!item.isBlankOnly&&sortedPoIds.length===1)){
+   const primary=poPrimaryRecord.get(poId)?.rec;
+   const structured=shouldShowStructured(r,poId,info,item,sortedPoIds);
+   if(primary&&primary!==r){
+    // Another row already carries the complete whole-PO plan for this PO; suppress duplicate Kingdee actions here to avoid double editing.
+    r.perOrder.set(poId,[]);
+    updatedAny=true;
+    if(r.fulfillment.length&&item.reduced&&item.newQty===0){
+     const fl=`${poId}-${item.code}-删除`;
+     if(!ownFLines.includes(fl))ownFLines.push(fl);
+     if(!fLines.includes(fl))fLines.push(fl);
+    }
+    r.perOrderFulfillment.set(poId,unique(ownFLines));
+   }else if(structured){
     const block=[`【${poId}】整单方案：${info.planText}`];
     const selfLine=formatPoLine(poId,item,info,true);
     if(selfLine)block.push(selfLine);
     else block.push(...ownLines.map(l=>'  · '+l));
     const otherLines=info.items.filter(o=>o.code!==item.code).map(o=>formatPoLine(poId,o,info,false)).filter(Boolean);
-    if(otherLines.length<=8)block.push(...otherLines);
-    else block.push(...otherLines.slice(0,8),`  · 其余 ${otherLines.length-8} 个同单物料请按整单方案处理`);
+    block.push(...otherLines);
     r.perOrder.set(poId,unique(block));
     groupedLines.push(...unique(block));
     updatedAny=true;
@@ -1083,9 +1120,11 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    // Closed Kingdee POs are not shown as adjustable Kingdee order detail rows.
    if(x.closed==='已关闭')continue;
    const poId=x.ids[0]||x.rawOrder||'无单号';
+   const hasExplicitOwn=Boolean(r.perOrder?.has(poId));
    const ownLines=r.perOrder?.get(poId)||[];
    const oaLine=r.planKind==='双零免调'?'':formatPoOaLine(r.oaCal);
-   const rowAction=r.planKind==='双零免调'?'':numberActionItems(unique([...(ownLines.length?ownLines:(r.action?stripActionNumbers(r.action).split('\n'):[])),oaLine]).join('\n'));
+   const baseActionLines=hasExplicitOwn?ownLines:(r.action?stripActionNumbers(r.action).split('\n'):[]);
+   const rowAction=r.planKind==='双零免调'?'':numberActionItems(unique([...baseActionLines,oaLine]).join('\n'));
    const ownFulfillment=r.perOrderFulfillment?.get(poId)||[];
    const rowFulfillmentAction=r.planKind==='双零免调'?'':numberActionItems(unique(ownFulfillment.length?ownFulfillment:(r.fulfillmentAction?stripActionNumbers(r.fulfillmentAction).split('\n'):[])).join('\n'));
    orderDetail.push([
