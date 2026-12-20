@@ -987,10 +987,11 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const receivedQtySum=sumOptional(openPrs.length?openPrs:prs,'receivedQty');
   const isReserveOrder=prs.some(isBigContractChannel);
   const planKind=dataIssues.length?(isReserveOrder?'策备订单':'信息异常'):(allBlankOpen?'剩余入库空':'仅采购');
-  const status=dataIssues.length?(isReserveOrder?'策备订单':'信息异常'):'数量差异';
+  const bothBlankConsistent=!dataIssues.length&&allBlankOpen;
+  const status=dataIssues.length?(isReserveOrder?'策备订单':'信息异常'):(bothBlankConsistent?'一致':'数量差异');
   const poCal=calibratePoOrders(prs,[]),oaCal=calibrateOa(prs,[]);
-  const plan=buildPerOrderPlan({planKind,matchMode:planKind==='策备订单'?'策备订单':'仅采购',code:prs[0]?.code||'',fqty:null,pqty:pq,diff:null,purchase:prs,fulfillment:[],issues:dataIssues,poCal,oaCal});
-  pushRecord({status,planKind,matchMode:planKind==='策备订单'?'策备订单':'仅采购',prs,frs:[],pqty:pq,fqty:null,difference:null,orderQtySum,receivedQtySum,targetRemaining:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction});
+  const plan=buildPerOrderPlan({planKind,matchMode:planKind==='策备订单'?'策备订单':'仅采购',code:prs[0]?.code||'',fqty:bothBlankConsistent?0:null,pqty:bothBlankConsistent?0:pq,diff:bothBlankConsistent?0:null,purchase:prs,fulfillment:[],issues:dataIssues,poCal,oaCal});
+  pushRecord({status,planKind,matchMode:planKind==='策备订单'?'策备订单':'仅采购',prs,frs:[],pqty:bothBlankConsistent?0:pq,fqty:bothBlankConsistent?0:null,difference:bothBlankConsistent?0:null,orderQtySum,receivedQtySum,targetRemaining:bothBlankConsistent?0:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction});
  }
 
  // Cross-material whole-PO linkage & per-PO grouped instructions (showing how each PO and its other material lines should be handled).
@@ -1270,18 +1271,22 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const numericOpenAll=openPrs.filter(r=>!r.blankQty&&r.effectiveQty!==null);
   const closedAll=allPrs.filter(isClosedRow);
   let pqty=pVals.length?sum(pVals):null;
-  const fqty=fVals.length?sum(fVals):null;
+  let fqty=fVals.length?sum(fVals):null;
   if(hasOverlapRec&&externalOverlap){
    pqty=null;
   }else if(hasOverlapRec&&!externalOverlap&&allPrs.length){
    pqty=numericOpenAll.length?sum(numericOpenAll.map(r=>r.effectiveQty)):(closedAll.length&&!openPrs.length?0:null);
+  }
+  let worstStatus=recs.reduce((best,r)=>(STATUS_ORDER[r.status]??9)<(STATUS_ORDER[best]??9)?r.status:best,'一致');
+  if(pqty===null&&fqty===null&&!hasOverlapRec&&worstStatus!=='信息异常'&&worstStatus!=='策备订单'){
+   pqty=0;
+   fqty=0;
   }
   const hasValidBothQty=pqty!==null&&fqty!==null&&(!hasOverlapRec||!externalOverlap);
   const allRecsHaveDiff=recs.length>0&&dVals.length===recs.length&&(!hasOverlapRec||!externalOverlap);
   const difference=hasValidBothQty
    ?sum([fqty,-pqty])
    :(allRecsHaveDiff?sum(dVals):null);
-  let worstStatus=recs.reduce((best,r)=>(STATUS_ORDER[r.status]??9)<(STATUS_ORDER[best]??9)?r.status:best,'一致');
   const resolvedZeroDiff=difference===0&&(worstStatus==='数量差异'||worstStatus==='委外订单');
   if(resolvedZeroDiff){
    const anyWrongPo=recs.some(r=>r.status==='单号有误');

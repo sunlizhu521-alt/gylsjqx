@@ -134,7 +134,7 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  assert.equal(sum002[C.SUMMARY.indexOf('金蝶订单号')],'CGDD3\nCGDD4');
  assert.equal(sum002[locCol],'订单履约表｜徐英｜第4行\n采购订单表｜Sheet1｜第4、5行');
  assert.doesNotMatch(sum002[locCol],/\.xlsx|\b[A-Z]+\d+\b/);
- // 空白数量不入待核对：履约未交付>0 归类为「数量差异」，履约=0且五维一致直接算「一致」，仅采购空剩余归类为「数量差异」
+ // 空白数量不入待核对：履约未交付>0 归类为「数量差异」，履约=0 或 双边均为空（仅采购空剩余）归类为「一致」
  const blank=build(
   [po('CGDD012015','','甲有限公司','1015010069','未关闭','正常'),
    po('CGDD013725','','甲有限公司','1015010069','未关闭','正常'),
@@ -149,7 +149,15 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  assert.equal(blankPos.status,'数量差异');
  assert.equal(blankZero.status,'一致');
  assert.equal(blankZero.difference,0);
- assert.equal(blankPoOnly.status,'数量差异');
+ assert.equal(blankPoOnly.status,'一致');
+ assert.equal(blankPoOnly.pqty,0);
+ assert.equal(blankPoOnly.fqty,0);
+ assert.equal(blankPoOnly.difference,0);
+ const blankPoSummary=blank.summaryRecords.find(x=>x.code==='1015010071');
+ assert.equal(blankPoSummary.status,'一致');
+ assert.equal(blankPoSummary.pqty,0);
+ assert.equal(blankPoSummary.fqty,0);
+ assert.equal(blankPoSummary.difference,0);
  assert.equal(blank.stats.pendingCount,0);
  assert.equal(blank.stats.blankQtyCount,2);
  assert.doesNotMatch(blankPos.action,/[A-Z]+\d+：/);
@@ -853,7 +861,7 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
    for(let i=0;i<fc;i++)fus.push(fu(pick(['','CGDD1','CGDD2','CGDD1+CGDD2','CGDD2+CGDD3','CGDD9']),pick([0,0.1,0.2,0.3,10,20,30]),fuSup,'1007010761',ch,ch,'王青萍',0,pick(oas)));
    const fuzzRes=build(pos,fus);
    for(const r of fuzzRes.summaryRecords){
-    assert(!((r.status==='数量差异'||r.status==='委外订单')&&(r.difference===0||(r.pqty!==null&&r.fqty!==null&&r.pqty===r.fqty))),`summary 违反零差额不变量(trial ${t})`);
+    assert(!((r.status==='数量差异'||r.status==='委外订单')&&(r.difference===0||(r.pqty!==null&&r.fqty!==null&&r.pqty===r.fqty)||(r.pqty===null&&r.fqty===null))),`summary 违反零差额或双空不变量(trial ${t})`);
     assert(!(r.difference===0&&r.pqty!==null&&r.fqty!==null&&r.pqty!==r.fqty),`summary 差额与双边数量矛盾(trial ${t})`);
     assert(!(r.status==='数量差异'&&!String(r.action||'').trim()),`summary 数量差异不应缺少金蝶动作(trial ${t})`);
     assert(!/原采购数量\d+(?:\.\d+)?改为0(?:[^\d.]|$)/.test(r.action||''),`summary 不应出现原采购数量改为0(trial ${t})`);
