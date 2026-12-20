@@ -508,14 +508,14 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    for(const e of activeOpen){
     if(e===targetEntry){
      const next=sum([e.rem,diff]);
-     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-添加${diff}（调整到${next}）${e.bizNote}`,next);
+     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem} → 原采购订单添加${diff}（原单调整总剩余入库到${next}）${e.bizNote}`,next);
     }else{
      addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-调整到${e.rem}（保持不变）`,e.rem);
     }
    }
    if(!activeOpen.length&&targetEntry){
     const next=sum([targetEntry.rem||0,diff]);
-    addOrderLine(targetEntry.poId,`${targetEntry.poId}-${itemCode}-剩余入库${targetEntry.rem??0}-添加${diff}（调整到${next}）${targetEntry.bizNote}`,next);
+    addOrderLine(targetEntry.poId,`${targetEntry.poId}-${itemCode}-剩余入库${targetEntry.rem??0} → 原采购订单添加${diff}（原单调整总剩余入库到${next}）${targetEntry.bizNote}`,next);
    }
   }else if(diff<0){
    // Principles 2 & 3: fulfillment < Kingdee remaining => reduce ONLY remaining receipt qty down to fulfillment qty; for multiple POs deduct from earliest PO first.
@@ -857,7 +857,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   if(item.rem!==null&&item.newQty!==null&&item.newQty>item.rem){
    const add=sum([item.newQty,-item.rem]);
    if(info.wholeClose&&info.rebuildCodes.has(item.code))return `  · ${item.code}${tag}：剩余入库${item.rem} → 调整到${item.newQty}（随整单关闭，合并新建数量${item.newQty}，含添加${add}${bizNote}）`;
-   return `  · ${item.code}${tag}：剩余入库${item.rem} → 添加${add}（原单调整到${item.newQty}${bizNote}）`;
+   return `  · ${item.code}${tag}：剩余入库${item.rem} → 原采购订单添加${add}（原单调整总剩余入库到${item.newQty}${bizNote}）`;
   }
   if(item.rem!==null&&item.rem>0){
    if(info.wholeClose)return `  · ${item.code}${tag}：剩余入库${item.rem}，履约一致${item.rem}（随整单关闭转入新单，新建${item.rem}）`;

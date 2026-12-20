@@ -28,7 +28,7 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  assert.equal(g1.status,'数量差异');assert.equal(g1.difference,3);assert.equal(g1.targetRemaining,7);
  assert.deepEqual(g1.action.split('\n'),[
   '1. 【CGDD1】整单方案：无需关闭，在原单CGDD1添加对应物料差异数量',
-  '   · 001（本行）：剩余入库4 → 添加3（原单调整到7）'
+  '   · 001（本行）：剩余入库4 → 原采购订单添加3（原单调整总剩余入库到7）'
  ]);
  // 原则2&3：单物料调少且无其他保留物料 => 整单关闭并新建采购订单，履约表建议更新为新增采购订单号
  assert.equal(g2.status,'数量差异');assert.equal(g2.difference,-3);assert.equal(g2.targetRemaining,5);
@@ -235,7 +235,7 @@ test('邢芳芳无采购订单号列时自动以QA备货流程号（OA号）为�
  assert.equal(xing.targetRemaining,6);
  assert.deepEqual(xing.action.split('\n'),[
   '1. 【CGDD10】整单方案：无需关闭，在原单CGDD10添加对应物料差异数量',
-  '   · 002（本行）：剩余入库5 → 添加1（原单调整到6）'
+  '   · 002（本行）：剩余入库5 → 原采购订单添加1（原单调整总剩余入库到6）'
  ]);
  const hintRec=r.records.find(x=>x.code==='003'&&x.matchMode==='仅履约');
  assert.equal(hintRec.status,'数量差异');
