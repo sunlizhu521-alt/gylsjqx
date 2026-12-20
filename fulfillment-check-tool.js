@@ -88,7 +88,7 @@ function viewConfig(view){
  if(view==='detail'){
   const h=C.DETAIL;
   return {
-   rows:result.detail,headers:h,
+   rows:result.detail,searchExtras:result.detailSearch||[],headers:h,
    wrap:new Set(['金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置']),
    cols:{
     status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),
@@ -101,7 +101,7 @@ function viewConfig(view){
  if(view==='orderDetail'){
   const h=C.ORDER_DETAIL;
   return {
-   rows:result.orderDetail,headers:h,
+   rows:result.orderDetail,searchExtras:result.orderDetailSearch||[],headers:h,
    wrap:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','调整金蝶建议','建议履约表动作','来源位置']),
    cols:{
     status:colIndex(h,'基准核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),
@@ -113,7 +113,7 @@ function viewConfig(view){
  }
  const h=C.SUMMARY;
  return {
-  rows:result.summary,headers:h,
+  rows:result.summary,searchExtras:result.summarySearch||[],headers:h,
   wrap:new Set(['金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置']),
   cols:{
    status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),
@@ -149,7 +149,7 @@ function rowNeedsAttention(row,cfg){
  if(cfg.cols.fAction!==undefined&&String(row[cfg.cols.fAction]??'').trim()!=='')return true;
  return false;
 }
-function matchRow(row,cfg,skipKey='',rowKey=''){
+function matchRow(row,cfg,skipKey='',rowKey='',rowIdx=-1){
  if(!filters.showAdjusted&&rowKey&&adjustedKeys.has(rowKey))return false;
  if(filters.nonZeroPo){
   const pq=row[cfg.cols.pqty];
@@ -166,7 +166,8 @@ function matchRow(row,cfg,skipKey='',rowKey=''){
  const q=filters.query.trim().toLowerCase();
  if(q){
   const terms=q.split(/\s+/).filter(Boolean);
-  const hay=cfg.searchCols.map(c=>String(row[c]??'')).join(' ').toLowerCase();
+  const extra=rowIdx>=0&&cfg.searchExtras?.[rowIdx]?String(cfg.searchExtras[rowIdx]):'';
+  const hay=(cfg.searchCols.map(c=>String(row[c]??'')).join(' ')+' '+extra).toLowerCase();
   if(!terms.every(t=>hay.includes(t)))return false;
  }
  return true;
@@ -182,7 +183,7 @@ function syncFilterOptions(cfg,rowKeys){
   const counts=new Map();
   for(let i=0;i<cfg.rows.length;i++){
    const row=cfg.rows[i];
-   if(!matchRow(row,cfg,key,rowKeys[i]))continue;
+   if(!matchRow(row,cfg,key,rowKeys[i],i))continue;
    for(const v of new Set(rowValuesForKey(row,cfg,key)))counts.set(v,(counts.get(v)||0)+1);
   }
   const current=filters[key];
@@ -244,7 +245,7 @@ function table(){
  syncFilterOptions(cfg,rowKeys);
  const filteredItems=[];
  for(let i=0;i<cfg.rows.length;i++){
-  if(matchRow(cfg.rows[i],cfg,'',rowKeys[i]))filteredItems.push({row:cfg.rows[i],key:rowKeys[i]});
+  if(matchRow(cfg.rows[i],cfg,'',rowKeys[i],i))filteredItems.push({row:cfg.rows[i],key:rowKeys[i]});
  }
  const filtered=filteredItems.map(item=>item.row);
  const active=hasActiveFilter(cfg);

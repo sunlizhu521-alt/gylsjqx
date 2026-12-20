@@ -161,6 +161,12 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 2 条金蝶订单/);
   assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
   await frame.locator('#filterReset').click();
+  // Verify searching by full supplier name still matches rows displayed with supplier short name from directory
+  await frame.locator('#view').selectOption('summary');
+  await frame.locator('#filterQuery').fill('合成甲公司');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条/);
+  assert.match(await frame.locator('#preview').innerText(),/甲简称一/);
+  await frame.locator('#filterReset').click();
 
   // Verify "是否调整" checkbox hides adjusted row, survives reload, can be revealed, and resets on re-upload of purchase/fulfillment
   await frame.locator('#view').selectOption('summary');

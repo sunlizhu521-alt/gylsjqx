@@ -551,6 +551,22 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert.equal(rec.fqty,50);
   assert.equal(rec.difference,0);
  }
+ // 「永康市冰岚科技有限公司」与「冰岚」是一家：任何名录配置下均完整匹配、0 丢行，且搜索索引同时支持全称和简称检索
+ const binglanDir=makeBook(['供应商名称','供应商简称'],[['永康市冰岚科技有限公司','冰岚']],'名录.xlsx');
+ for(const directory of [null,binglanDir]){
+  const blRes=build(
+   [po('CGDD012573',30,'永康市冰岚科技有限公司','1010010231','未关闭','正常','海外事业一部','富晓霞',30,0,'MDST-WCBH20260514002'),
+    po('CGDD012573',20,'永康市冰岚科技有限公司','1010010232','未关闭','正常','海外事业一部','富晓霞',20,0,'MDST-WCBH20260514002')],
+   [fu('CGDD012573',30,'冰岚','1010010231','海外事业一部','海外事业一部','富晓霞',0,'MDST-WCBH20260514002'),
+    fu('CGDD012573',20,'冰岚','1010010232','海外事业一部','海外事业一部','富晓霞',0,'MDST-WCBH20260514002')],
+   {directory}
+  );
+  assert.equal(blRes.stats.coveredFulfillmentRows,2,'履约行 100% 覆盖不漏行');
+  assert.equal(blRes.stats.coveredOpenPurchaseRows,2,'未关闭采购行 100% 覆盖不漏行');
+  assert.equal(blRes.summaryRecords.length,2);
+  assert(blRes.summaryRecords.every(r=>r.status==='一致'));
+  assert(blRes.summarySearch.every(s=>s.includes('永康市冰岚科技有限公司')&&s.includes('冰岚')),'搜索索引同时包含全称与简称');
+ }
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);

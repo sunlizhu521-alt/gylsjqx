@@ -15,7 +15,7 @@ const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
 const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
 const key=(...parts)=>JSON.stringify(parts);
 const unique=values=>[...new Set(values.filter(v=>v!==''&&v!=null))];
-const SUPPLIER_ALIAS_GROUPS=[['广州足步','足步']];
+const SUPPLIER_ALIAS_GROUPS=[['广州足步','足步'],['永康市冰岚科技有限公司','冰岚']];
 const GLOBAL_INVEST_DIV='全球招商事业部';
 const GLOBAL_INVEST_OWNERS=new Set(['陈晓霞','回晓玲','汪雨琪','王慕翔']);
 const isDmeBu=v=>{const s=norm(v).toUpperCase();return s==='DMEBU'||s==='DMEBU事业部';};
@@ -219,7 +219,7 @@ function parse(input,kind){
   found++;
   for(const field of ['supplier','code','qty',...(kind==='po'?['order','closed']:[])])if(fields[field]==null||fields[field]<0)throw Error(input.filename+' / '+name+'：'+aliases[field].join('／')+'表头缺失或重复');
   const hasBizClosed=kind==='po'&&fields.bizClosed>=0;
-  const rowNumbers=unique(cells.filter(([,c])=>c.v!=null&&c.v!==''||c.f).map(([a])=>X.utils.decode_cell(a).r)).filter(r=>r>header).sort((a,b)=>a-b);
+  const rowNumbers=unique(cells.filter(([,c])=>c.v!=null&&c.v!==''||c.f||(c.w!=null&&c.w!=='')).map(([a])=>X.utils.decode_cell(a).r)).filter(r=>r>header).sort((a,b)=>a-b);
   for(const r of rowNumbers){
    const issues=[],softNotes=[],address=f=>fields[f]>=0?X.utils.encode_cell({r,c:fields[f]}):'',get=(f,strict=true)=>{
     const a=address(f);if(!a)return '';
@@ -1196,6 +1196,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    oaIds:unique(recs.flatMap(r=>r.oaIds)),
    oaCalSummary:oaCalTexts.length?oaCalTexts.join('｜'):oaCalCategories.join('；'),
    rawFulfillmentOrders:unique(allFrs.map(x=>x.rawOrder)),
+   searchExtra:unique([g.supplier,g.supplierName,...allPrs.map(x=>x.rawSupplier),...allPrs.map(x=>x.supplier),...allFrs.map(x=>x.rawSupplier),...allFrs.map(x=>x.supplier),...allPrs.flatMap(x=>x.ids),...allFrs.flatMap(x=>x.ids),...allPrs.flatMap(x=>x.oaIds),...allFrs.flatMap(x=>x.oaIds)]).join(' '),
    action,fulfillmentAction,location:locationText
   };
  }).sort((a,b)=>{
@@ -1208,8 +1209,10 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   r.status,r.merchandiser,r.division,r.channel,r.owner,(r.oaKey?r.oaKey.split('＋'):r.oaIds).join('\n'),r.displayPoIds.join('\n'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
   r.pqty,r.fqty,r.difference,r.action,r.fulfillmentAction,r.location
  ]);
+ const summarySearch=summaryRecords.map(r=>r.searchExtra||'');
  // Include non-consistent items AND consistent items that require PO receipt status, OA, or dimension calibration.
- const detail=records.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction)).map(r=>{
+ const detailRecords=records.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction));
+ const detail=detailRecords.map(r=>{
   const visiblePrs=r.purchase.filter(x=>x.closed!=='已关闭'||x.issues?.length);
   return [
    r.status,r.matchMode,r.merchandiser,r.division,r.channel,r.owner,r.poOaIds.join('\n'),r.fOaIds.join('\n'),r.displayPoIds.join('\n'),r.supplierName,
@@ -1223,7 +1226,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    formatLocations(r.fulfillment,visiblePrs)
   ];
  });
- const orderDetail=[];
+ const detailSearch=detailRecords.map(r=>unique([r.supplier,r.supplierName,...r.purchase.map(x=>x.rawSupplier),...r.fulfillment.map(x=>x.rawSupplier),...r.purchase.flatMap(x=>x.ids),...r.fulfillment.flatMap(x=>x.ids)]).join(' '));
+ const orderDetail=[],orderDetailSearch=[];
  for(const r of records){
   for(const x of r.purchase){
    // Closed Kingdee POs are not shown as adjustable Kingdee order detail rows.
@@ -1246,6 +1250,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     r.fqty,r.difference,rowAction,rowFulfillmentAction,
     formatLocations(r.fulfillment,[x])
    ]);
+   orderDetailSearch.push(unique([r.supplier,r.supplierName,x.rawSupplier,...r.fulfillment.map(fr=>fr.rawSupplier)]).join(' '));
   }
  }
 
@@ -1256,14 +1261,18 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const dimensionWarnings=[...dimNoteCounts.entries()].map(([msg,count])=>`${msg}（共 ${count} 行）`);
  const statusCounts=Object.fromEntries(Object.keys(STATUS_ORDER).map(s=>[s,0]));
  for(const r of records)statusCounts[r.status]=(statusCounts[r.status]||0)+1;
+ const coveredFulfillmentIds=new Set(records.flatMap(r=>r.fulfillment.map(x=>x.id)));
+ const coveredOpenPurchaseIds=new Set(records.flatMap(r=>r.purchase.filter(x=>x.closed==='未关闭').map(x=>x.id)));
  return {
-  summary,detail,orderDetail,records,summaryRecords,choices,
+  summary,detail,orderDetail,summarySearch,detailSearch,orderDetailSearch,records,summaryRecords,choices,
   directoryWarnings:catalog.warnings,dimensionWarnings,
   purchaseRows:p,fulfillmentRows:f,
   stats:{
    purchase:p.length,
    open:p.filter(r=>r.closed==='未关闭').length,
    closed:p.filter(r=>r.closed==='已关闭').length,
+   coveredFulfillmentRows:coveredFulfillmentIds.size,
+   coveredOpenPurchaseRows:coveredOpenPurchaseIds.size,
    stateCounts,matchCounts,
    fulfillment:f.length,
    totalGroups:records.length,
