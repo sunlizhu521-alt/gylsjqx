@@ -238,7 +238,37 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   await frame.locator('#fulfillmentReference').filter({hasText:'尚未引用文件'}).waitFor();
   await frame.locator('#productReference').filter({hasText:'尚未引用文件'}).waitFor();
 
+  // 6. The preview and the actual second download must agree on all five adjustment safeguards.
+  const ph=['供应商','单据编号','OA备货流程号','事业部','运营','物料编码','采购数量','累计入库数量','剩余入库数量','关闭状态','业务关闭'];
+  const fh=['事业部','销售分渠道','运营','OA备货流程号','供应商简称','采购订单号','物料编码','未交付数量'];
+  const po=(n,oa,q,closed='未关闭')=>['合成甲公司','CGDD'+n,'MDST-OA'+oa,'国内事业部','张三','M'+n,(q||10),closed==='已关闭'?10:0,q,closed,'正常'];
+  const fu=(n,oa,q,id='CGDD'+n)=>['国内事业部','国内事业部','张三','MDST-OA'+oa,n===5?'异名乙公司':'合成甲',id,'M'+n,q];
+  const orders=[po(1,1,10),po(2,2,3),po(2,3,7),po(3,4,3),po(3,5,7),po(4,6,null),po(4,6,0,'已关闭'),po(5,7,5)];
+  const demand=[fu(1,1,null),fu(2,2,7),fu(2,3,3),fu(3,5,5,''),fu(3,4,4,''),fu(4,6,5),fu(5,7,5)];
+  await upload(frame,'purchase',makeXlsx([['采购',[ph,...orders]]]));
+  await upload(frame,'fulfillment',makeXlsx(['徐英','操思敏','邢芳芳','李奇'].map((name,i)=>[name,i?[fh]:[fh,...demand]])));
+  await ready(frame);
+  await frame.locator('#view').selectOption('summary');
+  await frame.locator('#filterOnlyDiff').check();
+  const preview=await frame.locator('#preview').innerText();
+  assert.match(preview,/供应商名称差异/);
+  assert.match(preview,/原采购数量10改为9/);
+  assert.doesNotMatch(preview,/行终止|新建采购订单/);
+  const second=X.read(await download(page,frame,2),{type:'buffer',cellNF:true});
+  const rows=name=>X.utils.sheet_to_json(second.Sheets[name],{header:1,defval:null}).slice(1);
+  const byCode=code=>rows('汇总').filter(r=>r[10]===code);
+  assert.equal(byCode('M1')[0][0],'信息异常');
+  assert.deepEqual(byCode('M2').map(r=>r[15]),[4,-4]);
+  assert.match(byCode('M3').map(r=>r[16]).join(''),/原采购数量10改为9/);
+  assert.match(byCode('M4')[0][16],/剩余入库空，不处理/);
+  assert.match(byCode('M5')[0][16],/供应商名称差异/);
+  for(const name of ['汇总','差异明细','金蝶订单明细']){
+   const text=rows(name).flat().join(' ');
+   assert.doesNotMatch(text,/行终止|新建采购订单/);
+   assert.match(text,/供应商名称差异/);
+  }
   assert.deepEqual(errors,[]);
+  console.log('PASS: OA differences, per-material totals, invalid quantities, mixed closed rows and supplier warnings in preview and V2 download');
   console.log('PASS: 6-file IndexedDB cache + reload restore, PO/OA calibration, golden-dimension summary, interactive filters, shared cache, 9-sheet preservation, integer 0 format, mobile layout');
   await browser.close();
  }catch(e){await browser.close();throw e;}

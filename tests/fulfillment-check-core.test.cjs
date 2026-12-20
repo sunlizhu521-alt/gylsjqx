@@ -12,6 +12,81 @@ const fu=(id='CGDD1',q=5,s='甲',code='001',division='国内事业部',channel='
 const build=(p,f,extra={})=>C.build({purchase:source(p,'po'),fulfillment:source(f,'f'),...extra});
 const makeBook=(headers,rows,filename='维度.xlsx')=>{const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([headers,...rows]),'Sheet1');return {book,filename};};
 
+const oaA='MDST-WCBH20260101001',oaB='MDST-WCBH20260101002';
+const purchaseLine=(q,oa=oaA,received=0)=>po('CGDD1',q,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',q+received,received,oa);
+const fulfillmentLine=(q,oa=oaA,id='CGDD1')=>fu(id,q,'甲','001','国内事业部','国内事业部','运营甲',0,oa);
+const actions=result=>[...result.summary.map(r=>r[16]),...result.detail.map(r=>r[23]),...result.orderDetail.map(r=>r[25])].join('\n');
+
+test('未交付数量异常仍关联原采购行，不能把未知数量当作零或用部分数量调单',()=>{
+ for(const bad of [null,'','  ','abc',-1])for(const id of ['CGDD1',''])for(const valid of [[],[fulfillmentLine(3,oaA,id)]]){
+  const r=build([purchaseLine(10)],[...valid,fulfillmentLine(bad,oaA,id)]);
+  assert.equal(r.stats.onlyPurchaseCount,0);
+  assert.equal(r.summaryRecords[0].status,'信息异常');
+  assert.equal(r.summaryRecords[0].pqty,10);
+  assert.equal(r.summaryRecords[0].fqty,null);
+  assert.equal(r.summaryRecords[0].difference,null);
+  assert.doesNotMatch(actions(r),/行终止|变更单|改为|新建采购订单|履约一致/);
+ }
+ const zero=build([purchaseLine(10)],[fulfillmentLine(0)]);
+ assert.match(zero.summary[0][16],/行终止/);
+ const mixed=build([purchaseLine(3),purchaseLine(7,oaB),po('CGDD1',5,'甲有限公司','002')],
+  [fulfillmentLine(null),fulfillmentLine(4,oaB),fu('CGDD1',3,'甲','002')]);
+ assert.doesNotMatch(actions(mixed),/001[^\n]*(?:行终止|改为|履约一致|调整到)/);
+ assert.match(actions(mixed),/002[^\n]*改为8/);
+});
+
+test('同单同物料不同OA逐笔比对，差异相抵也必须显示两个差额',()=>{
+ const r=build([purchaseLine(3),purchaseLine(7,oaB)],[fulfillmentLine(7),fulfillmentLine(3,oaB)]);
+ assert.deepEqual(r.summary.map(row=>[row[5],row[13],row[14],row[15]]),[[oaA,3,7,4],[oaB,7,3,-4]]);
+ assert.equal(r.detail.length,2);
+ assert.equal(r.orderDetail.length,2);
+ assert.ok(r.summary.every(row=>row[0]==='数量差异'));
+ assert.doesNotMatch(actions(r),/行终止|改为|调整到/);
+ const same=build([purchaseLine(3),purchaseLine(7,oaB)],[fulfillmentLine(2),fulfillmentLine(1),fulfillmentLine(7,oaB)]);
+ assert.equal(same.detail.length,0);
+ assert.equal(same.summary.length,2);
+});
+
+test('同单同物料的整单目标汇总所有OA，换行顺序、已入库量和匹配方式不影响方案',()=>{
+ for(const id of ['','CGDD1'])for(const received of [0,2]){
+  const p=[purchaseLine(3,oaA,received),purchaseLine(7,oaB)];
+  for(const [a,b] of [[4,5],[3,6],[0,9],[6,5],[0,0]]){
+   const f=[fulfillmentLine(a,oaA,id),fulfillmentLine(b,oaB,id)];
+   const out=build(p,f),rev=build([...p].reverse(),[...f].reverse());
+   assert.deepEqual(out.summary.map(r=>r.slice(13,17)),rev.summary.map(r=>r.slice(13,17)));
+   const plan=out.summary.map(r=>r[16]).join('\n');
+   assert.equal(plan.match(/整单方案/g)?.length,1);
+   const next=received+a+b;
+   assert.ok(plan.includes(next===0?'行终止':a+b<10?'改为'+next+'，':'调整到'+next+'）'),plan);
+  }
+ }
+});
+
+test('已关闭行不能把仍未关闭的空剩余订单变成补单',()=>{
+ for(const id of ['CGDD1','CGDD2']){
+  const r=build([po('CGDD1',''),po(id,0,'甲有限公司','001','已关闭')],[fu(id==='CGDD1'?id:'CGDD1+CGDD2',5)]);
+  assert.equal(r.summary[0][13],null);
+  assert.equal(r.summary[0][15],null);
+  assert.match(r.summary[0][16],/剩余入库空，不处理/);
+  assert.doesNotMatch(actions(r),/无未关闭金蝶单|新建采购订单/);
+  assert.doesNotMatch(r.summary[0][17],/删除采购订单号：CGDD1/);
+ }
+});
+
+test('单号唯一不能掩盖供应商名称冲突，页面与差异明细均提示双方名称',()=>{
+ const a='北京甲方医疗有限公司',b='广州乙方电子有限公司';
+ for(const directory of [null,makeBook(['供应商名称','供应商简称'],[[a,'北京甲方'],[b,'广州乙方']])]){
+  for(const q of [0,5]){
+   const r=build([po('CGDD1',q,a)],[fu('CGDD1',q,b)],{directory});
+   assert.equal(r.detail.length,1);
+   for(const note of [r.summary[0][16],r.detail[0][23],r.orderDetail[0][25]]){
+    assert.match(note,/供应商名称差异/);assert.ok(note.includes(a)&&note.includes(b));
+   }
+  }
+ }
+ assert.doesNotMatch(actions(build([po('CGDD1',5,a)],[fu('CGDD1',5,'北京甲方')])),/供应商名称差异/);
+});
+
 test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分组，按五条原则生成单号级换行调整建议且不含单元格坐标',()=>{
  const r=build(
   [po('CGDD1',4,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',10,6,'MDST-WCBH20260101001'),
