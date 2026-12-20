@@ -68,9 +68,15 @@ function addResultStyles(xml,rows){
  return {xml:m.xml,header:m.offset,text:m.offset+1,wrap:m.offset+2,numbers:new Map([...formats.keys()].map((format,i)=>[format,m.offset+3+i]))};
 }
 const width=v=>Math.max(...String(v??'').split('\n').map(line=>[...line].reduce((n,c)=>n+(c.codePointAt(0)>255?2:1),0)));
+const ACTION_EXPORT_HEADERS=new Set(['建议金蝶更新动作','调整金蝶建议','建议履约表动作']);
 function resultSheet(headers,rows,styles,wrapHeaders){
  const data=[headers,...rows],notes=new Set(headers.map((h,c)=>wrapHeaders.has(h)?c:-1).filter(c=>c>=0));
- const widths=headers.map((h,c)=>Math.min(255,Math.max(width(h)+5,...rows.map(row=>Math.min(notes.has(c)?56:80,width(row[c])+3)))));
+ const widths=headers.map((h,c)=>{
+  const isAction=ACTION_EXPORT_HEADERS.has(h);
+  const cap=isAction?140:(notes.has(c)?46:40);
+  const minW=isAction?Math.max(width(h)+4,36):width(h)+3;
+  return Math.min(255,Math.max(minW,...rows.map(row=>Math.min(cap,width(row[c])+(isAction?4:2)))));
+ });
  const cellText=v=>esc(String(v).replace(/_x[0-9a-f]{4}_/gi,m=>'_x005F_'+m.slice(1)).replace(/[\u0000-\u0008\u000B-\u001F]/g,''));
  const xml=data.map((row,r)=>{
   const lines=r?Math.max(1,...row.map((v,c)=>notes.has(c)?String(v??'').split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(width(l)/Math.max(10,widths[c]-2))),0):1)):1;

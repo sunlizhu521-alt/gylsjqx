@@ -83,9 +83,12 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.doesNotMatch(summaryText,/\.xlsx/);
   assert.match(summaryText,/海外事业一部\*欧盟组/);
   assert.match(summaryText,/MDST-WCBH20260101001/);
-  assert.match(summaryText,/删除采购订单号：CGDD1；保留采购订单号：CGDD2/);
-  assert.match(summaryText,/CGDD4-002-补充采购订单号/);
+  assert.match(summaryText,/1\. 删除采购订单号：CGDD1\n2\. 保留采购订单号：CGDD2/);
+  assert.match(summaryText,/1\. CGDD4-002-补充采购订单号/);
   assert.match(summaryText,/金蝶缺OA号/);
+  const actionStyle=await frame.locator('#preview td.action-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
+  assert.equal(actionStyle.ws,'pre','single action item must not wrap mid-line');
+  assert(actionStyle.w>=340,'action column should be wide enough');
 
   // Verify upload panel collapses cleanly and result section fills page width
   await frame.locator('#toggleUpload').click();
@@ -128,8 +131,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert(await frame.locator('#filterMatchModeWrap').isVisible());
   await frame.locator('#filterMatchMode').selectOption('按OA备货号');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
-  assert.match(await frame.locator('#preview').innerText(),/【CGDD4】整单方案：无需关闭，在原单CGDD4添加对应物料差异数量/);
-  assert.match(await frame.locator('#preview').innerText(),/002（本行）：剩余入库10 → 添加2（原单调整到12）/);
+  assert.match(await frame.locator('#preview').innerText(),/1\. 【CGDD4】整单方案：无需关闭，在原单CGDD4添加对应物料差异数量/);
+  assert.match(await frame.locator('#preview').innerText(),/· 002（本行）：剩余入库10 → 添加2（原单调整到12）/);
   await frame.locator('#filterReset').click();
 
   await frame.locator('#view').selectOption('orderDetail');

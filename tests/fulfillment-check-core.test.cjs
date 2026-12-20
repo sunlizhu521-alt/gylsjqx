@@ -27,22 +27,22 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  // 原则1：履约 > 金蝶剩余 => 原单添加差异数量
  assert.equal(g1.status,'数量差异');assert.equal(g1.difference,3);assert.equal(g1.targetRemaining,7);
  assert.deepEqual(g1.action.split('\n'),[
-  '【CGDD1】整单方案：无需关闭，在原单CGDD1添加对应物料差异数量',
-  '  · 001（本行）：剩余入库4 → 添加3（原单调整到7）'
+  '1. 【CGDD1】整单方案：无需关闭，在原单CGDD1添加对应物料差异数量',
+  '   · 001（本行）：剩余入库4 → 添加3（原单调整到7）'
  ]);
  // 原则2&3：单物料调少且无其他保留物料 => 整单关闭并新建采购订单，履约表建议更新为新增采购订单号
  assert.equal(g2.status,'数量差异');assert.equal(g2.difference,-3);assert.equal(g2.targetRemaining,5);
  assert.deepEqual(g2.action.split('\n'),[
-  '【CGDD2】整单方案：整单关闭CGDD2，新建采购订单（001数量5）',
-  '  · 001（本行）：剩余入库8 → 调整到5（随整单关闭，新建采购订单数量5）'
+  '1. 【CGDD2】整单方案：整单关闭CGDD2，新建采购订单（001数量5）',
+  '   · 001（本行）：剩余入库8 → 调整到5（随整单关闭，新建采购订单数量5）'
  ]);
- assert.equal(g2.fulfillmentAction,'更新为新增采购订单号：CGDD2');
- // 原则4&5：多单拆分到具体采购订单号且先整单方案再逐行自动换行
+ assert.equal(g2.fulfillmentAction,'1. 更新为新增采购订单号：CGDD2');
+ // 原则4&5：多单拆分到具体采购订单号且先整单方案再逐行自动换行（1、2、3 分条编号）
  assert.deepEqual(g3.action.split('\n'),[
-  '【CGDD3】整单方案：整单关闭CGDD3（无保留数量，无需新建采购订单）',
-  '  · 002（本行）：剩余入库30 → 调整到0（随整单关闭）',
-  '【CGDD4】整单方案：整单关闭CGDD4，新建采购订单（002数量60）',
-  '  · 002（本行）：剩余入库70 → 调整到60（随整单关闭，新建采购订单数量60）'
+  '1. 【CGDD3】整单方案：整单关闭CGDD3（无保留数量，无需新建采购订单）',
+  '   · 002（本行）：剩余入库30 → 调整到0（随整单关闭）',
+  '2. 【CGDD4】整单方案：整单关闭CGDD4，新建采购订单（002数量60）',
+  '   · 002（本行）：剩余入库70 → 调整到60（随整单关闭，新建采购订单数量60）'
  ]);
  const poCol=C.ORDER_DETAIL.indexOf('单据编号'),actCol=C.ORDER_DETAIL.indexOf('调整金蝶建议');
  assert.equal(g1.orderTargets.get('CGDD1'),7);
@@ -77,16 +77,16 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  assert.equal(blank.stats.blankQtyCount,2);
  assert.doesNotMatch(blankPos.action,/[A-Z]+\d+：/);
  assert.deepEqual(blankPos.action.split('\n'),[
-  '【CGDD012015】整单方案：剩余入库空，不处理',
-  '  · 1015010069（本行）：剩余入库空，不处理',
-  '【CGDD013725】整单方案：剩余入库空，不处理',
-  '  · 1015010069（本行）：剩余入库空，不处理'
+  '1. 【CGDD012015】整单方案：剩余入库空，不处理',
+  '   · 1015010069（本行）：剩余入库空，不处理',
+  '2. 【CGDD013725】整单方案：剩余入库空，不处理',
+  '   · 1015010069（本行）：剩余入库空，不处理'
  ]);
- assert.equal(blankPos.fulfillmentAction,'删除采购订单号：CGDD012015、CGDD013725（无保留采购订单号）');
- assert.equal(blankZero.action,'CGDD012016-1015010070-剩余入库空，不处理');
- assert.equal(blankZero.fulfillmentAction,'删除采购订单号：CGDD012016（无保留采购订单号）');
- assert.equal(blankPoOnly.action,'CGDD012017-1015010071-剩余入库空，不处理');
- // 三单合并中前两单已关闭/剩余空需删除、第三单有效保留 => 单号集合未完全一致归「数量差异」，明确列出删留单号且已关闭单不体现在金蝶订单号列
+ assert.equal(blankPos.fulfillmentAction,'1. 删除采购订单号：CGDD012015、CGDD013725（无保留采购订单号）');
+ assert.equal(blankZero.action,'1. CGDD012016-1015010070-剩余入库空，不处理');
+ assert.equal(blankZero.fulfillmentAction,'1. 删除采购订单号：CGDD012016（无保留采购订单号）');
+ assert.equal(blankPoOnly.action,'1. CGDD012017-1015010071-剩余入库空，不处理');
+ // 三单合并中前两单已关闭/剩余空需删除、第三单有效保留 => 单号集合未完全一致归「数量差异」，明确分条列出删留单号且已关闭单不体现在金蝶订单号列
  const tri=build(
   [po('CGDD004824',0,'甲有限公司','1015010088','已关闭','业务关闭'),
    po('CGDD010983','','甲有限公司','1015010088','未关闭','正常'),
@@ -95,8 +95,11 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  );
  assert.equal(tri.records[0].status,'数量差异');
  assert.deepEqual(tri.records[0].poIds,['CGDD010983','CGDD011660']);
- assert.equal(tri.records[0].fulfillmentAction,'删除采购订单号：CGDD004824、CGDD010983；保留采购订单号：CGDD011660');
- // 合并多单中部分老单在金蝶未查到 => 不阻塞有效单比对，归「数量差异」，明确删除未查到单号并保留有效单号
+ assert.deepEqual(tri.records[0].fulfillmentAction.split('\n'),[
+  '1. 删除采购订单号：CGDD004824、CGDD010983',
+  '2. 保留采购订单号：CGDD011660'
+ ]);
+ // 合并多单中部分老单在金蝶未查到 => 不阻塞有效单比对，归「数量差异」，明确分条删除未查到单号并保留有效单号
  const partial=build(
   [po('CGDD014570',10,'甲有限公司','1015010099','未关闭','正常')],
   [fu('CGDD014570+CGDD014510',10,'甲','1015010099')]
@@ -104,9 +107,15 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  assert.equal(partial.records[0].status,'数量差异');
  assert.equal(partial.records[0].difference,0);
  assert.match(partial.records[0].action,/金蝶未查到采购订单号：CGDD014510/);
- assert.equal(partial.records[0].fulfillmentAction,'删除采购订单号：CGDD014510；保留采购订单号：CGDD014570');
- // 多单调小时调至0的单号建议删除，调至非0的新建单号建议更新为新增采购订单号
- assert.equal(g3.fulfillmentAction,'删除采购订单号：CGDD3；更新为新增采购订单号：CGDD4');
+ assert.deepEqual(partial.records[0].fulfillmentAction.split('\n'),[
+  '1. 删除采购订单号：CGDD014510',
+  '2. 保留采购订单号：CGDD014570'
+ ]);
+ // 多单调小时调至0的单号建议删除，调至非0的新建单号建议更新为新增采购订单号（分条展示）
+ assert.deepEqual(g3.fulfillmentAction.split('\n'),[
+  '1. 删除采购订单号：CGDD3',
+  '2. 更新为新增采购订单号：CGDD4'
+ ]);
 });
 
 test('整单方案三情形：①同单其他物料一致则仅行关闭；②同单其他物料无对应则整单关闭；③同单其他物料数量也不对则整单统筹',()=>{
@@ -124,16 +133,19 @@ test('整单方案三情形：①同单其他物料一致则仅行关闭；②�
  assert.equal(rec110.status,'数量差异');
  assert.equal(rec110.difference,0);
  assert.deepEqual(rec110.action.split('\n'),[
-  '【CGDD012015】整单方案：整单无履约对应数量，核实后整单关闭CGDD012015',
-  '  · 1015010110（本行）：剩余入库空，不处理',
-  '  · 1015010999（同单）：剩余入库15，履约无对应数量（随整单关闭；如仍需收货请一并建入新单）',
-  '【CGDD013725】整单方案：行关闭CGDD013725中调少／归0物料行并新建采购订单（1015010065数量30）；同单其他一致物料保留原单不动',
-  '  · 1015010110（本行）：剩余入库20，履约一致20（保留原单不动）',
-  '  · 1015010065（同单）：剩余入库50 → 调整到30（行关闭本行，新建采购订单数量30）'
+  '1. 【CGDD012015】整单方案：整单无履约对应数量，核实后整单关闭CGDD012015',
+  '   · 1015010110（本行）：剩余入库空，不处理',
+  '   · 1015010999（同单）：剩余入库15，履约无对应数量（随整单关闭；如仍需收货请一并建入新单）',
+  '2. 【CGDD013725】整单方案：行关闭CGDD013725中调少／归0物料行并新建采购订单（1015010065数量30）；同单其他一致物料保留原单不动',
+  '   · 1015010110（本行）：剩余入库20，履约一致20（保留原单不动）',
+  '   · 1015010065（同单）：剩余入库50 → 调整到30（行关闭本行，新建采购订单数量30）'
  ]);
- // 1015010110 留在原单 CGDD013725 不动，履约删空剩余的 CGDD012015 并明确保留 CGDD013725
- assert.equal(rec110.fulfillmentAction,'删除采购订单号：CGDD012015；保留采购订单号：CGDD013725');
- assert.equal(rec065.fulfillmentAction,'更新为新增采购订单号：CGDD013725');
+ // 1015010110 留在原单 CGDD013725 不动，履约分条删空剩余的 CGDD012015 并明确保留 CGDD013725
+ assert.deepEqual(rec110.fulfillmentAction.split('\n'),[
+  '1. 删除采购订单号：CGDD012015',
+  '2. 保留采购订单号：CGDD013725'
+ ]);
+ assert.equal(rec065.fulfillmentAction,'1. 更新为新增采购订单号：CGDD013725');
 
  // 情形2：同单其他物料均无履约对应数量 => 整单关闭
  const r2=build(
@@ -142,9 +154,9 @@ test('整单方案三情形：①同单其他物料一致则仅行关闭；②�
   [fu('CGDD600',30,'甲','M1')]
  );
  assert.deepEqual(r2.records.find(x=>x.code==='M1').action.split('\n'),[
-  '【CGDD600】整单方案：整单关闭CGDD600，新建采购订单（M1数量30）',
-  '  · M1（本行）：剩余入库50 → 调整到30（随整单关闭，新建采购订单数量30）',
-  '  · M2（同单）：剩余入库40，履约无对应数量（随整单关闭；如仍需收货请一并建入新单）'
+  '1. 【CGDD600】整单方案：整单关闭CGDD600，新建采购订单（M1数量30）',
+  '   · M1（本行）：剩余入库50 → 调整到30（随整单关闭，新建采购订单数量30）',
+  '   · M2（同单）：剩余入库40，履约无对应数量（随整单关闭；如仍需收货请一并建入新单）'
  ]);
 
  // 情形3：同单其他物料数量也不对（M1调少 + M2调大，无正常保留行）=> 整单关闭并合并新建采购订单，两行履约均更新为新增单号
@@ -155,12 +167,12 @@ test('整单方案三情形：①同单其他物料一致则仅行关闭；②�
    fu('CGDD700',25,'甲','M2')]
  );
  assert.deepEqual(r3.records.find(x=>x.code==='M1').action.split('\n'),[
-  '【CGDD700】整单方案：整单关闭CGDD700并合并新建采购订单（M1数量30、M2数量25）',
-  '  · M1（本行）：剩余入库50 → 调整到30（随整单关闭，新建采购订单数量30）',
-  '  · M2（同单）：剩余入库15 → 调整到25（随整单关闭，合并新建数量25，含添加10）'
+  '1. 【CGDD700】整单方案：整单关闭CGDD700并合并新建采购订单（M1数量30、M2数量25）',
+  '   · M1（本行）：剩余入库50 → 调整到30（随整单关闭，新建采购订单数量30）',
+  '   · M2（同单）：剩余入库15 → 调整到25（随整单关闭，合并新建数量25，含添加10）'
  ]);
- assert.equal(r3.records.find(x=>x.code==='M1').fulfillmentAction,'更新为新增采购订单号：CGDD700');
- assert.equal(r3.records.find(x=>x.code==='M2').fulfillmentAction,'更新为新增采购订单号：CGDD700');
+ assert.equal(r3.records.find(x=>x.code==='M1').fulfillmentAction,'1. 更新为新增采购订单号：CGDD700');
+ assert.equal(r3.records.find(x=>x.code==='M2').fulfillmentAction,'1. 更新为新增采购订单号：CGDD700');
 });
 
 test('多采购订单号合并在一个单元格：逐单校准已入库完毕（已关闭／未关闭待关单）与在途，即使合计数一致也纳入校准明细',()=>{
@@ -222,8 +234,8 @@ test('邢芳芳无采购订单号列时自动以QA备货流程号（OA号）为�
  assert.equal(xing.difference,1);
  assert.equal(xing.targetRemaining,6);
  assert.deepEqual(xing.action.split('\n'),[
-  '【CGDD10】整单方案：无需关闭，在原单CGDD10添加对应物料差异数量',
-  '  · 002（本行）：剩余入库5 → 添加1（原单调整到6）'
+  '1. 【CGDD10】整单方案：无需关闭，在原单CGDD10添加对应物料差异数量',
+  '   · 002（本行）：剩余入库5 → 添加1（原单调整到6）'
  ]);
  const hintRec=r.records.find(x=>x.code==='003'&&x.matchMode==='仅履约');
  assert.equal(hintRec.status,'数量差异');

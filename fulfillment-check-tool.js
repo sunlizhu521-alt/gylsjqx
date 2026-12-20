@@ -34,6 +34,8 @@ const formatTime=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shang
 const anyBusy=()=>busy||Object.values(sources).some(slot=>slot.busy)||Object.values(refs).some(slot=>slot.busy);
 const sumNums=values=>{let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));};
 const fmtNum=v=>v===null||v===undefined||Number.isNaN(v)?'-':String(Math.round(v)===v?v:Number(v.toFixed(4)));
+const ACTION_HEADERS=new Set(['建议金蝶更新动作','调整金蝶建议','建议履约表动作']);
+const COMPACT_NOTE_HEADERS=new Set(['金蝶订单号','OA备货流程号','金蝶OA备货号','履约OA备货号','来源位置','采购来源','履约来源','单据入库状态']);
 const colIndex=(headers,name)=>{const i=headers.indexOf(name);return i>=0?i:undefined;};
 function viewConfig(view){
  if(view==='detail'){
@@ -205,7 +207,13 @@ function table(){
  }else{
   for(const values of filtered.slice(page*100,(page+1)*100)){
    const row=body.insertRow();
-   values.forEach((v,c)=>{const td=row.insertCell();td.textContent=v??'';if(wrap.has(headers[c]))td.className='note';});
+   values.forEach((v,c)=>{
+    const td=row.insertCell(),header=headers[c];
+    td.textContent=v??'';
+    if(ACTION_HEADERS.has(header))td.className='action-col';
+    else if(COMPACT_NOTE_HEADERS.has(header))td.className='compact-note';
+    else if(wrap.has(header))td.className='note';
+   });
   }
  }
  $('preview').replaceChildren(table);
