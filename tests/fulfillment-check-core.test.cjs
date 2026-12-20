@@ -418,6 +418,25 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(singleZeroReduce.summaryRecords[0].fulfillmentAction,'');
  assert.equal(singleZeroReduce.records[0].fulfillmentAction,'');
  assert.equal(singleZeroReduce.orderDetail[0][C.ORDER_DETAIL.indexOf('建议履约表动作')],'');
+ // 金蝶采购订单表头为「销售分渠道部」（或事业部自带 * 细分渠道）时，正确读出完整销售分渠道，不误回退为「海外事业一部」
+ const poChannelDept=makeBook(
+  ['供应商','单据编号','OA备货流程号','事业部','销售分渠道部','运营','物料编码','采购数量','累计入库数量','剩余入库数量','关闭状态','业务关闭'],
+  [['瑞朗德有限公司','CGDD013153','MDST-WCBH20260109005','海外事业一部','海外事业一部*欧洲部*亚马逊欧盟组','胡鑫敏','1015010069',50,0,50,'未关闭','正常'],
+   ['瑞朗德有限公司','CGDD013154','MDST-WCBH20260109006','海外事业一部*欧洲部*亚马逊欧盟组','','胡鑫敏','1015010115',40,0,40,'未关闭','正常']],
+  '采购.xlsx'
+ );
+ const fuChannelDept=source([
+  fu('CGDD013153',50,'瑞朗德','1015010069','海外事业一部','海外事业一部*欧洲部*亚马逊欧盟组','胡鑫敏',0,'MDST-WCBH20260109005'),
+  fu('CGDD013154',40,'瑞朗德','1015010115','海外事业一部','海外事业一部*欧洲部*亚马逊欧盟组','胡鑫敏',0,'MDST-WCBH20260109006')
+ ],'f');
+ const resChannelDept=C.build({purchase:poChannelDept,fulfillment:fuChannelDept});
+ for(const id of ['CGDD013153','CGDD013154']){
+  const rec=resChannelDept.records.find(r=>r.poIds.includes(id));
+  assert.equal(rec.status,'一致',id+' 应读取完整销售分渠道并判定一致');
+  assert.equal(rec.division,'海外事业一部');
+  assert.equal(rec.channel,'海外事业一部*欧洲部*亚马逊欧盟组');
+  assert.equal(rec.action,'');
+ }
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);

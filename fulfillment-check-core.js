@@ -160,7 +160,7 @@ function calibrateOa(prs,frs){
  return {category:'OA号不一致',text:`OA号不一致：${diffs.join('；')}（请校准运营备货OA）`,needsCheck:true,pOa,fOa};
 }
 const aliases={
- supplier:['供应商','供应商名称','供应商简称'],
+ supplier:['供应商','供应商名称','供应商全称','供应商简称'],
  code:['物料编码'],
  order:['采购订单号','单据编号'],
  oa:['OA备货流程号','QA备货流程号','OA备货号'],
@@ -171,7 +171,7 @@ const aliases={
  receivedQty:['累计入库数量'],
  shippedQty:['已发货数量'],
  division:['事业部'],
- channel:['销售分渠道'],
+ channel:['销售分渠道','销售分渠道部','销售渠道'],
  owner:['运营'],
  productLine:['销售产品线','产品线'],
  series:['销售系列','系列'],
@@ -197,9 +197,11 @@ function parse(input,kind){
    const f={};for(const [field,names] of Object.entries(aliases)){
     const allowed=field==='qty'?[kind==='po'?'剩余入库数量':'未交付数量']:names;
     let matches=[...columns].filter(([,v])=>allowed.includes(v));
-    if(matches.length>1&&['productLine','series','oa'].includes(field)){
-     const exact=matches.filter(([,v])=>v===names[0]);
-     if(exact.length===1)matches=exact;
+    if(matches.length>1&&['productLine','series','oa','channel'].includes(field)){
+     for(const candidate of names){
+      const exact=matches.filter(([,v])=>v===candidate);
+      if(exact.length===1){matches=exact;break;}
+     }
     }
     if(matches.length===1)f[field]=matches[0][0];else if(matches.length>1)f[field]=-1;
    }

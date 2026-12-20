@@ -112,6 +112,10 @@ function resolveOwner({owner='',division='',channel='',roster=null,channels=null
  const name=text(owner);
  let nextDivision=valid(division)?text(division):'';
  let nextChannel=valid(channel)?text(channel):'';
+ if(!nextChannel&&nextDivision.includes('*')){
+  nextChannel=nextDivision;
+  nextDivision=text(nextDivision.split('*')[0]);
+ }
  const notes=[],bases=[];
  const lookup=data=>{
   const matches=data?.byName.get(name)||[];
