@@ -363,6 +363,18 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(z3.action,'');
  assert.equal(z3.fulfillmentAction,'');
  assert.equal(zeroRes.detail.length,1);
+ // 订单履约表里的供应商在金蝶完全不存在（如「电控生产部」）=> 不弹空待确认框，直接以履约表供应商为基准进入核对结果
+ const internalSup=build(
+  [po('CGDD900',10,'甲有限公司','M900','未关闭','正常','国内事业部','甲',10,0,'MDST-OA9')],
+  [fu('CGDD900',10,'甲','M900','国内事业部','国内事业部','甲',0,'MDST-OA9'),
+   fu('',12,'电控生产部','M901','电控事业部','电控事业部','运营乙',0,'MDST-OA10')]
+ );
+ assert.equal(internalSup.choices.length,0);
+ const dkRec=internalSup.summaryRecords.find(x=>x.supplierName==='电控生产部');
+ assert(dkRec,'核对结果应保留订单履约表中的电控生产部');
+ assert.equal(dkRec.status,'数量差异');
+ assert.equal(dkRec.fqty,12);
+ assert.doesNotMatch(dkRec.action,/供应商对应关系待确认/);
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);

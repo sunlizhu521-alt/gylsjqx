@@ -571,6 +571,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   else if(orderEvidence.length===1){canonical=orderEvidence[0];basis='单据编号＋物料编码唯一对应供应商';}
   else if(!orderEvidence.length&&oaEvidence.length===1){canonical=oaEvidence[0];basis='OA备货流程号＋物料编码唯一对应供应商';}
   else if(!evidence.length&&contains.length===1){canonical=contains[0];basis='简称唯一包含于采购供应商全称';}
+  else if(!candidates.length){canonical=supplier;basis='以订单履约表供应商为基准（金蝶暂无该供应商）';}
   if(!canonical)choices.push({supplier,label:source[0].rawSupplier,candidates:candidates.map(n=>({value:n,label:suppliers.get(n),sources:unique(p.filter(r=>r.supplier===n&&source.some(s=>s.code===r.code&&(s.ids.some(id=>r.ids.includes(id))||s.oaIds.some(oa=>r.oaIds.includes(oa))))).map(r=>r.source))})),sources:source.map(r=>r.source),reason:evidence.length>1?'同单号／OA号与物料对应多个供应商':'没有唯一供应商对应关系'});
   aliasesMap.set(supplier,{canonical,basis});
  }
