@@ -735,7 +735,29 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert.equal(floatRes.summaryRecords[0].status,'一致');
   assert.equal(floatRes.summaryRecords[0].difference,0);
 
-  // 4) 300 组确定性随机组合不变量守护：summaryRecords / records / orderDetail 全视图绝不出现「差额为0或双边相等」的「数量差异／委外订单」
+  // 4) 同单同物料同时存在数值未关闭行与剩余入库空行（如 CGDD010866-1007010742），仍正常生成完整整单建议；且原采购数量减到 0 时改为「原采购数量X行终止」而非「改为0」
+  const termRes=build(
+   [po('CGDD010866',50,'锐世迈有限公司','1007010742','未关闭','正常','海外事业一部','王青萍',50,0,'MDST-WCBH20260313003'),
+    po('CGDD010866','','锐世迈有限公司','1007010742','未关闭','正常','海外事业一部','王青萍',10,10,'MDST-WCBH20260313003'),
+    po('CGDD010866',10,'锐世迈有限公司','1007010750','未关闭','正常','海外事业一部','王青萍',10,0,'MDST-WCBH20260313003'),
+    po('CGDD010867',25,'锐世迈有限公司','1007010751','未关闭','正常','海外事业一部','王青萍',25,0,'MDST-WCBH20260313004')],
+   [fu('CGDD010866',20,'锐世迈','1007010742','海外事业一部','海外事业一部','王青萍',0,'MDST-WCBH20260313003'),
+    fu('CGDD010867',0,'锐世迈','1007010751','海外事业一部','海外事业一部','王青萍',0,'MDST-WCBH20260313004')]
+  );
+  const r742=termRes.summaryRecords.find(r=>r.code==='1007010742');
+  assert.equal(r742.status,'数量差异');
+  assert.equal(r742.action,[
+   '1. 【CGDD010866】整单方案：下推金蝶变更单',
+   '   · 1007010742（本行）：原采购数量50改为20，剩余入库数量为20',
+   '   · 1007010750（同单）：原采购数量10行终止，剩余入库数量为0（履约无对应数量）'
+  ].join('\n'));
+  const r751=termRes.summaryRecords.find(r=>r.code==='1007010751');
+  assert.equal(r751.action,[
+   '1. 【CGDD010867】整单方案：下推金蝶变更单',
+   '   · 1007010751（本行）：原采购数量25行终止，剩余入库数量为0'
+  ].join('\n'));
+
+  // 5) 300 组确定性随机组合不变量守护：summaryRecords / records / orderDetail 全视图绝不出现「差额为0或双边相等」的「数量差异／委外订单」、不出现「数量差异却无金蝶建议」、不出现「原采购数量X改为0」
   let seed=20261220;
   const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
   const pick=arr=>arr[Math.floor(rnd()*arr.length)];
@@ -748,15 +770,22 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
    const [poSup,fuSup]=pick([['凯普威有限公司','凯普威'],['浙江康之源医疗器械有限公司','康之源']]);
    const ch=pick(['海外事业一部','国内事业部','大合同']);
    const pc=1+Math.floor(rnd()*4),fc=1+Math.floor(rnd()*4);
-   for(let i=0;i<pc;i++)pos.push(po(poIds[i],pick(qtys),poSup,'1007010761',pick(['未关闭','未关闭','已关闭']),pick(['正常','业务关闭']),ch,'王青萍',50,20,pick(oas)));
+   for(let i=0;i<pc;i++){
+    const q=pick(qtys);
+    const oq=typeof q==='number'?q+pick([0,10]):50;
+    pos.push(po(poIds[i],q,poSup,'1007010761',pick(['未关闭','未关闭','已关闭']),pick(['正常','业务关闭']),ch,'王青萍',oq,typeof q==='number'?oq-q:20,pick(oas)));
+   }
    for(let i=0;i<fc;i++)fus.push(fu(pick(['','CGDD1','CGDD2','CGDD1+CGDD2','CGDD2+CGDD3','CGDD9']),pick([0,0.1,0.2,0.3,10,20,30]),fuSup,'1007010761',ch,ch,'王青萍',0,pick(oas)));
    const fuzzRes=build(pos,fus);
    for(const r of fuzzRes.summaryRecords){
     assert(!((r.status==='数量差异'||r.status==='委外订单')&&(r.difference===0||(r.pqty!==null&&r.fqty!==null&&r.pqty===r.fqty))),`summary 违反零差额不变量(trial ${t})`);
     assert(!(r.difference===0&&r.pqty!==null&&r.fqty!==null&&r.pqty!==r.fqty),`summary 差额与双边数量矛盾(trial ${t})`);
+    assert(!(r.status==='数量差异'&&!String(r.action||'').trim()),`summary 数量差异不应缺少金蝶动作(trial ${t})`);
+    assert(!/原采购数量\d+(?:\.\d+)?改为0(?:[^\d.]|$)/.test(r.action||''),`summary 不应出现原采购数量改为0(trial ${t})`);
    }
    for(const r of fuzzRes.records){
     assert(!((r.status==='数量差异'||r.status==='委外订单')&&(r.difference===0||(r.pqty!==null&&r.fqty!==null&&r.pqty===r.fqty))),`record 违反零差额不变量(trial ${t})`);
+    assert(!/原采购数量\d+(?:\.\d+)?改为0(?:[^\d.]|$)/.test(r.action||''),`record 不应出现原采购数量改为0(trial ${t})`);
    }
    for(const row of fuzzRes.orderDetail){
     assert(!((row[0]==='数量差异'||row[0]==='委外订单')&&row[diffCol]===0),`orderDetail 违反零差额不变量(trial ${t})`);

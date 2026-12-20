@@ -358,6 +358,11 @@ function formatPoOaLine(oaCal){
  if(oaCal?.category==='OA号不一致')return `OA校准：${oaCal.text}`;
  return '';
 }
+function formatReduceOrderQty(orderQty,cut){
+ if(orderQty===null)return `原采购数量减少${cut}`;
+ const nextOrderQty=sum([orderQty,-cut]);
+ return nextOrderQty<=0?`原采购数量${orderQty}行终止`:`原采购数量${orderQty}改为${nextOrderQty}`;
+}
 function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulfillment=[],issues=[],bizNotes=[],missingPoIds=[],wrongFulfillmentPoIds=[],extraHint='',oaHits=[],poCal,oaCal}){
  const lines=[],fulfillmentLines=[],perOrder=new Map(),perOrderFulfillment=new Map(),orderTargets=new Map();
  const itemCode=code||'无编码';
@@ -387,9 +392,10 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
  }
  const poEntries=[...byPo.values()].sort((a,b)=>a.poId.localeCompare(b.poId));
  for(const e of poEntries){
-  const numericOpen=e.openRows.filter(r=>r.qty!==null);
+  const numericOpen=e.openRows.filter(r=>!r.blankQty&&r.qty!==null);
+  const badOpen=e.openRows.filter(r=>!r.blankQty&&r.qty===null);
   e.isBlankOnly=e.openRows.length>0&&e.openRows.every(r=>r.blankQty);
-  e.rem=e.isBlankOnly?null:(numericOpen.length===e.openRows.length&&e.openRows.length?sum(numericOpen.map(r=>r.qty)):(e.closedRows.length&&!e.openRows.length?0:null));
+  e.rem=e.isBlankOnly?null:(numericOpen.length&&!badOpen.length?sum(numericOpen.map(r=>r.qty)):(e.closedRows.length&&!e.openRows.length?0:null));
   e.orderQty=sumOptional(numericOpen.length?numericOpen:e.openRows,'orderQty');
   e.isClosedOnly=e.openRows.length===0&&e.closedRows.length>0;
   e.bizNote=e.bizClosed?'（已业务关闭，若需继续入库须先取消业务关闭）':'';
@@ -513,9 +519,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    }else if(e.rem===0){
     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-调整到0（履约无记录，建议金蝶关闭）`,0);
    }else if(e.rem!==null){
-    const changeText=e.orderQty!==null
-     ?`原采购数量${e.orderQty}改为${sum([e.orderQty,-e.rem])}，剩余入库数量为0（履约无记录${e.bizNote}）`
-     :`原采购数量减少${e.rem}，剩余入库数量为0（履约无记录${e.bizNote}）`;
+    const changeText=`${formatReduceOrderQty(e.orderQty,e.rem)}，剩余入库数量为0（履约无记录${e.bizNote}）`;
     addOrderLine(e.poId,`${e.poId}-${itemCode}-${changeText}`,0);
     addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-核实是否漏记（金蝶剩余入库${e.rem}）`);
    }
@@ -567,9 +571,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    }
   }else if(diff<0){
    // Principles 2 & 3: fulfillment < Kingdee remaining => push Kingdee PO change order to adjust order quantity down; deduct from earliest PO first.
-   const fmtReduce=(cut,orderQty,next,bizNote)=>orderQty!==null
-    ?`原采购数量${orderQty}改为${sum([orderQty,-cut])}，剩余入库数量为${next}${bizNote}`
-    :`原采购数量减少${cut}，剩余入库数量为${next}${bizNote}`;
+   const fmtReduce=(cut,orderQty,next,bizNote)=>`${formatReduceOrderQty(orderQty,cut)}，剩余入库数量为${next}${bizNote}`;
    let toReduce=Math.abs(diff);
    for(const e of activeOpen){
     const cut=Math.min(e.rem,toReduce);
@@ -1021,15 +1023,13 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   if(item.onlyPurchase){
    if(item.rem===0)return `  · ${item.code}${tag}：剩余入库0，履约无对应数量（无需变更）`;
    if(item.rem>0){
-    if(item.orderQty!==null)return `  · ${item.code}${tag}：原采购数量${item.orderQty}改为${sum([item.orderQty,-item.rem])}，剩余入库数量为0（履约无对应数量${bizNote}）`;
-    return `  · ${item.code}${tag}：原采购数量减少${item.rem}，剩余入库数量为0（履约无对应数量${bizNote}）`;
+    return `  · ${item.code}${tag}：${formatReduceOrderQty(item.orderQty,item.rem)}，剩余入库数量为0（履约无对应数量${bizNote}）`;
    }
    return '';
   }
   if(item.reduced){
    const cut=sum([item.rem,-item.newQty]);
-   if(item.orderQty!==null)return `  · ${item.code}${tag}：原采购数量${item.orderQty}改为${sum([item.orderQty,-cut])}，剩余入库数量为${item.newQty}${bizNote}`;
-   return `  · ${item.code}${tag}：原采购数量减少${cut}，剩余入库数量为${item.newQty}${bizNote}`;
+   return `  · ${item.code}${tag}：${formatReduceOrderQty(item.orderQty,cut)}，剩余入库数量为${item.newQty}${bizNote}`;
   }
   if(item.rem!==null&&item.newQty!==null&&item.newQty>item.rem){
    const add=sum([item.newQty,-item.rem]);
