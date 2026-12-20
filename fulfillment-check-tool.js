@@ -174,7 +174,7 @@ function matchRow(row,cfg,skipKey='',rowKey='',rowIdx=-1){
 }
 function syncFilterOptions(cfg,rowKeys){
  const statusOrder={'信息异常':0,'数量差异':1,'单号有误':2,'OA号不一致':3,'委外订单':4,'策备订单':5,'一致':6};
- const modeOrder={'按采购订单号':0,'按OA备货号':1,'仅采购':2,'仅履约':3,'策备订单':4,'信息异常':5};
+ const modeOrder={'按采购订单号':0,'按OA备货号':1,'按核心维度':2,'仅采购':3,'仅履约':4,'策备订单':5,'信息异常':6};
  const oaOrder={'OA号不一致':0,'金蝶缺OA号':1,'履约缺OA号':2,'仅履约有OA号':3,'仅金蝶有OA号':4,'双方均无OA号':5,'OA号一致':6};
  for(const {key,id,label,wrap} of FILTER_KEYS){
   const select=$(id),available=cfg.cols[key]!==undefined;

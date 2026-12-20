@@ -645,6 +645,23 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(groupSelfOverlap.summaryRecords[0].pqty,30);
  assert.equal(groupSelfOverlap.summaryRecords[0].fqty,30);
  assert.equal(groupSelfOverlap.summaryRecords[0].difference,0);
+ // 历史订单无采购订单号且无标准 OA 号（如邢芳芳 1007010382、1007010384）：按核心维度关联金蝶无 OA 未关闭采购单，数量一致时判「一致」而非「数量差异」
+ const histRes=build(
+  [po('CGDD008001',20,'卓瑞有限公司','1007010382','未关闭','正常','国内事业部','无',50,30,''),
+   po('CGDD008002',21,'卓瑞有限公司','1007010382','未关闭','正常','国内事业部','无',30,9,''),
+   po('CGDD008003',187,'卓瑞有限公司','1007010384','未关闭','正常','国内事业部','无',200,13,'')],
+  [fu('',41,'卓瑞','1007010382','国内事业部','国内事业部','无',0,'sku汇总未交付数量'),
+   fu('',187,'卓瑞','1007010384','国内事业部','国内事业部','无',0,'sku汇总未交付数量')]
+ );
+ for(const [code,qty] of [['1007010382',41],['1007010384',187]]){
+  const rec=histRes.summaryRecords.find(r=>r.code===code);
+  assert.equal(rec.status,'一致',code+' 数量无差额应判定为一致');
+  assert.equal(rec.pqty,qty);
+  assert.equal(rec.fqty,qty);
+  assert.equal(rec.difference,0);
+  assert.equal(rec.action,'');
+ }
+ assert.equal(histRes.stats.diffCount,0);
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
