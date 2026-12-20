@@ -212,7 +212,7 @@ test('OA号校准：精准识别OA号一致、金蝶缺OA号、履约缺OA号与
  );
  const byCode=code=>r.records.find(x=>x.code===code);
  assert.equal(byCode('001').status,'一致');assert.equal(byCode('001').oaCal.category,'OA号一致');assert.equal(byCode('001').needsCalibration,false);
- assert.equal(byCode('002').status,'数量差异');assert.equal(byCode('002').oaCal.category,'金蝶缺OA号');assert.match(byCode('002').oaCal.text,/MDST-WCBH20260101002/);
+ assert.equal(byCode('002').status,'数量差异');assert.equal(byCode('002').oaCal.category,'金蝶缺OA号');assert.match(byCode('002').oaCal.text,/MDST-WCBH20260101002/);assert.match(byCode('002').action,/金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20260101002，建议金蝶补填）/);
  assert.equal(byCode('003').status,'数量差异');assert.equal(byCode('003').oaCal.category,'履约缺OA号');assert.match(byCode('003').oaCal.text,/MDST-WCBH20260101003/);
  assert.equal(byCode('004').status,'数量差异');assert.equal(byCode('004').oaCal.category,'OA号不一致');assert.match(byCode('004').oaCal.text,/履约多出\[MDST-WCBH20260101004\]/);assert.match(byCode('004').oaCal.text,/金蝶多出\[MDST-WCBH20260101099\]/);
  assert.equal(r.stats.oaCalibrationCount,3);

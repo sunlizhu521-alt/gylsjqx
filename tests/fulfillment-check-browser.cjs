@@ -85,7 +85,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(summaryText,/MDST-WCBH20260101001/);
   assert.match(summaryText,/1\. 删除采购订单号：CGDD1\n2\. 保留采购订单号：CGDD2/);
   assert.match(summaryText,/1\. CGDD4-002-补充采购订单号/);
-  assert.match(summaryText,/金蝶缺OA号/);
+  assert.match(summaryText,/金蝶补充信息：金蝶缺OA号/);
   const actionStyle=await frame.locator('#preview td.action-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
   assert.equal(actionStyle.ws,'pre','single action item must not wrap mid-line');
   assert(actionStyle.w>=340,'action column should be wide enough');

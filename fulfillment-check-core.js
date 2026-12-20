@@ -329,6 +329,11 @@ function sumOptional(rows,field){
  const values=rows.map(r=>r[field]).filter(v=>v!==null&&v!==undefined);
  return values.length?sum(values):null;
 }
+function formatPoOaLine(oaCal){
+ if(oaCal?.category==='金蝶缺OA号')return `金蝶补充信息：${oaCal.text}`;
+ if(oaCal?.category==='OA号不一致')return `OA校准：${oaCal.text}`;
+ return '';
+}
 function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulfillment=[],issues=[],bizNotes=[],missingPoIds=[],extraHint='',oaHits=[],poCal,oaCal}){
  const lines=[],fulfillmentLines=[],perOrder=new Map(),perOrderFulfillment=new Map(),orderTargets=new Map();
  const itemCode=code||'无编码';
@@ -344,7 +349,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   fulfillmentLines.push(line);
   if(poId){if(!perOrderFulfillment.has(poId))perOrderFulfillment.set(poId,[]);perOrderFulfillment.get(poId).push(line);}
  };
- const poOaLine=oaCal?.category==='金蝶缺OA号'?`OA校准：${oaCal.text}`:(oaCal?.category==='OA号不一致'?`OA校准：${oaCal.text}`:'');
+ const poOaLine=formatPoOaLine(oaCal);
  // Aggregate PO rows by distinct purchase order number so multi-PO merged cells get exact per-PO instructions.
  const byPo=new Map();
  for(const r of purchase){
@@ -874,7 +879,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  };
  for(const r of records){
   if(!r.poIds.length||r.planKind==='双零免调')continue;
-  const oaLine=(r.oaCal?.category==='金蝶缺OA号'||r.oaCal?.category==='OA号不一致')?`OA校准：${r.oaCal.text}`:'';
+  const oaLine=formatPoOaLine(r.oaCal);
   const groupedLines=[];
   const fLines=r.fulfillmentAction?r.fulfillmentAction.split('\n'):[];
   const sortedPoIds=[...r.poIds].sort();
@@ -1061,7 +1066,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    if(x.closed==='已关闭')continue;
    const poId=x.ids[0]||x.rawOrder||'无单号';
    const ownLines=r.perOrder?.get(poId)||[];
-   const oaLine=r.planKind==='双零免调'?'':((r.oaCal?.category==='金蝶缺OA号'||r.oaCal?.category==='OA号不一致')?`OA校准：${r.oaCal.text}`:'');
+   const oaLine=r.planKind==='双零免调'?'':formatPoOaLine(r.oaCal);
    const rowAction=r.planKind==='双零免调'?'':numberActionItems(unique([...(ownLines.length?ownLines:(r.action?stripActionNumbers(r.action).split('\n'):[])),oaLine]).join('\n'));
    const ownFulfillment=r.perOrderFulfillment?.get(poId)||[];
    const rowFulfillmentAction=r.planKind==='双零免调'?'':numberActionItems(unique(ownFulfillment.length?ownFulfillment:(r.fulfillmentAction?stripActionNumbers(r.fulfillmentAction).split('\n'):[])).join('\n'));
