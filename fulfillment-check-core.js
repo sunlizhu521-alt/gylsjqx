@@ -61,7 +61,7 @@ function formatLocations(fulfillmentRows=[],purchaseRows=[]){
  emit('采购订单表',purchaseRows);
  return lines.join('\n');
 }
-function sum(values){let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}return Number(n.toPrecision(15));}
+function sum(values){let n=0,c=0;for(const v of values){const y=v-c,t=n+y;c=(t-n)-y;n=t;}const r=Number(n.toPrecision(15));return Math.abs(r)<1e-9?0:r;}
 function orders(value){
  const raw=String(value??'').normalize('NFKC').trim().toUpperCase();
  const s=raw.replace(/\s+/g,'');if(!s||['/','无','未下单','未提交','-'].includes(s))return {ids:[],error:'采购订单号为空或未填写有效编号'};
@@ -1214,15 +1214,18 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const closedAll=allPrs.filter(r=>r.closed==='已关闭');
   let pqty=pVals.length?sum(pVals):null;
   const fqty=fVals.length?sum(fVals):null;
-  if(hasOverlapRec&&!externalOverlap&&allPrs.length){
+  if(hasOverlapRec&&externalOverlap){
+   pqty=null;
+  }else if(hasOverlapRec&&!externalOverlap&&allPrs.length){
    pqty=numericOpenAll.length?sum(numericOpenAll.map(r=>r.effectiveQty)):(closedAll.length&&!openPrs.length?0:null);
   }
   const hasValidBothQty=pqty!==null&&fqty!==null&&(!hasOverlapRec||!externalOverlap);
+  const allRecsHaveDiff=recs.length>0&&dVals.length===recs.length&&(!hasOverlapRec||!externalOverlap);
   const difference=hasValidBothQty
    ?sum([fqty,-pqty])
-   :(dVals.length?sum(dVals):null);
+   :(allRecsHaveDiff?sum(dVals):null);
   let worstStatus=recs.reduce((best,r)=>(STATUS_ORDER[r.status]??9)<(STATUS_ORDER[best]??9)?r.status:best,'一致');
-  const resolvedZeroDiff=hasValidBothQty&&difference===0&&(worstStatus==='数量差异'||worstStatus==='委外订单');
+  const resolvedZeroDiff=difference===0&&(worstStatus==='数量差异'||worstStatus==='委外订单');
   if(resolvedZeroDiff){
    const anyWrongPo=recs.some(r=>r.status==='单号有误');
    const anyOaMismatch=recs.some(r=>r.oaCal?.needsCheck||r.status==='OA号不一致');
