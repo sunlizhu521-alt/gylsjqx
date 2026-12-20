@@ -15,7 +15,9 @@ const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
 const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
 const key=(...parts)=>JSON.stringify(parts);
 const unique=values=>[...new Set(values.filter(v=>v!==''&&v!=null))];
-const SUPPLIER_ALIAS_GROUPS=[['广州足步','足步'],['永康市冰岚科技有限公司','冰岚']];
+const SUPPLIER_ALIAS_GROUPS=[['广州足步','足步'],['永康市冰岚科技有限公司','冰岚'],['耐心（千喜）','耐心','浙江耐心医疗器械有限公司']];
+const supplierBaseName=v=>norm(String(v??'').replace(/[（(][^）)]*[）)]/g,''));
+const supplierBracketTokens=v=>unique([...String(v??'').matchAll(/[（(]([^）)]+)[）)]/g)].map(m=>norm(m[1])).filter(Boolean));
 const GLOBAL_INVEST_DIV='全球招商事业部';
 const GLOBAL_INVEST_OWNERS=new Set(['陈晓霞','回晓玲','汪雨琪','王慕翔']);
 const isDmeBu=v=>{const s=norm(v).toUpperCase();return s==='DMEBU'||s==='DMEBU事业部';};
@@ -611,6 +613,10 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  for(const row of [...p,...f]){
   let name=catalog.identity(row.supplier);
   if(!name){
+   const base=supplierBaseName(row.rawSupplier);
+   if(base&&base!==row.supplier)name=catalog.identity(base);
+  }
+  if(!name){
    const g=findAliasGroup(row.supplier,row.rawSupplier);
    if(g){
     const dirMatches=unique([...g.shorts].flatMap(s=>[...(catalog.short.get(s)||[])]));
@@ -651,12 +657,23 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   else if(!candidates.length){canonical=supplier;basis='以订单履约表供应商为基准（金蝶暂无该供应商）';}
   aliasesMap.set(supplier,{canonical,basis,candidates,evidence});
  }
+ const isSupplierRelated=(row,poSup,aliasGroup)=>{
+  if(!poSup)return false;
+  if(aliasGroup&&aliasGroup.members.has(poSup))return true;
+  const rawN=norm(row.rawSupplier),base=supplierBaseName(row.rawSupplier),brackets=supplierBracketTokens(row.rawSupplier);
+  const dirSet=catalog.short.get(row.supplier)||catalog.short.get(rawN)||catalog.short.get(base);
+  if(dirSet?.has(poSup))return true;
+  if(rawN&&(poSup.includes(rawN)||rawN.includes(poSup)))return true;
+  if(base&&base.length>=2&&(poSup.includes(base)||base.includes(poSup)))return true;
+  if(brackets.some(t=>t.length>=2&&poSup.includes(t)))return true;
+  return false;
+ };
  const unresolvedBySupplier=new Map();
  for(const r of f){
   const a=aliasesMap.get(r.supplier);
   let canonical=a?.canonical||'',basis=a?.basis||'';
   const aliasGroup=findAliasGroup(r.supplier,r.rawSupplier,canonical);
-  // If row belongs to an explicit alias group (e.g. 广州足步 ↔ 足步), align per row to the exact Kingdee supplier on that PO/OA even when directory mapped to the sibling entity.
+  // If row belongs to an explicit alias group (e.g. 广州足步 ↔ 足步, 耐心（千喜） ↔ 浙江耐心医疗器械有限公司), align per row to the exact Kingdee supplier on that PO/OA even when directory mapped to a sibling entity.
   if(aliasGroup&&r.code){
    const rowOrderSups=unique(r.ids.flatMap(id=>(byOrderCode.get(key(id,r.code))||[]).map(x=>x.supplier))).filter(s=>aliasGroup.members.has(s));
    const rowOaSups=!rowOrderSups.length?unique(r.oaIds.flatMap(oa=>(byOaCode.get(key(oa,r.code))||[]).map(x=>x.supplier))).filter(s=>aliasGroup.members.has(s)):[];
@@ -669,12 +686,27 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   }
   // When one short name maps to multiple full supplier names (e.g. two legal entities sharing one short name), resolve accurately per row by its own PO/OA + material code.
   if(!canonical&&r.supplier&&r.code){
-   const dirCandidates=catalog.short.get(r.supplier);
+   const dirCandidates=catalog.short.get(r.supplier)||catalog.short.get(supplierBaseName(r.rawSupplier));
    const filterAllowed=list=>dirCandidates?.size?list.filter(s=>dirCandidates.has(s)):list;
    const rowOrderSups=filterAllowed(unique(r.ids.flatMap(id=>(byOrderCode.get(key(id,r.code))||[]).map(x=>x.supplier))));
    const rowOaSups=!rowOrderSups.length?filterAllowed(unique(r.oaIds.flatMap(oa=>(byOaCode.get(key(oa,r.code))||[]).map(x=>x.supplier)))):[];
    if(rowOrderSups.length===1){canonical=rowOrderSups[0];basis='单据编号＋物料编码逐行精确对应供应商全称';}
    else if(rowOaSups.length===1){canonical=rowOaSups[0];basis='OA备货流程号＋物料编码逐行精确对应供应商全称';}
+  }
+  // Universal PO-anchored fallback: when fulfillment specifies an exact PO + material code that uniquely exists in Kingdee under a single supplier, match it so Kingdee data is never lost due to short-name / bracket / directory discrepancies.
+  if(r.ids.length&&r.code){
+   const directPoRows=r.ids.flatMap(id=>byOrderCode.get(key(id,r.code))||[]);
+   const hasCanonicalHit=canonical&&directPoRows.some(x=>x.supplier===canonical);
+   if(!hasCanonicalHit&&directPoRows.length){
+    const directSups=unique(directPoRows.map(x=>x.supplier));
+    if(directSups.length===1){
+     const targetSup=directSups[0];
+     const related=isSupplierRelated(r,targetSup,aliasGroup);
+     canonical=targetSup;
+     basis=related?'采购订单号＋物料编码精确对应金蝶供应商':'按采购订单号＋物料编码匹配金蝶单据（已保留金蝶供应商全称）';
+     if(!related&&r.rawSupplier)r.softNotes.push(`供应商名称差异（金蝶：${suppliers.get(targetSup)||targetSup}；履约：${r.rawSupplier}，已按采购订单号匹配，请核对）`);
+    }
+   }
   }
   r.canonical=canonical||r.supplier;
   r.basis=basis;

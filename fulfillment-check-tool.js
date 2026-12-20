@@ -272,9 +272,15 @@ function table(){
  }
  if(!filteredItems.length){
   const row=body.insertRow(),td=row.insertCell();td.colSpan=headers.length+1;td.className='muted';
+  const activeReasons=[];
+  if(filters.query.trim())activeReasons.push(`关键词="${filters.query.trim()}"`);
+  for(const {key,label} of FILTER_KEYS)if(cfg.cols[key]!==undefined&&filters[key])activeReasons.push(`${label.replace(/^全部/,'')}=${filters[key]===EMPTY_TOKEN?'空白':filters[key]}`);
+  if(filters.nonZeroPo)activeReasons.push('只要金蝶剩余入库非0且非空');
+  if(filters.onlyDiff)activeReasons.push('只看需处理');
+  if(!filters.showAdjusted&&viewAdjustedCount)activeReasons.push(`已调整隐藏 ${viewAdjustedCount} 条`);
   td.textContent=!filters.showAdjusted&&viewAdjustedCount&&!active
    ?`本视图已调整隐藏 ${viewAdjustedCount} 条，可勾选“显示已调整”查看，或重新上传采购订单与订单履约表重新校验。`
-   :active?'当前筛选条件下无匹配记录，可调整条件或点击“清空筛选”。':'暂无记录。';
+   :active?`当前筛选条件（${activeReasons.join('、')}）下无匹配记录，可调整条件或点击“清空筛选”查看全部 ${cfg.rows.length} 条。`:'暂无记录。';
  }else{
   for(const {row:values,key:rowKey} of filteredItems.slice(page*100,(page+1)*100)){
    const row=body.insertRow();

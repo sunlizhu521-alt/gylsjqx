@@ -567,6 +567,26 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert(blRes.summaryRecords.every(r=>r.status==='一致'));
   assert(blRes.summarySearch.every(s=>s.includes('永康市冰岚科技有限公司')&&s.includes('冰岚')),'搜索索引同时包含全称与简称');
  }
+ // 「耐心（千喜）」与「耐心」「浙江耐心医疗器械有限公司」是一家，且任意带括号简称（如「星辰（老厂）」）均能通过去括号及采购订单号精准匹配金蝶数据不漏行
+ const naixinDirOnlyShort=makeBook(['供应商名称','供应商简称'],[['浙江耐心医疗器械有限公司','耐心'],['宁波星辰医疗有限公司','星辰']],'名录.xlsx');
+ const naixinDirWrongBind=makeBook(['供应商名称','供应商简称'],[['浙江千喜车业有限公司','耐心（千喜）'],['浙江耐心医疗器械有限公司','耐心']],'名录.xlsx');
+ for(const directory of [null,naixinDirOnlyShort,naixinDirWrongBind]){
+  const nxRes=build(
+   [po('CGDD015650',3,'浙江耐心医疗器械有限公司','1002060036','未关闭','正常','全球招商二部','李佳',3,0,'MDST-WCBH20261103001'),
+    po('CGDD015651',8,'宁波星辰医疗有限公司','1002060037','未关闭','正常','国内事业部','甲',8,0,'MDST-WCBH20261103002')],
+   [fu('CGDD015650',3,'耐心（千喜）','1002060036','全球招商二部','全球招商二部','李佳',0,'MDST-WCBH20261103001'),
+    fu('CGDD015651',8,'星辰（老厂）','1002060037','国内事业部','国内事业部','甲',0,'MDST-WCBH20261103002')],
+   {directory}
+  );
+  const r650=nxRes.summaryRecords.find(r=>r.displayPoIds.includes('CGDD015650'));
+  const r651=nxRes.summaryRecords.find(r=>r.displayPoIds.includes('CGDD015651'));
+  assert.equal(r650.status,'一致');
+  assert.equal(r650.pqty,3);
+  assert.equal(r650.fqty,3);
+  assert.equal(r651.status,'一致');
+  assert.equal(r651.pqty,8);
+  assert.equal(r651.fqty,8);
+ }
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);
