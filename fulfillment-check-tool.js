@@ -37,6 +37,7 @@ const fmtNum=v=>v===null||v===undefined||Number.isNaN(v)?'-':String(Math.round(v
 const ACTION_HEADERS=new Set(['建议金蝶更新动作','调整金蝶建议','建议履约表动作']);
 const OA_CODE_HEADERS=new Set(['OA备货流程号','金蝶OA备货号','履约OA备货号']);
 const PO_CODE_HEADERS=new Set(['金蝶订单号']);
+const OWNER_HEADERS=new Set(['运营']);
 const COMPACT_NOTE_HEADERS=new Set(['来源位置','采购来源','履约来源','单据入库状态']);
 const colIndex=(headers,name)=>{const i=headers.indexOf(name);return i>=0?i:undefined;};
 function viewConfig(view){
@@ -93,7 +94,7 @@ function rowValuesForKey(row,cfg,key){
  if(key==='poCal')return classifyPoCal(raw);
  if(key==='merchandiser'||key==='owner'){
   if(!raw)return [EMPTY_TOKEN];
-  const parts=raw.split('、').map(s=>s.trim()).filter(Boolean);
+  const parts=raw.split(/[\n、+＋]+/).map(s=>s.trim()).filter(Boolean);
   return parts.length?parts:[EMPTY_TOKEN];
  }
  return [raw||EMPTY_TOKEN];
@@ -220,6 +221,7 @@ function table(){
     if(ACTION_HEADERS.has(header))td.className='action-col';
     else if(OA_CODE_HEADERS.has(header))td.className='oa-col';
     else if(PO_CODE_HEADERS.has(header))td.className='po-col';
+    else if(OWNER_HEADERS.has(header))td.className='owner-col';
     else if(COMPACT_NOTE_HEADERS.has(header))td.className='compact-note';
     else if(wrap.has(header))td.className='note';
    });

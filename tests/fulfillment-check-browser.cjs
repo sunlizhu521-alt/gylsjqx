@@ -96,6 +96,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const poStyle=await frame.locator('#preview td.po-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
   assert.equal(oaStyle.ws,'pre','each MDST OA number must stay intact on its own line');assert(oaStyle.w>=185&&oaStyle.w<=230,'OA column width should fit one MDST code without breaking');
   assert.equal(poStyle.ws,'pre','each CGDD PO number must stay intact on its own line');assert(poStyle.w>=100&&poStyle.w<=130,'PO column width should fit one CGDD code without breaking');
+  const ownerStyle=await frame.locator('#preview td.owner-col').first().evaluate(el=>({ws:getComputedStyle(el).whiteSpace,w:el.getBoundingClientRect().width}));
+  assert.equal(ownerStyle.ws,'pre','each owner name should stay on its own line');assert(ownerStyle.w>=54&&ownerStyle.w<=90,'owner column width should stay compact around 3 CJK chars');
 
   // Verify upload panel collapses cleanly and result section fills page width
   await frame.locator('#toggleUpload').click();

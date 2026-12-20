@@ -2,9 +2,9 @@
 'use strict';
 const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main',R='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const RESULT_SHEETS=[
- {name:'汇总',headers:C.SUMMARY,key:'summary',wrapHeaders:new Set(['金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置'])},
- {name:'差异明细',headers:C.DETAIL,key:'detail',wrapHeaders:new Set(['金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'])},
- {name:'金蝶订单明细',headers:C.ORDER_DETAIL,key:'orderDetail',wrapHeaders:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','调整金蝶建议','建议履约表动作','来源位置'])}
+ {name:'汇总',headers:C.SUMMARY,key:'summary',wrapHeaders:new Set(['运营','金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置'])},
+ {name:'差异明细',headers:C.DETAIL,key:'detail',wrapHeaders:new Set(['运营','金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'])},
+ {name:'金蝶订单明细',headers:C.ORDER_DETAIL,key:'orderDetail',wrapHeaders:new Set(['运营','单据入库状态','金蝶OA备货号','履约OA备货号','调整金蝶建议','建议履约表动作','来源位置'])}
 ];
 const RESULT_NAMES=RESULT_SHEETS.map(s=>s.name);
 const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
@@ -69,7 +69,7 @@ function addResultStyles(xml,rows){
 }
 const width=v=>Math.max(...String(v??'').split('\n').map(line=>[...line].reduce((n,c)=>n+(c.codePointAt(0)>255?2:1),0)));
 const ACTION_EXPORT_HEADERS=new Set(['建议金蝶更新动作','调整金蝶建议','建议履约表动作']);
-const FIXED_EXPORT_WIDTHS={'OA备货流程号':26,'金蝶OA备货号':26,'履约OA备货号':26,'金蝶订单号':15};
+const FIXED_EXPORT_WIDTHS={'运营':10,'OA备货流程号':26,'金蝶OA备货号':26,'履约OA备货号':26,'金蝶订单号':15};
 function resultSheet(headers,rows,styles,wrapHeaders){
  const data=[headers,...rows],notes=new Set(headers.map((h,c)=>wrapHeaders.has(h)?c:-1).filter(c=>c>=0));
  const widths=headers.map((h,c)=>{

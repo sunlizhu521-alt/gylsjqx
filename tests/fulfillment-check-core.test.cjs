@@ -378,6 +378,12 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(dkRec.status,'数量差异');
  assert.equal(dkRec.fqty,12);
  assert.doesNotMatch(dkRec.action,/供应商对应关系待确认/);
+ // 运营多人带 + 号自动省略加号并按一人一行展示
+ const multiOwner=build(
+  [po('CGDD910',5,'甲有限公司','M910','未关闭','正常','国内事业部','张青青+钟佳燕+张燕婷',5,0,'MDST-OA11')],
+  [fu('CGDD910',5,'甲','M910','国内事业部','国内事业部','张青青+钟佳燕+张燕婷',0,'MDST-OA11')]
+ );
+ assert.equal(multiOwner.summary[0][C.SUMMARY.indexOf('运营')],'张青青\n钟佳燕\n张燕婷');
  const dir=makeBook(['供应商名称','供应商简称'],[['甲有限公司','同简称'],['乙有限公司','同简称']],'名录.xlsx');
  assert.equal(C.supplierDirectory(dir).warnings.length,1);
  assert.throws(()=>C.number('474套左右'),/明确数值/);assert.equal(C.number('1,245'),1245);

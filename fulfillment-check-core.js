@@ -15,6 +15,7 @@ const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
 const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
 const key=(...parts)=>JSON.stringify(parts);
 const unique=values=>[...new Set(values.filter(v=>v!==''&&v!=null))];
+const formatOwners=values=>unique(values.flatMap(v=>String(v??'').split(/[+＋、,，;；/\r\n]+/).map(s=>s.trim()).filter(Boolean))).join('\n');
 function stripActionNumbers(text){
  if(!text)return '';
  return String(text).split('\n').map(line=>line.replace(/^\d+\.\s+/,'')).join('\n');
@@ -641,7 +642,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const merchandiser=unique(frs.map(x=>x.sheet)).join('、');
   const division=unique((frs.length?frs:prs).map(x=>x.division)).join('、')||unique(all.map(x=>x.division)).join('、');
   const channel=unique((frs.length?frs:prs).map(x=>x.channel)).join('、')||unique(all.map(x=>x.channel)).join('、');
-  const owner=unique((frs.length?frs:prs).map(x=>x.owner)).join('、')||unique(all.map(x=>x.owner)).join('、');
+  const owner=formatOwners((frs.length?frs:prs).map(x=>x.owner))||formatOwners(all.map(x=>x.owner));
   const productLine=unique(all.map(x=>x.productLine)).join('、');
   const series=unique(all.map(x=>x.series)).join('、');
   const code=unique(all.map(x=>x.code)).join('、');
@@ -989,7 +990,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const fulfillmentAction=numberActionItems(fulfillmentActions.join('\n'));
   const visiblePrs=allPrs.filter(x=>x.closed!=='已关闭'||x.issues?.length);
   const locationText=formatLocations(allFrs,visiblePrs);
-  const ownerText=unique((allFrs.length?allFrs:allPrs).map(x=>x.owner)).join('、')||unique([...allFrs,...allPrs].map(x=>x.owner)).join('、');
+  const ownerText=formatOwners((allFrs.length?allFrs:allPrs).map(x=>x.owner))||formatOwners([...allFrs,...allPrs].map(x=>x.owner));
   return {
    status:worstStatus,merchandiser:unique(allFrs.map(x=>x.sheet)).join('、'),division:g.division,channel:g.channel,owner:ownerText,oaKey:g.oaKey,supplier:g.supplier,supplierName:g.supplierName,
    productLine:unique(recs.map(r=>r.productLine)).join('、'),series:unique(recs.map(r=>r.series)).join('、'),
@@ -1043,7 +1044,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     r.status,r.matchMode,r.merchandiser,x.rawOrder,x.receiptStatus,
     x.oaIds.join('\n')||x.rawOa,r.fOaIds.join('\n'),
     x.closed,x.bizClosed,x.stateLabel,
-    x.division,x.channel,x.owner,r.supplierName,
+    x.division,x.channel,formatOwners([x.owner]),r.supplierName,
     x.productLine,x.series,x.code,x.sku,x.name,
     x.orderQty,x.receivedQty,x.qty,x.effectiveQty,
     r.fqty,r.difference,rowAction,rowFulfillmentAction,
