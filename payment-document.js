@@ -57,7 +57,9 @@
   }
   async function readTemplate(bytes) {
     if (bytes.byteLength > 10 * 1024 * 1024) throw new Error('模板请控制在 10 MB 以内');
-    const zip = await JSZip.loadAsync(bytes);
+    const zip = await JSZip.loadAsync(bytes).catch(() => {
+      throw new Error('无法读取 Word 模板，请检查文件是否损坏、加密或不是 .docx 格式');
+    });
     const file = zip.file('word/document.xml');
     if (!file) throw new Error('请选择有效的 .docx 模板');
     const xml = await file.async('string');
@@ -74,7 +76,10 @@
       : headings.join('|') === ['序号', ...NEW_TEMPLATE_FIELDS].join('|') ? NEW_TEMPLATE_FIELDS.map(field => field === '合同金额' ? '合同总金额' : field) : null;
     const columns = (fields?.length || 0) + 1;
     const labels = ['申请部门', '经办人', '付款类型', '汇总付款总金额', '计划付款日期'];
-    if (!fields || tables.length !== 4 || paragraphs.length !== 5 || counts[0] !== 3 || counts[1] < 3 || counts[2] !== 3 || counts[3] !== 2 ||
+    if (tables.length === 4 && ![3, 4].includes(counts[2])) {
+      throw new Error(`审批意见表有 ${counts[2]} 行，支持 3 行或 4 行审批，每行 2 列`);
+    }
+    if (!fields || tables.length !== 4 || paragraphs.length !== 5 || counts[0] !== 3 || counts[1] < 3 || counts[3] !== 2 ||
         !paragraphText(paragraphs[0]).includes('付款申请单') || !paragraphText(paragraphs[1]).includes('申请日期') ||
         !paragraphText(paragraphs[2]).includes('付款明细') || !paragraphText(paragraphs[3]).includes('审批意见') || !paragraphText(paragraphs[4]).includes('财务办结记录') ||
         !labels.every(s => tables[0].textContent.includes(s)) ||

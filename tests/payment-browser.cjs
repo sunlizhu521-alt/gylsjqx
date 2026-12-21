@@ -77,7 +77,9 @@ const base = (extra = {}) => ({
         const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
         const text = e => [...e.getElementsByTagNameNS(ns, 't')].map(t => t.textContent).join('');
         const rows = [...d.getElementsByTagNameNS(ns, 'tbl')[1].getElementsByTagNameNS(ns, 'tr')];
-        return {headers:[...rows[0].getElementsByTagNameNS(ns,'tc')].map(cell=>text(cell).replace(/\s/g,'')), first:[...rows[1].getElementsByTagNameNS(ns,'tc')].map(text)};
+        const approvals = [...d.getElementsByTagNameNS(ns, 'tbl')[2].getElementsByTagNameNS(ns, 'tr')]
+          .map(row => text(row.getElementsByTagNameNS(ns, 'tc')[0]).replace(/\s/g, ''));
+        return {headers:[...rows[0].getElementsByTagNameNS(ns,'tc')].map(cell=>text(cell).replace(/\s/g,'')), first:[...rows[1].getElementsByTagNameNS(ns,'tc')].map(text), approvals};
       }, [...await fs.readFile(file)]);
     }
     assert.equal(await page.locator('#paymentGenerate + #paymentDownloadWord').count(), 1);
@@ -158,13 +160,35 @@ const base = (extra = {}) => ({
     const mapped = await inspectDetails(await save('docx', 'new-template-mapping'));
     assert.deepEqual(mapped.headers, NEW_HEADERS);
     assert.deepEqual(mapped.first.slice(4,10), ['98765.43','123.45','456.78','2026-12-25','0','已开票'], 'new date and account period cannot shift or replace paid/contract amounts');
-    await page.locator('#paymentTemplate').setInputFiles({name:'自定义十一列模板.docx',mimeType:'application/octet-stream',buffer:await fs.readFile(path.join(__dirname,'fixtures/payment-template-11-columns.docx'))});
+    const elevenBytes = await fs.readFile(path.join(__dirname,'fixtures/payment-template-11-columns.docx'));
+    await page.locator('#paymentTemplate').setInputFiles({name:'自定义十一列模板.docx',mimeType:'application/octet-stream',buffer:elevenBytes});
     await page.waitForFunction(()=>document.querySelector('#paymentStatus').textContent.includes('模板结构检查通过'));
     await generate();
     const eleven = await inspectDetails(await save('docx','custom-eleven-columns')); await save('pdf','custom-eleven-columns');
     assert.deepEqual(eleven.headers,ELEVEN_HEADERS);
     assert.deepEqual(eleven.first.slice(4,9),['456.78','2026-12-25','0','98765.43','已开票']);
     assert.ok(!eleven.first.includes('123.45'),'eleven-column custom template intentionally omits paid amount');
+    // Reproduce the four-signature template without checking a private Word file into the repo.
+    const fourRows = await page.evaluate(async bytes => {
+      const z = await JSZip.loadAsync(new Uint8Array(bytes));
+      const d = new DOMParser().parseFromString(await z.file('word/document.xml').async('string'), 'application/xml');
+      const ns = d.documentElement.namespaceURI;
+      const first = d.getElementsByTagNameNS(ns, 'tbl')[2].getElementsByTagNameNS(ns, 'tr')[0];
+      const assistant = first.cloneNode(true);
+      const label = assistant.getElementsByTagNameNS(ns, 'tc')[0].getElementsByTagNameNS(ns, 't');
+      [...label].forEach((t, i) => t.textContent = i ? '' : '董事长助理审核');
+      first.after(assistant);
+      z.file('word/document.xml', new XMLSerializer().serializeToString(d));
+      return Array.from(await z.generateAsync({type:'uint8array'}));
+    }, [...elevenBytes]);
+    await page.locator('#paymentTemplate').setInputFiles({name:'四行审批.docx',mimeType:'application/octet-stream',buffer:Buffer.from(fourRows)});
+    await page.waitForFunction(()=>document.querySelector('#paymentStatus').textContent.includes('模板结构检查通过'));
+    await generate();
+    const four = await inspectDetails(await save('docx','four-approvals'));
+    await save('pdf','four-approvals');
+    assert.deepEqual(four.approvals,[eleven.approvals[0],'董事长助理审核',...eleven.approvals.slice(1)]);
+    assert.deepEqual(four.headers,eleven.headers);
+    assert.deepEqual(four.first,eleven.first);
     await page.locator('#paymentResetTemplate').click();
     await page.waitForFunction(()=>document.querySelector('#paymentStatus').textContent.includes('模板结构检查通过'));
     await upload([base({应付时间:'日期不明确'})]);
@@ -212,6 +236,8 @@ const base = (extra = {}) => ({
     await page.locator('#paymentTemplate').setInputFiles({ name: '损坏模板.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('broken') });
     await page.waitForFunction(() => document.querySelector('#paymentStatus').classList.contains('payment-error'));
     assert.equal(await page.locator('[data-payment-download="docx"]').isDisabled(), true);
+    await generate();
+    assert.match(await page.locator('#paymentStatus').innerText(), /无法读取 Word 模板/);
     await page.locator('#paymentResetTemplate').click();
     await page.waitForFunction(() => document.querySelector('#paymentStatus').textContent.includes('模板结构检查通过'));
     await upload([base()], { xls: true }); await generate();

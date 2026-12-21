@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const C = PaymentCore, D = PaymentDocument;
-  const state = { revision: 0, workbook: null, sheet: '', fileName: '', template: null, templateName: '内置付款申请模板', analysis: null, outputs: null, error: '', busy: false,
+  const state = { revision: 0, workbook: null, sheet: '', fileName: '', template: null, templateName: '内置付款申请模板', templateError: '', analysis: null, outputs: null, error: '', busy: false,
     times: { detail: '', template: '', directory: '', budget: '', oa: '' }, loads: { detail: 0, template: 0, directory: 0, budget: 0, oa: 0 }, pending: {}, templateInitialized: false, restoring: false, cacheMessage: '',
     budgetWorkbook: null, budgetFile: null, budgetName: '', budgetSheet: '', budgetMonth: '', budget: null, budgetFailure: '', budgetConfirmed: new Set(), budgetFilter: 'all',
     oaWorkbook: null, oaName: '', oaSheet: '', oa: null, oaFailure: '',
@@ -94,7 +94,7 @@
       <p class="payment-fixed">付款类型：<strong>采购货款</strong>　付款方式：<strong>对公转账</strong>（固定）</p>
       <p class="payment-hint">引用供应商名录时，“开户银行及账号”显示银行名称和卡号；未引用名录时整理原明细的单位和账号。账号空格保留，原始明细不改。</p>
       <p class="payment-hint">对接人：有“对接人”列时读取该列（空白保留），无该列时读取“经办人”。付款事由仅保留来源原文。</p>
-      <p class="payment-hint">新版模板增加应付日期、账期。应付日期兼容“应付时间／应付款时间”；账期读取原文，未提供时留空。已缓存的旧模板仍可使用，点击“恢复内置付款申请模板”可切换新版。</p>
+      <p class="payment-hint">上传的 Word 模板支持 3 行或 4 行审批意见，按模板顺序保留签字栏。应付日期兼容“应付时间／应付款时间”，账期读取原文，未提供时留空。</p>
       <div id="paymentStatus" role="status" aria-live="polite"></div>
       <div id="paymentGroups"></div>
       <div id="paymentBudgetChecks"></div>
@@ -151,6 +151,7 @@
     const load = beginLoad('template');
     if (!savedTime) void cacheChange('template', null, '', true);
     state.template = null;
+    state.templateError = '';
     state.templateName = file ? file.name : '内置付款申请模板';
     render();
     status('正在检查模板结构…');
@@ -161,7 +162,12 @@
       state.template = template; state.pending.template = false; state.times.template = savedTime || now();
       if (!savedTime) void cacheChange('template', file, state.times.template);
       render(); status('模板结构检查通过');
-    } catch (e) { if (load === state.loads.template) { state.pending.template = false; render(); status(e.message + '。请重新选择模板或恢复内置模板。', true); } }
+    } catch (e) {
+      if (load !== state.loads.template) return;
+      state.pending.template = false;
+      state.templateError = e.message + '。请重新选择模板或恢复内置模板。';
+      render(); status(state.templateError, true);
+    }
   }
   function refreshPayments() {
     const previous = new Map((state.analysis?.groups || []).map(g => [g.subject, g]));
@@ -506,7 +512,7 @@
       if (budgetErrors.length) throw new Error(budgetErrors.join('；'));
       const unconfirmed = a.groups.flatMap(group => group.rows).filter(row => (row._budgetCheck?.status === 'review' || row._oaCheck?.status === 'review') && !state.budgetConfirmed.has(String(row._row)));
       if (unconfirmed.length) throw new Error(`请逐条确认预算/OA核对：付款明细第 ${unconfirmed.map(row => row._row).join('、')} 行。`);
-      if (!state.template) throw new Error('请先选择有效模板');
+      if (!state.template) throw new Error(state.templateError || '请先选择有效模板');
       for (const g of a.groups) {
         for (const f of C.infoFields) if (!g.info[f].trim()) throw new Error(`${g.subject}：请填写${f}，源数据冲突时需指定统一值`);
         C.date(g.info['申请日期']); C.date(g.info['计划付款日期']);
