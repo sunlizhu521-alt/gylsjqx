@@ -153,18 +153,21 @@ test('directory bank name and receiving account stay together; subjects support 
  assert.equal(C.subjectName('迈德斯特（宁波）医疗科技有限公司'),'迈德斯特（宁波）医疗科技有限公司');
  for(const row of [{account:'',bankName:'支行'},{account:'123',bankName:''},{account:'abc',bankName:'支行'}]) assert.ok(C.resolveBank({'供应商全称':'甲'},C.buildDirectory([{supplier:'甲',row:2,...row}])).error);
 });
-test('download name uses planned date, short subject and exact numeric total',()=>{
+test('单独下载 Word 和 PDF 按北京时间取下载日，保留主体简称和两位小数金额',()=>{
  const group={subject:'浙江迈德斯特医疗器械科技有限公司',total:220500n,info:{计划付款日期:'2026-09-25'}};
- assert.equal(C.downloadName([group],'docx'),'2026-09-25迈德斯特2205.00.docx');
- assert.equal(C.downloadName([group],'pdf'),'2026-09-25迈德斯特2205.00.pdf');
- assert.equal(C.downloadName([{...group,total:0n}],'pdf'),'2026-09-25迈德斯特0.00.pdf');
- for(const planned of ['',undefined,null,'  ']) for(const ext of ['docx','pdf']) {
-  assert.equal(C.downloadName([{...group,info:{计划付款日期:planned}}],ext),`迈德斯特2205.00.${ext}`);
+ const midnight=new Date('2026-12-20T16:00:00Z');
+ for(const ext of ['docx','pdf']) {
+  assert.equal(C.downloadName([group],ext,new Date(midnight.getTime()-1)),`2026-12-20迈德斯特2205.00.${ext}`);
+  assert.equal(C.downloadName([group],ext,midnight),`2026-12-21迈德斯特2205.00.${ext}`);
+  assert.equal(C.downloadName([group],ext,new Date('2026-12-31T16:00:00Z')),`2027-01-01迈德斯特2205.00.${ext}`);
+  for(const planned of ['',undefined,null,'  ']) {
+   assert.equal(C.downloadName([{...group,info:{计划付款日期:planned}}],ext,midnight),`2026-12-21迈德斯特2205.00.${ext}`);
+  }
  }
- assert.equal(C.downloadName([{...group,total:0n,info:{}}],'pdf'),'迈德斯特0.00.pdf');
+ assert.equal(C.downloadName([{...group,total:0n,info:{}}],'pdf',midnight),'2026-12-21迈德斯特0.00.pdf');
  assert.throws(()=>C.downloadName([{...group,info:{计划付款日期:'2026-02-30'}}],'pdf'),/日期无效/);
  assert.throws(()=>C.downloadName([group,group],'pdf'),/分别下载/);
- assert.equal(C.downloadName([{...group,subject:'乙/公司',total:1n}],'pdf'),'2026-09-25乙_公司0.01.pdf');
+ assert.equal(C.downloadName([{...group,subject:'乙/公司',total:1n}],'pdf',midnight),'2026-12-21乙_公司0.01.pdf');
 });
 test('合并打印 Word 始终用下载时的北京时间，跨日、跨年和计划日期空白均适用',()=>{
  const group=date=>({subject:'甲公司',info:{计划付款日期:date}});

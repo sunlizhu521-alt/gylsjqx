@@ -56,9 +56,9 @@ const base = (extra = {}) => ({
       const wait = page.waitForEvent('download');
       await page.locator(`[data-payment-download="${kind}"]:visible`).nth(index).click();
       const download = await wait;
-      const plannedDate = await page.locator('[data-field="计划付款日期"]').nth(index).inputValue();
-      assert.match(download.suggestedFilename(), new RegExp('^' + plannedDate + '.+[0-9]+\\.[0-9]{2}\\.' + kind + '$'));
-      if (name === 'synthetic-single') assert.equal(download.suggestedFilename(), `2026-11-06甲公司2205.00.${kind}`);
+      const downloadedOn = await page.evaluate(() => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10));
+      assert.match(download.suggestedFilename(), new RegExp('^' + downloadedOn + '.+[0-9]+\\.[0-9]{2}\\.' + kind + '$'));
+      if (name === 'synthetic-single') assert.equal(download.suggestedFilename(), `2026-11-02甲公司2205.00.${kind}`);
       const p = path.join(out, `${name}.${kind}`); await download.saveAs(p); return p;
     }
     async function downloadPrint(name) {
@@ -89,12 +89,16 @@ const base = (extra = {}) => ({
     // Reuse the same preview across Beijing midnight. Only the download name changes.
     await page.clock.setFixedTime(new Date('2026-12-20T15:59:59Z'));
     const beforeMidnight = await downloadPrint('12月20日付款申请单-打印.docx');
+    const earlierWord = await save('docx', 'before-midnight');
+    const earlierPdf = await save('pdf', 'before-midnight');
     await page.clock.setFixedTime(new Date('2026-12-20T16:00:00Z'));
     const blankPrint = await downloadPrint('12月21日付款申请单-打印.docx');
     assert.deepEqual(await fs.readFile(beforeMidnight), await fs.readFile(blankPrint));
-    await page.clock.setFixedTime(new Date('2026-11-02T02:00:00Z'));
     const blankWord = await save('docx', 'blank-planned-date');
     const blankPdf = await save('pdf', 'blank-planned-date');
+    assert.deepEqual(await fs.readFile(earlierWord), await fs.readFile(blankWord));
+    assert.deepEqual(await fs.readFile(earlierPdf), await fs.readFile(blankPdf));
+    await page.clock.setFixedTime(new Date('2026-11-02T02:00:00Z'));
     assert.deepEqual(await fs.readFile(blankPrint), await fs.readFile(blankWord));
     const blankDateText = await page.evaluate(async bytes => {
       const z = await JSZip.loadAsync(new Uint8Array(bytes));

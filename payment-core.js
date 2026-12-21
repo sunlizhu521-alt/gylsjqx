@@ -48,13 +48,16 @@
   }
   function text(v) { return v == null ? '' : String(v); }
   function subjectName(value) { const name = text(value).trim(); return name === '浙江迈德斯特医疗器械科技有限公司' ? '迈德斯特' : name; }
-  function downloadName(groups, extension) {
+  function downloadName(groups, extension, now = new Date()) {
     if (!groups?.length) throw new Error('没有可下载的付款申请单');
     if (groups.length !== 1) throw new Error('请按付款主体分别下载');
     const g = groups[0];
-    const period = date(text(g.info['计划付款日期']).trim());
+    date(text(g.info['计划付款日期']).trim());
+    const today = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(now);
     const subject = subjectName(g.subject).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
-    return `${period}${subject}${money(g.total).replace(/,/g, '')}.${extension}`;
+    return `${today}${subject}${money(g.total).replace(/,/g, '')}.${extension}`;
   }
   function printDownloadName(groups, now = new Date()) {
     if (!groups?.length) throw new Error('没有可下载的付款申请单');
