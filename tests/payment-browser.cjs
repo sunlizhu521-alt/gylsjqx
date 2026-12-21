@@ -86,7 +86,13 @@ const base = (extra = {}) => ({
     await upload([base()], {keepBlank:true});
     await generate();
     assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
-    const blankPrint = await downloadPrint('付款申请单-打印.docx');
+    // Reuse the same preview across Beijing midnight. Only the download name changes.
+    await page.clock.setFixedTime(new Date('2026-12-20T15:59:59Z'));
+    const beforeMidnight = await downloadPrint('12月20日付款申请单-打印.docx');
+    await page.clock.setFixedTime(new Date('2026-12-20T16:00:00Z'));
+    const blankPrint = await downloadPrint('12月21日付款申请单-打印.docx');
+    assert.deepEqual(await fs.readFile(beforeMidnight), await fs.readFile(blankPrint));
+    await page.clock.setFixedTime(new Date('2026-11-02T02:00:00Z'));
     const blankWord = await save('docx', 'blank-planned-date');
     const blankPdf = await save('pdf', 'blank-planned-date');
     assert.deepEqual(await fs.readFile(blankPrint), await fs.readFile(blankWord));
@@ -104,7 +110,7 @@ const base = (extra = {}) => ({
     assert.match(await page.locator('#paymentStatus').innerText(), /已生成/);
     assert.equal(await page.locator('[data-payment-download="docx"]').isDisabled(), false);
     await upload([base({合同总金额:'',已付金额:'  ',票据状态:'未开票',应付时间:46328.5,付款分类:'加急',备注:'原备注不输出',对接人:'张三'})], {plannedDate:'2026-11-06'});
-    const direct = await downloadPrint('11月6日付款申请单-打印.docx');
+    const direct = await downloadPrint('11月2日付款申请单-打印.docx');
     assert.match(await page.locator('#paymentStatus').innerText(), /已开始下载合并 Word，共 1 个付款主体/);
     const sample = await save('docx', 'synthetic-single'); await save('pdf', 'synthetic-single');
     assert.deepEqual(await fs.readFile(direct), await fs.readFile(sample), 'one-click and individual Word downloads use the same result');
@@ -139,7 +145,7 @@ const base = (extra = {}) => ({
     assert.equal(await page.locator('#embeddedTools iframe[data-tool="funds"]').isVisible(), true);
     await page.locator('[data-tool="payment"]').click();
     assert.equal(await page.locator('[data-field="计划付款日期"]').inputValue(), '2026-09-26');
-    const changed = await downloadPrint('9月26日付款申请单-打印.docx');
+    const changed = await downloadPrint('11月2日付款申请单-打印.docx');
     const changedXml = await page.evaluate(async bytes => (await (await JSZip.loadAsync(new Uint8Array(bytes))).file('word/document.xml').async('string')), [...await fs.readFile(changed)]);
     assert.ok(changedXml.includes('2026年09月26日'), 'one-click regenerates after editing and switching tools');
     await upload([base({应付时间:44866.5,付款分类:'正常付款',对接人:'张三',备注:'原备注不输出',合同总金额:0,已付金额:0})], {date1904:true});
@@ -320,7 +326,7 @@ const base = (extra = {}) => ({
       const file = await save('pdf', `stress-${i}`, i);
       assert.equal(await page.evaluate(async bytes => (await PDFLib.PDFDocument.load(new Uint8Array(bytes))).getPageCount(), [...await fs.readFile(file)]), subjectPageCounts[i]);
     }
-    const combined = await downloadPrint('9月25日付款申请单-打印.docx');
+    const combined = await downloadPrint('11月2日付款申请单-打印.docx');
     const filesToCompare = [combined, ...['stress.docx','stress-1.docx','stress-2.docx'].map(f => path.join(out, f))];
     const combinedStats = await page.evaluate(async files => {
       const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -336,7 +342,7 @@ const base = (extra = {}) => ({
     assert.ok(combinedStats.every(s => s.rowMarginOverrides === 0), 'template row padding cannot override the measured table padding');
     assert.deepEqual(combinedStats[0].tables, combinedStats.slice(1).flatMap(s => s.tables), 'merged Word preserves all details, bank data, approvals and widths in subject order');
     await page.locator('[data-field="计划付款日期"]').nth(2).fill('');
-    await downloadPrint('付款申请单-打印.docx');
+    await downloadPrint('11月2日付款申请单-打印.docx');
     await save('docx', 'mixed-blank-date-subject', 2);
     await save('pdf', 'mixed-blank-date-subject', 2);
     await page.locator('[data-field="计划付款日期"]').nth(2).fill('2026-09-25'); await generate();

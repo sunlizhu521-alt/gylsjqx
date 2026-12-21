@@ -166,15 +166,18 @@ test('download name uses planned date, short subject and exact numeric total',()
  assert.throws(()=>C.downloadName([group,group],'pdf'),/分别下载/);
  assert.equal(C.downloadName([{...group,subject:'乙/公司',total:1n}],'pdf'),'2026-09-25乙_公司0.01.pdf');
 });
-test('combined print Word omits date when any subject has none, and validates nonblank dates',()=>{
+test('合并打印 Word 始终用下载时的北京时间，跨日、跨年和计划日期空白均适用',()=>{
  const group=date=>({subject:'甲公司',info:{计划付款日期:date}});
- assert.equal(C.printDownloadName([group('2026-11-06')]),'11月6日付款申请单-打印.docx');
- assert.equal(C.printDownloadName([group('2026-11-06'),group('2026-11-06')]),'11月6日付款申请单-打印.docx');
- assert.equal(C.printDownloadName([group('2027-01-01'),group('2026-12-31')]),'12月31日付款申请单-打印.docx');
+ const midnight=new Date('2026-12-20T16:00:00Z');
+ const expected='12月21日付款申请单-打印.docx';
+ assert.equal(C.printDownloadName([group('2026-11-06')],midnight),expected);
+ assert.equal(C.printDownloadName([group('2027-01-01'),group('2026-12-31')],midnight),expected);
+ assert.equal(C.printDownloadName([group('')],new Date(midnight.getTime()-1)),'12月20日付款申请单-打印.docx');
+ assert.equal(C.printDownloadName([group('')],new Date('2026-12-31T16:00:00Z')),'1月1日付款申请单-打印.docx');
  assert.throws(()=>C.printDownloadName([]),/没有可下载/);
  for(const planned of ['',undefined,null,'  ']) {
-  assert.equal(C.printDownloadName([group(planned)]),'付款申请单-打印.docx');
-  assert.equal(C.printDownloadName([group('2026-11-06'),group(planned)]),'付款申请单-打印.docx');
+  assert.equal(C.printDownloadName([group(planned)],midnight),expected);
+  assert.equal(C.printDownloadName([group('2026-11-06'),group(planned)],midnight),expected);
  }
  assert.throws(()=>C.printDownloadName([group(''),group('2026-02-30')]),/日期无效/);
  assert.throws(()=>C.printDownloadName([group('2026-02-30')]),/日期无效/);

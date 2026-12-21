@@ -56,12 +56,13 @@
     const subject = subjectName(g.subject).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
     return `${period}${subject}${money(g.total).replace(/,/g, '')}.${extension}`;
   }
-  function printDownloadName(groups) {
+  function printDownloadName(groups, now = new Date()) {
     if (!groups?.length) throw new Error('没有可下载的付款申请单');
-    const dates = groups.map(g => date(text(g.info['计划付款日期']).trim())).sort();
-    if (dates.includes('')) return '付款申请单-打印.docx';
-    const [, month, day] = dates[0].split('-');
-    return `${Number(month)}月${Number(day)}日付款申请单-打印.docx`;
+    for (const g of groups) date(text(g.info['计划付款日期']).trim());
+    const today = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric',
+    }).format(now);
+    return `${today}付款申请单-打印.docx`;
   }
 
   function bankSummary(value, supplier = '') {
