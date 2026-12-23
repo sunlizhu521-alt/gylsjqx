@@ -160,7 +160,7 @@
         };
         confirm.addEventListener('click',accept);
         const match=document.createElement('p');match.className='issue-source';
-        match.textContent=issue.historyKey?'历史匹配：同供应商、同申请付款金额、同所属月份（'+issue.historyMonth+'）。':'供应商、申请付款金额或所属月份缺失或无效，本次可确认日期，但无法保存历史匹配。';
+        match.textContent=issue.historyKey?'历史匹配：同供应商、同币种、同申请付款金额、同所属月份（'+issue.historyMonth+'）。':'供应商、申请付款金额或所属月份缺失或无效，本次可确认日期，但无法保存历史匹配。';
         card.append(heading,message,source,match);
         const previous=history[issue.historyKey];
         if(previous&&FundsCore.parsePaymentDate(previous.paymentDate)&&typeof previous.confirmedAt==='string'&&Number.isFinite(Date.parse(previous.confirmedAt))){
@@ -209,6 +209,9 @@
       $('results').hidden = false;
       $('sourceVersion').textContent = '本次谈判来源：'+source.negotiated.name+' / '+source.negotiated.sheetName;
       $('pendingCount').textContent = pending();
+      const {usdNormalRows,usdNegotiatedRows}=result.stats;
+      $('usdNotice').hidden=!(usdNormalRows||usdNegotiatedRows);
+      $('usdNotice').textContent=`$ 表示美元（USD）。正常付款 ${usdNormalRows} 条，谈判付款 ${usdNegotiatedRows} 条。金额按原币保留，未折算人民币。`;
       $('stats').textContent = `谈判付款 ${result.stats.negotiatedRows} 条；正常付款 ${result.normalRows.length} 条；流程编号已填写 ${result.stats.oaMatched} 条；付款申请核对表 ${result.reviewRows.length} 条；付款进度 ${result.progressRows.length} 条；待处理 ${pending()} 项。`;
       $('classificationSummary').textContent = `资金台账 ${result.stats.ledgerRows} 条：${result.stats.negotiatedLedgerRows} 条“是否谈判付款”为“是”，${result.normalRows.length} 条“否或空白”纳入正常付款（含未提交OA），${result.stats.excludedNormalRows} 条 OA 字段异常暂未纳入，${result.stats.unclassifiedLedgerRows} 条分类缺失或异常待核对。`;
       showIssues();

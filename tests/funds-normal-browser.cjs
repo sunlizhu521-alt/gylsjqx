@@ -121,7 +121,9 @@ function fixture() {
     assert.match(await frame.locator('#supplierDirectoryInfo').innerText(),/合成-supplierDirectory.xlsx/);
     directory.Sheets.供应商名录.B2.v=120;await upload('supplierDirectory',directory);await analyze();directoryOutput=await download();assert.equal(directoryOutput.Sheets.谈判付款.H2.v,'票到120天','替换同名名录使用新账期');
     const badDirectory=X.utils.book_new();append(badDirectory,'名录',['供应商','其他字段'],[]);
-    await upload('supplierDirectory',badDirectory);await frame.locator('#analyze:not([disabled])').click();await frame.locator('#status').filter({hasText:'未找到包含 供应商名称、账期'}).waitFor();assert(await frame.locator('#download').isDisabled());
+    await upload('supplierDirectory',badDirectory);
+    await frame.locator('#supplierDirectoryInfo.file-error').filter({hasText:'未找到包含 供应商名称、账期'}).waitFor();
+    assert(await frame.locator('#analyze').isDisabled());assert(await frame.locator('#download').isDisabled());
     await frame.locator('#removeSupplierDirectory').click();await analyze();assert.equal((await download()).Sheets.谈判付款.H2.v,'票到30天','移除名录恢复台账来源');
     await frame.locator('#supplierDirectoryFile').setInputFiles({name:'无效名录.txt',mimeType:'text/plain',buffer:Buffer.from('invalid')});
     await frame.locator('#supplierDirectoryInfo.file-error').waitFor();assert(await frame.locator('#analyze').isDisabled());assert(await frame.locator('#download').isDisabled());
@@ -249,6 +251,27 @@ function fixture() {
     const multiPreview=await frame.locator('#normalPreview tbody tr').evaluateAll(nodes=>nodes.map(row=>[...row.cells].map(cell=>cell.textContent)));
     const shownMulti=multiPreview.find(row=>row[col('供应商全称')]==='空OA唯一候选');
     for(const key of ['申请日期','提交时间汇总'])assert.equal(shownMulti[col(key)],multiRecord[key]);
+    const usd=fixture(),source=usd.ledger.Sheets['对账明细-徐英'];
+    source.H2={t:'n',v:107748.07,z:'\\$#,##0.00;[Red]\\$\\-#,##0.00'};
+    source.M2={t:'n',v:10000};source.N2.v='否';source.O2.v=97748.07;
+    usd.oa.Sheets.Sheet0.C5.v=107748.07;
+    X.utils.sheet_add_aoa(usd.oa.Sheets.Sheet0,[['币种'],[],[],[],['美元']],{origin:'H1'});
+    X.utils.sheet_add_aoa(usd.applications.Sheets.付款申请汇总,[['2026-11-02','有OA已结清','合成主体',flowCode(102),107748.07,'正常付款']],{origin:-1});
+    for(const role of ['ledger','applications','oa','negotiated'])await upload(role,usd[role]);
+    await analyze();
+    const saved=await download(),usdSheet=saved.Sheets.正常付款;
+    assert.match(await frame.locator('#usdNotice').innerText(),/美元.*正常付款 1 条/);
+    const shownUsd=await frame.locator('#normalPreview tbody tr').filter({hasText:'有OA已结清'}).locator('td').allTextContents();
+    for(const [key,amount] of [['本次申请付款金额',107748.07],['已付金额',10000],['剩余金额',97748.07]]){
+      const c=normalCell(usdSheet,'有OA已结清',key);
+      assert.equal(c.t,'n');assert.equal(c.v,amount);assert.equal(c.w,'$'+amount.toFixed(2));
+      assert.equal(shownUsd[col(key)],c.w);assert.equal(c.s.fgColor.rgb,'FF0000');
+    }
+    assert.match(normalCell(usdSheet,'有OA已结清','剩余金额').f,/^E\d+-O\d+$/);
+    assert.equal(normalCell(usdSheet,'空OA唯一候选','本次申请付款金额').w,'100.00');
+    assert.equal(saved.Sheets.付款进度整理.G4.w,'$107748.07');
+    assert.match(await frame.locator('#progressPreview').innerText(),/\$107748\.07/);
+    if(process.env.QA_USD_SCREENSHOT)await frame.locator('#normalPreview tr').filter({hasText:'有OA已结清'}).locator('td').nth(col('本次申请付款金额')).screenshot({path:process.env.QA_USD_SCREENSHOT});
     assert.deepEqual(errors,[]);
     console.log(JSON.stringify({status:'PASS',base,normalRows:9,nativeExcelDates:true,multipleDateText:true,manualDateRequired:true,clearingBlocksDownload:true,reuploadClearsManualDate:true,classification:'merged 是 applies to every source row before filtering; 否/blank included',emptyOA:'fixed 未提交OA and five blank flow fields even with candidates',due:'normal due day capped at 25; month-only, exact and manually confirmed estimates use day 25 cap for previous-week application date and stable sort; native Excel dates retain preview display; source/negotiated/progress due unchanged',financial:'李奇合同口径原值保留/no false overpayment; others zero/settled/formulas/highlights',invalidClassification:'error/value/missing column excluded with review'}));
   } finally {await browser.close();}

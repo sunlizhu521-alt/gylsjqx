@@ -48,16 +48,27 @@ const write=book=>Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}));
    assert.equal(rows.length,4,'原谈判付款三条记录均保留');
    for(let r=1;r<=3;r++){
     // Explicit nonpayment markers survive OA matching and export.
-    assert.equal(rows[r][col(['对公付款0A流程号','对公付款OA流程号'])],source['C'+(r+1)].v);
-    assert.equal(rows[r][col(['申请付款金额','OA-申请付款金额'])],source['D'+(r+1)].v);
+    assert.equal(rows[r][col(['合同编号'])],source['C'+(r+1)].v);
+    assert.equal(rows[r][col(['本次申请付款金额'])],source['D'+(r+1)].v);
    }
    assert.equal(rows[2][col(['备注'])],'保留人工备注');
    assert.equal(original[X.utils.encode_cell({r:2,c:col(['备注'])})].c[0].t,'不支付记录仍保留批注');
-   assert.equal(original.F2.f,'D2-E2','原金额公式与来源行保持一致');
+   const ref=h=>X.utils.encode_cell({r:1,c:col([h])});
+   assert.equal(original[ref('剩余付款金额')].f,ref('本次申请付款金额')+'-'+ref('已付金额'),'原金额公式跟随列移动');
+   if(source.D2.z===C.USD_FORMAT){
+    assert.equal(preview.rows[0][5],'$100.00');
+    assert.equal(original[ref('本次申请付款金额')].w,'$100.00');
+    assert.equal(output.Sheets.谈判付款付款表付款节奏.G2.w,'$40.00');
+    assert.equal(output.Sheets.谈判付款付款表付款节奏.G3.w,'$60.00');
+   }
   }
   await verify([2,4],1,true);
   source.O2.v=100;source.P2.v=0;await upload('negotiated');await verify([2,4],1);
   source.C3.v='未提交OA';await upload('negotiated');await verify([2,3,4],0);
+  source.D2.z=C.USD_FORMAT;source.J2.v='11月2日-$40\n11月9日-$60';
+  input.ledger.book.Sheets['对账明细-李奇'].H2.z=C.USD_FORMAT;
+  await upload('ledger');await upload('negotiated');await verify([2,3,4],0);
+  delete source.D2.z;
   for(const r of [2,3,4])source['C'+r].v='不支付';await upload('negotiated');await verify([],3);
   assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',base,monthlyMismatch:true,correctedMonths:true,excluded:true,sourcePreserved:true,replacement:true,allExcluded:true,pageValidationRetained:true,totalValidationSheetRemoved:true}));
  }finally{await browser.close();}

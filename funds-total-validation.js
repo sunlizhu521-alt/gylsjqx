@@ -1,5 +1,6 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.FundsTotalValidation=factory();})(typeof globalThis!=='undefined'?globalThis:this,function(){
 'use strict';
+const USD_FORMAT='"$"0.00';
 const HEADERS=['来源文件','来源工作表','来源行号','供应商','对公付款OA流程号','谈判明细金额合计','OA-申请付款金额','分批总金额','日期计划金额合计','月度支付金额合计','谈判明细有效条数','日期计划非零金额格数','月度有数值月份数','谈判明细减OA差额','分批总金额减OA差额','日期计划减OA差额','月度支付减OA差额','校验结果','需要处理'];
 const LIMIT=BigInt(Number.MAX_SAFE_INTEGER),text=v=>String(v??'').trim(),norm=v=>text(v).normalize('NFKC').replace(/\s/g,''),cell=v=>({t:typeof v==='number'?'n':'s',v:v??''});
 const invalid=c=>c?.t==='e'||c?.f&&(c.t==='z'||c.v==null||text(c.v)==='');
@@ -31,7 +32,7 @@ function selectColumns(table){
  }
  return {dateColumns,monthColumns};
 }
-function parseDetailLines(raw,yearsForMonth,money,sourceAddress){
+function parseDetailLines(raw,yearsForMonth,money,sourceAddress,unit){
  const result={sum:null,count:0,complete:true,months:new Map(),payments:[],entries:[],issues:[]};
  const lines=raw.replace(/\s+(?=\d+\s*[、.)）．]\s*(?:(?:\d{4}年)?\d{1,2}月|\d{4}[-/.]))/g,'\n').split(/[\r\n;；]+/).map(text).filter(Boolean);
  if(!lines.length){result.issues.push(sourceAddress+'谈判明细没有可解析的日期和金额');result.complete=false;}
@@ -45,7 +46,8 @@ function parseDetailLines(raw,yearsForMonth,money,sourceAddress){
   if(!entry.validDate){result.issues.push(location+(year===null?'日期缺少年份且无唯一表头依据':'日期无效')+'：“'+lines[i]+'”');result.complete=false;}
   let raw=text(match[4]);const note=/[（(]([\p{L}\s，,。！!、；;：:]+)[）)]$/u.exec(raw);
   if(note){raw=raw.slice(0,note.index).trim();result.issues.push(location+'括号说明“'+text(note[1])+'”不参与金额汇总');}
-  const value=money(cell(raw.normalize('NFKC').replace(/\s*元$/,'')));
+  const value=money(cell(raw.normalize('NFKC').replace(/(?<!美)\s*元$/,'')),unit);
+  if(value.currencyConflict){result.issues.push(location+'币种与申请付款金额不一致，已排除该笔，请核实');result.complete=false;continue;}
   if(value.cents===undefined){result.issues.push(location+'金额无效：“'+match[4]+'”');result.complete=false;continue;}
   entry.cents=value.cents;
   if(!entry.validDate)continue;
@@ -89,7 +91,8 @@ function build(table,money){
    const source=table.sheet[where(c)],merge=merged(c,r);
    if(merge){issues.push(where(c)+'属于合并单元格'+address(merge.s.c,merge.s.r)+':'+address(merge.e.c,merge.e.r)+'，'+label+'金额归属不清');return {invalid:true};}
    if(invalid(source)){issues.push(where(c)+'公式结果错误或缺失，请重新计算并保存源表');return {invalid:true};}
-   const value=money(source);
+   const value=money(source,record.currency);
+   if(value.currencyConflict){issues.push(where(c)+'币种与申请付款金额不一致，已排除该金额，请核实');return value;}
    if(value.invalid)issues.push(where(c)+'金额“'+text(source?.v)+'”无效或超出安全整数分范围');
    return value;
   };
@@ -105,7 +108,7 @@ function build(table,money){
   else if(invalid(detailCell)||merged(dc,r)){issues.push(where(dc)+'谈判明细公式结果错误、缺失或跨记录合并，请核实来源');detail.complete=false;}
   else if(typeof detailCell?.v!=='string'||!text(detailCell.v)){issues.push(where(dc)+'谈判明细为空或不是日期金额文本，空白不按零处理');detail.complete=false;}
   else{
-   const parsed=parseDetailLines(detailCell.v,month=>new Set([...(months.get(month)||[]),...(dates.get(month)||[])]),money,where(dc));
+   const parsed=parseDetailLines(detailCell.v,month=>new Set([...(months.get(month)||[]),...(dates.get(month)||[])]),money,where(dc),record.currency);
    Object.assign(detail,{sum:parsed.sum,count:parsed.count,complete:parsed.complete});
    for(const [key,value]of parsed.months)detailMonths.set(key,value);issues.push(...parsed.issues);
   }
@@ -121,7 +124,7 @@ function build(table,money){
   const amount=(value,label)=>{
    if(value===null)return cell('');
    if(value>LIMIT||value< -LIMIT){issues.push(label+'超出安全整数分范围，未输出近似金额');return cell('');}
-   return {t:'n',v:Number(value)/100,z:'0.00'};
+   return {t:'n',v:Number(value)/100,z:record.currency==='USD'?USD_FORMAT:'0.00'};
   };
   const values=groups.map((g,i)=>{const value=amount(g.sum,labels[i]);if(value.v==='')g.complete=false;if(!g.complete&&g.sum!==null)issues.push(labels[i]+'仅保留可解析有效金额小计，仍需核实完整金额');return value;});
   const differences=[detail,batch,plan,monthly].map((g,i)=>g.complete&&oa.complete?amount(g.sum-oa.sum,HEADERS[13+i]):cell(''));
@@ -148,5 +151,5 @@ function build(table,money){
  }
  return {headers:HEADERS.slice(),rows,stats};
 }
-return {HEADERS,selectColumns,paymentHeaderBands,isMonthBandLabel,parseDetailLines,headerDate,monthHeader,build};
+return {HEADERS,USD_FORMAT,selectColumns,paymentHeaderBands,isMonthBandLabel,parseDetailLines,headerDate,monthHeader,build};
 });

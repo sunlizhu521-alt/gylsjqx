@@ -61,21 +61,47 @@ const NORMAL_ESTIMATE_HEADERS=['预估时间','预估付款时间','预估付款
 // These inputs belong only to ledger dates; keep negotiated manual columns unmanaged.
 const relevant=new Set([...NORMAL_HEADERS.filter(h=>h!=='预估时间').map(canonical),...OWNER_HEADERS,...ADDED_HEADERS,...BATCH_HEADERS,'单据号【财务应付单】','付款分类','申请日期','备注','创建人','流程编号','流程编码','核对说明']);
 const entity=v=>({'浙江迈德斯特医疗器械科技有限公司':'迈德斯特','杭州国源养老科技有限公司':'国源'}[norm(v)]||norm(v));
-function money(c){
+const {USD_FORMAT}=FundsTotalValidation;
+function currency(c){
+ if(!c||c.t==='e'||c.v==null||c.v==='')return '';
+ // Excel uses [$-409] for a locale, [$$-409] for dollars and [$¥-804] for yuan.
+ const format=str(c.z).replace(/\[\$([^\]]*)\]/g,(_,tag)=>tag.split('-')[0]);
+ const shown=norm(typeof c.v==='string'?c.v:c.w).toUpperCase();
+ if(/^[+(-]?(?:US\$|\$|USD|美元)(?:[+-]?\d|$)|\d(?:美元|USD|\$)\)?$/.test(shown))return 'USD';
+ if(/^(?:人民币|RMB|CNY)$|[¥￥]/.test(shown))return 'CNY';
+ if(/\$|USD|美元/i.test(format))return 'USD';
+ return /[¥￥]|CNY|RMB|人民币/i.test(format)?'CNY':'';
+}
+const usd=r=>r.currency==='USD';
+const sameCurrency=(a,b)=>usd(a)===usd(b);
+const currencyConflict=r=>['已付金额','剩余金额'].some(h=>{
+ const unit=currency(r.values[h]);return unit&&(unit==='USD')!==usd(r);
+});
+const supplierCurrencyKey=(name,r)=>JSON.stringify([name,usd(r)]);
+function money(c,expectedCurrency){
  if(c?.t==='e'||(c?.f&&(c.v==null||c.v==='')))return {invalid:true};
  let v=c?.v;if(v==null||v==='')return {blank:true};
+ if(expectedCurrency!==undefined){
+  const unit=currency(c);
+  if(unit&&(unit==='USD')!==(expectedCurrency==='USD'))return {invalid:true,currencyConflict:true};
+ }
  if(typeof v==='number'){
   if(!Number.isFinite(v)||Math.abs(v)>Number.MAX_SAFE_INTEGER/100)return {invalid:true};
   const n=Math.round(v*100);if(Math.abs(v*100-n)>0.00001)return {invalid:true};return {cents:BigInt(n)};
  }
- let text=str(v).replace(/[￥¥,，\s]/g,'');if(/^\(.*\)$/.test(text))text='-'+text.slice(1,-1);
+ let text=str(v).normalize('NFKC').replace(/\s/g,'');if(/^\(.*\)$/.test(text))text='-'+text.slice(1,-1);
+ if(/\$|USD|美元/i.test(text)){
+  text=text.replace(/^([+-]?)(?:US\$|\$|USD|美元)|(?:美元|USD|\$)$/i,'$1');
+  if(!/^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(text))return {invalid:true};
+ }
+ text=text.replace(/[￥¥,]/g,'');
  if(!/^[+-]?\d+(?:\.\d{1,2})?$/.test(text))return {invalid:true};
  const negative=text.startsWith('-'),parts=text.replace(/^[+-]/,'').split('.');const cents=(BigInt(parts[0])*100n+BigInt((parts[1]||'').padEnd(2,'0')))*(negative?-1n:1n);
  return cents>BigInt(Number.MAX_SAFE_INTEGER)||cents< -BigInt(Number.MAX_SAFE_INTEGER)?{invalid:true}:{cents};
 }
-const amountCell=n=>({t:'n',v:Number(n)/100,z:'0.00'});
-const centsText=n=>{const a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n)+'.'+String(a%100n).padStart(2,'0');};
-const amountText=c=>{const n=money(c).cents;return n===undefined?str(c?.w??c?.v)||'金额为空':centsText(n);};
+const amountCell=(n,unit)=>({t:'n',v:Number(n)/100,z:unit==='USD'?USD_FORMAT:'0.00'});
+const centsText=(n,unit)=>{const a=n<0n?-n:n;return (n<0n?'-':'')+(unit==='USD'?'$':'')+(a/100n)+'.'+String(a%100n).padStart(2,'0');};
+const amountText=(c,unit)=>{const n=money(c).cents;return n===undefined?str(c?.w??c?.v)||'金额为空':centsText(n,currency(c)||unit);};
 function formatReviewText(value){return str(value).split(/[\r\n]+/).flatMap(line=>line.startsWith('核对范围：')?[line]:line.split(/(?<=[；。])/u)).map(str).filter(Boolean).map((part,i)=>(i+1)+'、'+part).join('\n');}
 function codes(v,ap=false){const s=str(v).normalize('NFKC').toUpperCase();return [...new Set(s.match(ap?/AP\d+/g:/[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\d[A-Z0-9-]*/g)||[])];}
 const identifiersConflict=(a,b)=>a.length>0&&b.length>0&&(a.length!==b.length||a.some(v=>!b.includes(v)));
@@ -157,7 +183,7 @@ function submissionSummary(matched){
  return cell(matched.map((r,i)=>{
   const d=date(r.values['申请日期'],r.date1904),valid=!d.invalid&&d.v!=='';
   const label=valid?X.SSF.format('yyyy-mm-dd',d.v):str(r.values['申请日期']?.w??r.values['申请日期']?.v)||'日期为空';
-  return {sort:valid?label:'\uffff',i,text:label+'-'+amountText(r.values['申请付款金额'])};
+  return {sort:valid?label:'\uffff',i,text:label+'-'+amountText(r.values['申请付款金额'],r.currency)};
  }).sort((a,b)=>a.sort.localeCompare(b.sort)||a.i-b.i).map(r=>r.text).join('\n'));
 }
 function applicationBatch(text){
@@ -184,10 +210,11 @@ function cashierPayments(record){
   }
   const opinion=block.slice(0,stamp.index).trim();if(!opinion)continue;
   // Only a cashier's single explicit payment is evidence; plans and cumulative totals are not.
-  const amount=opinion.match(/^(?:(?:本次)?(?:已|实际)?(?:部分)?(?:支付|付款)|(?:本次)?实付)(?:金额)?\s*[:：]?\s*(?:人民币|RMB|CNY|[￥¥])?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:元(?:人民币)?|人民币)?\s*[。.!！]?$/i);
+  const amount=opinion.match(/^(?:(?:本次)?(?:已|实际)?(?:部分)?(?:支付|付款)|(?:本次)?实付)(?:金额)?\s*[:：]?\s*(?:人民币|RMB|CNY|[￥¥]|US\$|\$|USD|美元)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:元(?:人民币)?|人民币|美元|USD)?\s*[。.!！]?$/i);
   const cents=amount?money(cell(amount[1])).cents:undefined;
+  const unit=/\$|USD|美元/i.test(opinion)?'USD':/人民币|RMB|CNY|[￥¥]|元/i.test(opinion)?'CNY':record.currency;
   const time=stamp[2].replace(/\//g,'-')+' '+stamp.slice(3,6).map(s=>s.padStart(2,'0')).join(':'),operator=str(stamp[1]);
-  events.push({key:JSON.stringify([time,operator,norm(opinion)]),time,operator,opinion,cents:cents>0n?cents:undefined,source:record.source});
+  events.push({key:JSON.stringify([time,operator,norm(opinion)]),time,operator,opinion,currency:unit,cents:cents>0n?cents:undefined,source:record.source});
  }
  return events;
 }
@@ -249,13 +276,15 @@ function table(input,sheetName,required,ignoredHeaders=[],optionalHeaders=[],mon
  if(headerRow<0)throw Error(input.name+' / '+sheetName+'：找不到表头，必须包含 '+required.join('、'));
  for(const [key,cols] of Object.entries(map))if(cols.length>1)throw Error(sheetName+'：字段“'+key+'”重复，无法确定来源');
  map=Object.fromEntries(Object.entries(map).map(([k,v])=>[k,v[0]]));
- const records=[];
+ const records=[],currencyCol=headers.findIndex(h=>['币种','币别','付款币种'].includes(norm(h)));
  for(let r=headerRow+1;r<=range.e.r;r++){
   const values={};for(const [k,c] of Object.entries(map))values[k]=clone(sheet[X.utils.encode_cell({r,c})]);
   const supplier=str(values['供应商名称']?.v),oa=str(values['对公付款0A流程号']?.v),amount=values['申请付款金额']?.v;
   if(required.includes('流程编号')){if(!str(values['流程编号']?.v))continue;}
   else{if(/^(?:合计|总计|小计)$/.test(supplier))continue;if(!supplier&&!oa&&!str(values['流程编码']?.v)&&!str(values['OA合同编号']?.v)&&(amount==null||amount===''))continue;}
-  records.push({id:sheetName+'!'+(r+1),r,values,source:{file:input.name,sheet:sheetName,row:r+1},date1904:!!input.book.Workbook?.WBProps?.date1904,owner:sheetName.replace(/^对账明细[-－—]?/,'')});
+  let unit=currency(values['申请付款金额']||values['付款金额'])||(currencyCol>=0?currency(sheet[X.utils.encode_cell({r,c:currencyCol})]):'');
+  if(!unit&&monthHeaderLayout&&/[-—–:：－]\s*(?:US\$|[$＄]|USD|美元)\s*\d/i.test(str(values['谈判明细']?.v)))unit='USD';
+  records.push({id:sheetName+'!'+(r+1),r,values,currency:unit,source:{file:input.name,sheet:sheetName,row:r+1},date1904:!!input.book.Workbook?.WBProps?.date1904,owner:sheetName.replace(/^对账明细[-－—]?/,'')});
  }
  return {sheetName,sheet,range,headerRow,headerTopRow,map,headers,records,name:input.name,date1904:!!input.book.Workbook?.WBProps?.date1904};
 }
@@ -289,7 +318,7 @@ function unmergeLedgerClassification(parsed){
 const value=(r,k)=>r.values[k]?.v;
 const oas=r=>codes(value(r,'对公付款0A流程号'));
 const hasPaymentOA=r=>r.values['对公付款0A流程号']?.t!=='e'&&norm(value(r,'对公付款0A流程号'))!=='';
-const recordLabel=r=>`${r.source.file} / ${r.source.sheet} 第 ${r.source.row} 行；${str(value(r,'供应商名称'))}；${str(value(r,'付款主体'))}；申请 ${str(value(r,'申请付款金额'))}；${str(value(r,'对公付款0A流程号')||value(r,'OA合同编号'))}；${str(value(r,'摘要'))}；财务单 ${str(value(r,'单据号【财务应付单】')||value(r,'备注'))}；合同 ${str(value(r,'OA合同编号'))}`+(r.values['流程编码']?'；流程编码 '+str(value(r,'流程编码')):'');
+const recordLabel=r=>`${r.source.file} / ${r.source.sheet} 第 ${r.source.row} 行；${str(value(r,'供应商名称'))}；${str(value(r,'付款主体'))}；申请 ${usd(r)?amountText(r.values['申请付款金额'],r.currency)+'（美元）':str(value(r,'申请付款金额'))}；${str(value(r,'对公付款0A流程号')||value(r,'OA合同编号'))}；${str(value(r,'摘要'))}；财务单 ${str(value(r,'单据号【财务应付单】')||value(r,'备注'))}；合同 ${str(value(r,'OA合同编号'))}`+(r.values['流程编码']?'；流程编码 '+str(value(r,'流程编码')):'');
 function negotiatedSheets(book){return (book?.SheetNames||[]).filter(n=>n.includes('谈判付款')&&!OUTPUT_SHEETS.slice(1).includes(n));}
 // Reconcile original records independently of application status and later OA supplementation.
 function ledgerAmountAudit(negotiated,ledgerTables,targets){
@@ -311,7 +340,7 @@ function ledgerAmountAudit(negotiated,ledgerTables,targets){
    const r=entry.record,source=r.source,key=JSON.stringify([source.file,source.sheet]),address=X.utils.encode_cell({r:r.r,c:entry.table.map['申请付款金额']});
    if(!groups.has(key))groups.set(key,{file:source.file,refs:[]});
    groups.get(key).refs.push(source.sheet+'!'+address+'='+
-    (entry.cents===undefined?'金额为空、异常或公式结果不可用':centsText(entry.cents)));
+    (entry.cents===undefined?'金额为空、异常或公式结果不可用':centsText(entry.cents,r.currency)));
   }
   return [...groups.values()].map(group=>'\n'+label+'：'+group.file+' / '+group.refs.join('、')).join('');
  };
@@ -319,14 +348,14 @@ function ledgerAmountAudit(negotiated,ledgerTables,targets){
   invalidType:table.map['是否谈判付款']===undefined||invalid(record.values['是否谈判付款'])||!['是','否',''].includes(norm(value(record,'是否谈判付款'))),
   negotiated:norm(value(record,'是否谈判付款'))==='是'})));
  const suppliers=new Map();
- for(const record of negotiated.records){const key=name(record);if(!key)continue;if(!suppliers.has(key))suppliers.set(key,[]);suppliers.get(key).push(describe(record,negotiated));}
+ for(const record of negotiated.records){if(!name(record))continue;const key=supplierCurrencyKey(name(record),record);if(!suppliers.has(key))suppliers.set(key,[]);suppliers.get(key).push(describe(record,negotiated));}
  const reviews=[],balancedForPaid=new Set();
  for(const [supplier,sourceRows]of suppliers){
   const entries=sourceRows.filter(row=>!notPay(row.record)),excluded=sourceRows.filter(row=>notPay(row.record));
   if(!entries.length)continue;
-  const related=allLedger.filter(row=>name(row.record)===supplier),invalidTypes=related.filter(row=>row.invalidType);
-  const parts=related.filter(row=>!row.invalidType&&row.negotiated&&!notPay(row.record)),excludedParts=related.filter(row=>!row.invalidType&&row.negotiated&&notPay(row.record));
-  if(!parts.length&&!invalidTypes.length)continue;
+  const first=entries[0].record,related=allLedger.filter(row=>name(row.record)===name(first)),sameUnit=related.filter(row=>sameCurrency(first,row.record)),invalidTypes=sameUnit.filter(row=>row.invalidType);
+  const parts=sameUnit.filter(row=>!row.invalidType&&row.negotiated&&!notPay(row.record)),excludedParts=sameUnit.filter(row=>!row.invalidType&&row.negotiated&&notPay(row.record));
+  if(!parts.length&&!invalidTypes.length&&!related.some(row=>row.negotiated&&!notPay(row.record)))continue;
   const negotiatedTotal=sum(entries),ledgerTotal=sum(parts);
   const unclearExcluded=excluded.length>0&&(sum(excluded)===null||sum(excluded)!==sum(excludedParts));
   const complete=parts.length>0&&!invalidTypes.length&&!unclearExcluded&&negotiatedTotal!==null&&ledgerTotal!==null;
@@ -336,10 +365,11 @@ function ledgerAmountAudit(negotiated,ledgerTables,targets){
   }
   const reasons=[];
   if(!parts.length)reasons.push('没有可确认的台账谈判款，不能当作零金额');
+  if(related.some(row=>row.negotiated&&!sameCurrency(first,row.record)))reasons.push('同供应商存在不同币种，美元与人民币分开核对');
   if(invalidTypes.length)reasons.push('台账分类缺失、异常或公式结果不可用，无法确认完整汇总范围');
   if(unclearExcluded)reasons.push('同供应商含不支付记录，台账未明确区分对应的不支付金额，汇总范围待核对');
   if(negotiatedTotal===null||ledgerTotal===null)reasons.push('金额为空、异常、公式结果不可用或总额超出安全范围，无法核对完整总额');
-  const conclusion=complete?'谈判总金额 '+centsText(negotiatedTotal)+'，资金台账总金额 '+centsText(ledgerTotal)+'，差额（谈判减台账）'+centsText(negotiatedTotal-ledgerTotal)+'。':reasons.join('；')+'。';
+  const conclusion=complete?'谈判总金额 '+centsText(negotiatedTotal,first.currency)+'，资金台账总金额 '+centsText(ledgerTotal,first.currency)+'，差额（谈判减台账）'+centsText(negotiatedTotal-ledgerTotal,first.currency)+'。':reasons.join('；')+'。';
   const owners=[...new Set([...parts,...invalidTypes].map(row=>row.record.owner).filter(Boolean))];
   reviews.push({target:targets.find(target=>target.record.id===entries[0].record.id),owner:owners.join('、'),totalCents:negotiatedTotal,
    entryIds:entries.map(row=>row.record.id),subjects:[...new Set(entries.map(row=>str(value(row.record,'付款主体'))).filter(Boolean))].join('、'),
@@ -400,11 +430,29 @@ function build(inputs,decisions={}){
   const supplier=r.values['供应商名称'],amount=money(r.values['申请付款金额']);
   const name=supplier?.t==='e'||(supplier?.f&&(supplier.v==null||supplier.v===''))?'':supplierKey(supplier?.v);
   const cents=amount.cents!==undefined&&amount.cents>=0n?amount.cents:undefined;
-  return {name,cents,key:name&&cents!==undefined?JSON.stringify([name,cents.toString()]):''};
+  return {name,cents,key:name&&cents!==undefined?JSON.stringify([name,cents.toString(),usd(r)]):''};
  };
  // Prefer the new column even when its value is blank; old files may still use "合同号".
  const applicationOAField=applications.map['流程编码']===undefined?'OA合同编号':'流程编码';
  const applicationIds=record=>{const reference=record.values[applicationOAField];return reference?.t==='e'?[]:codes(reference?.v);};
+ // Application exports can lose the number format. Use a single OA and supplier,
+ // never the amount alone, to recover a missing USD marker.
+ const flowId=r=>norm(value(r,'流程编号')).toUpperCase();
+ const payee=r=>r.values['收款单位']?.t==='e'?'':supplierKey(value(r,'收款单位'));
+ const currenciesByOA=new Map();
+ function rememberCurrency(ids,name,record){
+  if(!record.currency||ids.length!==1||!name)return;
+  const key=JSON.stringify([ids[0],name]);
+  if(!currenciesByOA.has(key))currenciesByOA.set(key,new Set());
+  currenciesByOA.get(key).add(record.currency);
+ }
+ for(const r of [...ledger,...negotiated.records])rememberCurrency(oas(r),supplierKey(value(r,'供应商名称')),r);
+ for(const r of flow.records)rememberCurrency([flowId(r)],payee(r),r);
+ for(const r of applications.records){
+  const ids=applicationIds(r);if(ids.length!==1||r.currency)continue;
+  const units=currenciesByOA.get(JSON.stringify([ids[0],supplierKey(value(r,'供应商名称'))]));
+  if(units?.size===1&&units.has('USD'))r.currency='USD';
+ }
  const applicationTypes=new Map();
  for(const r of applications.records){
   if(applications.map['付款分类']===undefined)continue; // Legacy exports without this column retain their previous matching rules.
@@ -523,6 +571,7 @@ function build(inputs,decisions={}){
  function applyFinancial(target){
   const src=target.record;
   const a=money(target.values['申请付款金额']),p=money(src.values['已付金额']);
+  if(currencyConflict(src)){issue('amount:'+src.id,'amount','申请、已付或剩余金额的币种不一致，不能跨币种计算余额。请核实台账，本次保留原付款情况。',src);return;}
   if(p.blank||blank(src.values['已付金额']))return;
   if(a.cents===undefined||p.cents===undefined){issue('amount:'+target.record.id,'amount','申请金额或已付金额不是可用的分精度数值（含公式结果缺失），保留原付款情况。',target.record);return;}
   // 李奇按合同口径记录付款情况，不用本次申请金额重算余额及结清状态。
@@ -532,9 +581,9 @@ function build(inputs,decisions={}){
   const expected=balance===0n?'是':'否',declared=settled(value(src,'是否结清'));
   const retained=settled(target.values['是否结清']?.v);
   if((declared&&declared!==expected)||(!declared&&retained&&retained!==expected)){const chosen=issue('settlement:'+target.record.id,'settlement','台账结清状态与申请金额减已付金额矛盾。',target.record,[{value:'keep',label:'保留原付款情况'},{value:'recalculate',label:'确认以明确金额重算并更新结清状态'}])[0];if(chosen!=='recalculate')return;}
-  set(target,'已付金额',amountCell(p.cents));set(target,'是否结清',cell(expected));
+  set(target,'已付金额',amountCell(p.cents,src.currency));set(target,'是否结清',cell(expected));
   const r=target.index+2;
-  set(target,'剩余金额',{...amountCell(balance),f:X.utils.encode_col(NORMAL_HEADERS.indexOf('本次申请付款金额'))+r+'-'+X.utils.encode_col(NORMAL_HEADERS.indexOf('已付金额'))+r});
+  set(target,'剩余金额',{...amountCell(balance,src.currency),f:X.utils.encode_col(NORMAL_HEADERS.indexOf('本次申请付款金额'))+r+'-'+X.utils.encode_col(NORMAL_HEADERS.indexOf('已付金额'))+r});
  }
  normalObjects.forEach(applyFinancial);
  const applicationsByKey=new Map();
@@ -556,7 +605,7 @@ function build(inputs,decisions={}){
  function matchingApplications(target,preferOA=false){
   if(target.normal)return normalApplications(target).matched;
   if(preferOA){
-   const ids=oas(target.record),matched=applications.records.filter(r=>eligibleApplication(r,target.normal)&&applicationIds(r).some(id=>ids.includes(id)));
+   const ids=oas(target.record),matched=applications.records.filter(r=>eligibleApplication(r,target.normal)&&sameCurrency(r,target.record)&&applicationIds(r).some(id=>ids.includes(id)));
    if(matched.length)return matched;
   }
   return (applicationsByKey.get(classification(target.record).key)||[]).filter(r=>eligibleApplication(r,target.normal));
@@ -567,7 +616,7 @@ function build(inputs,decisions={}){
   const source=target.record.source,amount=money(target.values['申请付款金额']);
   const display=c=>c?.t==='e'?c.w||'Excel错误':c?.f&&(c.v==null||c.v==='')?'公式结果不可用':c?.v??'';
   const status=highlightReview?str(target.values['是否提交付款申请单']?.v):matchingApplications(target,true).length?'已提交':'未申请';
-  (highlightReview?highlightReviews:reviewRows).push([cell(target.normal?'正常付款':'谈判付款'),cell(display(target.values['供应商名称'])),cell(display(target.values['付款主体'])),amount.cents!==undefined?amountCell(amount.cents):cell(display(target.values['申请付款金额'])),cell(status),cell(message),cell(source.file),cell(source.sheet),cell(source.row),cell(reviewOwner(target))]);
+  (highlightReview?highlightReviews:reviewRows).push([cell(target.normal?'正常付款':'谈判付款'),cell(display(target.values['供应商名称'])),cell(display(target.values['付款主体'])),amount.cents!==undefined?amountCell(amount.cents,target.record.currency):cell(display(target.values['申请付款金额'])),cell(status),cell(message),cell(source.file),cell(source.sheet),cell(source.row),cell(reviewOwner(target))]);
  }
  function applyApplications(target){
   const {matched,ambiguous,peers}=normalApplications(target);
@@ -609,10 +658,10 @@ function build(inputs,decisions={}){
  for(const target of negotiatedObjects){
   const batches=[];
   for(const c of planDateColumns){
-   const address=X.utils.encode_cell({r:target.record.r,c}),source=negotiated.sheet[address],amount=money(source),parsed=planDates.get(c),header=negotiated.sheet[X.utils.encode_cell({r:negotiated.headerRow,c})];
+   const address=X.utils.encode_cell({r:target.record.r,c}),source=negotiated.sheet[address],amount=money(source,target.record.currency),parsed=planDates.get(c),header=negotiated.sheet[X.utils.encode_cell({r:negotiated.headerRow,c})];
    if(amount.blank||amount.cents===0n)continue;
    const valid=!parsed.invalid&&parsed.v!=='',merged=!!mergedAt(target.record.r,c)||!!mergedAt(negotiated.headerRow,c),label=valid?X.SSF.format(DATE_FORMAT,parsed.v):str(header?.w??header?.v);
-   batches.push({address,c,amount:amount.cents,valid,date:parsed.v,merged,label:label+'（'+address+'，'+(amount.cents===undefined?'金额异常':centsText(amount.cents))+(merged?'，合并单元格':'')+'）'});
+   batches.push({address,c,amount:amount.cents,valid,date:parsed.v,merged,label:label+'（'+address+'，'+(amount.cents===undefined?'金额异常':centsText(amount.cents,target.record.currency))+(merged?'，合并单元格':'')+'）'});
   }
   const counted=batches.filter(b=>b.valid&&b.amount!==undefined&&!b.merged).sort((a,b)=>a.date-b.date||a.c-b.c);
   counted.forEach((b,i)=>{b.ordinal=i+1;b.count=counted.length;});batchPlansByRow.set(target.record.r,batches);
@@ -630,7 +679,7 @@ function build(inputs,decisions={}){
   const amount=money(r.values['申请付款金额']).cents,ids=applicationIds(r),dates=submissionDates(r.values['申请日期'],r.date1904)||[],candidates=[];
   if(amount===undefined||amount<=0n||!dates.length)continue;
   for(const target of negotiatedObjects){
-   if(classification(r).name!==classification(target.record).name||!compatible(r,target.record,'付款主体')||ids.length&&!ids.some(id=>oas(target.record).includes(id)))continue;
+   if(!sameCurrency(r,target.record)||classification(r).name!==classification(target.record).name||!compatible(r,target.record,'付款主体')||ids.length&&!ids.some(id=>oas(target.record).includes(id)))continue;
    for(const b of batchPlansByRow.get(target.record.r)||[])if(b.amount===amount&&b.valid&&!b.merged&&batchCommentPayment(negotiated.sheet[b.address],amount).applicationDates.some(d=>dates.includes(d)))candidates.push(b.address);
   }
   if(candidates.length===1)originalBatchMatches.set(r,candidates[0]);
@@ -658,11 +707,11 @@ function build(inputs,decisions={}){
   };
   function reviewCandidates(application,reason,exact){
    const info=classification(application),subject=entity(value(application,'付款主体'));
-   const alternatives=['未找到金额相等的分批','同额分批已全部对应其他申请'].includes(reason)&&info.name&&subject?negotiatedObjects.filter(t=>t!==target&&classification(t.record).name===info.name&&entity(value(t.record,'付款主体'))===subject).flatMap(t=>(batchPlansByRow.get(t.record.r)||[]).filter(b=>b.valid&&!b.merged&&b.amount===info.cents).map(b=>({target:t,batch:b}))):[];
+   const alternatives=['未找到金额相等的分批','同额分批已全部对应其他申请'].includes(reason)&&info.name&&subject?negotiatedObjects.filter(t=>t!==target&&sameCurrency(application,t.record)&&classification(t.record).name===info.name&&entity(value(t.record,'付款主体'))===subject).flatMap(t=>(batchPlansByRow.get(t.record.r)||[]).filter(b=>b.valid&&!b.merged&&b.amount===info.cents).map(b=>({target:t,batch:b}))):[];
    if(alternatives.length){
     const oldNotes=exact.flatMap(b=>(negotiated.sheet[b.address]?.c||[]).map(c=>b.address+'：'+str(c.t))).join('；');
-    reviewApplication(target,'申请批次及OA号核对：申请金额 '+amountText(application.values['申请付款金额'])+'；申请流程编码 '+(str(value(application,applicationOAField))||'空白')+'。申请来源：'+sourceLabel(application)+'。'+
-     '该编号对应原谈判记录 '+sourceLabel(target.record)+'，申请总金额 '+amountText(target.values['申请付款金额'])+'。'+(oldNotes?'原批注：'+oldNotes+'。':'')+
+    reviewApplication(target,'申请批次及OA号核对：申请金额 '+amountText(application.values['申请付款金额'],application.currency)+'；申请流程编码 '+(str(value(application,applicationOAField))||'空白')+'。申请来源：'+sourceLabel(application)+'。'+
+     '该编号对应原谈判记录 '+sourceLabel(target.record)+'，申请总金额 '+amountText(target.values['申请付款金额'],target.record.currency)+'。'+(oldNotes?'原批注：'+oldNotes+'。':'')+
      '其他同供应商、同付款主体、同分批金额记录：'+alternatives.map(({target:t,batch:b})=>sourceLabel(t.record)+'，OA号 '+(str(value(t.record,'对公付款0A流程号'))||'空白')+'，'+b.label).join('；')+'。'+
      '需要处理：核对申请表该行流程编码及实际付款批次；确认后修正申请表并重新上传。候选金额已存在，但归属尚未唯一确认，本次保留原编号、批注和底色。',[application],true);
     return;
@@ -671,8 +720,8 @@ function build(inputs,decisions={}){
    for(let start=0;start<Math.max(1,exact.length);start+=10){
     const end=Math.min(start+10,exact.length),label=exact.length>10?'候选日期（'+(start+1)+'-'+end+'/'+exact.length+'）':'候选日期';
     const candidates=exact.slice(start,end).map(b=>b.label).join('、')||'无金额相等的批次';
-    const location=exact.length?'':'谈判位置：'+sourceLabel(target.record)+'，本行申请付款金额 '+amountText(target.values['申请付款金额'])+'。';
-    reviewApplication(target,'申请标红核对：申请金额 '+amountText(application.values['申请付款金额'])+'；'+reason+'，本笔未标红。'+label+'：'+candidates+'。申请来源：'+sourceLabel(application)+'。'+location+'需要处理：'+actions[reason]+'。',[application],true);
+    const location=exact.length?'':'谈判位置：'+sourceLabel(target.record)+'，本行申请付款金额 '+amountText(target.values['申请付款金额'],target.record.currency)+'。';
+    reviewApplication(target,'申请标红核对：申请金额 '+amountText(application.values['申请付款金额'],application.currency)+'；'+reason+'，本笔未标红。'+label+'：'+candidates+'。申请来源：'+sourceLabel(application)+'。'+location+'需要处理：'+actions[reason]+'。',[application],true);
    }
   }
   for(const application of uniqueSubmissions(matched)){
@@ -719,16 +768,15 @@ function build(inputs,decisions={}){
    reviewCandidates(application,'付款申请归属不明',exact);
   }
  }
- const flowId=r=>norm(value(r,'流程编号')).toUpperCase();
- const payee=r=>r.values['收款单位']?.t==='e'?'':supplierKey(value(r,'收款单位'));
+ const flowCurrencyMatches=(record,flowRow)=>sameCurrency(record,flowRow)||!flowRow.currency&&oas(record).includes(flowId(flowRow));
  const flowProblems=r=>OA_FIELDS.filter(f=>{const c=r.values[f];return c?.t==='e'||(c?.f&&(c.v==null||c.v===''));});
- const flowText=(r,f)=>{const c=r.values[f];return c?.t==='e'?c.w||'Excel错误':c?.f&&(c.v==null||c.v==='')?'公式结果不可用':str(c?.v);};
+ const flowText=(r,f)=>{const c=r.values[f];return f==='付款金额'&&usd(r)?amountText(c,r.currency):c?.t==='e'?c.w||'Excel错误':c?.f&&(c.v==null||c.v==='')?'公式结果不可用':str(c?.v);};
  const flowLabel=r=>`${r.source.file} / ${r.source.sheet} 第 ${r.source.row} 行；流程编号 ${flowText(r,'流程编号')}；收款单位 ${flowText(r,'收款单位')}；付款金额 ${flowText(r,'付款金额')}；`+FLOW_FIELDS.map(f=>f+'='+flowText(r,f)).join('；');
  const flows=new Map();for(const r of flow.records){const id=flowId(r);if(!flows.has(id))flows.set(id,[]);flows.get(id).push(r);}
  // OA exports repeat the process total on invoice detail rows; never sum these amounts.
  for(const [id,rows] of flows)flows.set(id,[...new Map(rows.map(r=>{
   const amount=money(r.values['付款金额']);
-  return [JSON.stringify([payee(r),amount.cents?.toString()??['invalid',r.values['付款金额']],...FLOW_FIELDS.map(f=>str(value(r,f))),flowProblems(r)]),r];
+  return [JSON.stringify([payee(r),usd(r),amount.cents?.toString()??['invalid',r.values['付款金额']],...FLOW_FIELDS.map(f=>str(value(r,f))),flowProblems(r)]),r];
  })).values()]);
  const flowRecords=[...flows.values()].flat();let oaConsistent=0,oaMatched=0;
  const oaReviews=[],paidReviews=[],supplierConflicts=new Set(),paidOAConflicts=new Set();
@@ -749,15 +797,20 @@ function build(inputs,decisions={}){
   const info=classification(target.record);
   const originalIds=[...new Set([target.sourceOA,target.values['对公付款0A流程号']].flatMap(c=>c?.t==='e'?[]:codes(c?.v)))];
   const originalFlows=flow.records.filter(r=>originalIds.includes(flowId(r))&&r.values['流程编号']?.t!=='e');
-  const matches=info.key?flow.records.filter(r=>payee(r)===info.name&&money(r.values['付款金额']).cents===info.cents):[];
+  const matches=info.key?flow.records.filter(r=>flowCurrencyMatches(target.record,r)&&payee(r)===info.name&&money(r.values['付款金额']).cents===info.cents):[];
   // An existing OA belonging to another supplier is a conflict, not authority for automatic replacement.
+  if(originalFlows.some(r=>r.currency&&!sameCurrency(target.record,r))){
+   supplierConflicts.add(target);
+   oaReviews.push({target,message:'OA付款币种冲突：原流程与申请付款金额的美元标识不一致，保留原编号，未自动匹配或同步付款。请核对来源币种。',evidence:identityEvidence(originalFlows)});
+   continue;
+  }
   if(info.name&&originalFlows.some(r=>payee(r)&&payee(r)!==info.name)){
    supplierConflicts.add(target);
    set(target,'对公付款0A流程号',target.sourceOA);
    target.record={...target.record,values:{...target.record.values,'对公付款0A流程号':clone(target.sourceOA)}};
    const old=str(target.values['对公付款0A流程号']?.v)||'空白';
    const message='OA供应商冲突：原对公付款0A流程号“'+old+'”，保留原编号、流程信息及付款申请信息，未自动更新。\n'
-    +'本行供应商：'+str(value(target.record,'供应商名称'))+'｜申请付款金额：'+amountText(target.values['申请付款金额'])+'\n'
+    +'本行供应商：'+str(value(target.record,'供应商名称'))+'｜申请付款金额：'+amountText(target.values['申请付款金额'],target.record.currency)+'\n'
     +'原编号在OA表中的记录：\n'+identityEvidence(originalFlows)
     +(matches.length?'\n按本行供应商＋金额找到的候选：\n'+identityEvidence(matches):'\n未找到本行供应商＋金额完全一致的候选。')
     +'\n需要核对：'+(target.normal?'正常付款':'谈判付款')+'sheet的供应商、申请付款金额和对公付款OA号，确认后修改来源文件并重新上传。';
@@ -767,12 +820,12 @@ function build(inputs,decisions={}){
   if(!matches.length){
    const linked=[];
    for(const record of ledger.filter(r=>classification(r).key===info.key)){
-    const ids=oas(record),verified=flow.records.filter(r=>ids.includes(flowId(r))&&money(r.values['付款金额']).cents===info.cents&&payee(r)&&payee(r)!==info.name&&r.values['流程编号']?.t!=='e');
+    const ids=oas(record),verified=flow.records.filter(r=>ids.includes(flowId(r))&&flowCurrencyMatches(record,r)&&money(r.values['付款金额']).cents===info.cents&&payee(r)&&payee(r)!==info.name&&r.values['流程编号']?.t!=='e');
     if(verified.length)linked.push({record,verified});
    }
    if(linked.length&&!linked.some(p=>p.verified.some(r=>oas(target.record).includes(flowId(r))))){
     const old=str(target.values['对公付款0A流程号']?.v)||'空白';
-    const details=linked.map(p=>'台账供应商“'+str(value(p.record,'供应商名称'))+'”；申请付款金额 '+centsText(info.cents)+'；台账来源 '+p.record.source.file+'/'+p.record.source.sheet+'!'+p.record.source.row+'\n'+[...new Set(p.verified.map(r=>'查到的流程编码：'+flowId(r)+'；OA收款单位“'+flowText(r,'收款单位')+'”；OA付款金额 '+centsText(info.cents)+'；流程来源：'+r.source.file+' / '+r.source.sheet+' / 第'+r.source.row+'行'))].join('\n')).join('\n');
+    const details=linked.map(p=>'台账供应商“'+str(value(p.record,'供应商名称'))+'”；申请付款金额 '+centsText(info.cents,target.record.currency)+'；台账来源 '+p.record.source.file+'/'+p.record.source.sheet+'!'+p.record.source.row+'\n'+[...new Set(p.verified.map(r=>'查到的流程编码：'+flowId(r)+'；OA收款单位“'+flowText(r,'收款单位')+'”；OA付款金额 '+centsText(info.cents,target.record.currency)+'；流程来源：'+r.source.file+' / '+r.source.sheet+' / 第'+r.source.row+'行'))].join('\n')).join('\n');
     oaReviews.push({target,message:'OA名称差异待核对\n当前对公付款OA号：'+old+'\n查到的流程编码：'+[...new Set(linked.flatMap(p=>p.verified.map(flowId)))].join('、')+'\n请核对是否需要更新当前OA号。供应商名称＋申请付款金额与资金台账一致，台账OA号及金额与对公付款一致，但OA收款单位名称不同。仅核对，不自动更新OA号。\n'+details,evidence:[...new Set(linked.flatMap(p=>p.verified.map(r=>r.source.file+'/'+r.source.sheet+'!'+r.source.row)))].join('；')});
    }
    // A scheduled instalment is evidence for review, never authority to replace the payment OA.
@@ -780,8 +833,8 @@ function build(inputs,decisions={}){
     const plans=[];
     for(const t of ledgerTables)for(const record of t.records){
      const total=classification(record),ids=oas(record);
-     if(total.name!==info.name||total.cents===undefined||total.cents<=info.cents||!ids.length)continue;
-     const verified=flow.records.filter(r=>ids.includes(flowId(r))&&payee(r)===info.name&&money(r.values['付款金额']).cents===total.cents&&r.values['流程编号']?.t!=='e');
+     if(!sameCurrency(record,target.record)||total.name!==info.name||total.cents===undefined||total.cents<=info.cents||!ids.length)continue;
+     const verified=flow.records.filter(r=>ids.includes(flowId(r))&&flowCurrencyMatches(record,r)&&payee(r)===info.name&&money(r.values['付款金额']).cents===total.cents&&r.values['流程编号']?.t!=='e');
      if(!verified.length)continue;
      const dates=[];
      for(let c=0;c<=t.range.e.c;c++){
@@ -793,8 +846,8 @@ function build(inputs,decisions={}){
     }
     if(plans.length&&!plans.some(p=>p.verified.some(r=>oas(target.record).includes(flowId(r))))){
      const original=str(target.values['对公付款0A流程号']?.v)||'空白';
-     const details=plans.map(p=>'流程 '+[...new Set(p.verified.map(flowId))].join('、')+'；申请总金额 '+centsText(p.total)+'；计划日期 '+p.dates.join('、')+'；台账来源 '+p.record.source.file+'/'+p.record.source.sheet+'!'+p.record.source.row).join('\n');
-     oaReviews.push({target,message:'分批付款OA待核对：原对公付款0A流程号“'+original+'”；谈判金额 '+centsText(info.cents)+' 匹配资金台账付款日期列金额，但与申请总金额不同。仅核对，不自动补齐。\n'+details,evidence:[...new Set(plans.flatMap(p=>p.verified.map(r=>r.source.file+'/'+r.source.sheet+'!'+r.source.row)))].join('；')});
+     const details=plans.map(p=>'流程 '+[...new Set(p.verified.map(flowId))].join('、')+'；申请总金额 '+centsText(p.total,p.record.currency)+'；计划日期 '+p.dates.join('、')+'；台账来源 '+p.record.source.file+'/'+p.record.source.sheet+'!'+p.record.source.row).join('\n');
+     oaReviews.push({target,message:'分批付款OA待核对：原对公付款0A流程号“'+original+'”；谈判金额 '+centsText(info.cents,target.record.currency)+' 匹配资金台账付款日期列金额，但与申请总金额不同。仅核对，不自动补齐。\n'+details,evidence:[...new Set(plans.flatMap(p=>p.verified.map(r=>r.source.file+'/'+r.source.sheet+'!'+r.source.row)))].join('；')});
     }
    }
    continue;
@@ -803,7 +856,7 @@ function build(inputs,decisions={}){
   if(oldIds.length&&oldIds.every(id=>ids.includes(id)))continue;
   const old=target.sourceOA.t==='e'?target.sourceOA.w||'Excel错误':target.sourceOA.f&&(target.sourceOA.v==null||target.sourceOA.v==='')?'公式结果不可用':str(target.sourceOA.v)||'空白';
   const identityProblem=r=>flowProblems(r).some(f=>['流程编号','收款单位','付款金额'].includes(f))||codes(flowId(r)).length!==1||codes(flowId(r))[0]!==flowId(r);
-  const conflicting=ids.flatMap(id=>flows.get(id)||[]).some(r=>identityProblem(r)||payee(r)!==info.name||money(r.values['付款金额']).cents!==info.cents);
+  const conflicting=ids.flatMap(id=>flows.get(id)||[]).some(r=>identityProblem(r)||!flowCurrencyMatches(target.record,r)||payee(r)!==info.name||money(r.values['付款金额']).cents!==info.cents);
   const col=targetCols['对公付款0A流程号'],row=target.record.r;
   const merged=!target.normal&&(negotiated.sheet['!merges']||[]).some(m=>row>=m.s.r&&row<=m.e.r&&col>=m.s.c&&col<=m.e.c&&(m.s.r!==m.e.r||m.s.c!==m.e.c));
   const repeatedTarget=targets.filter(t=>t.normal===target.normal&&classification(t.record).key===info.key).length>1;
@@ -834,7 +887,7 @@ function build(inputs,decisions={}){
   const ids=oas(target.record),supplier=supplierKey(value(target.record,'供应商名称')),amount=money(target.record.values['申请付款金额']);
   const valid=supplier&&target.record.values['供应商名称']?.t!=='e'&&amount.cents!==undefined&&amount.cents>=0n;
   const problems=target.normal?flowProblems:r=>flowProblems(r).filter(f=>f==='流程编号'||FLOW_FIELDS.includes(f));
-  let exact=target.normal?(valid?flowRecords.filter(r=>payee(r)===supplier&&money(r.values['付款金额']).cents===amount.cents):[]):
+  let exact=target.normal?(valid?flowRecords.filter(r=>flowCurrencyMatches(target.record,r)&&payee(r)===supplier&&money(r.values['付款金额']).cents===amount.cents):[]):
    [...new Map(ids.flatMap(id=>flows.get(id)||[]).map(r=>[JSON.stringify([flowId(r),...FLOW_FIELDS.map(f=>str(value(r,f))),problems(r)]),r])).values()];
   if(target.normal){const identified=exact.filter(r=>ids.includes(flowId(r)));if(identified.length)exact=identified;}
   if(!exact.length)return;
@@ -879,18 +932,18 @@ function build(inputs,decisions={}){
   if(!hasPaymentOA(record)||!ids.length)continue;
   const related=ledger.filter(r=>sameOA(r)||(info.key&&classification(r).key===info.key));
   const matches=related.filter(r=>info.key&&classification(r).key===info.key&&sameOA(r));
-  const describe=r=>'OA号 '+(str(value(r,'对公付款0A流程号'))||'空白')+'｜供应商 '+(str(value(r,'供应商名称'))||'空白')+'｜付款主体 '+(str(value(r,'付款主体'))||'空白')+'｜申请付款金额 '+amountText(r.values['申请付款金额'])+'｜已付金额 '+amountText(r.values['已付金额'])+'｜来源 '+r.source.file+' / '+r.source.sheet+' 第 '+r.source.row+' 行';
+  const describe=r=>'OA号 '+(str(value(r,'对公付款0A流程号'))||'空白')+'｜供应商 '+(str(value(r,'供应商名称'))||'空白')+'｜付款主体 '+(str(value(r,'付款主体'))||'空白')+'｜申请付款金额 '+amountText(r.values['申请付款金额'],r.currency)+'｜已付金额 '+amountText(r.values['已付金额'],r.currency)+'｜来源 '+r.source.file+' / '+r.source.sheet+' 第 '+r.source.row+' 行';
   const review=(reason,action,rows=matches.length?matches:related)=>paidReviews.push({target,message:'已付金额同步核对：'+reason+'；保留原已付金额、剩余金额和结清状态。\n谈判记录：'+describe(record)+rows.map(r=>'\n台账记录：'+describe(r)).join('')+'\n需要处理：'+action});
   if(supplierConflicts.has(target)||paidOAConflicts.has(target)||issues.some(q=>q.id==='oa:'+record.id&&!q.resolved)){
    review('OA号尚有冲突','先核实并修正来源表的 OA 号、供应商及申请金额，再重新上传。');continue;
   }
   const flowRows=ids.flatMap(id=>flow.records.filter(r=>flowId(r)===id));
-  if(flowRows.some(r=>flowProblems(r).some(f=>['流程编号','收款单位','付款金额'].includes(f)))||ids.some(id=>new Set(flowRows.filter(r=>flowId(r)===id).map(r=>JSON.stringify([payee(r),money(r.values['付款金额']).cents?.toString()]))).size>1)){
+  if(flowRows.some(r=>flowProblems(r).some(f=>['流程编号','收款单位','付款金额'].includes(f)))||ids.some(id=>new Set(flowRows.filter(r=>flowId(r)===id).map(r=>JSON.stringify([payee(r),usd(r),money(r.values['付款金额']).cents?.toString()]))).size>1)){
    review('OA来源身份或金额存在冲突','核实 OA 流程表中同一编号的收款单位和付款金额后重新上传。');continue;
   }
   if(matches.length!==1){
    // A balanced supplier total removes only the installment-size mismatch, never allocates paid money.
-   if(!matches.length&&ids.length===1&&amountAudit.balancedForPaid.has(info.name)&&related.every(r=>classification(r).name===info.name)){
+   if(!matches.length&&ids.length===1&&amountAudit.balancedForPaid.has(supplierCurrencyKey(info.name,record))&&related.every(r=>classification(r).name===info.name&&sameCurrency(record,r))){
     if(!usable(record.values['付款主体'])||related.some(r=>!usable(r.values['付款主体'])||!compatible(record,r,'付款主体')))review('付款主体不一致或异常','供应商本金总额已一致；如需同步实付，请核实各主体的实际付款归属，本次不分配已付金额。');
     continue;
    }
@@ -900,7 +953,7 @@ function build(inputs,decisions={}){
     const singleTarget=negotiatedObjects.filter(t=>oas(t.record).includes(ids[0])).length===1;
     const complete=grouped.length>1&&grouped.every(r=>{
      const part=classification(r),paid=money(r.values['已付金额']);
-     return sameOA(r)&&part.name===info.name&&part.cents!==undefined&&usable(r.values['付款主体'])&&entity(value(r,'付款主体'))===entity(value(record,'付款主体'))&&
+     return sameOA(r)&&sameCurrency(record,r)&&part.name===info.name&&part.cents!==undefined&&usable(r.values['付款主体'])&&entity(value(r,'付款主体'))===entity(value(record,'付款主体'))&&
       (paid.blank||paid.cents!==undefined&&paid.cents>=0n&&paid.cents<=part.cents);
     });
     if(singleTarget&&complete&&grouped.reduce((sum,r)=>sum+classification(r).cents,0n)===info.cents)continue;
@@ -911,6 +964,7 @@ function build(inputs,decisions={}){
   }
   const source=matches[0],paid=money(source.values['已付金额']);
   if(paid.blank)continue;
+  if(currencyConflict(source)||currencyConflict(record)){review('申请、已付或剩余金额币种冲突','请核实币种，不跨币种同步付款金额。');continue;}
   if(!compatible(record,source,'付款主体')){review('付款主体不一致或异常','核实双方付款主体并修正来源表后重新上传。');continue;}
   if(negotiatedObjects.filter(t=>classification(t.record).key===info.key&&sameOA(t.record)).length>1){review('同一台账记录可能重复分配到多条谈判记录','核实这些谈判记录的实际付款归属，明确后修正来源表；不得重复填入整笔已付。');continue;}
   if(paid.cents===undefined||paid.cents<0n||paid.cents>info.cents){review('台账已付金额异常、为负或超过申请金额','核实台账“已付款金额”，修正异常金额或重算缺失的公式结果后重新上传。');continue;}
@@ -921,7 +975,7 @@ function build(inputs,decisions={}){
   const formula=remaining?.f?.replace(new RegExp("(?:'"+negotiated.sheetName.replace(/'/g,"''").replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+"'|"+negotiated.sheetName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+")!",'g'),'').replace(/[\s$()]/g,'').replace(/^=/,'').toUpperCase();
   if((remaining?.f&&formula!==a+'-'+p)||target.values['是否结清']?.f){review('原剩余金额或结清公式无法验证为本行申请金额减已付金额','核实本行剩余金额公式及结清规则，确认后修正来源公式并重新上传。');continue;}
   const balance=info.cents-paid.cents;
-  const changes=[['已付金额',amountCell(paid.cents)],['剩余金额',{...amountCell(balance),f:remaining?.f||a+'-'+p}],['是否结清',cell(balance===0n?'是':'否')]].filter(([h,c])=>target.values[h]?.t!==c.t||target.values[h]?.v!==c.v);
+  const changes=[['已付金额',amountCell(paid.cents,record.currency)],['剩余金额',{...amountCell(balance,record.currency),f:remaining?.f||a+'-'+p}],['是否结清',cell(balance===0n?'是':'否')]].filter(([h,c])=>target.values[h]?.t!==c.t||target.values[h]?.v!==c.v);
   const financial=new Set(changes.map(([h])=>address(h))),affectedPlan=scheduleFormulas.filter(a=>referencesFinancial(a,financial));
   if(affectedPlan.length){review('付款计划公式依赖本行付款情况，自动同步会改变原分批金额','核实付款计划公式 '+affectedPlan.join('、')+'，将分批计划与实付余额区分后重新上传。');continue;}
   for(const [h,c] of changes)set(target,h,c);
@@ -940,7 +994,7 @@ function build(inputs,decisions={}){
  const batchRelocationReviews=[];
  function availableApplicationBatches(application,target){
   const info=classification(application),subject=application.values['付款主体'],other=target.record.values['付款主体'],dates=submissionDates(application.values['申请日期'],application.date1904)||[];
-  if(!info.name||info.cents===undefined||info.cents<=0n||!dates.length||!usable(subject)||!usable(other)||entity(subject.v)!==entity(other.v)||classification(target.record).name!==info.name||supplierConflicts.has(target)||norm(value(target.record,'对公付款0A流程号'))==='不支付')return [];
+  if(!sameCurrency(application,target.record)||!info.name||info.cents===undefined||info.cents<=0n||!dates.length||!usable(subject)||!usable(other)||entity(subject.v)!==entity(other.v)||classification(target.record).name!==info.name||supplierConflicts.has(target)||norm(value(target.record,'对公付款0A流程号'))==='不支付')return [];
   return (batchPlansByRow.get(target.record.r)||[]).filter(b=>{
    if(!b.valid||b.merged||b.amount!==info.cents||applicationBatchNumber(application)&&b.ordinal!==Number(applicationBatchNumber(application)))return false;
    const source=negotiated.sheet[b.address],original=batchCommentPayment(source,b.amount);
@@ -953,7 +1007,7 @@ function build(inputs,decisions={}){
  }
  for(const application of applications.records.filter(r=>eligibleApplication(r,false))){
   const ids=applicationIds(application);
-  let possible=negotiatedObjects.filter(t=>!supplierConflicts.has(t)&&ids.some(id=>references.get(t).includes(id)));
+  let possible=negotiatedObjects.filter(t=>!supplierConflicts.has(t)&&sameCurrency(application,t.record)&&ids.some(id=>references.get(t).includes(id)));
   const applicationKey=classification(application).key;
   const byOA=possible.length>0;
   if(possible.length>1&&applicationKey){const exact=possible.filter(t=>classification(t.record).key===applicationKey);if(exact.length===1)possible=exact;}
@@ -1001,7 +1055,7 @@ function build(inputs,decisions={}){
   }else{
    const total=amounts.reduce((a,b)=>a+b,0n);
    set(target,'是否提交付款申请单',cell(total>=info.cents?'已经提交全部':'已经提交部分'));
-   if(total>info.cents)reviewApplication(target,'申请超额：累计 '+centsText(total)+'，应申请 '+amountText(target.values['申请付款金额'])+'。',matched);
+   if(total>info.cents)reviewApplication(target,'申请超额：累计 '+centsText(total,target.record.currency)+'，应申请 '+amountText(target.values['申请付款金额'],target.record.currency)+'。',matched);
   }
   checkApplicationDates(target,matched);
   highlightBatches(target,matched);
@@ -1009,7 +1063,7 @@ function build(inputs,decisions={}){
  for(const {application,original,candidates,collision}of batchRelocationReviews){
   const matched=relocatedBatchMatches.get(application),source=application.source;
   const details=candidates.map(({target,batch})=>target.record.source.file+' / '+target.record.source.sheet+'!'+batch.address+'，OA号 '+(str(value(target.record,'对公付款0A流程号'))||'空白')+'，'+batch.label).join('；');
-  reviewApplication(matched?.target||original,'申请批次OA号核对：申请金额 '+amountText(application.values['申请付款金额'])+'；申请流程编码 '+applicationIds(application).join('、')+'。申请来源：'+source.file+' / '+source.sheet+' 第 '+source.row+' 行。'+
+  reviewApplication(matched?.target||original,'申请批次OA号核对：申请金额 '+amountText(application.values['申请付款金额'],application.currency)+'；申请流程编码 '+applicationIds(application).join('、')+'。申请来源：'+source.file+' / '+source.sheet+' 第 '+source.row+' 行。'+
    (matched?'已按供应商、付款主体、金额及原批注唯一匹配到新批次：':collision?'同一候选批次对应多笔不同申请，尚未匹配：':'旧编号对应的批次金额不同或已有其他申请批注、标记；另有多个同额候选，尚未匹配：')+details+'。'+
    '需要处理：'+(matched?'核对并修正申请表该行的流程编码；本次已匹配批次，原编号保留。':'确认本次申请对应哪一批并填写正确流程编码；原批注及底色保留，不判断为重复申请。'),[application],true);
  }
@@ -1028,12 +1082,12 @@ function build(inputs,decisions={}){
   const first=group[0],source=first.source,amount=classification(first).cents;
   const subjects=[...new Set(group.map(r=>{const c=r.values['付款主体'];return c?.t==='e'?c.w||'Excel错误':c?.f&&(c.v==null||c.v==='')?'公式结果不可用':str(c?.v);}).filter(Boolean))].join('、');
   const owners=[...new Set(group.map(r=>ledgerOwner(r,applicationIds(r))))];
-  const message='重复提交：共 '+group.length+' 次，重复 '+(group.length-1)+' 次；单笔金额 '+centsText(amount)+'；重复计入金额 '+centsText(amount*BigInt(group.length-1))+'。';
-  reviewRows.push([cell(applicationTypes.get(first)),cell(value(first,'供应商名称')),cell(subjects),amountCell(amount),cell('已提交'),cell(message),cell(source.file),cell(source.sheet),cell(source.row),cell(owners.length===1?owners[0]:'')]);
+  const message='重复提交：共 '+group.length+' 次，重复 '+(group.length-1)+' 次；单笔金额 '+centsText(amount,first.currency)+'；重复计入金额 '+centsText(amount*BigInt(group.length-1),first.currency)+'。';
+  reviewRows.push([cell(applicationTypes.get(first)),cell(value(first,'供应商名称')),cell(subjects),amountCell(amount,first.currency),cell('已提交'),cell(message),cell(source.file),cell(source.sheet),cell(source.row),cell(owners.length===1?owners[0]:'')]);
  }
  for(const {target,message,evidence,owner,totalCents,sourceRows,subjects,entryIds} of [...oaReviews,...paidReviews,...amountAudit.reviews]){
   const source=target.record.source;
-  const reviewAmount=totalCents===null?empty():totalCents!==undefined?amountCell(totalCents):classification(target.record).cents===undefined?cell(target.values['申请付款金额']?.t==='e'?target.values['申请付款金额'].w||'Excel错误':target.values['申请付款金额']?.v):amountCell(classification(target.record).cents);
+  const reviewAmount=totalCents===null?empty():totalCents!==undefined?amountCell(totalCents,target.record.currency):classification(target.record).cents===undefined?cell(target.values['申请付款金额']?.t==='e'?target.values['申请付款金额'].w||'Excel错误':target.values['申请付款金额']?.v):amountCell(classification(target.record).cents,target.record.currency);
   const submission=entryIds?[...new Set(negotiatedObjects.filter(t=>entryIds.includes(t.record.id)).map(t=>str(t.values['是否提交付款申请单']?.v)).filter(Boolean))].join('、'):target.values['是否提交付款申请单']?.v;
   reviewRows.push([cell(target.normal?'正常付款':'谈判付款'),cell(value(target.record,'供应商名称')),cell(subjects??(target.values['付款主体']?.t==='e'?target.values['付款主体'].w||'Excel错误':target.values['付款主体']?.v)),reviewAmount,cell(submission),cell(message+(evidence?'\nOA 来源：'+evidence:'')),cell(source.file),cell(source.sheet),cell(sourceRows??source.row),cell(owner??reviewOwner(target))]);
  }
@@ -1044,7 +1098,7 @@ function build(inputs,decisions={}){
   const supplier=record.values['供应商名称'],amount=money(record.values['申请付款金额']),month=record.values['登记月份'];
   const period=date(typeof month?.v==='string'?{...month,v:str(month.v).replace(/月$/,'')}:month,record.date1904,true);
   const historyMonth=!period.invalid&&period.t==='n'?X.SSF.format('yyyy-mm',period.v):'';
-  const historyKey=supplier?.t!=='e'&&norm(supplier?.v)&&amount.cents!==undefined&&historyMonth?JSON.stringify([norm(supplier.v),amount.cents.toString(),historyMonth]):'';
+  const historyKey=supplier?.t!=='e'&&norm(supplier?.v)&&amount.cents!==undefined&&historyMonth?JSON.stringify([norm(supplier.v),amount.cents.toString(),historyMonth,...(usd(record)?['USD']:[])]):'';
   const terms=record.values['账期'],duration=!record.paymentTermsPending&&usable(terms)?String(paymentTerms(terms).v).normalize('NFKC').trim().match(/^(?:票到|月结)?\s*(\d+(?:\.0+)?)\s*(?:天|日)$/):null;
   const days=duration?Number(duration[1]):NaN;
   let reminder=record.paymentTermsPending?'账期待核对，确认账期后再显示参考付款日期。':'无法估算参考日期：请核实台账所属月份及明确的账期天数，再手工填写。';
@@ -1095,7 +1149,10 @@ function build(inputs,decisions={}){
    delete d.invalid;return d;
   }
   if(['开票金额','申请付款金额','合同总金额','已付金额','剩余金额'].includes(key)){
-   const amount=money(original);if(amount.cents!==undefined)return amountCell(amount.cents);if(amount.invalid)issue('cell:'+target.record.id+':'+key,'amount','“'+key+'”不是可用金额，保留原文。',target.record);
+   const amount=money(original);
+   const unit=currency(original)||(['申请付款金额','已付金额','剩余金额'].includes(key)?target.record.currency:'');
+   if(amount.cents!==undefined)return amountCell(amount.cents,unit);
+   if(amount.invalid)issue('cell:'+target.record.id+':'+key,'amount','“'+key+'”不是可用金额，保留原文。',target.record);
   }
   return {t:typeof original.v==='number'?'n':'s',v:original.v??'',...(original.z?{z:original.z}:{})};
  }
@@ -1112,7 +1169,7 @@ function build(inputs,decisions={}){
  const sourceText=c=>c?.t==='e'?c.w||'Excel错误':c?.f&&(c.v==null||c.v==='')?'公式结果不可用':str(c?.v);
  const progressEvidence=[],progressApplications=new Map(),paymentContexts=new Map(),oaPaidApplications=new Set();
  const batchText=r=>['核对说明','备注'].map(h=>usable(r.values[h])?str(value(r,h)):'').join('\n');
- const batchKey=r=>JSON.stringify([classification(r).name,entity(value(r,'付款主体')),classification(r).cents?.toString()??r.id,applicationTypes.get(r)||'',applicationBatch(batchText(r))]);
+ const batchKey=r=>JSON.stringify([usd(r),classification(r).name,entity(value(r,'付款主体')),classification(r).cents?.toString()??r.id,applicationTypes.get(r)||'',applicationBatch(batchText(r))]);
  for(const r of applications.records){
   const ids=applicationIds(r);if(ids.length!==1||isReapplication(r))continue;
   if(!progressApplications.has(ids[0]))progressApplications.set(ids[0],[]);
@@ -1129,8 +1186,9 @@ function build(inputs,decisions={}){
   const smaller=info.cents>0n&&context.records.some(r=>money(r.values['付款金额']).cents>info.cents);
   if(!context.batch&&!smaller&&!oaFallback)return null;
   const {events,records,apps}=context,amount=info.cents;
+  if(events.some(e=>e.cents!==undefined&&e.currency&&!sameCurrency(application,e)))return {paid:false,evidence:'出纳记录与申请币种不一致',review:'出纳记录与申请币种不一致，请核实美元金额。'};
   const exact=events.filter(e=>e.cents===amount&&amount>0n);
-  const candidateApps=apps.filter(r=>classification(r).name===info.name&&compatible(application,r,'付款主体')&&classification(r).cents===amount);
+  const candidateApps=apps.filter(r=>sameCurrency(application,r)&&classification(r).name===info.name&&compatible(application,r,'付款主体')&&classification(r).cents===amount);
   const groups=new Set(candidateApps.map(batchKey));
   const identityConflict=!info.name||records.some(r=>payee(r)!==info.name||!compatible(application,{values:{付款主体:r.values['业务所属公司']}},'付款主体'));
   const oaAmounts=records.map(r=>money(r.values['付款金额']).cents);
@@ -1143,12 +1201,12 @@ function build(inputs,decisions={}){
   const reason=identityConflict?'OA收款单位与申请供应商不一致，或付款主体冲突':amountConflict?'同一OA付款金额为空、异常或存在冲突':amount===undefined||amount<=0n?'申请金额为空、异常或非正数':excessAmount?'申请或出纳支付金额超过OA付款金额':groups.size!==1?'同一金额对应多个申请批次，无法唯一归属':conflictingEvent?'出纳意见含未付、撤回或退汇等信息，需要确认支付是否有效':comment?.conflict?'谈判批注存在未支付、部分支付、退回或金额不一致的信息，请核实本批付款情况':exact.length>1?'存在多条同额出纳支付记录，无法唯一对应':!exact.length&&!archivedFullPayment?'未找到与本笔申请金额相等的明确出纳支付记录':'';
   const eventLabel=e=>e.time+'｜'+e.operator+'｜'+e.opinion+'｜'+sourcePosition({source:e.source});
   if(!oaFallback&&comment?.paid&&(!reason||reason==='未找到与本笔申请金额相等的明确出纳支付记录'))return {paid:true,evidence:'谈判批注付款依据：'+comment.text+'｜'+comment.source};
-  if(!reason)return {paid:true,evidence:exact.length?'出纳支付依据：'+eventLabel(exact[0]):'OA归档整笔付款依据：'+id+'；申请与OA付款金额均为 '+centsText(amount)+'｜'+sourcePosition(records[0])};
+  if(!reason)return {paid:true,evidence:exact.length?'出纳支付依据：'+eventLabel(exact[0]):'OA归档整笔付款依据：'+id+'；申请与OA付款金额均为 '+centsText(amount,application.currency)+'｜'+sourcePosition(records[0])};
   if(reason==='未找到与本笔申请金额相等的明确出纳支付记录'&&sourceRedApplications.has(application))return {paid:false,evidence:'谈判表对应分批金额已标红，付款申请汇总有对应申请；缺少本批出纳支付依据，付款状态仍待核对。'};
   const evidence=(events.length?events.map(eventLabel).join('\n'):'无可明确识别金额和时间的出纳支付记录；OA来源：'+sourcePosition(records[0]))+(comment?.conflict?'\n谈判批注：'+comment.text+'｜'+comment.source:'');
   const action=comment?.conflict?'核实谈判表 '+comment.source+' 的人工批注及本批实际支付金额；批注有误请修正后重新上传，存在退汇等情况时同步核对出纳记录。':'请先确认是否为分批付款，再确认本次申请对应的批次及是否实际支付；核对该批出纳付款金额、时间，记录不完整时重新导出OA签字意见。';
   const label=oaFallback&&!context.batch&&!smaller?'OA付款':'分批付款';
-  return {paid:false,evidence:label+'待核对：'+reason,review:label+'核对：申请金额 '+amountText(application.values['申请付款金额'])+(applicationBatch(batchText(application))?'；第'+applicationBatch(batchText(application))+'批':'')+'。\n'+reason+'。\n出纳记录：'+evidence+'。\n需要处理：'+(label==='OA付款'?'核实对应OA的供应商、付款主体、金额和实际付款情况；没有明确付款依据时保留待核对。':action)};
+  return {paid:false,evidence:label+'待核对：'+reason,review:label+'核对：申请金额 '+amountText(application.values['申请付款金额'],application.currency)+(applicationBatch(batchText(application))?'；第'+applicationBatch(batchText(application))+'批':'')+'。\n'+reason+'。\n出纳记录：'+evidence+'。\n需要处理：'+(label==='OA付款'?'核实对应OA的供应商、付款主体、金额和实际付款情况；没有明确付款依据时保留待核对。':action)};
  }
  // Application classification is authoritative; the new payable-date source starts on 2026-11-19.
  const progressRows=applications.records.map(application=>{
@@ -1158,7 +1216,7 @@ function build(inputs,decisions={}){
   for(const h of ['供应商名称','付款主体']){values[h]=cell(sourceText(application.values[h]));if(!usable(application.values[h]))notes.push(h+'为空或异常，请核实申请汇总');}
   values['对公付款OA号']={...cell(sourceText(reference).replace(/\r\n|[\r\n]/g,'；')),z:'@'};
   const amount=money(application.values['申请付款金额']);
-  values['申请付款金额']=amount.cents===undefined?cell(sourceText(application.values['申请付款金额'])):amountCell(amount.cents);
+  values['申请付款金额']=amount.cents===undefined?cell(sourceText(application.values['申请付款金额'])):amountCell(amount.cents,application.currency);
   if(amount.cents===undefined||amount.cents<0n)notes.push('申请付款金额为空或异常，请核实本次申请付款金额');
   function readDate(record,header,output){
    const raw=record.values[header],parsed=date(raw,record.date1904);
@@ -1168,7 +1226,7 @@ function build(inputs,decisions={}){
   const applicationDate=readDate(application,'申请日期','申请日期');
   values['申请日期']=applicationDate.t==='n'?{...applicationDate,z:'yyyy-mm-dd'}:applicationDate;
   function locate(records,label,reportMissing=true,sharedOwner=false){
-   let matches=info.name?records.filter(r=>classification(r).name===info.name&&compatible(application,r,'付款主体')&&r.values['对公付款0A流程号']?.t!=='e'):[];
+   let matches=info.name?records.filter(r=>sameCurrency(application,r)&&classification(r).name===info.name&&compatible(application,r,'付款主体')&&r.values['对公付款0A流程号']?.t!=='e'):[];
    if(ids.length)matches=matches.filter(r=>ids.length===1&&oas(r).length===1&&oas(r)[0]===ids[0]);
    else matches=matches.filter(r=>info.key&&classification(r).key===info.key);
    if(matches.length>1&&info.cents!==undefined){const exact=matches.filter(r=>classification(r).cents===info.cents);if(exact.length)matches=exact;}
@@ -1184,7 +1242,7 @@ function build(inputs,decisions={}){
   const ledgerMatch=locate(ledger,'跟单员/资金台账',false,applicationClass(type)?.source==='谈判付款表');
   if(ledgerMatch)values['跟单员']=cell(ledgerMatch.owner);
   if(applications.map['付款分类']===undefined){
-   const negotiatedMatch=negotiatedObjects.some(t=>info.key&&classification(t.record).key===info.key||ids.length===1&&oas(t.record).includes(ids[0])&&classification(t.record).name===info.name&&compatible(application,t.record,'付款主体'));
+   const negotiatedMatch=negotiatedObjects.some(t=>info.key&&classification(t.record).key===info.key||sameCurrency(application,t.record)&&ids.length===1&&oas(t.record).includes(ids[0])&&classification(t.record).name===info.name&&compatible(application,t.record,'付款主体'));
    type=negotiatedMatch||norm(value(ledgerMatch||{values:{}},'是否谈判付款'))==='是'?'谈判付款':ledgerMatch?'正常付款':'';
   }
   const category=applicationClass(type),fromNegotiated=category?.source==='谈判付款表';
@@ -1203,6 +1261,9 @@ function build(inputs,decisions={}){
   if(ids.length>1)notes.push('一笔申请含多个 OA号，请核实各流程付款进度及金额归属');
   for(const id of ids){
    const matches=progressFlows.get(id)||[],prefix=ids.length>1?id+'：':'';
+   if(matches.some(r=>r.currency&&!sameCurrency(application,r))){
+    notes.push('流程 '+id+' 的付款币种与申请金额不一致，请核实美元标识');continue;
+   }
    const versions=[...new Map(matches.map(r=>[JSON.stringify(FLOW_FIELDS.map(h=>[norm(sourceText(r.values[h])),r.values[h]?.t==='e'||!!(r.values[h]?.f&&(r.values[h].v==null||r.values[h].v===''))])),r])).values()];
    if(versions.length!==1){
     notes.push(versions.length?'流程 '+id+' 的进度信息冲突，请核实 '+matches.slice(0,4).map(sourcePosition).join('；'):'OA流程表未找到 '+id+'，请核实编号或重新导出完整流程表（'+flow.name+' / '+flow.sheetName+'）');
@@ -1252,7 +1313,7 @@ function build(inputs,decisions={}){
    const address=X.utils.encode_cell({r,c:detailColumn}),source=negotiated.sheet[address];
    if(summaryInvalid(source)||mergedAt(r,detailColumn))notes.push(address+'谈判明细公式结果不可用或属于合并范围，付款日期与金额未提取');
    else if(str(source?.v)){
-    const parsed=FundsTotalValidation.parseDetailLines(str(source.v),month=>summaryYears.get(month)||new Set(),money,address);
+    const parsed=FundsTotalValidation.parseDetailLines(str(source.v),month=>summaryYears.get(month)||new Set(),money,address,target.record.currency);
     entries=parsed.entries;complete=parsed.complete;notes.push(...parsed.issues);
     for(const entry of entries)if(entry.validDate&&entry.day===null)notes.push(address+'第'+entry.line+'笔只有月份，缺少具体日，未自动补为某一天');
    }
@@ -1312,10 +1373,10 @@ function build(inputs,decisions={}){
   const prefix=[cell(kind==='是'?'谈判付款-谈判付款表':kind==='否'?'正常付款-谈判付款表':''),...values];
   return summaryPayments(target).map(group=>{
    const states=group.batches.map(summaryBatchStates),status=index=>states.length&&states.every(s=>s[index]==='是')?'是':states.length&&states.every(s=>s[index]==='否')?'否':'待核对';
-   return [...prefix,group.amountValid?amountCell(group.cents):empty(),dateListCell(group.stamp?[group.stamp]:[]),dateListCell([...new Set(group.batches.map(b=>b.stamp))]),cell(status(0)),cell(status(1))];
+   return [...prefix,group.amountValid?amountCell(group.cents,target.record.currency):empty(),dateListCell(group.stamp?[group.stamp]:[]),dateListCell([...new Set(group.batches.map(b=>b.stamp))]),cell(status(0)),cell(status(1))];
   });
  });
- return {negotiatedSummaryHeaders:[...NEGOTIATED_SUMMARY_HEADERS],negotiatedSummaryRows,totalValidation:FundsTotalValidation.build(negotiated,money),progressHeaders:[...PROGRESS_HEADERS],progressRows,progressEvidence,normalHeaders:[...NORMAL_HEADERS],normalRows,reviewHeaders:[...REVIEW_HEADERS],reviewRows,applicationComments,batchComments,applicationBatchMatches,manualBatchCells:[...manualBatchCells],highlights:{negotiatedCells:[...highlightedNegotiated],negotiatedPaidCells:[...highlightedPaid],normalRows:[...highlightedNormal]},negotiated:{sheetName:selected,headerRow:negotiated.headerRow,headerTopRow:negotiated.headerTopRow,headerBands,sourceRange:negotiated.range,batchLayout,batchPlans,batchYearAdjustments,headers:negHeaders,rows,updates,columnOrder,leadingColumns,managedColumns},issues,stats:{normalRows:normalRows.length,negotiatedRows:negotiated.records.length,ledgerRows:ledger.length,negotiatedLedgerRows,excludedNormalRows,unclassifiedLedgerRows:ledger.length-negotiatedLedgerRows-normalRows.length-excludedNormalRows,applications:applications.records.length,oaFlows:flows.size,oaConsistent,oaMatched,pending:issues.filter(i=>!i.resolved).length}};
+ return {negotiatedSummaryHeaders:[...NEGOTIATED_SUMMARY_HEADERS],negotiatedSummaryRows,totalValidation:FundsTotalValidation.build(negotiated,money),progressHeaders:[...PROGRESS_HEADERS],progressRows,progressEvidence,normalHeaders:[...NORMAL_HEADERS],normalRows,reviewHeaders:[...REVIEW_HEADERS],reviewRows,applicationComments,batchComments,applicationBatchMatches,manualBatchCells:[...manualBatchCells],highlights:{negotiatedCells:[...highlightedNegotiated],negotiatedPaidCells:[...highlightedPaid],normalRows:[...highlightedNormal]},negotiated:{sheetName:selected,headerRow:negotiated.headerRow,headerTopRow:negotiated.headerTopRow,headerBands,sourceRange:negotiated.range,batchLayout,batchPlans,batchYearAdjustments,headers:negHeaders,rows,updates,columnOrder,leadingColumns,managedColumns},issues,stats:{usdNormalRows:normal.filter(usd).length,usdNegotiatedRows:summaryTargets.filter(t=>usd(t.record)).length,normalRows:normalRows.length,negotiatedRows:negotiated.records.length,ledgerRows:ledger.length,negotiatedLedgerRows,excludedNormalRows,unclassifiedLedgerRows:ledger.length-negotiatedLedgerRows-normalRows.length-excludedNormalRows,applications:applications.records.length,oaFlows:flows.size,oaConsistent,oaMatched,pending:issues.filter(i=>!i.resolved).length}};
 }
-return {PEOPLE,PROGRESS_HEADERS,NEGOTIATED_SUMMARY_HEADERS,OUTPUT_SHEETS,TOTAL_VALIDATION_HEADERS,outputSheetPlan,PAYMENT_HEADERS,NORMAL_HEADERS,NORMAL_HIDDEN_HEADERS,ADDED_HEADERS,FLOW_FIELDS,DATE_FORMAT,negotiatedSheets,supplierDirectoryTable,build,money,formatReviewText,applicationClass,parsePaymentDate};
+return {USD_FORMAT,PEOPLE,PROGRESS_HEADERS,NEGOTIATED_SUMMARY_HEADERS,OUTPUT_SHEETS,TOTAL_VALIDATION_HEADERS,outputSheetPlan,PAYMENT_HEADERS,NORMAL_HEADERS,NORMAL_HIDDEN_HEADERS,ADDED_HEADERS,FLOW_FIELDS,DATE_FORMAT,negotiatedSheets,supplierDirectoryTable,build,money,formatReviewText,applicationClass,parsePaymentDate};
 });
