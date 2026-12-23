@@ -22,6 +22,7 @@ const slots = [
 const TABLE_FILE_ACCEPT = ".xlsx,.xls,.xlsm,.csv";
 const DETAIL_PAGE_SIZE = 20;
 const SUPPLIER_DELIVERY_DATE_FORMAT = 'yyyy"年"mm"月"dd"日"';
+const SINGAPORE_PURCHASE_ENTITY = "VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.";
 const SLOT_IDS = {
   category: "file-1",
   purchaseDivision: "file-2",
@@ -701,12 +702,12 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
     readTableRows(records.channels, "", false, true),
   ]);
   const channels = records.channels ? buildSalesChannelIndex(channelRows, records.channels) : null;
-  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId, channels);
+  const singaporeIndex = records.singapore ? buildSingaporeIndex(singaporeRows) : null;
+  if (usesRowEditor(categoryId)) return buildB2bRows(categoryRows, divisionRows, rosterRows, demandRows, categoryId, channels, singaporeIndex);
   const categoryIndex = buildCategoryIndex(categoryRows);
   const divisionIndex = buildPurchaseDivisionIndex(divisionRows);
   const minimumOrderIndex = buildMinimumOrderIndex(divisionRows);
   const rosterIndex = buildRosterIndex(rosterRows);
-  const singaporeIndex = records.singapore ? buildSingaporeIndex(singaporeRows) : null;
 
   const quantitySources = new Map();
   const detailRows = demandRows.flatMap(({ rows, source, totalRows = new Set() }) => {
@@ -796,7 +797,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
         buyer,
         applicant,
         supplierShortName,
-        supplierNames: uniqueSortedValues(supplierRows.map(item => item.supplierName || item.supplierShortName)),
+        supplierNames: supplierNamesForOrder(supplierRows),
         oaProcessNo,
         stockReason,
         purchaseEntity,
@@ -825,9 +826,8 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
     }).filter(Boolean);
   });
   detailRows.forEach(row => Object.assign(row, resolveSalesChannel(row.applicant, row.businessUnit, channels, edits.get(getSupplierRowId(row))?.channelChoice)));
-  const allocated = mergeDemandRowsByMaterial(detailRows, categoryId).map(row => ({
-    ...row, singaporeOrder: getSingaporeOrderStatus(row, singaporeIndex),
-  }));
+  const allocated = mergeDemandRowsByMaterial(detailRows, categoryId);
+  allocated.forEach(row => applySingaporeOrder(row, singaporeIndex));
   allocated.quantitySources = quantitySources;
   return allocated;
 }
@@ -877,7 +877,7 @@ function findEditorHeaderIndex(rows, electronic = false) {
     row.some(value => identities.has(normalizeDemandHeader(value))));
 }
 
-function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b", channels = null) {
+function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b", channels = null, singaporeIndex = null) {
   const electronic = categoryId === "electronic";
   const division = buildPurchaseDivisionIndex(divisionTables);
   const byCorrectMaterial = new Map();
@@ -896,7 +896,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       if (key && raw) pushMapArray(minimum, key, raw);
     }
   }
-  const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables), channels };
+  const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables), channels, singaporeIndex };
   const result = [];
   result.skippedRows = []; result.importNotes = [];
   result.quantitySources = new Map();
@@ -1045,6 +1045,8 @@ function refreshB2bRow(row) {
       row.defaultFields.push(key);
     }
   }
+  row.supplierNames = supplierNamesForOrder(candidates, overrides.supplierShortName);
+  applySingaporeOrder(row, lookup.singaporeIndex);
   if (row.channelContext && Object.hasOwn(overrides, "businessUnit")) {
     row.channelIssue = validSalesChannel(overrides.businessUnit) ? "" : "原人工填写已保留，但尚未明确销售渠道，请选择或补填。";
   }
@@ -1144,7 +1146,7 @@ function applySupplierEdit(rowId, key, value, render = true) {
 function applyB2bEdit(rowId, key, value, render = true) {
   if (!usesRowEditor() || B2B_READONLY.has(key) || !getEditorColumns().some(column => column.key === key)) return;
   const row = state.demandRows.find(item => item.rowId === rowId);
-  if (!row) return;
+  if (!row || isLockedPurchaseEntity(row, key)) return;
   const text = String(value ?? "").trim();
   if (row.overrides.bulkFilled) delete row.overrides.bulkFilled[key];
   Object.assign(row.overrides, key === "requiredReadyDate" ? { [key]: b2bDate(text) || text } : supplierEditValues(key, text));
@@ -1158,6 +1160,7 @@ function applyB2bBulk(values) {
   const electronic = state.activeCategory === "electronic";
   for (const row of state.demandRows) {
     for (const key of B2B_BULK_KEYS) {
+      if (isLockedPurchaseEntity(row, key)) continue;
       const text = String(values[key] ?? "").trim();
       if (!text) continue;
       // 电控订单可更新默认值和此前批量填写的值，逐行修改后不再联动。
@@ -1435,6 +1438,27 @@ function buildSingaporeIndex(tables) {
   }
   if (!foundHeader) throw new Error("新加坡公司明细：未找到“供应商名称”和“系列”表头，请检查后重新上传");
   return pairs;
+}
+
+function supplierNamesForOrder(candidates, editedName) {
+  if (editedName !== undefined) {
+    // 手改供应商后只使用当前选择对应的全称，不能沿用上一家供应商。
+    const key = normalizeLookupKey(editedName);
+    if (!key) return [];
+    candidates = candidates.filter(item => normalizeLookupKey(item.supplierShortName) === key || normalizeLookupKey(item.supplierName) === key);
+    if (!candidates.length) return [editedName];
+  }
+  return uniqueSortedValues(candidates.map(item => item.supplierName || item.supplierShortName));
+}
+
+function isLockedPurchaseEntity(row, key) {
+  return key === "purchaseEntity" && row.singaporeOrder === "是";
+}
+
+function applySingaporeOrder(row, index) {
+  row.singaporeOrder = getSingaporeOrderStatus(row, index);
+  // 仅覆盖当次结果，原始主体和人工草稿保留，名录变更或移除后可恢复。
+  if (row.singaporeOrder === "是") row.purchaseEntity = SINGAPORE_PURCHASE_ENTITY;
 }
 
 function getSingaporeOrderStatus(row, index) {
@@ -2117,6 +2141,7 @@ function renderDemandTableRow(row) {
     return `<tr>${getEditorColumns().map(column => {
       if (column.key === "businessUnit" && row.channelContext) return renderChannelCell(row);
       const value = escapeHtml(row[column.key] ?? "");
+      if (isLockedPurchaseEntity(row, column.key)) return `<td title="新加坡公司下单，采购主体已锁定">${value}</td>`;
       if (B2B_READONLY.has(column.key)) return `<td>${value}</td>`;
       const attrs = `class="b2b-cell-input" data-b2b-row="${escapeHtml(row.rowId)}" data-b2b-field="${column.key}" aria-label="${escapeHtml(row.materialCode || row.sourceRowNumber)} ${column.label}" aria-invalid="${invalid.has(column.key)}"`;
       if (column.key === "supplierDeliveryDate") return `<td>${renderSupplierDateInput(row[column.key], attrs)}</td>`;

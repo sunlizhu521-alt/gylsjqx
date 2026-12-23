@@ -50,6 +50,37 @@ async function start(app, records, category = 'electronic') {
 }
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 
+test('2B和电控的新加坡主体优先于默认、手填和批量值，切换物料或移除名录时恢复草稿', async () => {
+  const company = 'VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.';
+  for (const category of ['b2b', 'electronic']) {
+    const cache = storage(), app = loadApp(cache), records = fixtures(category);
+    records[0] = record('file-1', [['物料编码', '销售系列'], ['0001', '系列一'], ['0002', '系列二']], '商品');
+    await start(app, records, category);
+    app.run('applyB2bEdit(state.demandRows[0].rowId, "purchaseEntity", "原手填主体")');
+    const directory = record('file-5', [['供应商名称', '系列'], ['供应商甲', '系列一']], '新加坡');
+    await start(app, [...records, directory], category);
+    const first = () => app.run('state.demandRows[0]');
+    assert.equal(first().purchaseEntity, company);
+    assert.equal(first().overrides.purchaseEntity, '原手填主体');
+    assert.doesNotMatch(app.run('renderDemandTableRow(state.demandRows[0])'), /data-b2b-field="purchaseEntity"/);
+    app.run('applyB2bBulk({purchaseEntity:"批量主体"}); applyB2bEdit(state.demandRows[0].rowId, "purchaseEntity", "再次手填")');
+    assert.equal(first().purchaseEntity, company);
+    assert.equal(app.run('state.demandRows[1].purchaseEntity'), '批量主体');
+    app.run('applyB2bEdit(state.demandRows[0].rowId, "materialCode", "0002")');
+    assert.equal(first().purchaseEntity, '原手填主体');
+    app.run('applyB2bEdit(state.demandRows[0].rowId, "materialCode", "0001")');
+    assert.equal(first().purchaseEntity, company);
+    app.run('applyB2bEdit(state.demandRows[0].rowId, "supplierShortName", "供应商乙")');
+    assert.equal(first().purchaseEntity, '原手填主体');
+    app.run('applyB2bEdit(state.demandRows[0].rowId, "supplierShortName", "供应商甲")');
+    const restored = loadApp(cache);
+    await start(restored, [...records, directory], category);
+    assert.equal(restored.run('state.demandRows[0].purchaseEntity'), company);
+    await start(restored, records, category);
+    assert.equal(restored.run('state.demandRows[0].purchaseEntity'), '原手填主体');
+  }
+});
+
 function channelFixtures(category) {
   const records = fixtures(category);
   records[2] = record('file-3', [['姓名', '一级部门'], ['甲', '海外事业一部'], ['乙', '海外事业一部'], ['丙', '海外事业一部'], ['丁', '国内事业部']], '花名册');

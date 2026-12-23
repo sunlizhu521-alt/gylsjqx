@@ -48,8 +48,10 @@ function fileForSlot(slot, value) {
         return workbook.Sheets['数据'].B2.v;
       });
     }
+    const singaporeEntity = 'VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.';
+    const entities = () => page.locator('#detailTableBody tr td:nth-child(5)').allTextContents();
     const snapshot = () => page.evaluate(() => {
-      const withoutSingapore = ({ singaporeOrder, ...row }) => row;
+      const withoutSingapore = ({ singaporeOrder, purchaseEntity, ...row }) => row;
       return {
         rows: state.demandRows.map(withoutSingapore),
         filtered: state.filteredRows.map(withoutSingapore),
@@ -101,6 +103,7 @@ function fileForSlot(slot, value) {
     assert.deepEqual(await statuses(), ['是', '否', '否', '是'], 'supplier and series must match the same source row, not a cross product');
     assert.equal(await page.locator('.detail-table th').nth(1).innerText(), '是否新加坡公司下单');
     assert.deepEqual(await page.locator('#detailTableBody tr td:nth-child(2)').allTextContents(), ['是', '否']);
+    assert.deepEqual(await entities(), [singaporeEntity, '手填采购主体']);
     assert.deepEqual(await snapshot(), beforeSingapore, 'Singapore upload preserves quantities, manual entity, supplier dates and filters');
     if (process.env.QA_ARTIFACT_DIR) {
       await fs.mkdir(process.env.QA_ARTIFACT_DIR, { recursive: true });
@@ -116,7 +119,7 @@ function fileForSlot(slot, value) {
     const sheet = exported.Sheets['汇总'];
     assert.equal(sheet.B1.v, '是否新加坡公司下单');
     assert.deepEqual([sheet.B2.v, sheet.B3.v], ['是', '否']);
-    assert.equal(sheet.E2.v, '手填采购主体');
+    assert.deepEqual([sheet.E2.v, sheet.E3.v], [singaporeEntity, '手填采购主体']);
     const exportRows = X.utils.sheet_to_json(sheet, { header: 1, defval: '' });
     const column = label => exportRows[0].indexOf(label);
     assert.equal(X.SSF.format('yyyy-mm-dd', sheet.M2.v), '2026-12-09');
@@ -138,6 +141,7 @@ function fileForSlot(slot, value) {
     await upload(5, 222, 5);
     assert.equal(await savedSeries(), '系列乙');
     assert.deepEqual(await statuses(), ['否', '是', '是', '否']);
+    assert.deepEqual(await entities(), ['手填采购主体', singaporeEntity]);
     assert.deepEqual(await snapshot(), beforeSingapore, 'same-name replacement only updates Singapore matching');
     await failNextSave();
     await page.locator('[data-upload="file-5"]').setInputFiles(fileForSlot(5, 111));
@@ -162,6 +166,7 @@ function fileForSlot(slot, value) {
     await page.locator('[data-delete="file-5"]').click();
     await page.waitForFunction(() => document.querySelector('#uploadedCount').textContent === '4');
     assert.deepEqual(await statuses(), ['', '', '', '']);
+    assert.deepEqual(await entities(), ['手填采购主体', '手填采购主体']);
     assert.deepEqual(await snapshot(), beforeDelete, 'deletion clears only Singapore matching, not edits or selected rows');
     assert.equal(await page.locator('#appliedCount').innerText(), '4');
     await page.reload();

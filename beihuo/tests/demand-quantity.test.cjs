@@ -359,6 +359,9 @@ test('新加坡下单按供应商与系列成对匹配，空白及多供应商�
   assert.equal(status(['供应商乙'], 'Z12'), '否');
   assert.equal(status(['供应商丙'], 'Z12'), '否');
   assert.equal(status(['供应商甲', '供应商乙'], 'Z12'), '待核对');
+  context.row.purchaseEntity = '原采购主体';
+  run('applySingaporeOrder(row, singaporeIndex)');
+  assert.equal(context.row.purchaseEntity, '原采购主体');
   assert.equal(status(['供应商乙', '供应商丙'], 'Z12'), '否');
   assert.equal(status([], 'Z12'), '待核对');
   assert.equal(status(['供应商甲'], ''), '待核对');
@@ -395,33 +398,38 @@ test('新加坡文件内容异常时不替换原文件、不丢手填交期备�
   assert.match(elements.get('#libraryState').textContent, /新加坡公司明细未更新，原文件保留.*供应商名称或系列为空/);
 });
 
-test('新加坡判定读取分工全称和商品系列，合并及两种导出一致且不改采购主体', async () => {
+test('四类备货按分工全称和商品系列锁定新加坡主体，非匹配行保留原主体', async () => {
   const { context, run } = loadApp();
-  const record = (rows, sheetName) => {
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), sheetName);
-    const bytes = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-    return { name: `${sheetName}.xlsx`, file: { name: `${sheetName}.xlsx`, arrayBuffer: async () => bytes } };
-  };
+  const record = allocationRecord;
+  const entity = 'VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.';
   context.records = {
     category: record([['物料编码', '销售系列'], ['001', 'Z12'], ['002', 'AY03']], '商品'),
     purchaseDivision: record([['物料编码', '供应商简称', '采购下单人', '供应商名称'], ['001', '甲简称', '李奇', '供应商甲'], ['002', '甲简称', '徐英', '供应商甲']], '产品线明细'),
     demand: record([['物料编码', '数量', '采购主体', '流程号'], ['001', 2, '原采购主体', 'OA-1'], ['001', 0, '原采购主体', 'OA-1'], ['002', 3.5, '原采购主体', 'OA-2']], '需求'),
     singapore: record([['供应商名称', '系列'], ['供应商甲', 'Z12']], 'Dim-新加坡公司下单'),
   };
-  const rows = await run('buildDemandAllocationRows(records)');
-  assert.deepEqual(Array.from(rows, row => [row.materialCode, row.quantityNumber, row.singaporeOrder, row.purchaseEntity]), [['001', 2, '是', '原采购主体'], ['002', 3.5, '否', '原采购主体']]);
-  context.rows = rows;
-  run('state.demandRows = rows; state.purchaseEntityOverride = "手填主体"');
-  assert.deepEqual(Array.from(run('getFilteredDemandRows()'), row => [row.singaporeOrder, row.purchaseEntity]), [['是', '原采购主体'], ['否', '原采购主体']]);
-  for (const split of [false, true]) {
-    const { workbook } = run(`buildDetailWorkbook(getFilteredDemandRows(), ${split})`);
-    const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
-    const data = reopened.SheetNames.flatMap(name => XLSX.utils.sheet_to_json(reopened.Sheets[name], { header: 1 }).slice(1));
-    assert.deepEqual(data.map(row => [row[6], row[4], row[1]]), [['001', '原采购主体', '是'], ['002', '原采购主体', '否']]);
+  for (const category of ['regular', 'parts', 'b2b', 'electronic']) {
+    context.category = category;
+    const editor = run('state.activeCategory = category; usesRowEditor()');
+    const rows = await run('buildDemandAllocationRows(records, category)');
+    const expected = [['001', 2, '是', entity], ...(editor ? [['001', 0, '是', entity]] : []), ['002', 3.5, '否', '原采购主体']];
+    const values = list => Array.from(list, row => [row.materialCode, row.quantityNumber, row.singaporeOrder, row.purchaseEntity]);
+    assert.deepEqual(values(rows), expected, category);
+    context.rows = rows;
+    run('state.demandRows = rows; state.purchaseEntityOverride = "手填主体"');
+    assert.deepEqual(values(run('getFilteredDemandRows()')), expected);
+    for (const combined of [false, true]) {
+      const { workbook } = run(`buildDetailWorkbook(getFilteredDemandRows(), ${combined}, usesRowEditor() ? getEditorColumns() : undefined)`);
+      const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+      const [headers,...data] = XLSX.utils.sheet_to_json(reopened.Sheets[reopened.SheetNames[0]], { header: 1 });
+      const columns = ['正确物料编码', '数量', '采购主体'].map(label => headers.indexOf(label));
+      assert.deepEqual(data.map(row => columns.map(c => row[c])), expected.map(([code, qty, , company]) => [code, qty, company]));
+      if (!editor) assert.deepEqual(data.map(row => row[1]), ['是', '否']);
+    }
   }
   context.records.singapore = null;
-  assert.deepEqual(Array.from(await run('buildDemandAllocationRows(records)'), row => row.singaporeOrder), ['', '']);
+  assert.deepEqual(Array.from(await run('buildDemandAllocationRows(records)'), row => [row.singaporeOrder, row.purchaseEntity]),
+    [['', '原采购主体'], ['', '原采购主体']]);
 });
 
 test('preview and export table headers, rendered values and exported cells follow the requested order', async () => {

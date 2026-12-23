@@ -107,7 +107,7 @@
           <div class="purchase-entity-field" id="regularPurchaseEntityField">
             <label for="purchaseEntityInput">采购主体（仅补充明细空白）</label>
             <input id="purchaseEntityInput" type="text" placeholder="例如：浙江迈德斯特医疗器械科技有限公司" aria-describedby="purchaseEntityHint" />
-            <small id="purchaseEntityHint">以备货需求明细中的采购主体为准；仅在明细为空时使用手填值。</small>
+            <small id="purchaseEntityHint">新加坡公司下单的采购主体已锁定。其他明细优先使用原表主体，空白时使用手填值。</small>
           </div>
           <div class="b2b-bulk-fields" id="b2bBulkFields" aria-label="2B订单批量补充空白" hidden>
             <label for="b2bBulkBusinessUnit">事业部<input id="b2bBulkBusinessUnit" type="text" data-b2b-bulk="businessUnit" /></label>
@@ -198,10 +198,10 @@
               </thead>
               <tbody>
                 <tr><td>采购单订单下单人</td><td>Dim-采购部分工明细</td><td>采购单订单下单人</td><td>按备货OA原编码定位分工记录，优先使用采购组匹配的分工；多个结果用“、”合并。</td></tr>
-                <tr><td>是否新加坡公司下单</td><td>新加坡公司明细</td><td>供应商名称＋系列</td><td>供应商名称及销售系列同时匹配显示“是”，未匹配显示“否”；未上传明细时留空，缺少字段或多个供应商结果不一致时显示“待核对”。不改变采购主体。</td></tr>
+                <tr><td>是否新加坡公司下单</td><td>新加坡公司明细</td><td>供应商名称＋系列</td><td>供应商名称及销售系列同时匹配显示“是”，未匹配显示“否”。未上传明细时留空，缺少字段或多个供应商结果不一致时显示“待核对”。</td></tr>
                 <tr><td>事业部</td><td>花名册、销售渠道表</td><td>姓名、一级部门；事业部、销售分渠道、运营</td><td>申请人匹配花名册姓名取得一级部门；海外事业一部再按申请人匹配渠道表运营，唯一渠道自动填入。多渠道或未匹配时逐笔选择或补填；未确认保留海外事业一部，不任选渠道。未上传渠道表时沿用一级部门。</td></tr>
                 <tr><td>申请人</td><td>备货需求表</td><td>创建人 / 申请人 / OA申请人 / 流程申请人</td><td>直接读取匹配到的申请人字段。</td></tr>
-                <tr><td>采购主体</td><td>备货需求表</td><td>采购主体 / 采购公司 / 采购组织等</td><td>优先读取备货需求明细中的采购主体；明细为空时才使用手填值。</td></tr>
+                <tr><td>采购主体</td><td>新加坡公司明细、备货需求表</td><td>采购主体 / 采购公司 / 采购组织等</td><td>新加坡公司下单为“是”时，采购主体固定为“VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.”。其他记录优先使用原表主体，空白时才使用手填值。</td></tr>
                 <tr><td>供应商简称</td><td>Dim-采购部分工明细</td><td>供应商简称</td><td>取备货OA原编码对应的分工记录；不混入正确编码下其他原编码的供应商。多个供应商用“、”合并。</td></tr>
                 <tr><td>正确物料编码</td><td>Dim-采购部分工明细 / 产品线明细</td><td>备货OA物料编码 → 正确物料编码</td><td>按备货需求原编码定位后取正确编码，用于匹配商品分类和合并数量。需求表同名列不作为来源；分工映射缺失、为空或冲突时留空并提示核对。</td></tr>
                 <tr><td>备货OA的物料编码（仅合并工作簿）</td><td>备货需求表</td><td>备货OA物料编码；旧表取原物料编码</td><td>放在采购单订单号后，仅用于对照。同一事业部、同一正确编码对应多个原编码时，去重后用“、”连接。</td></tr>
@@ -227,6 +227,7 @@
           <div class="panel-heading"><h2 id="b2bFieldSourceTitle">2B订单字段来源与编辑规则</h2></div>
           <p class="field-source-note">按表头读取需求明细，排除空行、合计行及无数量列的配件说明。相同物料逐行保留，不合并数量或交期。</p>
           <ul class="b2b-source-rules">
+            <li>供应商名称和销售系列同时匹配新加坡公司明细时，采购主体固定为 VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.，逐行编辑和批量填充均无法覆盖。</li>
             <li>2B订单支持装箱明细，按“数量（个）”逐行读取，同箱物料分开保留。文件名为“运营＋客户＋MDST-GYLTB及11位数字”时，自动补齐空白的申请人和备货号。数量为空时，请在明细中补填后下载。</li>
             <li>事业部优先用申请人匹配花名册的一级部门，未匹配时保留原表事业部。两者均为空时，电控部门订单默认填“电控生产部”，2B订单留空。人工修改的事业部继续保留。</li>
             <li>四类共用销售渠道表；海外事业一部按申请人匹配“运营”，把明确的销售分渠道填入事业部列。多渠道或未匹配时逐笔确认；替换渠道表后重新匹配，旧渠道选择不自动套用，其他手填内容保留。</li>

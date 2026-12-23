@@ -95,7 +95,13 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
   assert.equal(await page.locator('[data-b2b-field="supplierRemarks"]').first().inputValue(),'b2b备注');
   const beforeSingapore=await snapshot();await upload('file-5',shared['file-5']);
   await page.waitForFunction(()=>!state.loading&&!state.dirty&&!libraryPending);assert.deepEqual(await snapshot(),beforeSingapore);
-  for(const category of ['parts','regular']){await choose(category);await page.waitForFunction(()=>state.demandRows.length&&state.demandRows.every(r=>r.singaporeOrder==='是'));}
+  const singaporeEntity='VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.';
+  for(const category of ['b2b','electronic','parts','regular']){
+    await choose(category);
+    await page.waitForFunction(()=>!state.loading&&!state.dirty&&state.demandRows.length&&state.demandRows.every(r=>r.singaporeOrder==='是'));
+    assert(await page.evaluate(company=>state.filteredRows.every(row=>row.purchaseEntity===company),singaporeEntity));
+    assert.equal(await page.locator('[data-b2b-field="purchaseEntity"]').count(),0);
+  }
   await upload('file-2',division('新采购'));await page.waitForFunction(()=>state.demandRows.every(r=>r.buyer.startsWith('新采购')));
   for(const category of ['b2b','electronic','parts']){await choose(category);await page.waitForFunction(()=>state.demandRows.length&&state.demandRows.every(r=>r.buyer.startsWith('新采购')));}
 
@@ -108,6 +114,7 @@ const sum=(quantity,count)=>count*quantity+count*(count-1)/2;
   const workbook=X.read(combined.bytes,{cellNF:true,cellStyles:true});assert.deepEqual(workbook.SheetNames,['汇总']);
   for(const sheet of Object.values(workbook.Sheets))assert.equal(sheet['!autofilter']?.ref,sheet['!ref']);
   assert.deepEqual(X.utils.sheet_to_json(workbook.Sheets.汇总,{header:1}).slice(1).map(r=>r[8]),[100,101]);
+  assert.deepEqual([workbook.Sheets.汇总.D2.v,workbook.Sheets.汇总.D3.v],[singaporeEntity,singaporeEntity]);
   const zipped=await download('#downloadDetailButton');assert.equal(zipped.name,'2026-11-30-b2b-2B订单+张三&李四.zip');
   const zipNames=await page.evaluate(async bytes=>Object.keys((await JSZip.loadAsync(new Uint8Array(bytes))).files),[...zipped.bytes]);
   assert.deepEqual(zipNames,['2026-11-30-b2b-2B订单+张三-1-新采购甲.xlsx','2026-11-30-b2b-2B订单+李四-2-新采购乙.xlsx']);
