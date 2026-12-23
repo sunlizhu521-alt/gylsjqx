@@ -418,13 +418,21 @@ test('四类备货按分工全称和商品系列锁定新加坡主体，非匹�
     context.rows = rows;
     run('state.demandRows = rows; state.purchaseEntityOverride = "手填主体"');
     assert.deepEqual(values(run('getFilteredDemandRows()')), expected);
+    const firstColumns = ['采购单订单下单人', '是否新加坡公司下单', '事业部'];
+    assert.deepEqual(Array.from(run('getPreviewColumns().slice(0, 3)'), c => c.label), firstColumns);
+    if (editor) {
+      assert.match(run('renderDemandTableRow(rows[0])'), /^<tr><td>.*?<\/td><td>是<\/td>/);
+      run('applyB2bEdit(rows[0].rowId, "singaporeOrder", "否", false)');
+      assert.equal(rows[0].overrides.singaporeOrder, undefined);
+    }
     for (const combined of [false, true]) {
       const { workbook } = run(`buildDetailWorkbook(getFilteredDemandRows(), ${combined}, usesRowEditor() ? getEditorColumns() : undefined)`);
       const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
       const [headers,...data] = XLSX.utils.sheet_to_json(reopened.Sheets[reopened.SheetNames[0]], { header: 1 });
       const columns = ['正确物料编码', '数量', '采购主体'].map(label => headers.indexOf(label));
       assert.deepEqual(data.map(row => columns.map(c => row[c])), expected.map(([code, qty, , company]) => [code, qty, company]));
-      if (!editor) assert.deepEqual(data.map(row => row[1]), ['是', '否']);
+      assert.deepEqual(headers.slice(0, 3), firstColumns);
+      assert.deepEqual(data.map(row => row[1]), expected.map(row => row[2]));
     }
   }
   context.records.singapore = null;

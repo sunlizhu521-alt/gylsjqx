@@ -281,9 +281,9 @@ test('电控多选逐文件读取BOM和普通表，分别取文件名备货号�
   const { workbook } = restored.run('buildDetailWorkbook(state.filteredRows,true,ELECTRONIC_COLUMNS)');
   const sheet = X.read(X.write(workbook, { type:'buffer',bookType:'xlsx' }), {cellNF:true}).Sheets['汇总'];
   const preview = plain(restored.run('state.filteredRows.map(r=>[r.oaProcessNo,r.purchaseOrderNo,r.quantityNumber])'));
-  assert.deepEqual([2,3,4,5].map(r=>[sheet['L'+r].v,sheet['P'+r].v,sheet['J'+r].v]), preview);
-  for (const r of [2,3,4,5]) assert.equal(sheet['B'+r].v, sheet['L'+r].v === '表内编号' ? '指定部门' : '电控生产部');
-  assert.equal(sheet.J3.z,'0');
+  assert.deepEqual([2,3,4,5].map(r=>[sheet['M'+r].v,sheet['Q'+r].v,sheet['K'+r].v]), preview);
+  for (const r of [2,3,4,5]) assert.equal(sheet['C'+r].v, sheet['M'+r].v === '表内编号' ? '指定部门' : '电控生产部');
+  assert.equal(sheet.K3.z,'0');
 });
 
 test('电控旧缓存自动补齐多个简称，手动简称保留，其他类别不变', async () => {

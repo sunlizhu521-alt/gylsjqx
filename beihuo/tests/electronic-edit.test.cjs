@@ -114,12 +114,13 @@ test('电控按表头读取采购订单号，保留前导零，不混用 OA 备�
   assert.equal(second.supplierRemarks,'第一批');
 });
 
-test('电控预览顺序不变，两种导出均为22列，交期后仅一列采购单订单号，保留手填文本及空白',async()=>{
+test('电控预览和两种导出均为23列，第二列为是否新加坡公司下单，交期后仅一列采购单订单号，保留手填文本及空白',async()=>{
   const app=loadApp();app.context.rows=await build(app,fixtures([[1,'0001','甲','14.8V',1.2345,'pcs'],[2,'0002','乙','M2.5*5',0,'个']]));
   app.run('state.demandRows=rows;applyB2bEdit(rows[0].rowId,"supplierDeliveryDate","2026-12-20")');
   app.run('applyB2bEdit(rows[0].rowId,"supplierRemarks","分两次送");applyB2bEdit(rows[0].rowId,"purchaseOrderNo","000123")');
   const preview=Array.from(app.run('getPreviewColumns()'),c=>c.label);
-  assert.deepEqual(preview.slice(14,18),['供应商反馈交期','供应商备注','采购订单号','要求货好时间']);
+  assert.equal(preview[1],'是否新加坡公司下单');
+  assert.deepEqual(preview.slice(15,19),['供应商反馈交期','供应商备注','采购订单号','要求货好时间']);
   assert.equal(preview.filter(h=>h==='采购订单号').length,1);
   assert.match(app.run('renderDemandTableRow(rows[0])'),/data-b2b-field="purchaseOrderNo"[^>]*value="000123"/);
   for(const split of [false,true]){
@@ -128,24 +129,24 @@ test('电控预览顺序不变，两种导出均为22列，交期后仅一列采
     assert.equal(book.SheetNames.length,1);
     for(const [index,name] of book.SheetNames.entries()){
       const sheet=book.Sheets[name],data=X.utils.sheet_to_json(sheet,{header:1,defval:''});
-      assert.equal(data[0].length,22);assert.equal(data[0][8],'规格型号');assert.equal(data[0][10],'单位');
-      assert.deepEqual(data[0],[...preview.slice(0,15),'采购单订单号','供应商备注',...preview.slice(17)]);
-      assert.equal(sheet['!autofilter'].ref,`A1:V${data.length}`);
-      assert.equal(sheetShapes[index].electronic,true);assert.equal(sheetShapes[index].columnCount,22);
-      assert.deepEqual(Array.from(sheetShapes[index].columns.slice(14,17),c=>c.key),['supplierDeliveryDate','purchaseOrderNo','supplierRemarks']);
+      assert.equal(data[0].length,23);assert.equal(data[0][9],'规格型号');assert.equal(data[0][11],'单位');
+      assert.deepEqual(data[0],[...preview.slice(0,16),'采购单订单号','供应商备注',...preview.slice(18)]);
+      assert.equal(sheet['!autofilter'].ref,`A1:W${data.length}`);
+      assert.equal(sheetShapes[index].electronic,true);assert.equal(sheetShapes[index].columnCount,23);
+      assert.deepEqual(Array.from(sheetShapes[index].columns.slice(15,18),c=>c.key),['supplierDeliveryDate','purchaseOrderNo','supplierRemarks']);
       for(let r=2;r<=data.length;r++){
-        assert.equal(sheet[`F${r}`].t,'s');assert.equal(sheet[`J${r}`].z,'0');
-        assert.equal(sheet[`Q${r}`].v,r===2?'分两次送':'');
-        assert.equal(sheet[`P${r}`].v,r===2?'000123':'');assert.equal(sheet[`P${r}`].t,'s');assert.equal(sheet[`P${r}`].z,'@');
-        assert.equal(sheet[`P${r}`].f,undefined);
-        assert.equal(sheet[`S${r}`].t,'n');assert.equal(sheet[`S${r}`].z,'0.00');
-        if(sheet[`F${r}`].v==='0001'){
-          assert.equal(sheet[`I${r}`].v,'14.8V');assert.equal(sheet[`K${r}`].v,'pcs');
-          assert.equal(sheet[`J${r}`].v,1.2345);assert.equal(sheet[`T${r}`].v,30);assert.equal(sheet[`T${r}`].z,'0.00');
-          assert.equal(X.SSF.format('yyyy-mm-dd',sheet[`O${r}`].v),'2026-12-20');assert.equal(sheet[`O${r}`].t,'n');assert.equal(sheet[`O${r}`].f,undefined);
+        assert.equal(sheet[`G${r}`].t,'s');assert.equal(sheet[`K${r}`].z,'0');
+        assert.equal(sheet[`R${r}`].v,r===2?'分两次送':'');
+        assert.equal(sheet[`Q${r}`].v,r===2?'000123':'');assert.equal(sheet[`Q${r}`].t,'s');assert.equal(sheet[`Q${r}`].z,'@');
+        assert.equal(sheet[`Q${r}`].f,undefined);
+        assert.equal(sheet[`T${r}`].t,'n');assert.equal(sheet[`T${r}`].z,'0.00');
+        if(sheet[`G${r}`].v==='0001'){
+          assert.equal(sheet[`J${r}`].v,'14.8V');assert.equal(sheet[`L${r}`].v,'pcs');
+          assert.equal(sheet[`K${r}`].v,1.2345);assert.equal(sheet[`U${r}`].v,30);assert.equal(sheet[`U${r}`].z,'0.00');
+          assert.equal(X.SSF.format('yyyy-mm-dd',sheet[`P${r}`].v),'2026-12-20');assert.equal(sheet[`P${r}`].t,'n');assert.equal(sheet[`P${r}`].f,undefined);
         }else{
-          assert.equal(sheet[`J${r}`].v,0);assert.equal(sheet[`T${r}`].v,'20天');
-          assert(sheet[`O${r}`].f.includes(`N${r}`));assert(!sheet[`O${r}`].f.includes('!'));
+          assert.equal(sheet[`K${r}`].v,0);assert.equal(sheet[`U${r}`].v,'20天');
+          assert(sheet[`P${r}`].f.includes(`O${r}`));assert(!sheet[`P${r}`].f.includes('!'));
         }
       }
     }

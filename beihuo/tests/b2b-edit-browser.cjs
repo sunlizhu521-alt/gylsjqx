@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const X = require('../../vendor/xlsx.full.min.js');
 const MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const HEADERS = ['采购单订单下单人','事业部','申请人','采购主体','供应商简称','正确物料编码','SKU','名称','数量','0A备货号','采购分工明细是否存在','交付天数','供应商反馈交期','供应商备注','要求货好时间','起订量','生产周期','起订量是否满足','备注信息'];
-const DOWNLOAD_HEADERS = [...HEADERS.slice(0,13), '采购单订单号', ...HEADERS.slice(13)];
+const HEADERS = ['采购单订单下单人','是否新加坡公司下单','事业部','申请人','采购主体','供应商简称','正确物料编码','SKU','名称','数量','0A备货号','采购分工明细是否存在','交付天数','供应商反馈交期','供应商备注','要求货好时间','起订量','生产周期','起订量是否满足','备注信息'];
+const DOWNLOAD_HEADERS = [...HEADERS.slice(0,14), '采购单订单号', ...HEADERS.slice(14)];
 function file(name, rows, sheet = '数据', extra = {}) {
   const book = X.utils.book_new();
   X.utils.book_append_sheet(book, X.utils.aoa_to_sheet(rows), sheet);
@@ -149,17 +149,17 @@ const demand = (name, count = 43) => file(name, [
     const exported = X.utils.sheet_to_json(book.Sheets.汇总, { header: 1 });
     assert.deepEqual(exported[0], DOWNLOAD_HEADERS);
     assert.equal(exported.length, 44);
-    assert.equal(exported.slice(1).reduce((sum, row) => sum + row[8], 0), 289.5);
+    assert.equal(exported.slice(1).reduce((sum, row) => sum + row[9], 0), 289.5);
     for (const sheet of Object.values(book.Sheets)) {
       assert.deepEqual(X.utils.sheet_to_json(sheet, { header: 1 })[0], DOWNLOAD_HEADERS);
       assert.equal(sheet['!autofilter'].ref, sheet['!ref']);
-      assert.equal(sheet.F2.t, 's');
-      assert.equal(sheet.I2.t, 'n');
+      assert.equal(sheet.G2.t, 's');
+      assert.equal(sheet.J2.t, 'n');
     }
-    const manual = exported.findIndex(row => row[0] === '手工采购人' && row[7] === '手工名称');
+    const manual = exported.findIndex(row => row[0] === '手工采购人' && row[8] === '手工名称');
     assert(manual > 0);
-    assert.equal(book.Sheets.汇总['I'+(manual + 1)].v, 8.5);
-    assert.equal(book.Sheets.汇总['I'+(manual + 1)].w, '9');
+    assert.equal(book.Sheets.汇总['J'+(manual + 1)].v, 8.5);
+    assert.equal(book.Sheets.汇总['J'+(manual + 1)].w, '9');
     const deliveryCol = DOWNLOAD_HEADERS.indexOf('供应商反馈交期'), noteCol = DOWNLOAD_HEADERS.indexOf('供应商备注');
     const dateCell = book.Sheets.汇总[X.utils.encode_cell({ r: manual, c: deliveryCol })];
     assert.equal(X.SSF.format('yyyy-mm-dd', dateCell.v), '2026-12-03');
@@ -197,6 +197,6 @@ const demand = (name, count = 43) => file(name, [
     assert.equal(await page.evaluate(() => state.demandRows.find(row => row.sourceRowNumber === 3).quantityNumber), 4);
     assert.equal(await page.locator('#materialCodeWarnings').isVisible(), true);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ status: 'PASS', target, sourceRows: 43, originalQuantity: 284, footerExcluded: true, previewColumns: 19, downloadColumns: 20, editsAndReLookup: true, manualPreservation: true, bulkAcrossPages: true, filtersAndTabs: true, invalidValuesBlock: true, combinedAndZip: true, sourceReplacement: true, errors }));
+    console.log(JSON.stringify({ status: 'PASS', target, sourceRows: 43, originalQuantity: 284, footerExcluded: true, previewColumns: 20, downloadColumns: 21, editsAndReLookup: true, manualPreservation: true, bulkAcrossPages: true, filtersAndTabs: true, invalidValuesBlock: true, combinedAndZip: true, sourceReplacement: true, errors }));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

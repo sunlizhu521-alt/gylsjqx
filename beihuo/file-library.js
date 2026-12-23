@@ -72,13 +72,13 @@ function withPurchaseOrderAfterDelivery(columns) {
 const EXPORT_COLUMNS = withPurchaseOrderAfterDelivery(DETAIL_COLUMNS.filter(column => column.key !== "materialCodeValid"));
 const COMBINED_EXPORT_COLUMNS = EXPORT_COLUMNS.flatMap(column => column.key === "purchaseOrderNo"
   ? [column, { key: "oaMaterialCode", label: "备货OA的物料编码" }] : [column]);
-const B2B_COLUMNS = DETAIL_COLUMNS.filter(column => !["singaporeOrder", "purchaseOrderNo"].includes(column.key))
+const B2B_COLUMNS = DETAIL_COLUMNS.filter(column => column.key !== "purchaseOrderNo")
   .map(column => ({ ...column, label: ({ materialName: "名称", oaProcessNo: "0A备货号", stockReason: "备注信息" })[column.key] || column.label }));
 const ELECTRONIC_COLUMNS = B2B_COLUMNS.flatMap(column => column.key === "materialName"
   ? [column, { key: "specification", label: "规格型号" }]
   : column.key === "quantity" ? [column, { key: "unit", label: "单位" }]
   : column.key === "supplierRemarks" ? [column, { key: "purchaseOrderNo", label: "采购订单号" }] : [column]);
-const B2B_READONLY = new Set(["materialCodeValid", "minimumOrderStatus"]);
+const B2B_READONLY = new Set(["singaporeOrder", "materialCodeValid", "minimumOrderStatus"]);
 const B2B_BULK_KEYS = ["businessUnit", "applicant", "purchaseEntity", "oaProcessNo", "requiredReadyDate"];
 const ELECTRONIC_DEFAULTS = {
   businessUnit: "电控生产部",

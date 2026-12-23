@@ -67,7 +67,7 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
           assert(!String(row[date]).includes('、'));
           assert.equal(sheet[X.utils.encode_cell({ r: i + 1, c: qty })].z, '0');
           const daysCol = headers.indexOf('交付天数'), feedbackCol = headers.indexOf('供应商反馈交期');
-          assert.equal(X.utils.encode_col(daysCol), category === 'electronic' ? 'N' : 'L');
+          assert.equal(X.utils.encode_col(daysCol), { regular: 'L', parts: 'L', b2b: 'M', electronic: 'O' }[category]);
           const feedback = sheet[X.utils.encode_cell({ r: i + 1, c: feedbackCol })];
           assert.equal(feedback.z, 'yyyy"年"mm"月"dd"日"');
           if (row[buyer] === '采购乙') {
