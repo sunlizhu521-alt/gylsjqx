@@ -96,6 +96,16 @@ test('2B 装箱明细从 B5 读表头，按文件名补申请人和备货号，�
   assert.deepEqual([rows[2].sku, rows[2].materialCodeValid, rows[2].buyer, rows[2].materialCode], ['DIM-2', '否', '', '']);
   assert.equal(validation(app).length, 1);
   assert.match(validation(app)[0].message, /装箱明细 第 8 行/);
+  app.context.window.JSZip = {};
+  app.context.writeStyledDetailWorkbook = async book => { app.context.review = book.Sheets.待核对; };
+  app.run('state.filters.get("materialCodeValid").add("是"); state.filteredRows = getFilteredDemandRows(); updateDemandMetrics()');
+  const button = app.elements.get('#downloadReviewButton');
+  assert.equal(button.textContent, '导出本类全部待核对（1）');
+  assert.equal(button.disabled, false);
+  await app.run('downloadReviewWorkbook()');
+  const review = XLSX.utils.sheet_to_json(app.context.review, { header: 1, defval: '' });
+  assert.deepEqual(review[1], [oa, '申请甲', '0202', 'DIM-2', '维度名称二', '']);
+  app.run('state.filters.get("materialCodeValid").clear()');
   edit(app, 2, 'quantity', '3');
   assert.equal(validation(app).length, 0);
   const { workbook } = app.run('buildDetailWorkbook(getFilteredDemandRows(), true, B2B_COLUMNS)');

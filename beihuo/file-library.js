@@ -1850,6 +1850,12 @@ function getFilteredDemandRows() {
   });
 }
 
+function getReviewRows() {
+  // 2B 分工未匹配时明细显示“否”，核对清单仍要包含这些原始物料。
+  return state.demandRows.filter(row => row.materialCodeValid === "待核对"
+    || (state.activeCategory === "b2b" && row.materialCodeValid === "否"));
+}
+
 function updateDemandMetrics() {
   renderDemandQuantityCheck();
   const quantityValues = state.filteredRows.map((row) => row.quantityNumber).filter(Number.isFinite);
@@ -1864,7 +1870,7 @@ function updateDemandMetrics() {
   if (els.downloadDetailButton) els.downloadDetailButton.disabled = disabled;
   if (els.downloadBuyerWorkbookButton) els.downloadBuyerWorkbookButton.disabled = disabled;
   if (els.downloadReviewButton) {
-    const count = state.demandRows.filter(row => row.materialCodeValid === "待核对").length;
+    const count = getReviewRows().length;
     els.downloadReviewButton.textContent = `导出本类全部待核对（${count}）`;
     els.downloadReviewButton.disabled = state.dirty || state.loading || state.exporting || libraryPending > 0 || !count || !window.XLSX || !window.JSZip;
   }
@@ -2143,7 +2149,7 @@ async function downloadReviewWorkbook() {
   }
   // Review export includes every unresolved mapping in this category, even when
   // allocation validation or the current filters prevent a normal export.
-  const rows = state.demandRows.filter(row => row.materialCodeValid === "待核对").map(row => ({
+  const rows = getReviewRows().map(row => ({
     ...row,
     sku: row.sku || row.sourceSku || "",
     materialName: row.materialName || row.sourceMaterialName || "",
