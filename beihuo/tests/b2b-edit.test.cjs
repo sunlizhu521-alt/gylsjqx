@@ -74,6 +74,57 @@ function edit(app, rowIndex, field, value) {
 function effective(app) { return app.run('getEffectiveDemandRows()'); }
 function validation(app) { return app.run('b2bValidationIssues()'); }
 
+test('2B 装箱明细从 B5 读表头，按文件名补申请人和备货号，合装逐行保留', async () => {
+  const records = fixture();
+  const oa = 'MDST-GYLTB20261221001';
+  records.demand = record({ 装箱明细: [
+    [], [null, '装箱清单', '测试', '客户', '说明', '总箱数', 7],
+    [null, '装箱明细', '单装箱数', 6, '', '合装箱数', 1], [],
+    [null, '箱号', '物料编码', '型号', '产品名称及规格', '数量（个）', '装箱方式'],
+    [null, '第 1 箱', '0001', '型号甲', '产品甲', { t: 'n', v: 1.25, z: '0' }, '一件一箱'],
+    [null, '第 7 箱', '0003', '型号乙', '产品乙', 0, '小件合装'],
+    [null, '第 7 箱', '0202', '型号丙', '产品丙', null, '合装，数量待确认'],
+    [null, '合计', '', '', '', { t: 'n', f: 'SUM(F6:F8)', v: 1.25 }],
+  ] }, `申请甲+客户甲+${oa}.xlsx`);
+  const app = await prepared(records);
+  const rows = effective(app);
+  assert.deepEqual(Array.from(rows, r => r.sourceRowNumber), [6, 7, 8]);
+  assert(rows.every(r => r.applicant === '申请甲' && r.businessUnit === '海外事业一部' && r.oaProcessNo === oa));
+  assert.deepEqual(Array.from(rows, r => r.quantityNumber), [1.25, 0, NaN]);
+  assert.equal(rows[1].materialName, '产品乙');
+  assert.equal(rows[1].sku, '', '型号不能当 SKU');
+  assert.deepEqual([rows[2].sku, rows[2].materialCodeValid, rows[2].buyer, rows[2].materialCode], ['DIM-2', '否', '', '']);
+  assert.equal(validation(app).length, 1);
+  assert.match(validation(app)[0].message, /装箱明细 第 8 行/);
+  edit(app, 2, 'quantity', '3');
+  assert.equal(validation(app).length, 0);
+  const { workbook } = app.run('buildDetailWorkbook(getFilteredDemandRows(), true, B2B_COLUMNS)');
+  const saved = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+  const data = XLSX.utils.sheet_to_json(saved.Sheets.汇总, { header: 1 }).slice(1);
+  assert.equal(data.length, 3);
+  assert(data.every(row => row[2] === '申请甲' && row[9] === oa));
+  assert.equal(data.reduce((n, row) => n + row[8], 0), 4.25);
+});
+
+test('2B 运营和备货号分别补空，保留明细和手填值，不从多个编号中猜测', async () => {
+  const records = fixture(), oa = 'MDST-GYLTB20261221002';
+  const table = { 明细: [
+    ['物料编码', '数量(个)', '运营', 'OA备货号'],
+    ['0001', 1, '申请乙', ''], ['0002', 2, '', '原编号'],
+  ] };
+  records.demand = record(table, `申请甲 ＋ 测试客户 ＋ ${oa} (1).xlsx`);
+  const app = await prepared(records);
+  assert.deepEqual(Array.from(effective(app), r => [r.applicant, r.oaProcessNo]), [['申请乙', oa], ['申请甲', '原编号']]);
+  edit(app, 0, 'oaProcessNo', '手填编号');
+  edit(app, 1, 'applicant', '手填运营');
+  app.run('applyB2bBulk({applicant:"批量", oaProcessNo:"批量"})');
+  assert.deepEqual(Array.from(effective(app), r => [r.applicant, r.oaProcessNo]), [['申请乙', '手填编号'], ['手填运营', '原编号']]);
+  records.demand = record(table, `申请甲+客户甲+${oa}+MDST-GYLTB20261221003.xlsx`);
+  const other = await prepared(records);
+  assert.equal(effective(other)[0].oaProcessNo, '');
+  assert.equal(effective(other)[1].applicant, '');
+});
+
 test('2B reads source rows once, excludes numeric total and quantity-free auxiliary sheet', async () => {
   const records = fixture();
   const detail = [SAMPLE_HEADER,

@@ -690,7 +690,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
     readTableRows(records.category, "Dim-YL医疗器械商品分类"),
     readTableRows(records.purchaseDivision, "产品线明细", true, true, usesRowEditor(categoryId)),
     readTableRows(records.roster),
-    readTableRows(records.demand, "", false, true, categoryId === "electronic" ? "electronic" : categoryId === "b2b" ? true : "supplierDates"),
+    readTableRows(records.demand, "", false, true, usesRowEditor(categoryId) ? categoryId : "supplierDates"),
     readTableRows(records.singapore, "Dim-新加坡公司下单"),
     readTableRows(records.channels, "", false, true),
   ]);
@@ -854,10 +854,21 @@ function electronicFileOaNumbers(filename) {
   return [...new Set(Array.from(matches, match => match[1]))];
 }
 
+function b2bFileFields(filename) {
+  // 运营＋客户＋备货号。客户名不参与花名册匹配，重复下载的文件名可能带“(1)”。
+  const stem = String(filename).normalize("NFKC").replace(/\.(?:xlsx|xlsm|xls|csv)$/i, "").trim();
+  const parts = stem.split("+").map(part => part.trim());
+  if (parts.length !== 3 || !parts[1] || /MDST-/i.test(parts[0] + parts[1])) return {};
+  const oa = parts[2].match(/^(MDST-GYLTB\d{11})(?:\s*\(\d+\))?$/i);
+  return oa ? { applicant: parts[0], oaProcessNo: oa[1].toUpperCase() } : {};
+}
+
 function findEditorHeaderIndex(rows, electronic = false) {
+  const identities = new Set([...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码",
+    "SKU", "下单sku", "产品名称", "物料名称", "名称", ...(!electronic ? ["产品名称及规格"] : [])].map(normalizeDemandHeader));
   return rows.slice(0, 30).findIndex(row =>
-    (findExactHeaderColumnIndex(row, "数量") !== undefined || electronic && findExactHeaderColumnIndex(row, "需求数量") !== undefined) &&
-    row.some(value => [...TABLE_FIELD_ALIASES.demandMaterialCode, "正确物料编码", "备货OA物料编码", "SKU", "下单sku", "产品名称", "物料名称", "名称"].map(normalizeDemandHeader).includes(normalizeDemandHeader(value))));
+    (findExactHeaderColumnIndex(row, "数量") !== undefined || findExactHeaderColumnIndex(row, electronic ? "需求数量" : "数量（个）") !== undefined) &&
+    row.some(value => identities.has(normalizeDemandHeader(value))));
 }
 
 function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables, categoryId = "b2b", channels = null) {
@@ -904,7 +915,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       buyer: ["对接采购", ...TABLE_FIELD_ALIASES.divisionBuyer],
       deliveryDays: ["交付天数"],
       supplierDeliveryDate: ["供应商反馈交期"], supplierRemarks: ["供应商备注"],
-      materialName: ["产品名称", "物料名称", "品名", "名称"], sku: ["SKU"],
+      materialName: ["产品名称", "物料名称", "品名", "名称", ...(!electronic ? ["产品名称及规格"] : [])], sku: ["SKU"],
       ...(electronic ? { specification: ["规格型号"], unit: ["单位"] } : {}),
     });
     cols.oaMaterialCode = findOaMaterialCodeColumn(header, TABLE_FIELD_ALIASES.demandMaterialCode);
@@ -912,10 +923,10 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
     cols.supplierDeliveryDate = findExactHeaderColumnIndex(header, "供应商反馈交期");
     cols.supplierRemarks = findExactHeaderColumnIndex(header, "供应商备注");
     cols.quantity = findDemandQuantityColumnIndex(header, cols);
-    let fileOa = "";
+    const fileFields = electronic ? {} : b2bFileFields(source.fileName);
     if (electronic) {
       const numbers = electronicFileOaNumbers(source.fileName);
-      if (numbers.length === 1) fileOa = numbers[0];
+      if (numbers.length === 1) fileFields.oaProcessNo = numbers[0];
       if (numbers.length > 1) result.importNotes.push(`${source.fileName} / ${source.sheetName}：文件名有多个备货号，请逐行核实并补填空白的 0A备货号。`);
       cols.purchaseOrderNo = orderNoCol;
       cols.quantity = findExactHeaderColumnIndex(header, "需求数量") ?? cols.quantity;
@@ -924,6 +935,11 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
         result.importNotes.push(`${source.fileName} / ${source.sheetName}!B${hi + 1}：按BOM模板将无表头的第二列识别为物料编码。`);
       }
       if (cols.quantity === undefined) throw new Error(`${source.fileName} / ${source.sheetName}：无法唯一定位需求数量列，请检查表头。`);
+    } else {
+      cols.applicant ??= findExactHeaderColumnIndex(header, "运营");
+      if (findExactHeaderColumnIndex(header, "数量") === undefined) {
+        cols.quantity = findDemandQuantityColumnIndex(header, cols, "数量（个）");
+      }
     }
     const orderSkuCol = findExactHeaderColumnIndex(header, "下单sku");
     const noteCols = header.flatMap((value, index) => ["采购反馈", "备注信息", "备注", "备货原因"].includes(normalizeDemandHeader(value)) ? [index] : []);
@@ -931,7 +947,8 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       const raw = rows[index];
       if (!raw.some(value => String(value ?? "").trim())) continue;
       const values = Object.fromEntries(Object.entries(cols).map(([key, col]) => [key, getCellValue(raw, col)]));
-      if (fileOa && !values.oaProcessNo) values.oaProcessNo = fileOa;
+      if (fileFields.applicant && !values.applicant) values.applicant = fileFields.applicant;
+      if (fileFields.oaProcessNo && !values.oaProcessNo) values.oaProcessNo = fileFields.oaProcessNo;
       values.sku = getCellValue(raw, orderSkuCol) || getCellValue(raw, findExactHeaderColumnIndex(header, "SKU"));
       values.stockReason = noteCols.map(col => getCellValue(raw, col)).filter(Boolean).join("；");
       const identity = [values.oaMaterialCode, values.correctMaterialCode, values.sku, values.materialName];
@@ -950,7 +967,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
       refreshB2bRow(row); result.push(row);
     }
   }
-  if (!foundTable) throw new Error(`${electronic ? "电控部门订单" : "2B订单"}：未找到包含“${electronic ? "需求数量／数量" : "数量"}”和物料编码／SKU／名称的明细表头，请检查上传文件。`);
+  if (!foundTable) throw new Error(`${electronic ? "电控部门订单" : "2B订单"}：未找到包含“${electronic ? "需求数量／数量" : "数量／数量（个）"}”和物料编码／SKU／名称的明细表头，请检查上传文件。`);
   return result;
 }
 
@@ -983,7 +1000,9 @@ function refreshB2bRow(row) {
     if (!directCorrect) materialCode = "";
   }
   if (!candidates.length) issues.push(`未找到${directCorrect ? "正确物料编码" : "备货OA物料编码"} ${materialCode || source.oaMaterialCode || "（空白）"} 对应的采购分工，请补充分工或逐行填写`);
-  const products = lookup.category.byMaterial.get(normalizeLookupKey(materialCode)) || [];
+  // 装箱单原码仍可查商品资料，不能据此认定已有分工或补写正确编码。
+  const products = row.categoryId === "b2b" && !allOriginal.length && !directCorrect
+    ? originalProducts : lookup.category.byMaterial.get(normalizeLookupKey(materialCode)) || [];
   const moqValues = candidates.flatMap(item => (lookup.minimum.get(normalizeLookupKey(item.materialCode)) || []).map(value => ({ value })));
   const dimensionOrSource = (items, field, label, fallback) => {
     const value = unique(items, field, label);
@@ -1262,13 +1281,20 @@ async function readWorkbook(file, cellNF = false) {
 function readAllocationSheet(sheet, preserveSourceRows, b2bValues, date1904) {
   if (!b2bValues) return { rows: sheetToRows(sheet, preserveSourceRows) };
   const rows = sheetToRows(sheet, true), totalRows = new Set();
-  const electronic = b2bValues === "electronic", numericValues = b2bValues === true || electronic;
-  const hi = electronic ? findEditorHeaderIndex(rows, true) : findHeaderRowIndex(rows, ["数量", "起订量", "备货OA物料编码", "正确物料编码", "物料编码", "SKU", "产品名称"]);
-  const numberColumns = new Set((rows[hi] || []).flatMap((value, c) =>
-    ["数量", "起订量", "起订数量", "最小起订量", "MOQ", ...(electronic ? ["需求数量"] : [])].map(normalizeDemandHeader).includes(normalizeDemandHeader(value)) ? [c] : []));
+  const electronic = b2bValues === "electronic", b2b = b2bValues === "b2b";
+  const numericValues = b2bValues === true || electronic || b2b;
+  const hi = electronic || b2b ? findEditorHeaderIndex(rows, electronic) : findHeaderRowIndex(rows, ["数量", "起订量", "备货OA物料编码", "正确物料编码", "物料编码", "SKU", "产品名称"]);
+  const numberHeaders = ["数量", "起订量", "起订数量", "最小起订量", "MOQ"];
+  if (electronic) numberHeaders.push("需求数量");
+  if (b2b) numberHeaders.push("数量（个）");
+  const numericNames = new Set(numberHeaders.map(normalizeDemandHeader));
+  const numberColumns = new Set((rows[hi] || []).flatMap((value, c) => numericNames.has(normalizeDemandHeader(value)) ? [c] : []));
+  // range: 0 保留源行号，但装箱明细可能从 B 列起，数组的首列仍是下标 0。
+  const firstColumn = b2b && sheet?.["!ref"] ? window.XLSX.utils.decode_range(sheet["!ref"]).s.c : 0;
   for (const [address, cell] of Object.entries(sheet || {})) {
     if (address.startsWith("!")) continue;
-    const { r, c } = window.XLSX.utils.decode_cell(address);
+    const { r, c: absoluteColumn } = window.XLSX.utils.decode_cell(address);
+    const c = absoluteColumn - firstColumn;
     if (!rows[r] || r <= hi) continue;
     if (numberColumns.has(c) && (numericValues || normalizeDemandHeader(rows[hi][c]) === "数量")) {
       // Values, not display strings: 1.25 formatted as "0" must remain 1.25.
@@ -1601,9 +1627,10 @@ function getDemandRowQuantity(row, columnMap) {
   return Number.isFinite(number) ? number : NaN;
 }
 
-function findDemandQuantityColumnIndex(headerRow, columnMap) {
+function findDemandQuantityColumnIndex(headerRow, columnMap, headerName = "数量") {
+  const quantityName = normalizeDemandHeader(headerName);
   const quantityColumns = headerRow.flatMap((header, index) =>
-    normalizeDemandHeader(header) === "数量" ? [index] : []
+    normalizeDemandHeader(header) === quantityName ? [index] : []
   );
   if (quantityColumns.length === 1) return quantityColumns[0];
   // OA 导出同时包含调库存数量和备货明细数量，后者紧邻货好时间。
