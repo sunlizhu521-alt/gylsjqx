@@ -48,12 +48,13 @@ const X = require('../../vendor/xlsx.full.min.js');
       for (const sheet of Object.values(book.Sheets)) {
         const rows = X.utils.sheet_to_json(sheet, { header: 1, defval: '' });
         const dateCol = rows[0].indexOf('供应商反馈交期'), noteCol = rows[0].indexOf('供应商备注');
-        assert.equal(noteCol, dateCol + 1);
+        assert.equal(rows[0][dateCol + 1], '采购单订单号');
         assert(!rows[0].includes('今天日期')); assert(!rows[0].includes('天数'));
-        assert.deepEqual(rows.slice(1).map(row => [row[dateCol], row[noteCol]]), [['2026-11-04', '已与供应商确认'], ['', '交期待反馈']]);
+        assert.deepEqual(rows.slice(1).map(row => row[noteCol]), ['已与供应商确认', '交期待反馈']);
+        assert.equal(rows[2][dateCol], '');
         assert(!Object.values(sheet).some(cell => cell?.f));
         const dateCell = sheet[X.utils.encode_cell({ r: 1, c: dateCol })];
-        assert.equal(dateCell.t, 's'); assert.equal(dateCell.v, '2026-11-04');
+        assert.equal(dateCell.t, 'n'); assert.equal(X.SSF.format('yyyy-mm-dd', dateCell.v), '2026-11-04');
       }
     }
     await edit('supplierDeliveryDate', 0, '');

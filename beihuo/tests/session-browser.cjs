@@ -113,14 +113,14 @@ function fileForSlot(slot, value) {
     await page.locator('#downloadBuyerWorkbookButton').click();
     const download = await downloadEvent;
     const exported = X.read(await fs.readFile(await download.path()), { type: 'buffer' });
-    const sheet = exported.Sheets['采购甲'];
+    const sheet = exported.Sheets['汇总'];
     assert.equal(sheet.B1.v, '是否新加坡公司下单');
     assert.deepEqual([sheet.B2.v, sheet.B3.v], ['是', '否']);
     assert.equal(sheet.E2.v, '手填采购主体');
     const exportRows = X.utils.sheet_to_json(sheet, { header: 1, defval: '' });
     const column = label => exportRows[0].indexOf(label);
-    assert.equal(exportRows[1][column('供应商反馈交期')], '2026-12-09');
-    assert.equal(column('供应商备注'), column('供应商反馈交期') + 1);
+    assert.equal(X.SSF.format('yyyy-mm-dd', sheet.M2.v), '2026-12-09');
+    assert.equal(column('采购单订单号'), column('供应商反馈交期') + 1);
     assert.equal(column('备货OA的物料编码'), column('采购单订单号') + 1);
     assert.deepEqual(exportRows.slice(1).map(row => row[column('备货OA的物料编码')]), ['0001', '0002']);
     assert.equal(sheet[X.utils.encode_cell({ r: 1, c: column('备货OA的物料编码') })].t, 's');

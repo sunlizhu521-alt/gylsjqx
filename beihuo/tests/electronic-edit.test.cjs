@@ -108,13 +108,13 @@ test('电控按表头读取采购订单号，保留前导零，不混用 OA 备�
   f.demand=record(source);
   const [first]=await build(app,f);
   assert.equal(first.purchaseOrderNo,'000013');assert.equal(first.oaProcessNo,'');
-  f.demand=record([[...source[0],'0A备货号'],[...source[1],'OA-01']]);
+  f.demand=record([['采购单订单号',...source[0].slice(1),'0A备货号'],[...source[1],'OA-01']]);
   const [second]=await build(app,f);
   assert.equal(second.purchaseOrderNo,'000013');assert.equal(second.oaProcessNo,'OA-01');
   assert.equal(second.supplierRemarks,'第一批');
 });
 
-test('电控预览和两种导出均为22列，供应商备注后仅一列采购订单号，保留手填文本及空白',async()=>{
+test('电控预览顺序不变，两种导出均为22列，交期后仅一列采购单订单号，保留手填文本及空白',async()=>{
   const app=loadApp();app.context.rows=await build(app,fixtures([[1,'0001','甲','14.8V',1.2345,'pcs'],[2,'0002','乙','M2.5*5',0,'个']]));
   app.run('state.demandRows=rows;applyB2bEdit(rows[0].rowId,"supplierDeliveryDate","2026-12-20")');
   app.run('applyB2bEdit(rows[0].rowId,"supplierRemarks","分两次送");applyB2bEdit(rows[0].rowId,"purchaseOrderNo","000123")');
@@ -129,15 +129,15 @@ test('电控预览和两种导出均为22列，供应商备注后仅一列采购
     for(const [index,name] of book.SheetNames.entries()){
       const sheet=book.Sheets[name],data=X.utils.sheet_to_json(sheet,{header:1,defval:''});
       assert.equal(data[0].length,22);assert.equal(data[0][8],'规格型号');assert.equal(data[0][10],'单位');
-      assert.deepEqual(data[0],preview);
+      assert.deepEqual(data[0],[...preview.slice(0,15),'采购单订单号','供应商备注',...preview.slice(17)]);
       assert.equal(sheet['!autofilter'].ref,`A1:V${data.length}`);
       assert.equal(sheetShapes[index].electronic,true);assert.equal(sheetShapes[index].columnCount,22);
-      assert.deepEqual(Array.from(sheetShapes[index].columns.slice(14,17),c=>c.key),['supplierDeliveryDate','supplierRemarks','purchaseOrderNo']);
+      assert.deepEqual(Array.from(sheetShapes[index].columns.slice(14,17),c=>c.key),['supplierDeliveryDate','purchaseOrderNo','supplierRemarks']);
       for(let r=2;r<=data.length;r++){
         assert.equal(sheet[`F${r}`].t,'s');assert.equal(sheet[`J${r}`].z,'0');
-        assert.equal(sheet[`P${r}`].v,r===2?'分两次送':'');
-        assert.equal(sheet[`Q${r}`].v,r===2?'000123':'');assert.equal(sheet[`Q${r}`].t,'s');assert.equal(sheet[`Q${r}`].z,'@');
-        assert.equal(sheet[`Q${r}`].f,undefined);
+        assert.equal(sheet[`Q${r}`].v,r===2?'分两次送':'');
+        assert.equal(sheet[`P${r}`].v,r===2?'000123':'');assert.equal(sheet[`P${r}`].t,'s');assert.equal(sheet[`P${r}`].z,'@');
+        assert.equal(sheet[`P${r}`].f,undefined);
         assert.equal(sheet[`S${r}`].t,'n');assert.equal(sheet[`S${r}`].z,'0.00');
         if(sheet[`F${r}`].v==='0001'){
           assert.equal(sheet[`I${r}`].v,'14.8V');assert.equal(sheet[`K${r}`].v,'pcs');

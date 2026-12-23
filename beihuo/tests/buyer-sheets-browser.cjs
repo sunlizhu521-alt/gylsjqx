@@ -107,6 +107,7 @@ function uploadFile(rows, sheetName, name) {
       assert.deepEqual(rows[0].slice(4, 6), ['采购主体', '供应商简称']);
       assert.equal(rows[0][6], '正确物料编码');
       assert.equal(rows[0].at(-1), '备货原因');
+      assert.equal(rows[0][col('供应商反馈交期') + 1], '采购单订单号');
       assert.equal(rows[0][col('采购单订单号') + 1], '备货OA的物料编码');
       assert(!rows[0].includes('采购分工明细是否存在'));
       assert(sheet['!cols'].every(column => column.width > 0));
@@ -135,7 +136,7 @@ function uploadFile(rows, sheetName, name) {
     assert.deepEqual([...seen].sort(), records.map(record => record.code).sort());
     assert.equal(summaryRows.length - 1, records.length, 'include rows beyond the first preview page');
     assert.equal(XLSX.SSF.format('yyyy-mm-dd',workbook.Sheets.汇总.M2.v), '2026-11-08');
-    assert.equal(workbook.Sheets.汇总.N2.v, '供应商已确认');
+    assert.equal(workbook.Sheets.汇总.P2.v, '供应商已确认');
     assert.equal(xmls.length, 1);
     for (const { text } of xmls) {
       assert.match(text, /<c[^>]*r="A1"[^>]*s="1"/);

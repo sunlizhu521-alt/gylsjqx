@@ -11,12 +11,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises');
  assert.equal(files.length,3);assert.equal(new Set(files.map(f=>f.name)).size,3);
  assert.deepEqual(files.map(f=>f.rows.slice(1).map(r=>r[6])),[['A','B'],['C'],['D']]);
  assert.deepEqual(files.map(f=>f.rows.slice(1).map(r=>r[f.rows[0].indexOf('备货原因')])),[['原因A','原因B'],['原因C'],['原因D']]);
- for(const f of files){assert.equal(f.rows[0].at(-1),'备货原因');assert.equal(f.rows[0][1],'是否新加坡公司下单');assert(f.rows.slice(1).every(row=>row[1]===''));assert(!f.rows[0].includes('采购分工明细是否存在'));assert.equal(f.highlight,true);assert.equal(f.formulaCount,0);assert(!f.rows[0].includes('今天日期'));assert(!f.rows[0].includes('天数'));assert(f.rows[0].includes('交付天数'));assert.equal(f.rows[0][f.rows[0].indexOf('供应商反馈交期')+1],'供应商备注');assert.match(f.styles,/FF1F4E78/);assert.equal((f.styles.match(/style="thin"><color rgb="FF404040"/g)||[]).length,4);assert.equal((f.styles.match(/style="hair"><color rgb="FF404040"/g)||[]).length,0);}
+ for(const f of files){assert.equal(f.rows[0].at(-1),'备货原因');assert.equal(f.rows[0][1],'是否新加坡公司下单');assert(f.rows.slice(1).every(row=>row[1]===''));assert(!f.rows[0].includes('采购分工明细是否存在'));assert.equal(f.highlight,true);assert.equal(f.formulaCount,f.rows.slice(1).filter(row=>row[6]!=='A').length);assert(!f.rows[0].includes('今天日期'));assert(!f.rows[0].includes('天数'));assert(f.rows[0].includes('交付天数'));assert.deepEqual(f.rows[0].slice(12,15),['供应商反馈交期','采购单订单号','供应商备注']);assert.match(f.styles,/FF1F4E78/);assert.equal((f.styles.match(/style="thin"><color rgb="FF404040"/g)||[]).length,4);assert.equal((f.styles.match(/style="hair"><color rgb="FF404040"/g)||[]).length,0);}
  for(const f of files) {
   assert.equal(f.filterRef,f.range,'every per-buyer file has full-range header filters');
   assert.match(f.xml,/<c[^>]*r="B2"[^>]*s="2"/,'blank Singapore result is inside the active record and header column');
   assert.match(f.xml,/<c[^>]*r="J2"[^>]*s="4"/,'numeric quantity including zero retains thin border');
-  assert.match(f.xml,/<c[^>]*r="M2"[^>]*s="5"/,'manual delivery keeps text style and active-area border');
+  assert.match(f.xml,/<c[^>]*r="M2"[^>]*s="7"/,'supplier feedback retains date format');
+  assert.match(f.xml,/<c[^>]*r="N2"[^>]*s="5"/,'order number retains text format');
  }
  assert((await page.locator('.detail-table th').allTextContents()).includes('采购分工明细是否存在'));
  await page.locator('[data-filter-button="materialCodeValid"]').click();

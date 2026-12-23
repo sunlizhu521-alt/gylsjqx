@@ -62,7 +62,13 @@ const DETAIL_COLUMNS = [
   { key: "minimumOrderStatus", label: "起订量是否满足" },
   { key: "stockReason", label: "备货原因" },
 ];
-const EXPORT_COLUMNS = DETAIL_COLUMNS.filter(column => column.key !== "materialCodeValid");
+// 正式下载共用同一列名和位置，页面编辑列保持不变。
+function withPurchaseOrderAfterDelivery(columns) {
+  const order = DETAIL_COLUMNS.find(column => column.key === "purchaseOrderNo");
+  return columns.filter(column => column.key !== order.key)
+    .flatMap(column => column.key === "supplierDeliveryDate" ? [column, order] : [column]);
+}
+const EXPORT_COLUMNS = withPurchaseOrderAfterDelivery(DETAIL_COLUMNS.filter(column => column.key !== "materialCodeValid"));
 const COMBINED_EXPORT_COLUMNS = EXPORT_COLUMNS.flatMap(column => column.key === "purchaseOrderNo"
   ? [column, { key: "oaMaterialCode", label: "备货OA的物料编码" }] : [column]);
 const B2B_COLUMNS = DETAIL_COLUMNS.filter(column => !["singaporeOrder", "purchaseOrderNo"].includes(column.key))
@@ -906,7 +912,9 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
     foundTable = true;
     const header = rows[hi];
     // 采购订单号不能被 OA 备货号的“单号”别名误匹配。
-    const orderNoCol = electronic ? findExactHeaderColumnIndex(header, "采购订单号") : undefined;
+    const orderNoCol = electronic
+      ? findExactHeaderColumnIndex(header, "采购订单号") ?? findExactHeaderColumnIndex(header, "采购单订单号")
+      : undefined;
     const cols = buildColumnMapByAliases(header.map((value, i) => i === orderNoCol ? "" : value), {
       applicant: TABLE_FIELD_ALIASES.demandApplicant, businessUnit: ["事业部"],
       purchaseEntity: TABLE_FIELD_ALIASES.demandPurchaseEntity,
@@ -2272,6 +2280,7 @@ function buildDetailWorkbook(rows, combined = false, columns = combined ? COMBIN
   const exportDate = getBeijingToday(), baseDate = `DATE(${exportDate.split("-").map(Number).join(",")})`;
   const electronic = columns === ELECTRONIC_COLUMNS, b2b = columns === B2B_COLUMNS || electronic;
   const regular = !b2b && state.activeCategory === "regular";
+  if (b2b) columns = withPurchaseOrderAfterDelivery(columns);
   // WPS saves its native row/column reading highlight in this boolean custom property.
   workbook.Custprops = { KSOReadingLayout: true };
   workbook.Workbook = { CalcPr: { calcMode: "auto", fullCalcOnLoad: true, forceFullCalc: true } };
@@ -2284,7 +2293,7 @@ function buildDetailWorkbook(rows, combined = false, columns = combined ? COMBIN
         return Number.isFinite(value) ? value : column.key === "productionCycle" ? row[column.key] || "" : "";
       }
       if (column.key !== "quantity") {
-        const value = row[column.key] ?? "";
+        const value = column.key === "purchaseOrderNo" ? String(row[column.key] ?? "") : row[column.key] ?? "";
         return typeof value === "string" ? value.replace(/[\r\n\u2028\u2029]+/g, " ") : value;
       }
       const quantity = Number.isFinite(row.quantityNumber)
@@ -2324,7 +2333,7 @@ function buildDetailWorkbook(rows, combined = false, columns = combined ? COMBIN
     } else worksheet[address] = dateCell(row.supplierDeliveryDate);
     const cell = worksheet[address];
     if (cell) cell.z = SUPPLIER_DELIVERY_DATE_FORMAT;
-    if (electronic) worksheet[window.XLSX.utils.encode_cell({ r, c: orderNoColumn })].z = "@";
+    if (orderNoColumn >= 0) worksheet[window.XLSX.utils.encode_cell({ r, c: orderNoColumn })].z = "@";
   }
   worksheet["!cols"] = getAutoExportColumns(sheetRows, columns);
   worksheet["!autofilter"] = { ref: worksheet["!ref"] };
@@ -2410,7 +2419,7 @@ function detailExportStyle(rowIndex, key) {
   if (rowIndex === 1) return "1";
   if (key === "supplierDeliveryDate") return "7";
   if (key === "electronicNumber") return "6";
-  return ["quantity", "deliveryDays"].includes(key) ? "4" : key === "electronicOrderNo" ? "5" : key === "stockReason" ? "3" : "2";
+  return ["quantity", "deliveryDays"].includes(key) ? "4" : key === "purchaseOrderNo" ? "5" : key === "stockReason" ? "3" : "2";
 }
 
 function styleDetailWorksheetXml(xml, shape) {
@@ -2429,8 +2438,7 @@ function styleDetailWorksheetXml(xml, shape) {
       const cell = ensureWorksheetCell(documentXml, row, rowIndex, columnIndex);
       const numeric = (!cell.getAttribute("t") || cell.getAttribute("t") === "n") && cell.querySelector("v")?.textContent;
       const field = columns[columnIndex-1]?.key;
-      const key = shape.electronic && field === "purchaseOrderNo" ? "electronicOrderNo"
-        : numeric && field !== "supplierDeliveryDate" && (shape.regular && field !== "quantity" || shape.electronic && !["quantity", "deliveryDays"].includes(field)) ? "electronicNumber" : field;
+      const key = numeric && field !== "supplierDeliveryDate" && (shape.regular && field !== "quantity" || shape.electronic && !["quantity", "deliveryDays"].includes(field)) ? "electronicNumber" : field;
       cell.setAttribute("s", detailExportStyle(rowIndex, key));
     }
   }
@@ -2502,6 +2510,7 @@ function getExportColumnWidth(key) {
     sku: 16,
     materialCodeValid: 18,
     supplierDeliveryDate: 18,
+    purchaseOrderNo: 20,
     deliveryDays: 12,
     supplierRemarks: 36,
     materialName: 28,

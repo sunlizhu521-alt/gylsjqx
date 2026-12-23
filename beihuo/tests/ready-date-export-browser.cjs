@@ -56,6 +56,9 @@ const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
       const checkSheet = (sheet, expectedRows) => {
         const values = X.utils.sheet_to_json(sheet, { header: 1, defval: '' }), headers = values[0];
         const buyer = headers.indexOf('采购单订单下单人'), date = headers.indexOf('要求货好时间'), qty = headers.indexOf('数量');
+        const order = headers.indexOf('供应商反馈交期') + 1;
+        assert.equal(headers[order], '采购单订单号', category);
+        assert.equal(sheet[X.utils.encode_cell({ r: 1, c: order })].z, '@');
         assert(buyer >= 0 && date >= 0 && qty >= 0, category + ': missing formal export column');
         assert.deepEqual(sorted(values.slice(1).map(row => [row[buyer], row[date], row[qty]])), sorted(expectedRows));
         assert(values.slice(1).every(row => row[headers.indexOf('事业部')] === '事业部甲'), category + ': roster department must take priority');
