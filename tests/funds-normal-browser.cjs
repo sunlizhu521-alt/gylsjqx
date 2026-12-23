@@ -156,8 +156,16 @@ function fixture() {
     const corrected=X.read(encode(data.ledger),{cellNF:true});
     const xu=corrected.Sheets['对账明细-徐英'];delete xu.W1;X.utils.sheet_add_aoa(xu,[['账期'],[30],[0]],{origin:'X1'});
     corrected.Sheets['对账明细-李奇'].I2={t:'s',v:'2026-12-01'};
-    await upload('ledger',corrected);await analyze();
     const dateIssue=frame.locator('[data-issue-id^="normal-payment-date:"]').filter({hasText:'零额缺日期'}),dateInput=dateIssue.locator('input[type=date]');
+    const noAmount=X.read(encode(corrected),{cellNF:true}),noAmountSheet=noAmount.Sheets['对账明细-徐英'];
+    noAmountSheet.A1={t:'s',v:'所属月份'};noAmountSheet.A3={t:'n',v:46327,z:'yyyy"年"m"月";@'};
+    noAmountSheet.G3={t:'s',v:'2026.10-11月货款'};delete noAmountSheet.H3;noAmountSheet.X3={t:'s',v:'票到30天'};
+    await upload('ledger',noAmount);await analyze();
+    assert(await dateIssue.getByText('台账所属月份：2026年11月',{exact:true}).isVisible());
+    assert.match(await dateIssue.innerText(),/参考付款日期：2026年12月10日/);
+    assert.match(await dateIssue.innerText(),/申请付款金额缺失或无效/);
+    assert.equal(await dateInput.inputValue(),'');assert(await frame.locator('#download').isDisabled());
+    await upload('ledger',corrected);await analyze();
     assert.equal(await dateIssue.count(),1);assert(await frame.locator('#download').isDisabled());assert.equal(await dateIssue.locator('select').count(),0);
     assert.match(await dateIssue.innerText(),/参考付款日期：2026年11月10日/);assert.match(await dateIssue.innerText(),/2026年11月10日＋账期0天估算/);
     assert.equal(await dateInput.inputValue(),'','参考日期只提醒，不自动填写或确认');
@@ -181,6 +189,7 @@ function fixture() {
     for(const role of ['ledger','applications','oa','negotiated'])await upload(role,role==='ledger'?corrected:data[role]);
     await analyze();assert(await frame.locator('#download').isDisabled());
     assert.match(await dateIssue.innerText(),/上次确认的付款日期：2026-12-28/);
+    assert(await dateIssue.getByText('台账所属月份：2026年11月',{exact:true}).isVisible());
     if(process.env.QA_SCREENSHOT)await dateIssue.screenshot({path:process.env.QA_SCREENSHOT});
     await dateIssue.getByRole('button',{name:'重新填写',exact:true}).click();
     assert.equal(await dateInput.inputValue(),'');assert(await frame.locator('#download').isDisabled());

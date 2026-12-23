@@ -159,9 +159,11 @@
           decisions[issue.id]=[input.value];rememberDate(issue,input.value);analyze(true);
         };
         confirm.addEventListener('click',accept);
+        const month=document.createElement('strong');
+        month.textContent='台账所属月份：'+issue.ledgerMonth;
         const match=document.createElement('p');match.className='issue-source';
-        match.textContent=issue.historyKey?'历史匹配：同供应商、同币种、同申请付款金额、同所属月份（'+issue.historyMonth+'）。':'供应商、申请付款金额或所属月份缺失或无效，本次可确认日期，但无法保存历史匹配。';
-        card.append(heading,message,source,match);
+        match.textContent=issue.historyKey?'历史匹配：同供应商、同币种、同申请付款金额、同所属月份。':issue.missingHistoryFields.join('、')+'缺失或无效，本次可确认日期，但无法保存历史匹配。';
+        card.append(heading,month,message,source,match);
         const previous=history[issue.historyKey];
         if(previous&&FundsCore.parsePaymentDate(previous.paymentDate)&&typeof previous.confirmedAt==='string'&&Number.isFinite(Date.parse(previous.confirmedAt))){
           const note=document.createElement('p'),reuse=document.createElement('button'),replace=document.createElement('button');

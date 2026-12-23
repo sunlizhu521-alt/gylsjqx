@@ -1098,7 +1098,10 @@ function build(inputs,decisions={}){
   const supplier=record.values['供应商名称'],amount=money(record.values['申请付款金额']),month=record.values['登记月份'];
   const period=date(typeof month?.v==='string'?{...month,v:str(month.v).replace(/月$/,'')}:month,record.date1904,true);
   const historyMonth=!period.invalid&&period.t==='n'?X.SSF.format('yyyy-mm',period.v):'';
-  const historyKey=supplier?.t!=='e'&&norm(supplier?.v)&&amount.cents!==undefined&&historyMonth?JSON.stringify([norm(supplier.v),amount.cents.toString(),historyMonth,...(usd(record)?['USD']:[])]):'';
+  const ledgerMonth=historyMonth?X.SSF.format(period.z,period.v):
+   blank(month)?'未填写':usable(month)?str(month.w||month.v)+'（无法识别）':'无法识别';
+  const missingHistoryFields=[!usable(supplier)&&'供应商',amount.cents===undefined&&'申请付款金额',!historyMonth&&'所属月份'].filter(Boolean);
+  const historyKey=missingHistoryFields.length?'':JSON.stringify([norm(supplier.v),amount.cents.toString(),historyMonth,...(usd(record)?['USD']:[])]);
   const terms=record.values['账期'],duration=!record.paymentTermsPending&&usable(terms)?String(paymentTerms(terms).v).normalize('NFKC').trim().match(/^(?:票到|月结)?\s*(\d+(?:\.0+)?)\s*(?:天|日)$/):null;
   const days=duration?Number(duration[1]):NaN;
   let reminder=record.paymentTermsPending?'账期待核对，确认账期后再显示参考付款日期。':'无法估算参考日期：请核实台账所属月份及明确的账期天数，再手工填写。';
@@ -1106,7 +1109,7 @@ function build(inputs,decisions={}){
    const [year,month]=historyMonth.split('-').map(Number),estimated=new Date(Date.UTC(year,month-1,10)+days*86400000);
    if(Number.isFinite(estimated.getTime())&&estimated.getUTCFullYear()<=9999)reminder='参考付款日期：'+estimated.getUTCFullYear()+'年'+(estimated.getUTCMonth()+1)+'月'+estimated.getUTCDate()+'日（台账所属月份按'+year+'年'+month+'月10日＋账期'+days+'天估算）。仅供参考，请核实后填写并确认。';
   }
-  issues.push({id,kind:'payment-date',inputType:'date',historyKey,historyMonth,message:'应付时间和预估付款时间均为空（含缺少预估列）。请补填明确的付款日期并确认；日期写入本次导出的“预估时间”，原台账不修改，未补全不能下载。\n'+reminder,source:record.source,targetLabel:recordLabel(record),choices:[],multiple:false,resolved,selected:resolved?[raw]:[]});
+  issues.push({id,kind:'payment-date',inputType:'date',historyKey,historyMonth,ledgerMonth,missingHistoryFields,message:'应付时间和预估付款时间均为空（含缺少预估列）。请补填明确的付款日期并确认；日期写入本次导出的“预估时间”，原台账不修改，未补全不能下载。\n'+reminder,source:record.source,targetLabel:recordLabel(record),choices:[],multiple:false,resolved,selected:resolved?[raw]:[]});
   return resolved?parsed:empty();
  }
  function normalEstimate(target){

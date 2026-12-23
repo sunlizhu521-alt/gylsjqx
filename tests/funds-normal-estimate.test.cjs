@@ -23,6 +23,17 @@ test('付款日期历史按供应商、申请金额整数分和所属年月匹�
  for(const extra of [{'所属月份':''},{'所属月份':'历史订单'},{'所属月份':'2026-13'},{'所属月份':{t:'e',v:23}},{'申请付款金额':''},{'申请付款金额':'待定'},{'申请付款金额':{t:'n',f:'SUM(A1)'}}])assert.equal(issue(extra).historyKey,'');
  assert.equal(issue().resolved,false,'历史匹配键本身不能替用户确认付款日期');
 });
+test('补填卡片独立展示本行台账所属月份，不用摘要或参考付款月份替代',()=>{
+ const issue=extra=>C.build(fixture(extra,'邢芳芳',true)).issues.find(i=>i.kind==='payment-date');
+ const missingAmount=issue({'所属月份':{t:'n',v:46327,z:'yyyy"年"m"月";@'},'摘要':'2026.10-11月货款','申请付款金额':'','账期':'票到30天'});
+ assert.equal(missingAmount.ledgerMonth,'2026年11月');
+ assert.match(missingAmount.message,/参考付款日期：2026年12月10日/);
+ assert.equal(missingAmount.historyKey,'');assert.equal(missingAmount.resolved,false);
+ assert.equal(issue({'所属月份':'2027-01','账期':''}).ledgerMonth,'2027年1月');
+ assert.equal(issue({'所属月份':'','摘要':'2026.10-11月货款'}).ledgerMonth,'未填写');
+ assert.equal(issue({'所属月份':'2026-13'}).ledgerMonth,'2026-13（无法识别）');
+ assert.equal(issue({'所属月份':{t:'e',v:23}}).ledgerMonth,'无法识别');
+});
 test('付款日期历史只接受完整且真实的日期',()=>{
  for(const raw of ['2026-12-10','2028-02-29','1900-01-01','9999-12-31'])assert(C.parsePaymentDate(raw));
  for(const raw of ['',null,46366,'2026-12','2026-02-29','2026-12-32','1899-12-31','待确认','2026-12-10T00:00:00Z'])assert.equal(C.parsePaymentDate(raw),null);
@@ -41,7 +52,9 @@ test('补填日期按所属月份10日加账期提示，跨月跨年及闰日正
  for(const date1904 of [false,true]){
   const input=fixture({'所属月份':{t:'n',v:46371-(date1904?1462:0),z:'yyyy年m月'},'账期':30},'徐英',true);
   input.ledger.book.Workbook={WBProps:{date1904}};
-  assert.match(C.build(input).issues.find(q=>q.kind==='payment-date').message,/参考付款日期：2027年1月9日/,'日期格式及列位置不影响所属月份识别');
+  const item=C.build(input).issues.find(q=>q.kind==='payment-date');
+  assert.equal(item.ledgerMonth,'2026年12月');
+  assert.match(item.message,/参考付款日期：2027年1月9日/,'日期格式及列位置不影响所属月份识别');
  }
 });
 test('月份或账期无效、分批、工作日及溢出时不编造参考日期',()=>{
