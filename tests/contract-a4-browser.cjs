@@ -32,7 +32,7 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         };
         const buyer = count === 1 ? '' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司';
         const product = i => count === 3 && i === 1 ? '2芯2.5m测试线带方形插头 螺旋形尾卡' : `测试控制器连接线${i + 1}`;
-        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, product(i), '/', '/', '根', 20, 10, 200, '2026/12/18',buyer])]));
+        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, product(i), '/', count === 3 && i === 2 ? 'AX25-A-BK-X' : '/', '根', 20, 10, 200, '2026/12/18',buyer])]));
         const terms = ('乙方应根据甲方要求进行包装，产品所有权及风险转移到甲方。本合同一式二份。\n').repeat(6);
         const sheet = XLSX.utils.aoa_to_sheet([
           ['采购合同'], [], ['', '', '', '', '', '', '', '合同编号：'],
@@ -110,6 +110,12 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
         const border = address => formats[Number(all('c').find(c => c.getAttribute('r') === address)?.getAttribute('s'))].getAttribute('borderId');
         return { parties: [sheet.A4.v, sheet.C4.v, sheet.H4.v, sheet.C5.v], setup: attrs(all('pageSetup')[0]), properties: attrs(all('pageSetUpPr')[0]), breaks: all('brk').map(attrs),
           longForm: sheet.A2?.v === '采购合同' ? {
+            detail: all('c').filter(c => /^[A-J]10$/.test(c.getAttribute('r'))).map(c => {
+              const xf = formats[Number(c.getAttribute('s'))];
+              const font = styles.getElementsByTagNameNS(ns, 'fonts')[0].children[Number(xf.getAttribute('fontId'))];
+              const alignment = xf.getElementsByTagNameNS(ns, 'alignment')[0];
+              return [font.getElementsByTagNameNS(ns, 'sz')[0].getAttribute('val'), alignment.getAttribute('wrapText'), alignment.getAttribute('shrinkToFit')];
+            }),
             heights: all('row').filter(row => ['8', '9'].includes(row.getAttribute('r'))).map(row => Number(row.getAttribute('ht'))),
             borders: ['A2','A4','J10','A17','A22','A91','F91','A95','A96','A109'].map(border),
             footer: all('oddFooter')[0]?.textContent, appendix: [sheet.A95?.v, sheet.A96?.v],
@@ -124,6 +130,9 @@ const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
       if (count !== 3) assert.ok(result.values.some(v => String(v).includes('9、本合同一式二份')), '九条合同条款保持完整');
       assert.ok(result.values.some(v => String(v).includes('甲方（盖章）')), '签章区保留');
       if (count === 3) {
+        assert.ok(result.values.includes('AX25-A-BK-X'));
+        assert.equal(result.longForm.detail.length, 10);
+        assert.ok(result.longForm.detail.every(([size, wrap, shrink]) => size === '9' && wrap === '1' && shrink !== '1'));
         const [shortHeight, longHeight] = result.longForm.heights;
         assert.ok(longHeight >= 49 && longHeight > shortHeight, `三行物料名称须留足高度，实际 ${longHeight} 磅`);
         assert.deepEqual(result.breaks.map(b => Number(b.id)), [18, 42, 67, 93]);

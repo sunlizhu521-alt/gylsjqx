@@ -57,7 +57,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       const sheet = XLSX.utils.aoa_to_sheet([
         ['合同编号：', '', '', '', '', '', '', '', '', 'HT-TEST-001', '', ''],
         ['序号', '物料编码', '物料名称', '', '规格型号', 'SKU', '单位', '数量', '含税单价\n(元)', '含税总金额\n(元)', '备注', '供应商'],
-        ['1', 'MAT-001', '产品A', '', 'A型', 'SKU-A', '件', '2', '10.5', '9999', 0, '甲公司'],
+        ['1', 'MAT-001', '产品A', '', 'A型', 'AX25-A-BK-X', '件', '2', '10.5', '9999', 0, '甲公司'],
         ['2', 'MAT-002', '产品B', '', 'B型', 'SKU-B', '件', '3', '20', '9999', '  \t ', '甲公司'],
         ['交货地点', '虚构交货地点', '', '', '', '', '', '', '交货时间', '2026-10-01', '', ''],
         ['含税合计', '人民币小写', '0.00', '', '人民币大写', '零元整'],
@@ -266,7 +266,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     }
     assert.match(fontCopy['word/header1.xml'], /正文中的宋体、SimSun、黑体、SimHei不得被替换/);
     assert.match(fontCopy['word/theme/theme1.xml'], /typeface="Arial"/);
-    for (const value of ['交货时间：', '>2026-10-01<', '合同编号：', '交货地点：', '签署时间：', '>2026年9月24日<', '人民币小写：81.00元', '人民币大写：捌拾壹圆整', 'MAT-001', 'MAT-002', '产品A', '产品B', 'SKU-A', 'SKU-B', '>1<', '>2<', '>3<']) assert.ok(generatedXml.includes(value), value);
+    for (const value of ['交货时间：', '>2026-10-01<', '合同编号：', '交货地点：', '签署时间：', '>2026年9月24日<', '人民币小写：81.00元', '人民币大写：捌拾壹圆整', 'MAT-001', 'MAT-002', '产品A', '产品B', 'AX25-A-BK-X', 'SKU-B', '>1<', '>2<', '>3<']) assert.ok(generatedXml.includes(value), value);
     assert.doesNotMatch(generatedXml, /9999|甲公司|虚构交货地点/);
     assert.doesNotMatch(generatedXml, /HT-TEST-001|OLD-WORD-123|OLD-CELL-456/);
     assert.doesNotMatch(generatedXml, /仅供确认，非盖章版/);
@@ -292,6 +292,11 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
       const body = doc => doc.getElementsByTagNameNS(ns, 'body')[0];
       const table = doc => first(body(doc), 'tbl');
       const rows = doc => direct(table(doc), 'tr');
+      // 第二条预留行的字号为 24 半磅，生成明细统一使用第一条的 28 半磅。
+      for (const cell of direct(rows(source)[2], 'tc')) {
+        const run = first(first(cell, 'p'), 'r');
+        first(first(run, 'rPr'), 'sz').setAttributeNS(ns, 'w:val', '28');
+      }
       const stableBody = doc => [...body(doc).children].filter(node => node.localName !== 'tbl' && !node.textContent.startsWith('合同编号：')).map(snapshot);
       const rowLayout = row => ({
         properties: snapshot(first(row, 'trPr')),
@@ -317,7 +322,7 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
     assert.deepEqual(preservedWord.generatedTable, preservedWord.sourceTable, '保留表格宽度及每一列原宽度，不自动铺满A4');
     assert.deepEqual(preservedWord.generatedHeader, preservedWord.sourceHeader, '表头文字和格式不改写');
     assert.deepEqual(preservedWord.generatedTerms, preservedWord.sourceTerms, '原条款及行高、对齐、分页设置保持完整，不替换为内置条款');
-    assert.deepEqual(preservedWord.generatedDetails, preservedWord.sourceDetails, '每条明细沿用对应预留行样式及实际文字字体，不采用段落标记字体');
+    assert.deepEqual(preservedWord.generatedDetails, preservedWord.sourceDetails, '明细统一正文字号，保留预留行其他样式，不采用段落标记字号');
     assert.deepEqual(preservedWord.generatedUnchangedCell, preservedWord.sourceUnchangedCell, '同值字段不重写，保留书签及独立文字run');
     assert.equal(preservedWord.addedNoWrap, 0, '不强制改变模板明细换行设置');
     assert.equal(preservedWord.titleSize, '40', '保留模板标题字号');
@@ -525,13 +530,17 @@ const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
           if (border.getElementsByTagNameNS(ns, edge)[0]?.getAttribute('style') !== 'thin') throw Error(address + ' 缺少细实线');
         }
       }
-      return cells.filter(cell => /^[EFGH][34]$/.test(cell.getAttribute('r'))).map(cell => {
-        const alignment = xfs[Number(cell.getAttribute('s'))].getElementsByTagNameNS(ns, 'alignment')[0];
-        return [alignment?.getAttribute('wrapText'), alignment?.getAttribute('shrinkToFit')];
+      const fonts = styleDoc.getElementsByTagNameNS(ns, 'fonts')[0].children;
+      return cells.filter(cell => /^[A-J][34]$/.test(cell.getAttribute('r'))).map(cell => {
+        const xf = xfs[Number(cell.getAttribute('s'))];
+        const alignment = xf.getElementsByTagNameNS(ns, 'alignment')[0];
+        const font = fonts[Number(xf.getAttribute('fontId'))];
+        return [alignment?.getAttribute('wrapText'), alignment?.getAttribute('shrinkToFit'), font.getElementsByTagNameNS(ns, 'sz')[0].getAttribute('val')];
       });
     }, preservedParts);
-    assert.equal(fittedExcelCells.length, 8);
-    assert.ok(fittedExcelCells.every(([wrap, shrink]) => wrap === '0' && shrink === '1'));
+    assert.equal(fittedExcelCells.length, 20);
+    assert.ok(fittedExcelCells.every(([wrap, shrink]) => wrap === '1' && shrink === '0'));
+    assert.equal(new Set(fittedExcelCells.map(([, , size]) => size)).size, 1);
 
     await page.screenshot({ path: path.join(out, 'contract-excel.png'), fullPage: false });
 

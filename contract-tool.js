@@ -1537,7 +1537,39 @@
     }
   }
 
-  const SINGLE_LINE_DETAIL_FIELDS = new Set(['materialCode', 'sku', 'taxUnitPrice', 'taxAmount']);
+  // Use the prevailing size of the template's detail row, never a per-value fit.
+  function commonDetailSize(sizes) {
+    const counts = new Map();
+    for (const size of sizes) counts.set(size, (counts.get(size) || 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+  }
+
+  function wordContentProperties(paragraph) {
+    const runs = direct(paragraph, 'r');
+    const source = runs.find(run => wordText(run).trim()) || runs[0] || direct(paragraph, 'pPr')[0];
+    return direct(source, 'rPr')[0];
+  }
+
+  function formatWordDetail(row, size) {
+    for (const height of all(row, 'trHeight')) {
+      if (height.getAttributeNS(W, 'hRule') === 'exact') height.setAttributeNS(W, 'w:hRule', 'atLeast');
+    }
+    for (const name of ['noWrap', 'tcFitText', 'fitText']) all(row, name).forEach(node => node.remove());
+    for (const run of all(row, 'r')) {
+      if (!wordText(run).trim()) continue;
+      let props = direct(run, 'rPr')[0];
+      if (!props && !size) continue;
+      if (!props) { props = wordNode(row.ownerDocument, 'rPr'); run.prepend(props); }
+      direct(props, 'w').forEach(node => node.remove());
+      for (const name of ['sz', 'szCs']) {
+        let node = direct(props, name)[0];
+        if (!size) { node?.remove(); continue; }
+        if (!node && name === 'szCs') continue;
+        if (!node) { node = wordNode(row.ownerDocument, name); props.append(node); }
+        node.setAttributeNS(W, 'w:val', size);
+      }
+    }
+  }
 
   function contractNumberClearings() {
     const definition = BUSINESS_FIELDS.find(field => field.key === 'contractNumber');
@@ -1599,6 +1631,8 @@
       const rowMappings = mappedEntries().filter(([id, mapping]) => mapping.mode === 'detail' && findTarget(id)?.rowKey === state.detailRow);
       const emptyTargets = emptyUnmappedDetailTargets();
       const records = detailRecords(), remark = stockRemarkPlan(records, rowMappings);
+      const size = commonDetailSize(direct(row, 'tc').map(cell =>
+        direct(wordContentProperties(direct(cell, 'p')[0]), 'sz')[0]?.getAttributeNS(W, 'val')));
       for (const [recordIndex, record] of records.entries()) {
         const prototype = reservedRows[Math.min(recordIndex, reservedRows.length - 1)];
         const clone = prototype.cloneNode(true), cells = direct(clone, 'tc');
@@ -1614,6 +1648,7 @@
           const cell = cells[target.cellIndex], merge = cell && all(cell, 'vMerge')[0];
           if (cell && (!merge || merge.getAttributeNS(W, 'val') === 'restart')) putWordText(cell, '/');
         }
+        formatWordDetail(clone, size);
         row.parentNode.insertBefore(clone, row);
       }
       reservedRows.forEach(item => item.remove());
@@ -1669,7 +1704,19 @@
         let width = 0;
         for (let c = point.c; c <= (merge?.e.c ?? point.c); c += 1) width += columnWidth(c);
         width = Math.max(4, width - 10 - Number(alignment?.getAttribute('indent') || 0) * size * 4);
-        const lines = value.split(/\r?\n/).reduce((sum, text) => sum + (singleLine ? 1 : Math.max(1, Math.ceil(canvas.measureText(text).width * 1.15 / width))), 0);
+        const detail = context.detailRows?.has(row);
+        if (detail && (!type || type === 'n') && !merge && Number.isFinite(Number(value))) {
+          // Numeric cells cannot wrap. Allow room for the displayed decimals as well.
+          const address = replaceAddressRow(cellAddressOf(cell), Number(state.detailRow.split(':')[1]));
+          const format = state.templateBook.Sheets[state.templateSheet][address]?.z;
+          const shown = XLSX.utils.format_cell({ t: 'n', v: Number(value), z: format });
+          const pixels = Math.max(canvas.measureText(shown).width, shown.length * size * 0.7);
+          const minWidth = Math.ceil((pixels / 7 + 1.25) * 10) / 10;
+          context.detailWidths[point.c] = Math.max(context.detailWidths[point.c] || 0, minWidth);
+        }
+        const lines = detail && ['s', 'str', 'inlineStr'].includes(type)
+          ? contractTableLines(canvas, value, width * 0.75, size)
+          : value.split(/\r?\n/).reduce((sum, text) => sum + (singleLine ? 1 : Math.max(1, Math.ceil(canvas.measureText(text).width * 1.15 / width))), 0);
         const needed = Math.ceil(lines * size * 1.5 + 6);
         const endRow = (merge?.e.r ?? point.r) + 1;
         let existing = 0;
@@ -1684,7 +1731,7 @@
             canvas.font = `${direct(font, 'b', S).length ? 'bold ' : ''}${fittedSize * 4 / 3}px "${name}"`;
             return Math.ceil(value.split(/\r?\n/).reduce((sum, text) => sum + Math.max(1, Math.ceil(canvas.measureText(text).width * 1.2 / width)), 0) * fittedSize * 1.5 + 6);
           };
-          while (fittedSize > 6 && measure() > capacity) fittedSize = Math.max(6, fittedSize - 0.5);
+          while (!detail && fittedSize > 6 && measure() > capacity) fittedSize = Math.max(6, fittedSize - 0.5);
           fittedHeight = measure();
           if (fittedHeight > capacity) throw new Error(`合并区域 ${XLSX.utils.encode_range(merge)} 内容超过可读排版容量，已保留原合并结构；请减少内容或扩大该合并区域`);
           if (fittedSize < size && styles && xf && font) {
@@ -1816,21 +1863,41 @@
     }
   }
 
-  async function fitExcelDetailCells(zip, cells, { wrap = false } = {}) {
+  async function formatExcelContractCells(zip, cells, { detail = false } = {}) {
     if (!cells.length || !zip.file('xl/styles.xml')) return;
     const doc = parseXml(await zip.file('xl/styles.xml').async('string'));
     const xfs = all(doc, 'cellXfs', S)[0];
     if (!xfs) return;
     const originals = direct(xfs, 'xf', S), styles = new Map();
+    const fonts = all(doc, 'fonts', S)[0], resized = new Map();
+    const fontOf = xf => fonts?.children[Number(xf?.getAttribute('fontId') || 0)];
+    const sizeOf = font => direct(font, 'sz', S)[0]?.getAttribute('val') || '11';
+    const size = detail && commonDetailSize(cells.filter(cell => cell.childElementCount)
+      .map(cell => sizeOf(fontOf(originals[Number(cell.getAttribute('s'))]))));
     for (const cell of cells) {
       const index = Number(cell.getAttribute('s') || 0);
       if (!styles.has(index)) {
         const xf = (originals[index] || originals[0]).cloneNode(true);
         let alignment = direct(xf, 'alignment', S)[0];
         if (!alignment) { alignment = doc.createElementNS(S, 'alignment'); xf.append(alignment); }
-        alignment.setAttribute('wrapText', wrap ? '1' : '0');
-        alignment.setAttribute('shrinkToFit', wrap ? '0' : '1');
-        if (wrap) alignment.setAttribute('vertical', 'center');
+        alignment.setAttribute('wrapText', detail ? '1' : '0');
+        alignment.setAttribute('shrinkToFit', detail ? '0' : '1');
+        if (detail) {
+          alignment.setAttribute('vertical', 'center');
+          const font = fontOf(xf);
+          if (font && sizeOf(font) !== size) {
+            // Clone only the differing fonts; the header and terms may share their originals.
+            if (!resized.has(font)) {
+              const copy = font.cloneNode(true);
+              const sz = direct(copy, 'sz', S)[0] || doc.createElementNS(S, 'sz');
+              sz.setAttribute('val', size);
+              if (!sz.parentNode) copy.append(sz);
+              resized.set(font, fonts.children.length);
+              fonts.append(copy); fonts.setAttribute('count', String(fonts.children.length));
+            }
+            xf.setAttribute('fontId', String(resized.get(font))); xf.setAttribute('applyFont', '1');
+          }
+        }
         xf.setAttribute('applyAlignment', '1');
         styles.set(index, direct(xfs, 'xf', S).length); xfs.append(xf);
       }
@@ -1851,7 +1918,7 @@
       writeSheetCell(context.sheetDoc, targetId.slice(2), templateValue(mapping, value), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey) && !mapping.preserveLabel });
       if (mapping.businessKey === 'contractNumber') identifiers.push(all(context.sheetDoc, 'c', S).find(cell => cellAddressOf(cell) === targetId.slice(2)));
     }
-    await fitExcelDetailCells(zip, identifiers.filter(Boolean));
+    await formatExcelContractCells(zip, identifiers.filter(Boolean));
     if (state.detailRow) {
       const rowNumber = Number(state.detailRow.split(':')[1]);
       const rowMappings = mappedEntries().filter(([id, mapping]) => mapping.mode === 'detail' && findTarget(id)?.rowKey === state.detailRow);
@@ -2075,7 +2142,7 @@
     return lines;
   }
 
-  function formatWordContract(doc, styles, pages, cellText, columnList, margins, setup) {
+  function formatWordContract(doc, styles, pages, cellText, columnList, margins, setup, context) {
     const firstTerms = pages[1].r, appendix = pages[4].r;
     const mergeList = pages[0].heading.parentNode;
     for (const [i, { r, title, heading, counter }] of pages.entries()) {
@@ -2091,7 +2158,8 @@
       } else writeSheetCell(doc, 'A' + (r + 1), title);
     }
     mergeList.setAttribute('count', String(mergeList.children.length));
-    const widths = [4.2, 12.6, 16, 10.8, 5, 6, 8, 10.6, 14, 9.4];
+    const baseWidths = [4.2, 12.6, 16, 10.8, 5, 6, 8, 10.6, 14, 9.4];
+    const widths = baseWidths.map((width, i) => Math.max(width, context.detailWidths?.[i] || 0));
     const oldColumns = direct(columnList, 'col', S);
     const cols = widths.map((width, i) => {
       const col = oldColumns.find(n => +n.getAttribute('min') <= i + 1 && +n.getAttribute('max') >= i + 1)?.cloneNode(true) || doc.createElementNS(S, 'col');
@@ -2101,7 +2169,9 @@
     const trailing = oldColumns.filter(n => +n.getAttribute('max') > widths.length);
     for (const col of trailing) col.setAttribute('min', String(Math.max(widths.length + 1, +col.getAttribute('min'))));
     columnList.replaceChildren(...cols, ...trailing);
-    setup.setAttribute('orientation', 'portrait'); setup.setAttribute('scale', '98');
+    const totalWidth = list => list.reduce((sum, width) => sum + width, 0);
+    setup.setAttribute('orientation', 'portrait');
+    setup.setAttribute('scale', String(Math.floor(98 * (totalWidth(baseWidths) / totalWidth(widths)))));
     for (const [key, value] of Object.entries({ left: 0.4, right: 0.4, top: 0.5, bottom: 0.69, footer: 0.58 })) margins.setAttribute(key, String(value));
     for (const view of all(doc, 'sheetView', S)) view.setAttribute('showGridLines', '0');
     for (const options of all(doc, 'printOptions', S)) { options.setAttribute('gridLines', '0'); options.setAttribute('horizontalCentered', '1'); }
@@ -2116,7 +2186,8 @@
     function styleCell(cell, { grid, size, bold, horizontal, vertical, indent }) {
       const source = formats.children[Number(cell.getAttribute('s'))] || formats.children[0];
       const original = direct(source, 'alignment', S)[0];
-      const shrink = (grid && (cell.getAttribute('t') || 'n') === 'n') || original?.getAttribute('shrinkToFit') === '1';
+      const shrink = !context.detailRows?.has(cell.parentNode) &&
+        ((grid && (cell.getAttribute('t') || 'n') === 'n') || original?.getAttribute('shrinkToFit') === '1');
       const font = fonts.children[Number(source.getAttribute('fontId'))] || fonts.children[0];
       const color = direct(font, 'color', S)[0];
       const fontKey = [size, bold, color?.outerHTML].join();
@@ -2246,16 +2317,20 @@
     if (!columnList) { columnList = doc.createElementNS(S, 'cols'); worksheet.insertBefore(columnList, sheetData(doc)); }
     const oldColumns = direct(columnList, 'col', S);
     if (pages) {
-      formatWordContract(doc, styleDoc, pages, cellText, columnList, margins, setup);
+      formatWordContract(doc, styleDoc, pages, cellText, columnList, margins, setup, context);
     } else {
       borderExcelContract(doc, styleDoc, usedCells, contentMerges, lastUsedColumn);
     }
     zip.file(stylePath, new XMLSerializer().serializeToString(styleDoc));
     const widths = Array.from({ length: lastUsedColumn + 1 }, (_, i) => Number(oldColumns.find(n => i + 1 >= Number(n.getAttribute('min')) && i + 1 <= Number(n.getAttribute('max')))?.getAttribute('width') || 8.43));
+    let widened = false;
+    if (!pages) context.detailWidths?.forEach((min, i) => {
+      if (min > widths[i]) { widths[i] = min; widened = true; }
+    });
     const formWidth = widths.reduce((sum, width) => sum + (width * digitWidth + 5) * 0.75, 0);
     // Tall forms also need the page width; cap widening at the readable print scale.
     const expand = Math.max(1, Math.min(2.5, usableWidth / (0.65 * formWidth), height * usableWidth / Math.max(1, usableHeight * formWidth)));
-    if (!pages && expand > 1.02) {
+    if (!pages && (widened || expand > 1.02)) {
       const newColumns = widths.map((width, i) => {
         const original = oldColumns.find(n => i + 1 >= Number(n.getAttribute('min')) && i + 1 <= Number(n.getAttribute('max')));
         const column = original?.cloneNode(true) || doc.createElementNS(S, 'col');
@@ -2485,7 +2560,9 @@
       await shiftRelatedExcelParts(zip, relationships, rowNumber, delta);
       shiftWorkbookNames(context.workbookDoc, state.templateSheet, rowNumber, delta);
     }
-    const singleLineCells = [], stockRemarks = [], templateSheet = state.templateBook.Sheets[state.templateSheet];
+    const templateSheet = state.templateBook.Sheets[state.templateSheet];
+    context.detailRows = new Set();
+    context.detailWidths = [];
     const emptyTargets = emptyUnmappedDetailTargets().filter(target => {
       if (templateSheet[target.address]?.f) return false;
       return !(templateSheet['!merges'] || []).some(range => target.rowIndex >= range.s.r && target.rowIndex <= range.e.r
@@ -2510,18 +2587,17 @@
           continue;
         }
         writeCellValue(cell, detailValue(mapping, record, offset), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey), forceText: isStockRemark });
-        if (isStockRemark) stockRemarks.push(cell);
-        if (SINGLE_LINE_DETAIL_FIELDS.has(mapping.businessKey)) singleLineCells.push(cell);
       }
       for (const target of emptyTargets) {
         writeCellValue(ensureRowCell(clone, XLSX.utils.encode_cell({ r: targetRow - 1, c: target.cellIndex })), '/');
       }
+      context.detailRows.add(clone);
       data.insertBefore(clone, prototype);
     });
     reservedRows.forEach(row => row.remove());
     if (remark?.runs.length) mergeExcelRemarks(context.sheetDoc, rowNumber, remark);
-    await fitExcelDetailCells(zip, singleLineCells);
-    await fitExcelDetailCells(zip, stockRemarks, { wrap: true });
+    const cells = [...context.detailRows].flatMap(row => direct(row, 'c', S));
+    await formatExcelContractCells(zip, cells, { detail: true });
   }
 
   async function loadSheetRelationships(zip, sheetPath) {
@@ -2818,8 +2894,7 @@
     let paragraph = target.localName === 'p' ? target : direct(target, 'p')[0];
     if (!paragraph) { paragraph = wordNode(doc, 'p'); target.append(paragraph); }
     if (target !== paragraph) direct(target, 'p').slice(1).forEach(item => item.remove());
-    const contentRun = direct(paragraph, 'r').find(run => wordText(run).trim()) || direct(paragraph, 'r')[0];
-    const runProperties = (contentRun ? direct(contentRun, 'rPr')[0] : direct(direct(paragraph, 'pPr')[0], 'rPr')[0])?.cloneNode(true);
+    const runProperties = wordContentProperties(paragraph)?.cloneNode(true);
     [...paragraph.children].filter(item => item.localName !== 'pPr').forEach(item => item.remove());
     const run = wordNode(doc, 'r'); if (runProperties) run.append(runProperties);
     C.text(value).split('\n').forEach((line, index) => {
