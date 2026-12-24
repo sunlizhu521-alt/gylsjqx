@@ -225,17 +225,24 @@ function batchCommentPayment(source,amount){
   const match=line.match(/^付款时间\((?:付款节奏跟进|资金整理)\):\s*(\d{4}[年/.-]\d{1,2}[月/.-]\d{1,2}日?)\s*[-—]?\s*(?:已)?(?:支付|付款)$/);
   return !!match&&!date(cell(match[1])).invalid;
  });
- const paid=[],conflicts=[],applicationDates=[];
+ const hasPaymentNote=lines.some(line=>/^付款时间\((?:付款节奏跟进|资金整理)\):/.test(line)&&!line.endsWith(':未记录'));
+ const paid=[],conflicts=[],applicationDates=[],pendingDates=[];
  for(const line of lines){
   const stamp=line.match(/^申请日期\((?:付款节奏跟进|资金整理)\):(.+)$/);
-  if(stamp){applicationDates.push(...(submissionDates(cell(manualConfirmed?stamp[1].replace(/\(批次归属待核对\)$/,''):stamp[1]))||[]));continue;}
+  if(stamp){
+   const raw=stamp[1].replace(/\(批次归属待核对\)$/,'');
+   const dates=submissionDates(cell(raw))||[];
+   if(manualConfirmed||raw===stamp[1])applicationDates.push(...dates);
+   else if(!hasPaymentNote)pendingDates.push(...dates);
+   continue;
+  }
   if(/^(?:批次|OA备注时间|付款时间)\((?:付款节奏跟进|资金整理)\):/.test(line))continue;
   const text=norm(line).replace(/^(?:(?:\d{4}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?)[-—:：,，]*/,'').replace(/^(?:经)?(?:财务|出纳)?(?:核实|确认)[-—:：,，]*/,'');
   if(/未支付|未付款|未付清|未到账|支付失败|付款失败|退汇|撤回|退款|退回|冲正|作废|部分(?:已)?(?:支付|付款)/.test(text)){conflicts.push(line);continue;}
   const match=text.match(/^(?:本批|本次)?(?:已支付|已付款|已付清)(?:完成|成功)?(?:[:：]?(?:人民币|[￥¥])?(-?[\d,]+(?:\.\d+)?)元?)?[。.!！]*$/);
   if(match){if(match[1]&&money(cell(match[1])).cents!==amount)conflicts.push(line);else paid.push(line);}
  }
- return {paid:paid.length>0&&!conflicts.length,conflict:conflicts.length>0,text:[...new Set([...paid,...conflicts])].join('；'),applicationDates,manualConfirmed};
+ return {paid:paid.length>0&&!conflicts.length,conflict:conflicts.length>0,text:[...new Set([...paid,...conflicts])].join('；'),applicationDates,pendingDates,manualConfirmed};
 }
 function table(input,sheetName,required,ignoredHeaders=[],optionalHeaders=[],monthHeaderLayout=false,paymentHeaders=false){
  let sheet=input.book.Sheets[sheetName];if(!sheet)throw Error(input.name+'：缺少工作表 '+sheetName);
@@ -674,16 +681,37 @@ function build(inputs,decisions={}){
   }
  }
  const applicationBatchNumber=r=>applicationBatch(['核对说明','备注'].map(h=>str(r.values[h]?.v)).join('\n'));
- const originalBatchMatches=new Map(),relocatedBatchMatches=new Map();
+ const originalBatchMatches=new Map(),relocatedBatchMatches=new Map(),pendingDateMatches=[],confirmedDates=new Map();
  for(const r of applications.records){
   if(!eligibleApplication(r,false))continue;
-  const amount=money(r.values['申请付款金额']).cents,ids=applicationIds(r),dates=submissionDates(r.values['申请日期'],r.date1904)||[],candidates=[];
+  const amount=money(r.values['申请付款金额']).cents,ids=applicationIds(r),dates=submissionDates(r.values['申请日期'],r.date1904)||[],candidates=[],pending=[];
   if(amount===undefined||amount<=0n||!dates.length)continue;
   for(const target of negotiatedObjects){
    if(!sameCurrency(r,target.record)||classification(r).name!==classification(target.record).name||!compatible(r,target.record,'付款主体')||ids.length&&!ids.some(id=>oas(target.record).includes(id)))continue;
-   for(const b of batchPlansByRow.get(target.record.r)||[])if(b.amount===amount&&b.valid&&!b.merged&&batchCommentPayment(negotiated.sheet[b.address],amount).applicationDates.some(d=>dates.includes(d)))candidates.push(b.address);
+   const batches=batchPlansByRow.get(target.record.r)||[];
+   for(const b of batches){
+    if(b.amount!==amount||!b.valid||b.merged)continue;
+    const note=batchCommentPayment(negotiated.sheet[b.address],amount);
+    if(note.applicationDates.some(d=>dates.includes(d)))candidates.push(b.address);
+    else if(note.pendingDates.some(d=>dates.includes(d)))pending.push({b,batches,note});
+   }
   }
-  if(candidates.length===1)originalBatchMatches.set(r,candidates[0]);
+  if(candidates.length===1){
+   originalBatchMatches.set(r,candidates[0]);
+   if(ids.length===1&&dates.length===1&&!isReapplication(r))confirmedDates.set(candidates[0],{oa:ids[0],date:dates[0]});
+  }
+  if(!candidates.length&&pending.length===1&&dates.length===1&&ids.length===1&&!isReapplication(r)){
+   const {b,batches,note}=pending[0];
+   if(!note.conflict&&!note.applicationDates.length&&note.pendingDates.length===1)pendingDateMatches.push({r,b,batches,oa:ids[0],date:dates[0]});
+  }
+ }
+ // 单独一条按顺序推测的日期不能在重传时自证。用同一 OA 已独立匹配的另一笔同额申请区分批次。
+ for(const {r,b,batches,oa,date} of pendingDateMatches){
+  const distinct=batches.some(other=>{
+   const confirmed=confirmedDates.get(other.address);
+   return other!==b&&other.amount===b.amount&&confirmed?.oa===oa&&confirmed.date!==date;
+  });
+  if(distinct)originalBatchMatches.set(r,b.address);
  }
  function submissionKey(r){
   const relocated=relocatedBatchMatches.get(r),ids=applicationIds(r),info=classification(r),negotiatedApplication=eligibleApplication(r,false)&&(applicationTypes.has(r)||negotiatedObjects.some(t=>classification(t.record).name===info.name&&(info.key===classification(t.record).key||ids.some(id=>oas(t.record).includes(id))))),batch=negotiatedApplication?applicationBatchNumber(r):'',original=relocated?.batch.address||originalBatchMatches.get(r);return (ids.length||batch||original)&&info.key?JSON.stringify([applicationTypes.get(r)||'',[...new Set(ids)].sort(),info.key,batch||original||'']):null;
@@ -729,7 +757,7 @@ function build(inputs,decisions={}){
    const amount=money(application.values['申请付款金额']).cents,exact=amount!==undefined&&amount>0n?batches.filter(b=>b.amount===amount):[];
    const key=submissionKey(application),group=key?matched.filter(r=>submissionKey(r)===key):[application],batch=applicationBatchNumber(application);
    const requestedDates=new Set(group.flatMap(r=>submissionDates(r.values['申请日期'],r.date1904)||[]));
-   const dated=exact.filter(b=>batchCommentPayment(negotiated.sheet[b.address],amount).applicationDates.some(d=>requestedDates.has(d))),numbered=batch?exact.filter(b=>b.ordinal===Number(batch)):[];
+   const dated=exact.filter(b=>group.some(r=>originalBatchMatches.get(r)===b.address)||batchCommentPayment(negotiated.sheet[b.address],amount).applicationDates.some(d=>requestedDates.has(d))),numbered=batch?exact.filter(b=>b.ordinal===Number(batch)):[];
    const evidenceConflict=!!batch&&(numbered.length!==1||dated.length>0&&!dated.includes(numbered[0]));
    const relocated=relocatedBatchMatches.get(application)?.batch;
    const identified=!evidenceConflict?(relocated|| (batch?numbered[0]:dated.length===1?dated[0]:exact.length===1?exact[0]:null)):null;
@@ -999,6 +1027,7 @@ function build(inputs,decisions={}){
   return (batchPlansByRow.get(target.record.r)||[]).filter(b=>{
    if(!b.valid||b.merged||b.amount!==info.cents||applicationBatchNumber(application)&&b.ordinal!==Number(applicationBatchNumber(application)))return false;
    const source=negotiated.sheet[b.address],original=batchCommentPayment(source,b.amount);
+   if(originalBatchMatches.get(application)===b.address)return true;
    if(original.applicationDates.length)return original.applicationDates.some(d=>dates.includes(d));
    // Existing marks reserve a batch; color alone never proves payment or authorizes overwriting it.
    const rgb=String(source?.s?.fgColor?.rgb||source?.s?.fill?.fgColor?.rgb||'').slice(-6).toUpperCase();

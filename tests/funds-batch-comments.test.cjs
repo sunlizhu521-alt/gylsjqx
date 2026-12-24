@@ -59,6 +59,36 @@ test('同额无唯一依据继续申请黄，不把付款时间挂到首批，�
  const i=sample([50,50],[['2026-11-01',50,'','2026-11-02','2026-11-03']]),r=C.build(i);
  assert.deepEqual(r.highlights.negotiatedCells,['M2']);assert.deepEqual(r.highlights.negotiatedPaidCells,[]);assert.equal(r.batchComments.M2[3],P[3]+'未记录');assert.equal(r.batchComments.M2[2],P[2]+'未记录');assert.deepEqual(states(r),['已付款']);assert.equal(r.applicationBatchMatches['付款申请汇总!2'].unique,false);assert(r.reviewRows.some(row=>row[5].v.includes('同额批次缺少唯一付款归属')));
 });
+function equalPaymentBatches(){
+ const i=sample([10,30,30,30],[['2026-12-16',30,'','2026-12-16','已付款'],['2026-11-19',30,'','是','2026-11-26']]),s=source(i);
+ s.N2.c=[{a:'人工',t:P[1]+'2026年11月19日（批次归属待核对）\n'+P[3]+'2026年11月26日支付'}];
+ s.O2.c=[{a:'付款节奏跟进',t:P[1]+'2026年12月16日（批次归属待核对）\n'+P[3]+'未记录'}];
+ return i;
+}
+test('同一OA三批同额，按申请日期匹配原批注，保留上批人工记录，不占用下一批',()=>{
+ const i=equalPaymentBatches(),s=source(i),before=JSON.stringify(i);
+ const r=C.build(i);
+ assert.deepEqual(r.applicationBatchMatches['付款申请汇总!2'],{address:'O2',unique:true});
+ assert.deepEqual(r.applicationBatchMatches['付款申请汇总!3'],{address:'N2',unique:true});
+ assert.deepEqual(r.manualBatchCells,['N2']);assert.equal(r.batchComments.N2,undefined);
+ assert(r.highlights.negotiatedPaidCells.includes('O2'));assert(!r.highlights.negotiatedCells.includes('P2'));
+ assert.deepEqual(r.batchComments.O2,[P[0]+'共4批，第3批',P[1]+'2026年12月16日',P[2]+'2026年12月16日',P[3]+'已付款，时间未填']);
+ assert(!r.reviewRows.some(row=>row[5].v.includes('同额批次缺少唯一付款归属')));
+ assert.equal(JSON.stringify(i),before);
+ s.O2.c[0].t=r.batchComments.O2.join('\n');
+ assert.deepEqual(C.build(i).highlights.negotiatedPaidCells,r.highlights.negotiatedPaidCells);
+});
+test('同额待核对批注的日期重复、日期不符、付款未确认或明确批号冲突时不标红',()=>{
+ for(const change of ['重复日期','不同日期','未付款','批号冲突']){
+  const i=equalPaymentBatches(),s=source(i);
+  if(change==='重复日期')s.P2.c=s.O2.c;
+  if(change==='不同日期')set(i,'applications','申请日期',2,'2026-12-17');
+  if(change==='未付款')set(i,'applications','是否已付款',2,'否');
+  if(change==='批号冲突')set(i,'applications','核对说明',2,'第4批');
+  const r=C.build(i);
+  assert(!r.highlights.negotiatedPaidCells.some(a=>a==='O2'||a==='P2'),change);
+ }
+});
 test('再次上传不把上次推测批次写入的申请日期当成已付款归属证据',()=>{
  const i=sample([50,50],[['2026-11-01',50,'','是','是']]),first=C.build(i);
  assert.equal(first.applicationBatchMatches['付款申请汇总!2'].unique,false);
