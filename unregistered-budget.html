@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>资金预算（未登记到资金台账）｜供应链数据清洗</title>
+  <link rel="stylesheet" href="styles-merge14.css">
+  <style>
+    main{max-width:1520px;margin:20px auto;padding:16px;min-width:0}
+    section{margin:14px 0;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--surface);min-width:0}
+    h2{font-size:1.1rem;margin:0 0 12px}
+    p,small,li{line-height:1.6}
+    label{display:block;font-weight:600;margin-bottom:8px}
+    input,button,select{font:inherit;max-width:100%}
+    select{border:1px solid var(--line-strong);border-radius:7px;padding:7px 10px;background:var(--surface-solid);color:var(--text)}
+    input[type=file]{width:100%}
+    input::file-selector-button{padding:7px 12px;border:1px solid var(--line-strong);border-radius:7px;cursor:pointer;background:var(--surface-solid);color:var(--text);margin-right:10px}
+    small{display:block;color:var(--muted)}
+    .uploads{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+    .upload{position:relative;padding:14px;border:1.5px dashed var(--line-strong);border-radius:10px;background:var(--surface-solid);min-width:0;transition:border-color .15s,background .15s}
+    .upload.is-ready{border-style:solid;border-color:#2e7d5b}
+    .upload.is-error{border-style:solid;border-color:#c63939}
+    .upload.is-dragover{border-color:#315b9d;background:rgba(49,91,157,.06)}
+    .slot-badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:999px;margin-left:6px;vertical-align:middle}
+    .slot-badge.req{background:rgba(49,91,157,.12);color:#315b9d}
+    .slot-badge.opt{background:rgba(120,130,145,.15);color:var(--muted)}
+    .slot-badge.cache{background:rgba(46,125,91,.14);color:#2e7d5b}
+    .slot-hint{font-size:12px;margin:4px 0 8px}
+    .file-reference{margin-top:8px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+    .file-reference.is-error{color:#c63939}
+    button{border:0;border-radius:8px;background:#315b9d;color:#fff;padding:10px 18px;cursor:pointer;font-weight:600}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    button.secondary{background:var(--surface-solid);border:1px solid var(--line-strong);color:var(--text);font-weight:400;padding:7px 12px}
+    button.remove{padding:4px 0;margin-top:6px;border-radius:0;background:transparent;color:var(--muted);font-size:12px;font-weight:400;text-decoration:underline}
+    .toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:16px}
+    .toolbar label{display:flex;align-items:center;gap:8px;margin:0}
+    #status{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;flex:1;min-width:240px}
+    .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:14px}
+    .stat-card{padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-solid)}
+    .stat-card.is-primary{border-color:#34495e}
+    .stat-label{display:block;font-size:12px;color:var(--muted)}
+    .stat-value{display:block;font-size:1.35rem;margin:4px 0;color:var(--text)}
+    .issues{border:1px solid #d39c45;background:#fff4df;color:#5f3b00;border-radius:10px;padding:12px 16px;margin-bottom:14px}
+    .issues ul{margin:6px 0 0;padding-left:20px}
+    .issues li.error{color:#a82020;font-weight:600}
+    .filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+    .filters label{display:flex;align-items:center;gap:6px;margin:0;font-weight:400;font-size:13px}
+    .count{color:var(--muted);font-size:.9rem;font-weight:400}
+    .preview{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+    table{border-collapse:collapse;width:100%;font-size:13px}
+    th,td{border:1px solid #d6dee8;text-align:center;vertical-align:middle;padding:8px 10px;white-space:pre-wrap}
+    th{white-space:nowrap;position:sticky;top:0;background:#34495e;color:#fff;z-index:1}
+    td{background:#fff;color:#172033;max-width:380px;overflow-wrap:anywhere}
+    td.text-left{text-align:left}
+    tr.total-row td{font-weight:700;background:#f7f9fc}
+    .muted{color:var(--muted)}
+    details{margin-top:12px}
+    summary{width:fit-content;cursor:pointer;color:var(--accent);font-weight:600}
+    ul.rules{padding-left:22px;color:var(--muted);margin:8px 0 0}
+    [hidden]{display:none!important}
+    @media(max-width:700px){main{padding:10px}section{padding:12px}.toolbar{flex-direction:column;align-items:stretch}}
+  </style>
+</head>
+<body>
+<main>
+  <a href="index.html">← 返回工具箱</a>
+  <h1>资金预算（未登记到资金台账）</h1>
+  <p>上传应付单、收料通知单、采购订单和供应商账期表，按账期推算预估付款月份，并对照采购付款台账自动剔除已对账开票记录。</p>
+
+  <section>
+    <h2>文件槽位（支持点击选择或拖拽文件到对应卡片）</h2>
+    <div class="uploads">
+      <div class="upload" id="slot-ap">
+        <label for="apFile">1. 应付单（暂估应付）<span class="slot-badge req">业务表</span></label>
+        <small class="slot-hint">已采购入库但未对账的暂估应付明细，按业务日期推算；不缓存。</small>
+        <input id="apFile" type="file" accept=".xlsx,.xls" disabled>
+        <small class="file-reference" id="apReference">尚未上传</small>
+        <button class="remove" id="clear-ap" type="button" hidden>移除应付单</button>
+      </div>
+
+      <div class="upload" id="slot-recv">
+        <label for="recvFile">2. 收料通知单<span class="slot-badge opt">可选</span></label>
+        <small class="slot-hint">已发货未入库明细，按收料日期推算；自动剔除「重新审核」状态；不缓存。</small>
+        <input id="recvFile" type="file" accept=".xlsx,.xls" disabled>
+        <small class="file-reference" id="recvReference">尚未上传</small>
+        <button class="remove" id="clear-recv" type="button" hidden>移除收料通知单</button>
+      </div>
+
+      <div class="upload" id="slot-po">
+        <label for="poFile">3. 采购订单（含价税合计）<span class="slot-badge opt">可选</span></label>
+        <small class="slot-hint">按「剩余收料数量」折算未收料金额（防与应付单/收料单重复），按交货日期推算；不缓存。</small>
+        <input id="poFile" type="file" accept=".xlsx,.xls" disabled>
+        <small class="file-reference" id="poReference">尚未上传</small>
+        <button class="remove" id="clear-po" type="button" hidden>移除采购订单</button>
+      </div>
+
+      <div class="upload" id="slot-terms">
+        <label for="termsFile">4. 供应商账期表<span class="slot-badge cache">自动缓存</span></label>
+        <small class="slot-hint">如《Dim-对公付款银行账号》，自动保存在当前浏览器，下次打开自动恢复。</small>
+        <input id="termsFile" type="file" accept=".xlsx,.xls" disabled>
+        <small class="file-reference" id="termsReference">尚未上传（支持浏览器缓存）</small>
+        <button class="remove" id="clear-terms" type="button" hidden>移除并清除缓存</button>
+      </div>
+
+      <div class="upload" id="slot-ledger">
+        <label for="ledgerFile">5. 采购付款台账（已对账去重）<span class="slot-badge opt">可选</span></label>
+        <small class="slot-hint">扫描 5 位跟单员的「对账明细」表，已对账开票的金额自动剔除不重复统计；不缓存。</small>
+        <input id="ledgerFile" type="file" accept=".xlsx,.xls" disabled>
+        <small class="file-reference" id="ledgerReference">尚未上传</small>
+        <button class="remove" id="clear-ledger" type="button" hidden>移除采购付款台账</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <label for="followerSelect">归属跟单员
+        <select id="followerSelect"></select>
+      </label>
+      <button id="download" type="button" disabled>下载 5 表模板 Excel</button>
+      <p id="status" role="status" aria-live="polite">正在加载工具…</p>
+    </div>
+
+    <details>
+      <summary>查看整理与去重规则</summary>
+      <ul class="rules">
+        <li><strong>三表无重衔接</strong>：应付单（已入库暂估）+ 收料通知单（已收料未入库）+ 采购订单按 <code>剩余收料数量 / 采购数量 × 价税合计</code> 折算的未收料在途部分，互不重复。</li>
+        <li><strong>预估付款月份推算</strong>：<code>浙江捷昌线性驱动科技股份有限公司</code>（5 个月账期月底付款）按 <code>基准月 + 6 个月</code>；其他供应商按「基准月次月 15 日对账 + 账期天数」所在月份推算。</li>
+        <li><strong>自动剔除项</strong>：赠品（无金额）、账期为「先款后货/预付100%款到发货」（如河北天一）、收料单状态为「重新审核」（如河北瑞朗德）、以及无对公账期的「试制中心网购」。</li>
+        <li><strong>已对账台账去重</strong>：上传《采购付款台账》后，自动扫描全部可见的「对账明细-*」工作表，按 AP 单据号精确匹配，或按同供应商、同付款主体、合理时间范围内的单笔/组合金额匹配（自动隔离历史已结清老单，避免误删新单）。</li>
+        <li><strong>导出格式</strong>：输出 5 个跟单员工作表模板（默认定位到所选跟单员），保留可取消普通筛选、白底居中换行细边框、金额整数显示 <code>0</code>（保留底层真实精度）与底部 <code>SUBTOTAL</code> 动态合计行。</li>
+      </ul>
+    </details>
+  </section>
+
+  <div id="result" hidden>
+    <section>
+      <h2>总账勾稽与按月预算汇总</h2>
+      <div id="issuesBox" class="issues" role="alert" hidden></div>
+      <div class="stats" id="summaryCards"></div>
+      <div class="preview" style="max-height:320px">
+        <table>
+          <thead>
+            <tr>
+              <th>预估付款月份</th>
+              <th>汇总笔数</th>
+              <th>申请付款金额（精确）</th>
+              <th>整数显示（导出格式）</th>
+            </tr>
+          </thead>
+          <tbody id="monthlyBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>已发货未登记到资金台账明细 <span class="count" id="visibleCount"></span></h2>
+      <div class="filters">
+        <label for="filterMonth">预估付款月份<select id="filterMonth"><option value="">全部</option></select></label>
+        <label for="filterCategory">分类<select id="filterCategory"><option value="">全部</option></select></label>
+        <label for="filterSupplier">供应商<select id="filterSupplier"><option value="">全部</option></select></label>
+        <button id="resetFilters" class="secondary" type="button">清除筛选</button>
+      </div>
+      <div class="preview">
+        <table>
+          <thead id="detailHead"></thead>
+          <tbody id="detailBody"></tbody>
+        </table>
+      </div>
+
+      <details>
+        <summary>查看已对账台账去重明细（<span id="ledgerMatchCount">0</span> 条）</summary>
+        <div class="preview" style="max-height:320px;margin-top:8px">
+          <table>
+            <thead>
+              <tr><th>命中台账位置</th><th>来源分类</th><th>供应商名称</th><th>源单号</th><th>剔除金额</th><th>匹配依据</th></tr>
+            </thead>
+            <tbody id="ledgerMatchBody"></tbody>
+          </table>
+        </div>
+      </details>
+
+      <details>
+        <summary>查看全部剔除与防重扣减核对（<span id="excludedCount">0</span> 条）</summary>
+        <div class="preview" style="max-height:320px;margin-top:8px">
+          <table>
+            <thead>
+              <tr><th>来源阶段</th><th>供应商名称</th><th>单据号</th><th>基准日期</th><th>剔除/扣减金额</th><th>原因</th></tr>
+            </thead>
+            <tbody id="excludedBody"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  </div>
+</main>
+
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="unregistered-budget-core.js"></script>
+<script src="unregistered-budget-export.js"></script>
+<script src="unregistered-budget-tool.js"></script>
+</body>
+</html>
