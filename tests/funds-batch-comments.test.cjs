@@ -18,6 +18,22 @@ test('四项批注与红黄集合一致，只读取申请专用字段，不修�
  assert.equal(r.applicationComments.M2,P[1]+'2026年11月1日');assert.deepEqual(r.applicationBatchMatches['付款申请汇总!2'],{address:'M2',unique:true});
  assert(!r.negotiated.managedColumns.includes(14));assert(!r.negotiated.managedColumns.includes(15));assert.equal(JSON.stringify(i),before);
 });
+test('申请汇总明确填写已付款时，修正旧批注并仅标红对应批次，不推算付款日期',()=>{
+ const i=sample([40,60],[['2026-11-26',40,'第1批','是','已付款'],['2026-11-27',60,'第2批','是','否']]);
+ for(const row of [2,3])set(i,'applications','付款分类',row,'正常付款-谈判付款表');
+ source(i).M2.c=[{a:'付款节奏跟进',t:P[3]+'待核对：已付款'}];
+ const r=C.build(i);
+ assert.deepEqual(states(r),['已付款','未付款']);
+ assert.deepEqual(r.highlights.negotiatedPaidCells,['M2']);
+ assert.equal(r.batchComments.M2[3],P[3]+'已付款，时间未填');
+ assert.equal(r.batchComments.N2[3],P[3]+'未付款');
+});
+test('含已付款字样的待核对说明及OA备注不能证明已付款',()=>{
+ const r=C.build(sample([100],[['2026-11-26',100,'','已付款','待核对：已付款']]));
+ assert.deepEqual(states(r),['待核对']);
+ assert.deepEqual(r.highlights.negotiatedPaidCells,[]);
+ assert.match(r.batchComments.M2[2],/待核对/);
+});
 test('完整日期计划列可移动，月度支付不计批次，按表头日期排序而非源列顺序',()=>{
  const i=sample([40,60,20]),s=source(i);s.M1.v='2027-01-02';s.N1.v='2026-11-03';s.O1.v='2026-12-04';
  X.utils.sheet_add_aoa(s,[['2027年1月支付','人工备注','2027-02-01'],[40,'保留',10]],{origin:'P1'});s.R2.c=[{a:'人工',t:'人工说明'}];

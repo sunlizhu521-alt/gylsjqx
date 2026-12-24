@@ -163,8 +163,9 @@ function applicationEvent(record,header){
  const unknown={state:'unknown',text:'未记录'};
  if(source?.t==='e'||source?.f&&(source.t==='z'||source.v==null||source.v===''))return {state:'invalid',text:'待核对：'+(raw||'公式结果不可用')};
  if(source?.v==null||source.v==='')return unknown;
- if(norm(source.v)==='是')return {state:'done',text:(payment?'已付款':'已备注')+'，时间未填'};
- if(norm(source.v)==='否')return {state:'no',text:payment?'未付款':'未备注'};
+ const status=norm(source.v);
+ if(status==='是'||(payment&&status==='已付款'))return {state:'done',text:(payment?'已付款':'已备注')+'，时间未填'};
+ if(status==='否')return {state:'no',text:payment?'未付款':'未备注'};
  const parsed=date(source,record.date1904);
  if(parsed.invalid||parsed.v==='')return {state:'invalid',text:'待核对：'+raw};
  let time='';
