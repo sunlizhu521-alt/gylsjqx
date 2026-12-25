@@ -122,7 +122,7 @@ window.FulfillmentExport = async function(generatedBlob, sourceBytes) {
   let path='xl/worksheets/fulfillment'+(i+1)+'.xml';while(original.file(path))path=path.replace('.xml','x.xml');
   const relation=elements(generatedRels,'Relationship').find(e=>e.getAttribute('Id')===sheet.getAttributeNS(R,'id'));
   const doc=await parse(generated,resolve(relation.getAttribute('Target')));
-  for(const c of elements(doc,'c')){
+  for(const c of doc.querySelectorAll('c')){
    const style=Number(c.getAttribute('s')||0);
    if(date1904){
     const xf=elements(addedStyles,'cellXfs')[0].children[style],numFmt=Number(xf?.getAttribute('numFmtId')||0);

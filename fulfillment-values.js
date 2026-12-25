@@ -150,7 +150,10 @@ async function prepare(input){
   if(!relation||relation.getAttribute('TargetMode')==='External')throw Error(name+'：工作表关系无法读取');
   const path=partPath(relation.getAttribute('Target'),'xl/workbook.xml'),part=zip.file(path);if(!part)throw Error(name+'：工作表文件不存在');
   const doc=parse(await part.async('string')),sheet=book.Sheets[name];if(!sheet)throw Error(name+'：工作表数据无法读取');
-  const cells=new Map(all(doc,'c').map(c=>[c.getAttribute('r'),c])),entry={name,path,doc,cells};sheets.push(entry);
+  // Source sheets can use namespace prefixes. Index once before mutating the XML.
+  const nodes=doc.getElementsByTagNameNS('*','c'),cells=new Map();
+  for(let i=0,n=nodes.length;i<n;i++){const cell=nodes[i];cells.set(cell.getAttribute('r'),cell);}
+  const entry={name,path,doc,cells};sheets.push(entry);
   try{if(await clearSheetFilters(zip,entry,sheet,tables))clearedFilterCount++;sheet['!fulfillmentFilterActive']=false;}
   catch(error){issues.push({...issue(name,'',error.message),field:'筛选清理'});sheet['!fulfillmentFilterActive']=true;}
   // Legacy XLS conversion loses filter criteria; do not treat that unknown state as cleared.
