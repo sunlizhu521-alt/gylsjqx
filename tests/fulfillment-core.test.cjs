@@ -316,10 +316,12 @@ test('事业部只允许七项，历史名称归并，运营和物料规则不�
  assert.deepEqual(X.utils.sheet_to_json(w.Sheets.汇总表).map(r=>r.事业部),fixed.rows.map(r=>r[1].v));
 });
 
-test('王志豪与夕阳岁月两项规则冲突需人工确认，即使原部门在七项中',()=>{
- const data=C.merge(reviewFixture([{'运营':'王志豪','物料名称':'夕阳岁月-样品','事业部':'国内事业部'}]));
- const pending=C.classifyDivisions(data);
- assert.equal(pending.divisionReview[0].conflict,true);
- assert.equal(pending.rows[0][1].v,'');
- assert.equal(C.classifyDivisions(data,new Map([[0,'海外事业一部']])).rows[0][1].v,'海外事业一部');
+test('物料名称含夕阳岁月时优先归国内事业部，即使运营为王志豪',()=>{
+ const data=C.merge(reviewFixture([{'运营':'王志豪','物料名称':'夕阳岁月-样品','事业部':'海外事业一部'}]));
+ const result=C.classifyDivisions(data);
+ assert.equal(result.divisionReview.length,0);
+ assert.equal(result.rows[0][1].v,'国内事业部');
+ assert.equal(C.summaryRows(result.rows,result.sources)[0][1].v,'国内事业部');
+ assert.equal(C.seriesComparison(null,result,true)[0][1].v,'国内事业部');
+ assert.equal(data.rows[0][1].v,'海外事业一部');
 });

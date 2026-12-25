@@ -32,11 +32,8 @@ function divisionName(value){
  return DIVISIONS.includes(key)?key:'';
 }
 function divisionOverride(operator,product){
- const domestic=norm(product).includes('夕阳岁月'),overseas=norm(operator)==='王志豪';
- if(domestic&&overseas)return ''; // Conflicting instructions need an explicit choice, even for a valid source value.
- if(domestic)return '国内事业部';
- if(overseas)return '海外事业一部';
- return undefined;
+ if(norm(product).includes('夕阳岁月'))return '国内事业部';
+ if(norm(operator)==='王志豪')return '海外事业一部';
 }
 // Apply after dimension lookups, separately to the two snapshots. Never edit cached source rows.
 function classifyDivisions(result,choices=new Map()){
@@ -45,12 +42,11 @@ function classifyDivisions(result,choices=new Map()){
  const rows=result.rows.map((row,index)=>{
   const value=field=>String(row[COLUMNS.indexOf(field)]?.v??'').trim();
   const original=value('事业部'),operator=value('运营'),product=value('物料名称');
-  const override=divisionOverride(operator,product);
-  let division=override??divisionName(original);
+  let division=divisionOverride(operator,product)||divisionName(original);
   if(!division){
    const source=result.sources?.[index],choice=choices.get(index);
    division=DIVISIONS.includes(choice)?choice:'';
-   review.push({index,conflict:override==='',location:(source?.sheet||'汇总表')+' 第 '+(source?.row??index+2)+' 行',original,operator,product,code:value('物料编码'),order:value('采购订单号'),division});
+   review.push({index,location:(source?.sheet||'汇总表')+' 第 '+(source?.row??index+2)+' 行',original,operator,product,code:value('物料编码'),order:value('采购订单号'),division});
   }
   if(row[col]?.v===division)return row;
   const copy=row.slice();copy[col]={t:'s',v:division,z:'@',sourceDivision:original};return copy;

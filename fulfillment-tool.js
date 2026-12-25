@@ -17,7 +17,7 @@ function showDivisionChecks(){
  $('division-items').innerHTML=divisionChecks.length?'<table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+
   divisionChecks.map((item,i)=>{
    const period=i<result.divisionReview.length?'本期':'上期';
-   const cells=[period,item.location,item.conflict?(item.original||'（空白）')+'（两条规则冲突）':item.original||'（空白）',item.operator,item.code,item.product,item.order];
+   const cells=[period,item.location,item.original||'（空白）',item.operator,item.code,item.product,item.order];
    const options=C.DIVISIONS.map(name=>'<option'+(item.division===name?' selected':'')+'>'+name+'</option>').join('');
    return '<tr>'+cells.map(value=>'<td>'+esc(value)+'</td>').join('')+'<td><select data-review="'+i+'" aria-label="'+esc(period+' '+item.location+' 确认事业部')+'"><option value="">请选择事业部</option>'+options+'</select></td></tr>';
   }).join('')+'</tbody></table>':'';
