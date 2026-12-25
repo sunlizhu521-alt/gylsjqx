@@ -211,7 +211,7 @@ function validate(book,result,core){
    FIELDS.forEach((field,index)=>{if(map[field]?.length!==1){invalid[index]=true;issue(name,'',field,map[field]?'数量字段重复':'缺少数量字段','header');}});
    const actualField=(address,fallback)=>FIELDS.find(field=>map[field]?.[0]===X.utils.decode_cell(address).c)||fallback;
    const read=evaluator(sheet,(cell,field,message,kind)=>issue(name,cell,actualField(cell,field),message,kind),address=>formulas.add(name+'\0'+address));
-   for(const r of contentRows.keys()){if(r<=header)continue;
+   for(const [r,cells] of contentRows){if(r<=header||!core.hasDetail(cells,contentRows.get(header)))continue;
     const key=name+'\0'+(r+1);expected.add(key);const indexes=output.get(key)||[];
     if(indexes.length!==1)issue(name,String(r+1),'',indexes.length?'源表该行被重复汇总 '+indexes.length+' 次':'源表该行未进入汇总','mapping');
     FIELDS.forEach((field,index)=>{

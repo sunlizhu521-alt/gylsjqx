@@ -150,3 +150,30 @@ test('失效引用准确提示并附当前公式，长公式仅缩短提示且�
  for(const f of ['AG159+AH159-R159-#REF!','IF(1,#REF!,2)']){const book={SheetNames:['操思敏'],Sheets:{操思敏:{AI159:{t:'n',v:0,f}}}},before=JSON.stringify(book),result=V.materialize(book);assert.equal(result.issues.length,1);assert.match(result.issues[0].message,/公式引用已失效（#REF!）/);assert.ok(result.issues[0].message.endsWith('；公式：='+f));assert.equal(JSON.stringify(book),before);}
  const long='IF(1,#REF!,"'+('长'.repeat(320))+'")',book={SheetNames:['明细'],Sheets:{明细:{A1:{t:'s',v:'',f:long}}}},result=V.materialize(book);assert.ok(result.issues[0].message.endsWith('；公式：='+long.slice(0,300)+'…'));assert.equal(book.Sheets.明细.A1.f,long);assert.equal(result.book.Sheets.明细.A1.f,long);
 });
+
+test('只填采购组和下单人的模板空行不计入汇总和校验，保留零、部分信息及实际来源行号',()=>{
+ const book=fixture(),headers=['采购组',...C.COLUMNS.slice(5),...C.COLUMNS.slice(0,5)].map(k=>k==='OA备货单号'?'OA备货流程号':k);
+ const row=fields=>headers.map(key=>({'采购组':'一组','采购下单人':'操思敏',...fields})[key]??'');
+ const s=book.Sheets.操思敏=X.utils.aoa_to_sheet([headers,row({}),row({'物料编码':'0001','未交付数量':5}),row({'事业部':'　 '}),
+  row({'未交付数量':0}),row({'OA备货流程号':'OA-1'}),row({'物料编码':'0002'}),row({'销售分渠道':'渠道甲'})]);
+ const before=structuredClone(s),merged=C.merge(book),checked=V.validate(book,merged,C);
+ assert.equal(checked.passed,true,JSON.stringify(checked.issues));
+ assert.equal(merged.counts[1].count,5);
+ assert.deepEqual(merged.sources.filter(src=>src.sheet==='操思敏').map(src=>src.row),[3,5,6,7,8]);
+ assert.equal(merged.rows[2][10].v,0);
+ assert.equal(checked.checks.find(c=>c.sheet==='操思敏'&&c.field==='未交付数量').sourceTotal,5);
+ assert.deepEqual(C.currentScope(merged).sources,merged.sources);
+ assert.deepEqual(C.classifyDivisions(merged).divisionReview.map(r=>r.location),[3,5,6,7,8].map(n=>'操思敏 第 '+n+' 行'));
+ assert.deepEqual(s,before);
+ merged.rows.splice(2,1);merged.sources.splice(2,1);merged.counts[1].count--;
+ assert.equal(V.validate(book,merged,C).passed,false,'遗漏显式零值仍须阻止下载');
+});
+
+test('空行判断不能绕过数量异常和公式错误',()=>{
+ for(const cell of [{t:'e',v:23},{t:'s',v:'异常'},{t:'n',f:'1/0'}]){
+  const book=fixture();book.Sheets.李奇.A3={t:'s',v:'李奇'};book.Sheets.李奇.K3=cell;
+  const result=C.merge(book);
+  assert.equal(result.sources.at(-1).row,3);
+  assert.equal(V.validate(book,result,C).passed,false);
+ }
+});

@@ -131,3 +131,30 @@ test('花名册未知部门须分别确认本期与上期，下载不绕过校�
  assert.match(h.get('preview').innerHTML,/全球招商事业部/);
  assert.equal(h.get('division-confirmation').hidden,true);
 });
+
+test('本期及固定上期的旧缓存排除空行，不产生虚假事业部提示，也不改原来源和历史',async()=>{
+ const database=db(),h=harness(database);await flush();await h.uploadCurrent(10);await h.uploadCurrent(12);
+ const history=database.records.get('history');
+ for(const {result} of [history.current,history.previous]){
+  result.rows.push(C.COLUMNS.map(key=>({t:'s',v:key==='采购下单人'?'徐英':key==='OA备货单号'?'无':''})));
+  result.sources.push({sheet:'徐英',row:209});result.counts[0].count++;
+ }
+ const before=structuredClone(history),restored=harness(database);await flush();
+ const filtered=await restored.cache.get();
+ for(const {result} of [filtered.current,filtered.previous]){
+  assert.equal(result.rows.length,1);assert.equal(result.counts[0].count,1);
+  assert.equal(result.sources[0].row,2);
+ }
+ assert.equal(restored.get('division-confirmation').hidden,true);
+ assert.equal(restored.get('download').disabled,false);
+ assert.match(restored.get('file-reference').textContent,/共 1 条/);
+ assert.deepEqual(structuredClone(database.records.get('history')),before);
+ const book=X.utils.book_new();
+ for(const name of C.SHEETS)X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([C.COLUMNS,[name]]),name);
+ const bytes=X.write(book,{type:'array',bookType:'xlsx'});
+ restored.get('file').files=[{name:'空白模板.xlsx',size:bytes.byteLength,arrayBuffer:async()=>bytes}];
+ await restored.get('file').onchange();
+ assert.equal(restored.get('download').disabled,true);
+ assert.match(restored.get('file-reference').textContent,/没有可合并的数据/);
+ assert.deepEqual(structuredClone(database.records.get('history')),before);
+});

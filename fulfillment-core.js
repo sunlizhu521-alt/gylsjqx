@@ -92,6 +92,24 @@ function defaultCell(key,cell={t:'s',v:''}){
  if(['下单日期','下单月份','合同约定交期','生产中交付时间','未生产预计交付时间'].includes(key)&&(norm(cell.v)==='历史订单'||/^\d{4}[年/.-]\d{1,2}月?$/.test(norm(cell.v)))){const date=dateCell(cell);if(!date.invalid)return date;}
  return cell;
 }
+function detailField(value){
+ const key=norm(value);
+ if(['OA备货流程号','OA流程号'].includes(key))return 'OA备货单号';
+ if(key==='为生产预计交付时间')return '未生产预计交付时间';
+ if(key==='销售分渠道部')return '销售分渠道';
+ return key;
+}
+// Source cells and old snapshots must agree even after an empty OA number becomes “无”.
+function hasDetail(cells,headers){
+ for(const [col,cell] of cells.entries()){
+  const field=headers?detailField(headers.get(col)?.v):COLUMNS[col];
+  if(!COLUMNS.includes(field)||field==='采购下单人')continue;
+  if(cell?.t==='e'||cell?.f)return true;
+  const value=norm(cell?.v);
+  if(value!==''&&!(field==='OA备货单号'&&['无','/'].includes(value)))return true;
+ }
+ return false;
+}
 function dateCell(cell,date1904,defaultYear=currentYear()){
  const v=cell?.v;if(v==null||v==='')return {t:'s',v:''};if(String(v).trim()==='/')return {t:'s',v:'/'};
  if(norm(v)==='历史订单')return {t:'n',v:(Date.UTC(2025,0,1)-Date.UTC(1899,11,30))/86400000,z:'yyyy"年"m"月"'};
@@ -111,11 +129,11 @@ function merge(book,filename=''){
  const selected=SHEETS.map(person=>{const matches=Object.keys(book.Sheets).filter(name=>new RegExp('^'+person+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(name)));if(!matches.length)throw Error('缺少工作表：'+person);if(matches.length>1)throw Error(person+'：匹配到多个工作表（'+matches.join('、')+'），请仅保留本次需要合并的版本');return matches[0];});
  const rows=[],sources=[],counts=[],warnings=[];
  for(const name of selected){const sheet=book.Sheets[name],{rows:contentRows,range}=sheetContent(sheet);let hr=-1,map;
- for(const [r,cells] of contentRows){if(r>range.s.r+29)break;const h={};for(const [c,cell] of cells){let key=norm(cell.v);if(['OA备货流程号','OA流程号'].includes(key))key='OA备货单号';if(key==='为生产预计交付时间')key='未生产预计交付时间';if(key==='销售分渠道部')key='销售分渠道';if(key)(h[key]??=[]).push(c);}if(h['物料编码']&&h['事业部']){hr=r;map=h;break;}}
+ for(const [r,cells] of contentRows){if(r>range.s.r+29)break;const h={};for(const [c,cell] of cells){const key=detailField(cell.v);if(key)(h[key]??=[]).push(c);}if(h['物料编码']&&h['事业部']){hr=r;map=h;break;}}
  if(hr<0)throw Error(name+'：找不到明细表头');
  for(const key of COLUMNS){if(!map[key]){if(key==='系列'){warnings.push(name+'：缺少列“系列”，可上传商品维度表按物料编码匹配。');continue;}if(COLUMNS.indexOf(key)>=20){if(key!=='下单日期')warnings.push(name+'：缺少列“'+key+'”，'+(key==='OA备货单号'?'已填“无”':'已留空'));continue;}throw Error(name+'：缺少列“'+key+'”');}if(map[key].length!==1)throw Error(name+'：重复列“'+key+'”');}
  let count=0;
- for(const r of contentRows.keys()){if(r<=hr)continue;
+ for(const [r,cells] of contentRows){if(r<=hr||!hasDetail(cells,contentRows.get(hr)))continue;
  const record=COLUMNS.map((key,i)=>{if(!map[key])return defaultCell(key);const address=X.utils.encode_cell({r,c:map[key][0]}),cell=sheet[address];let output;
  if(QUANTITY_FIELDS.includes(key))output=quantityCell(sheet,r,map[key][0]);
  else if(['下单日期','合同约定交期','生产中交付时间','未生产预计交付时间'].includes(key)){output=dateCell(cell,!!book.Workbook?.WBProps?.date1904,defaultYear);if(output.invalid)warnings.push(`${name}!${address}：日期“${cell.v}”无法识别，保留原文`);}
@@ -131,9 +149,17 @@ function merge(book,filename=''){
 function currentScope(result){
  if(!result)return result;
  const excluded=name=>/^孙立柱(?:[0-9]{4}|[0-9]{8})?$/.test(norm(name));
- const keep=result.rows.map((_,i)=>!excluded(result.sources?.[i]?.sheet));
+ const skipped=new Map();
+ const keep=result.rows.map((row,i)=>{
+  const sheet=result.sources?.[i]?.sheet;
+  if(excluded(sheet))return false;
+  if(hasDetail(row))return true;
+  skipped.set(sheet,(skipped.get(sheet)||0)+1);
+  return false;
+ });
+ const counts=(result.counts||[]).filter(x=>!excluded(x.sheet)).map(x=>({...x,count:x.count-(skipped.get(x.sheet)||0)}));
  const rows=result.rows.filter((_,i)=>keep[i]).map(row=>COLUMNS.map((key,col)=>defaultCell(key,row[col])));
- return {...result,rows,sources:(result.sources||[]).filter((_,i)=>keep[i]),counts:(result.counts||[]).filter(x=>!excluded(x.sheet)),warnings:(result.warnings||[]).filter(w=>{if(excluded(w.split('!')[0]))return false;const value=w.match(/：日期“(.+)”无法识别，保留原文$/s)?.[1];return value==null||dateCell({v:value}).invalid;})};
+ return {...result,rows,sources:(result.sources||[]).filter((_,i)=>keep[i]),counts,warnings:(result.warnings||[]).filter(w=>{if(excluded(w.split('!')[0]))return false;const value=w.match(/：日期“(.+)”无法识别，保留原文$/s)?.[1];return value==null||dateCell({v:value}).invalid;})};
 }
 const DIFF_COLUMNS=['采购下单人','供应商','物料编码','SKU','物料名称','未交付数量'];
 const SERIES_COLUMNS=['采购下单人','事业部','销售分渠道','供应商简称','系列','上期未交付数据','本期未交付数据','差异数量','备注','判断'];
@@ -393,5 +419,5 @@ function workbook(result){const rows=summaryRows(result.rows,result.sources);con
  }
  return w;
 }
-return {DIVISIONS,divisionName,classifyDivisions,sheetContent,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
+return {DIVISIONS,divisionName,classifyDivisions,sheetContent,hasDetail,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
 });

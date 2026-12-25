@@ -252,6 +252,12 @@ async function show(history,restored=false){
   }
  }else validation=null;
  rawPrevious=history.previous?.result||null;rawCurrent=history.current.result;
+ if(!rawCurrent.rows.length){
+  resetCurrent();
+  $('status').textContent='跳过空白行后没有可汇总的明细，请重新上传履约表。';
+  showFileReference(filename,$('status').textContent);
+  return;
+ }
  result={...rawCurrent,differences:validation?.passed?C.difference(rawPrevious,rawCurrent):[]};
  const describe=s=>`${s.filename}（${new Date(s.savedAt).toLocaleString('zh-CN')}）`;
  $('history').textContent=`本次：${describe(history.current)}\n上次：${history.previous?describe(history.previous)+'【已固定】':'尚无，可点击“替换上一版”选择上周文件；或继续上传本次文件，将当前版本设为固定基准'}\n${validation?.passed?`差异：${result.differences.length} 个物料；数量为本次减上次。`:'缓存数据需通过数量校验后才能继续使用。'}`;
