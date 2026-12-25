@@ -47,10 +47,15 @@
     .filters label{display:flex;align-items:center;gap:6px;margin:0;font-weight:400;font-size:13px}
     .count{color:var(--muted);font-size:.9rem;font-weight:400}
     .preview{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:8px}
-    table{border-collapse:collapse;width:100%;font-size:13px}
+    table{border-collapse:collapse;min-width:100%;font-size:13px}
     th,td{border:1px solid #d6dee8;text-align:center;vertical-align:middle;padding:8px 10px;white-space:pre-wrap}
     th{white-space:nowrap;position:sticky;top:0;background:#34495e;color:#fff;z-index:1}
     td{background:#fff;color:#172033;max-width:380px;overflow-wrap:anywhere}
+    .detail-table{min-width:1560px}
+    .detail-table td:nth-child(1),.detail-table td:nth-child(6),.detail-table td:nth-child(8),.detail-table td:nth-child(10),.detail-table td:nth-child(11),.detail-table td:nth-child(12){white-space:nowrap}
+    .detail-table td:nth-child(2),.detail-table td:nth-child(3){min-width:170px}
+    .detail-table td:nth-child(5),.detail-table td:nth-child(9){min-width:260px}
+    .detail-table td:nth-child(7){min-width:120px}
     td.text-left{text-align:left}
     tr.total-row td{font-weight:700;background:#f7f9fc}
     .muted{color:var(--muted)}
@@ -160,7 +165,7 @@
         <button id="resetFilters" class="secondary" type="button">清除筛选</button>
       </div>
       <div class="preview">
-        <table>
+        <table class="detail-table">
           <thead id="detailHead"></thead>
           <tbody id="detailBody"></tbody>
         </table>
