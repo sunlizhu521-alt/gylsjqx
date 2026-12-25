@@ -13,14 +13,14 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     const columns = C.COLUMNS.slice(person * 4).concat(C.COLUMNS.slice(0, person * 4));
     const records = [0, 1].map(index => ({
       '采购下单人': '表内其他人', '事业部': divisions[person % 3], '销售分渠道': '原渠道',
-      '运营': ['倪芷涵', '王志豪', '王志豪', '薛文乐'][person],
+      '运营': ['倪芷涵', '测试运营', index ? '测试运营' : '王志豪', '薛文乐'][person],
       '下单日期': index ? '2026-09-30' : '2026-10-01', '下单月份': index ? '2026-09' : '2026-10',
       ...(index === 0 && person === 0 ? {'下单月份': '-'} : {}),
       ...(index === 0 && person === 2 ? {'下单月份': ' - '} : {}),
       '物料编码': '000' + person + index, 'SKU': 'SKU-' + person + index, 'OA备货单号': '000' + person,
       '未交付数量': 1.25 + (person === 0 && index === 0 ? delta : 0), '已下单未备料未生产': 0,
       '已备料未生产': '', '生产中产品': 2.5, '完工未发产品': 3, '已发货数量': 4,
-      ...(person === 1 && index === 1 ? {'事业部': ' ', '销售分渠道': ''} : {}),
+      ...(person === 1 && index === 1 ? {'销售分渠道': ''} : {}),
       ...(placeholderDateCases && person === 0 && index === 0 ? {'下单日期': ''} : {}),
       ...(placeholderDateCases && person === 1 && index === 1 ? {'下单日期': '', '下单月份': ' - '} : {}),
       ...(placeholderDateCases && person === 2 && index === 0 ? {'下单日期': '错误日期'} : {}),
@@ -82,7 +82,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     assert(!audit.some(row => row.some(value => /下单月份：\s*-/.test(String(value)))), '占位月份不在页面核对中体现');
     assert(!audit.some(row => row[0] === '日期范围' && ['00000', '00020'].includes(row[3])), '单个横杠月份不产生日期异常');
     assert(audit.some(row => row[0] === '事业部／渠道' && row[3] === '00000' && row[8] === '海外事业一部*欧洲部*亚马逊英国组'), '有效下单日期仍触发运营归属核对');
-    assert(audit.some(row => row[0] === '事业部／渠道' && row[3] === '00020' && row[8] === '国内事业部*TEMU业务部'), '带空格的占位月份不影响有效日期后的业务核对');
+    assert.equal(summary.find(row => row[10] === '00020')[1], '海外事业一部', '王志豪的归属不受占位月份影响');
     for (const [sheetName, code, month] of [['徐英', '00000', '-'], ['邢芳芳1017', '00020', ' - ']]) {
       const sourceRows = X.utils.sheet_to_json(full.book.Sheets[sheetName], {header: 1, defval: ''});
       const sourceCell = full.book.Sheets[sheetName][X.utils.encode_cell({r: 1, c: sourceRows[0].indexOf('下单月份')})];
@@ -91,7 +91,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
       assert.equal(summary.find(row => row[C.SUMMARY_COLUMNS.indexOf('物料编码')] === code)[C.SUMMARY_COLUMNS.indexOf('下单月份')], month, '汇总表占位月份不变');
     }
     assert(audit.some(row => row[8] === '海外事业一部*欧洲部*亚马逊英国组'));
-    assert(audit.some(row => row[8] === '国内事业部*TEMU业务部'));
+    assert(!audit.some(row => row[4] === '王志豪' && row[8] === '国内事业部*TEMU业务部'));
     assert(audit.some(row => row[0] === '事业部／渠道' && row[1] === '操思敏' && row[2] === '第 3 行'));
     for (const division of divisions) {
       const split = await download('[data-download-division="' + division + '"]');

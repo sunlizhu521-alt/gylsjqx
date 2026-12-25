@@ -124,14 +124,19 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
  const identity=v=>catalog.identity(v)||norm(v),sameSupplier=(a,b)=>identity(a)===identity(b);
  const collect=snapshot=>(snapshot?.rows||[]).map((row,i)=>{
   const source=snapshot.sources?.[i],order=Check.orders(row[22]?.v);
-  return {labels:C.seriesLabels(row,byMaterial,source),code:norm(row[7]?.v),orders:kind==='notice'&&order.error?[]:order.ids,source};
+  return {labels:C.seriesLabels(row,byMaterial,source),sourceDivision:row[1]?.sourceDivision,code:norm(row[7]?.v),orders:kind==='notice'&&order.error?[]:order.ids,source};
  });
  const now=collect(current),before=collect(previous),all=[...now,...before];
  const currentNames=new Set(now.map(row=>norm(row.labels[3])).filter(Boolean)),reviewNames=new Set(currentNames);
  // Expand only names present in the current workbook; shared aliases do not merge company identities.
  for(const [full,entry]of catalog.full)if(currentNames.has(full)||[...entry.shorts.keys()].some(name=>currentNames.has(name))){reviewNames.add(full);for(const name of entry.shorts.keys())reviewNames.add(name);}
  includeReview=issue=>!norm(issue.supplier)||reviewNames.has(norm(issue.supplier))||currentLinkedIssues.has(issue);
- const department=(value,labels)=>{const v=norm(value),division=norm(labels[1]),channel=norm(labels[2]);return v&&v!=='NA'&&(v===division||v===channel||channel===division&&v.startsWith(division+'*'));};
+ const department=(value,{labels,sourceDivision})=>{
+  const v=norm(value),division=norm(labels[1]),channel=norm(labels[2]);
+  // The document can still carry the department from before the summary was reclassified.
+  return v&&v!=='NA'&&(v===division||v===channel||v===norm(sourceDivision)||
+   (division&&C.divisionName(value)===labels[1])||(channel===division&&v.startsWith(division+'*')));
+ };
  for(const record of purchase.records){
   if(record.date!==null&&(record.date<range.startSerial||record.date>range.endSerial))continue;
   stats.periodRows++;
@@ -144,13 +149,13 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
   const currentMatches=exact(now);let matches=currentMatches.length?currentMatches:exact(before);
   let reason='';
   if(matches.length){
-   if(matches.some(e=>!sameSupplier(record.supplier,e.labels[3])||record.department&&norm(record.department)!=='NA'&&!department(record.department,e.labels)||record.buyer&&norm(record.buyer)!==norm(e.labels[0])||record.channel&&norm(record.channel)!==norm(e.labels[2])||series&&norm(series)!==norm(e.labels[4])||supplierOwners&&!supplierOwners.has(e.labels[0]))){reason='同单号和物料的供应商、采购下单人、事业部／渠道或系列信息冲突或对应关系未确认，请核实分工明细';}
+   if(matches.some(e=>!sameSupplier(record.supplier,e.labels[3])||record.department&&norm(record.department)!=='NA'&&!department(record.department,e)||record.buyer&&norm(record.buyer)!==norm(e.labels[0])||record.channel&&norm(record.channel)!==norm(e.labels[2])||series&&norm(series)!==norm(e.labels[4])||supplierOwners&&!supplierOwners.has(e.labels[0]))){reason='同单号和物料的供应商、采购下单人、事业部／渠道或系列信息冲突或对应关系未确认，请核实分工明细';}
   }else if(kind==='notice'){
    const problem=error||(ids.length!==1?'收料单对应多个订单号':'人员明细未找到相同采购订单号和物料编码');
    reason=problem+'，未计入收料数量';
   }else{
    const complete=record.buyer&&record.channel&&record.series;
-   matches=all.filter(e=>(!byMaterial&&!linkedDocument&&complete||e.code===norm(record.code))&&consistent(e)&&(linkedDocument&&!record.department||department(record.department,e.labels)));
+   matches=all.filter(e=>(!byMaterial&&!linkedDocument&&complete||e.code===norm(record.code))&&consistent(e)&&(linkedDocument&&!record.department||department(record.department,e)));
    if(supplierOwners?.size>1)reason='供应商分工明细对应多个采购下单人，归属待核对';
   }
   const candidates=[...new Set(matches.map(e=>key(e.labels)))];

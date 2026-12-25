@@ -210,11 +210,11 @@ function reviewFixture(records){
 }
 const reviewObjects=rows=>rows.map(row=>Object.fromEntries(C.REVIEW_COLUMNS.map((key,i)=>[key,row[i].v])));
 test('合并核对覆盖全部运营对应关系，不改原值，23列跟单员来自完整工作表名',()=>{
- const groups=[['倪芷涵 王程','海外事业一部*欧洲部*亚马逊英国组'],['雷维明 王青萍 胡鑫敏 富晓霞 范俊 赵雅杰 张梦露','海外事业一部*欧洲部*亚马逊欧盟组'],['金何强 王鑫','海外事业一部*多渠道部'],['薛文乐 赵恬幸','海外事业一部*美洲部'],['王志豪','国内事业部*TEMU业务部']];
+ const groups=[['倪芷涵 王程','海外事业一部*欧洲部*亚马逊英国组'],['雷维明 王青萍 胡鑫敏 富晓霞 范俊 赵雅杰 张梦露','海外事业一部*欧洲部*亚马逊欧盟组'],['金何强 王鑫','海外事业一部*多渠道部'],['薛文乐 赵恬幸','海外事业一部*美洲部']];
  const records=groups.flatMap(([names,channel])=>names.split(' ').map(name=>({'运营':name,expected:channel}))),book=reviewFixture(records),before=structuredClone(book),result=C.merge(book),original=structuredClone(result);
  const audit=reviewObjects(C.reviewRows(result,{checks:[],issues:[]}));
  for(const record of records){const found=audit.find(row=>row.运营===record.运营&&row.核对字段==='销售分渠道');assert.equal(found.建议值,record.expected);assert.match(found.需要处理,/核实.*修改源表/);assert.equal(found.原值,'海外事业一部');}
- const domestic=audit.find(row=>row.运营==='王志豪'&&row.核对字段==='事业部');assert.equal(domestic.建议值,'国内事业部');
+
  assert.deepEqual(book,before);assert.deepEqual(result,original);
  const summary=C.summaryRows(result.rows,result.sources);assert.equal(C.SUMMARY_COLUMNS.length,23);assert.equal(C.SUMMARY_COLUMNS[0],'采购跟单员');
  assert.deepEqual(summary.map(row=>row[0].v),result.sources.map(source=>source.sheet));assert(summary.some(row=>row[0].v==='邢芳芳1017'));assert(!summary.some(row=>row[0].v==='表内其他人'));
@@ -293,4 +293,33 @@ test('销售分渠道部别名不能将失效公式当作无关辅助列丢弃�
  const V=require('../fulfillment-validation.js'),book=reviewFixture([{}]);book.Sheets.徐英.C2={t:'n',v:0,f:'#REF!'};
  const materialized=V.materialize(book);assert(materialized.issues.some(issue=>issue.sheet==='徐英'&&issue.cell==='C2'));assert.equal(materialized.book.Sheets.徐英.C2.f,'#REF!');
  book.Sheets.徐英.Y1={t:'s',v:'销售分渠道'};book.Sheets.徐英['!ref']='A1:Y2';assert.throws(()=>C.merge(book),/重复列“销售分渠道”/);
+});
+
+test('事业部只允许七项，历史名称归并，运营和物料规则不受日期限制，不改原始行',()=>{
+ const allowed=['供应链管理中心','国内事业部','海外事业二部','海外事业一部','品牌市场部','全球招商事业部','销售部-工厂'];
+ assert.deepEqual(C.DIVISIONS,allowed);
+ const examples=[...allowed,...['DME BU','DME事业部*DME美国','全球招商部','全球招商二部','供应链管理中心-海外事业二部','国内事业部','全球招商二部','/','','全球招商部附属']];
+ const data=examples.map((name,index)=>({'事业部':name,'物料编码':String(index),'下单日期':'2025-10-01',
+  '运营':index===12?'王志豪':'其他','物料名称':index===13?'样品夕阳岁月系列':'普通品','销售分渠道':'原渠道'}));
+ const merged=C.merge(reviewFixture(data)),before=structuredClone(merged);
+ const first=C.classifyDivisions(merged);
+ assert.deepEqual(first.divisionReview.map(r=>r.original).sort(),['','/','全球招商部附属']);
+ const choices=new Map(first.divisionReview.map(r=>[r.index,'销售部-工厂']));
+ const fixed=C.classifyDivisions(merged,choices);
+ const rows=C.summaryRows(fixed.rows,fixed.sources).sort((a,b)=>Number(a[10].v)-Number(b[10].v));
+ assert.deepEqual(rows.map(r=>r[1].v),[...allowed,...Array(4).fill('全球招商事业部'),'供应链管理中心','海外事业一部','国内事业部',...Array(3).fill('销售部-工厂')]);
+ assert(rows.every(r=>r[2].v==='原渠道'));
+ assert.deepEqual(merged,before);
+ const wrong=new Map([[first.divisionReview[0].index,'不允许']]);
+ assert(C.classifyDivisions(merged,wrong).divisionReview.every(r=>r.division===''));
+ const w=C.workbook(fixed);
+ assert.deepEqual(X.utils.sheet_to_json(w.Sheets.汇总表).map(r=>r.事业部),fixed.rows.map(r=>r[1].v));
+});
+
+test('王志豪与夕阳岁月两项规则冲突需人工确认，即使原部门在七项中',()=>{
+ const data=C.merge(reviewFixture([{'运营':'王志豪','物料名称':'夕阳岁月-样品','事业部':'国内事业部'}]));
+ const pending=C.classifyDivisions(data);
+ assert.equal(pending.divisionReview[0].conflict,true);
+ assert.equal(pending.rows[0][1].v,'');
+ assert.equal(C.classifyDivisions(data,new Map([[0,'海外事业一部']])).rows[0][1].v,'海外事业一部');
 });

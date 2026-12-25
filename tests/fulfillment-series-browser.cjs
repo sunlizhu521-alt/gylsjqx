@@ -15,7 +15,7 @@ function fixture(stage){
   const rows=records.map(([code,owner,series,quantity])=>C.COLUMNS.map(key=>({
    '物料编码':series,'SKU':'SKU-'+code,'物料名称':'物料'+code,'采购下单人':owner,
    '事业部':'国内事业部','销售分渠道':'国内事业部*TEMU业务部','系列':series,
-   '供应商简称':'合成供应商','运营':'王志豪','未交付数量':stage===3&&index===0?'错误数量':quantity,
+   '供应商简称':'合成供应商','运营':'合成运营','未交付数量':stage===3&&index===0?'错误数量':quantity,
    '下单月份':'2026年11月','下单日期':'2026年11月1日'
   })[key]??''));
   X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([C.COLUMNS,...rows]),name);

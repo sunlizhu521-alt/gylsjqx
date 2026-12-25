@@ -1,6 +1,6 @@
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'),assert=require('node:assert/strict'),fs=require('node:fs/promises');
 const X=require('../vendor/xlsx.full.min.js'),C=require('../fulfillment-core.js');
-const divisions=['海外事业一部','海外事业二部','国内事业部','全球招商部'];
+const divisions=['海外事业一部','海外事业二部','国内事业部','全球招商事业部'];
 function fixture(departments){
  const book=X.utils.book_new();
  for(const name of [...C.SHEETS,'孙立柱']){
@@ -18,8 +18,14 @@ function fixture(departments){
   for(const d of divisions)assert(await page.locator('[data-download-division="'+d+'"]').isDisabled());
   const departments=[...divisions,divisions[0],'全球招商部','海外事业一部附属','全球招商部附属',''];
   await page.locator('#file').setInputFiles({name:'订单2026.10.23更新版.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:fixture(departments)});
+  const checks=page.locator('#division-items select');
+  await checks.first().waitFor();await page.reload();await checks.first().waitFor();
+  assert.equal(await checks.count(),3);
+  assert(await page.locator('#download').isDisabled());
+  for(const d of divisions)assert(await page.locator('[data-download-division="'+d+'"]').isDisabled());
+  const resolved=[...departments.slice(0,5),'全球招商事业部','品牌市场部','销售部-工厂','供应链管理中心'];
+  for(let i=0;i<3;i++)await checks.nth(i).selectOption({label:resolved[6+i]});
   await page.waitForFunction(()=>!document.getElementById('download').disabled);
-  await page.reload();await page.waitForFunction(()=>!document.getElementById('download').disabled);
   for(const d of divisions){
    const event=page.waitForEvent('download');await page.locator('[data-download-division="'+d+'"]').click();const dl=await event;
    assert.equal(dl.suggestedFilename(),'订单2026.10.23汇总版-'+d+'_V1.xlsx');
@@ -27,9 +33,9 @@ function fixture(departments){
    assert.deepEqual(w.SheetNames,['汇总表']);
    const rows=X.utils.sheet_to_json(w.Sheets.汇总表,{header:1,defval:''});
    assert.deepEqual(rows[0],C.SUMMARY_COLUMNS);assert.equal(rows[0][4],'下单月份');assert.equal(rows[0].length,23);
-   assert.deepEqual(rows.slice(1).map(r=>r[10]),departments.flatMap((name,i)=>name===d?['M'+i]:[]));
+   assert.deepEqual(rows.slice(1).map(r=>r[10]),resolved.flatMap((name,i)=>name===d?['M'+i]:[]));
    assert.equal(rows[0][5],'采购订单号');assert.equal(rows[0][6],'OA流程号');
-   assert.deepEqual(rows.slice(1).map(r=>r[5]),departments.flatMap((name,i)=>name===d?['000-ORDER-'+i]:[]));
+   assert.deepEqual(rows.slice(1).map(r=>r[5]),resolved.flatMap((name,i)=>name===d?['000-ORDER-'+i]:[]));
    assert(rows.slice(1).every(r=>r[1]===d && r[0]==='徐英'));assert.equal(w.Sheets.汇总表.E2.t,'s');assert.equal(w.Sheets.汇总表.E2.z,'@');assert.equal(w.Sheets.汇总表.E2.v,'2026年10月');
    for(let r=1;r<rows.length;r++)for(const [c,field]of C.SUMMARY_COLUMNS.entries()){
     const cell=w.Sheets.汇总表[X.utils.encode_cell({r,c})];
@@ -42,7 +48,10 @@ function fixture(departments){
   }
   const full=page.waitForEvent('download');await page.locator('#download').click();const w=X.read(await fs.readFile(await(await full).path()),{type:'buffer',cellNF:true});
   assert.deepEqual(w.SheetNames,['汇总表','系列对比',...C.SHEETS,'孙立柱']);
-  assert.equal(X.utils.sheet_to_json(w.Sheets.汇总表).length,departments.length);
+  assert.deepEqual(X.utils.sheet_to_json(w.Sheets.汇总表).map(r=>r.事业部),resolved);
+  assert(X.utils.sheet_to_json(w.Sheets.系列对比).every(r=>C.DIVISIONS.includes(r.事业部)));
+  assert.deepEqual(X.utils.sheet_to_json(w.Sheets.徐英,{defval:''}).map(r=>r.事业部),departments);
+  // Resolve the previous sheet after uploading the next version; no decisions leak into a replacement.
   for(let r=1;r<=departments.length;r++)for(const [c,field]of C.COLUMNS.entries()){
    const cell=w.Sheets.徐英[X.utils.encode_cell({r,c})];
    if(field==='下单日期'||field==='下单月份'){assert.equal(cell.t,'n');assert.equal(cell.z,field==='下单月份'?'yyyy"年"m"月"':'yyyy"年"m"月"d"日"');}
@@ -52,6 +61,7 @@ function fixture(departments){
   assert.equal(w.Sheets.徐英.Q2.v,'10月陆续交货','原工作表交期保留原文字，汇总表才展开为完整日期');
   await page.locator('#file').setInputFiles({name:'仅国内.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:fixture(['国内事业部'])});
   await page.waitForFunction(()=>!document.getElementById('file').disabled);
+  for(let i=0;i<await checks.count();i++)await checks.nth(i).selectOption({label:resolved[6+i]});
   for(const d of divisions.filter(d=>d!=='国内事业部'))assert(await page.locator('[data-download-division="'+d+'"]').isDisabled());
   assert(!(await page.locator('[data-download-division="国内事业部"]').isDisabled()));
   const invalid=X.read(fixture(['全球招商部']),{type:'buffer'});
@@ -61,6 +71,6 @@ function fixture(departments){
   assert.match(await page.locator('#quantityStatus').innerText(),/未通过/);
   for(const d of divisions)assert(await page.locator('[data-download-division="'+d+'"]').isDisabled());
   assert.deepEqual(errors,[]);
-  console.log('PASS four division-only downloads including 全球招商部, exact matching, row order, zero/date/style, cache restore, full export, empty groups and failed quantity validation');
+  console.log('PASS four division-only downloads including 全球招商事业部, exact matching, row order, zero/date/style, cache restore, full export, empty groups and failed quantity validation');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -24,6 +24,39 @@ function summaryRows(rows,sources=[]){return rows.map((row,index)=>SUMMARY_COLUM
  return {t:'s',v:formatCell(cell),z:'@'};
 }));}
 const norm=v=>String(v??'').replace(/\s/g,'');
+const DIVISIONS=['供应链管理中心','国内事业部','海外事业二部','海外事业一部','品牌市场部','全球招商事业部','销售部-工厂'];
+function divisionName(value){
+ const key=norm(value);
+ if(['DMEBU','DME事业部*DME美国','全球招商部','全球招商二部'].includes(key))return '全球招商事业部';
+ if(key==='供应链管理中心-海外事业二部')return '供应链管理中心';
+ return DIVISIONS.includes(key)?key:'';
+}
+function divisionOverride(operator,product){
+ const domestic=norm(product).includes('夕阳岁月'),overseas=norm(operator)==='王志豪';
+ if(domestic&&overseas)return ''; // Conflicting instructions need an explicit choice, even for a valid source value.
+ if(domestic)return '国内事业部';
+ if(overseas)return '海外事业一部';
+ return undefined;
+}
+// Apply after dimension lookups, separately to the two snapshots. Never edit cached source rows.
+function classifyDivisions(result,choices=new Map()){
+ if(!result)return result;
+ const col=COLUMNS.indexOf('事业部'),review=[];
+ const rows=result.rows.map((row,index)=>{
+  const value=field=>String(row[COLUMNS.indexOf(field)]?.v??'').trim();
+  const original=value('事业部'),operator=value('运营'),product=value('物料名称');
+  const override=divisionOverride(operator,product);
+  let division=override??divisionName(original);
+  if(!division){
+   const source=result.sources?.[index],choice=choices.get(index);
+   division=DIVISIONS.includes(choice)?choice:'';
+   review.push({index,conflict:override==='',location:(source?.sheet||'汇总表')+' 第 '+(source?.row??index+2)+' 行',original,operator,product,code:value('物料编码'),order:value('采购订单号'),division});
+  }
+  if(row[col]?.v===division)return row;
+  const copy=row.slice();copy[col]={t:'s',v:division,z:'@',sourceDivision:original};return copy;
+ });
+ return {...result,rows,divisionReview:review};
+}
 function sheetContent(sheet){
  const rows=new Map();let minRow=1048575,maxRow=0,minCol=16383,maxCol=0,count=0;
  for(const address of Object.keys(sheet||{})){
@@ -308,8 +341,7 @@ const OPERATOR_CHANNELS=Object.fromEntries([
  ['倪芷涵 王程','海外事业一部*欧洲部*亚马逊英国组'],
  ['雷维明 王青萍 胡鑫敏 富晓霞 范俊 赵雅杰 张梦露','海外事业一部*欧洲部*亚马逊欧盟组'],
  ['金何强 王鑫','海外事业一部*多渠道部'],
- ['薛文乐 赵恬幸','海外事业一部*美洲部'],
- ['王志豪','国内事业部*TEMU业务部']
+ ['薛文乐 赵恬幸','海外事业一部*美洲部']
 ].flatMap(([names,channel])=>names.split(' ').map(name=>[name,channel])));
 const OVERSEAS_CHANNELS=new Set(Object.values(OPERATOR_CHANNELS).filter(channel=>channel.startsWith('海外事业一部*')));
 function reviewRows(result,validation){
@@ -331,7 +363,7 @@ function reviewRows(result,validation){
   const eligible=!dateProblems.length&&(hasDate?parsedDate:parsedMonth)?.v>=cutoff;
   const operator=norm(text(row,'运营')),channel=eligible&&Object.hasOwn(OPERATOR_CHANNELS,operator)?OPERATOR_CHANNELS[operator]:null;
   for(const field of result.dimensionReview?[]:['事业部','销售分渠道']){
-   const value=text(row,field),suggestion=channel?(field==='事业部'?channel.split('*')[0]:channel):'',problems=[];
+   const value=text(row,field),suggestion=field==='事业部'?(divisionOverride(operator,text(row,'物料名称'))??channel?.split('*')[0]??''):(channel||''),problems=[];
    if(!norm(value))problems.push(field+'为空');
    if(suggestion&&norm(value)!==suggestion)problems.push('与运营对应关系不一致');
    if(eligible&&field==='销售分渠道'&&norm(text(row,'事业部'))==='海外事业一部'&&!OVERSEAS_CHANNELS.has(norm(value)))problems.push('海外事业一部须填写四种指定渠道之一');
@@ -365,5 +397,5 @@ function workbook(result){const rows=summaryRows(result.rows,result.sources);con
  }
  return w;
 }
-return {sheetContent,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
+return {DIVISIONS,divisionName,classifyDivisions,sheetContent,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
 });

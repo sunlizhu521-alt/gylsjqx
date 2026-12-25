@@ -165,3 +165,15 @@ test('未上传或日期无法识别时明确展示缺项；插列保留备注�
  const book=C.workbook({...now,seriesComparison:result.rows,seriesColumns:result.columns}),saved=X.read(X.write(book,{type:'buffer',bookType:'xlsx'})),sheet=saved.Sheets.系列对比;
  assert.deepEqual(X.utils.sheet_to_json(sheet,{header:1,defval:''})[0],result.columns);assert.equal(sheet.I2.v,'未上传采购订单');assert.equal(sheet.J2.v,'人工备注保留');assert.equal(sheet.K2.v,'原判断内容');assert.equal(sheet['!autofilter'].ref,'A1:K2');
 });
+
+test('事业部归并后，采购订单仍可用原部门和同义部门定位，不接受无关部门',()=>{
+ for(const [operator,division,document,expected]of [
+  ['王志豪','国内事业部','国内事业部',150],
+  ['员工甲','全球招商二部','DME BU',150],
+  ['员工甲','全球招商二部','国内事业部','待核对']
+ ]){
+  const now=C.classifyDivisions(current([{'运营':operator,'事业部':division,'销售分渠道':'测试渠道'}]));
+  const args={filename:FILENAME,current:now,purchase:P.parse(input([order({'事业部':document})])),comparison:C.seriesComparison(null,now)};
+  assert.equal(P.enrich(args).rows[0][8].v,expected);
+ }
+});
