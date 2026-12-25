@@ -177,3 +177,24 @@ test('事业部归并后，采购订单仍可用原部门和同义部门定位�
   assert.equal(P.enrich(args).rows[0][8].v,expected);
  }
 });
+
+test('渠道改写后采购、入库和收料单仍可用原渠道定位，不放宽收料的订单号和物料约束',()=>{
+ const old='国内事业部*TEMU业务部',channel='海外事业一部*多渠道部';
+ const now=C.classifyDivisions(current([{'运营':'王志豪','事业部':'国内事业部','销售分渠道':old}]));
+ const comparison=C.seriesComparison(null,now);
+ const run=(kind,extra={})=>{
+  const [date,quantity]=({purchase:['采购日期','采购数量'],receipt:['入库日期','实收数量'],notice:['收料日期','通知数量']})[kind];
+  const data=input([{[date]:'2026-11-15',[quantity]:17,'采购订单号':'CGDD015712','供应商':'迈锐','物料编码':'001','事业部':old,'销售分渠道':old,...extra}],
+   [date,quantity,'采购订单号','供应商','物料编码','事业部','销售分渠道']);
+  return P.enrich({filename:FILENAME,kind,current:now,comparison,purchase:P.parse(data,kind)});
+ };
+ for(const kind of ['purchase','receipt','notice']){
+  assert.equal(run(kind).rows[0][8].v,17);
+  assert.equal(run(kind,{'事业部':'海外事业一部','销售分渠道':channel}).rows[0][8].v,17);
+  assert.equal(run(kind,{'销售分渠道':'海外事业一部*美洲部'}).rows[0][8].v,'待核对');
+  const otherOrder=run(kind,{'采购订单号':'CGDD099999'});
+  assert.equal(otherOrder.rows[0][8].v,kind==='notice'?0:17);
+ }
+ assert.equal(run('notice',{'物料编码':'099'}).rows[0][8].v,0);
+ assert.equal(comparison[0][2].v,channel);
+});

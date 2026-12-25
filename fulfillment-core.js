@@ -31,25 +31,59 @@ function divisionName(value){
  if(key==='供应链管理中心-海外事业二部')return '供应链管理中心';
  return DIVISIONS.includes(key)?key:'';
 }
-function divisionOverride(operator,product){
- if(norm(product).includes('夕阳岁月'))return '国内事业部';
- if(norm(operator)==='王志豪')return '海外事业一部';
+const OVERSEAS='海外事业一部',MULTI=OVERSEAS+'*多渠道部',AMERICAS=OVERSEAS+'*美洲部';
+const CHANNEL_CHANGE=dateCell({v:'2026-09-07'}).v;
+const channelValue=value=>['','/','／','-','无','待确认','待核对','未匹配'].includes(norm(value))?'':String(value).trim();
+function operatorAssignment(row){
+ const operator=norm(row[COLUMNS.indexOf('运营')]?.v);
+ if(operator==='王志豪'||operator==='殷亚星'){
+  return norm(row[COLUMNS.indexOf('物料名称')]?.v).includes('夕阳岁月')
+   ?{division:'国内事业部',channel:'国内事业部'}:{division:OVERSEAS,channel:MULTI};
+ }
+ if(operator!=='李佳艳')return null;
+ const date=row[COLUMNS.indexOf('下单日期')],month=defaultCell('下单月份',row[COLUMNS.indexOf('下单月份')]);
+ const day=dateCell(date),hasDay=day.t==='n'&&day.z===DATE_FORMAT&&date.z!==MONTH_FORMAT;
+ const time=day.t==='n'?day:dateCell(month);
+ // A month-only value is stored as day 1. It cannot resolve the September transition.
+ const parts=time.t==='n'?X.SSF.parse_date_code(time.v):null;
+ const uncertain=!parts||(!hasDay&&parts.y===2026&&parts.m===9);
+ const channel=uncertain?'':time.v<CHANNEL_CHANGE?AMERICAS:MULTI;
+ return {division:OVERSEAS,channel,candidates:[AMERICAS,MULTI]};
 }
 // Apply after dimension lookups, separately to the two snapshots. Never edit cached source rows.
-function classifyDivisions(result,choices=new Map()){
+function classifyDivisions(result,choices=new Map(),{channels,channelChoices=new Map()}={}){
  if(!result)return result;
- const col=COLUMNS.indexOf('事业部'),review=[];
+ const col=COLUMNS.indexOf('事业部'),channelCol=COLUMNS.indexOf('销售分渠道'),review=[];
  const rows=result.rows.map((row,index)=>{
   const value=field=>String(row[COLUMNS.indexOf(field)]?.v??'').trim();
-  const original=value('事业部'),operator=value('运营'),product=value('物料名称');
-  let division=divisionOverride(operator,product)||divisionName(original);
-  if(!division){
-   const source=result.sources?.[index],choice=choices.get(index);
-   division=DIVISIONS.includes(choice)?choice:'';
-   review.push({index,location:(source?.sheet||'汇总表')+' 第 '+(source?.row??index+2)+' 行',original,operator,product,code:value('物料编码'),order:value('采购订单号'),division});
+  const original=value('事业部'),operator=value('运营'),product=value('物料名称'),rule=operatorAssignment(row);
+  const known=rule?.division||divisionName(original),choice=choices.get(index);
+  const division=known||(DIVISIONS.includes(choice)?choice:'');
+  const previous=channelValue(value('销售分渠道'));
+  let channel=rule?.channel||previous,candidates=rule?.candidates||[];
+  if(!known&&channel===original)channel='';
+  if(division===OVERSEAS){
+   if(rule&&!rule.channel&&!candidates.includes(channel))channel='';
+   if(!rule&&(!channel||channel===OVERSEAS)){
+    const matches=channels?.byName.get(operator)||[];
+    const values=new Set(matches.flatMap(m=>m.values).filter(v=>channelValue(v)&&v!==OVERSEAS));
+    channel=values.size===1&&matches.every(m=>m.values.length)?[...values][0]:'';
+    if(!matches.length&&Object.hasOwn(OPERATOR_CHANNELS,norm(operator)))channel=OPERATOR_CHANNELS[norm(operator)];
+    candidates=[...new Set([...values,...OVERSEAS_CHANNELS])];
+   }
+  }else if(!channel)channel=division;
+  const needsChannel=!!division&&!channel;
+  if(needsChannel&&candidates.includes(channelChoices.get(index)))channel=channelChoices.get(index);
+  if(!known||needsChannel){
+   const source=result.sources?.[index];
+   review.push({index,location:(source?.sheet||'汇总表')+' 第 '+(source?.row??index+2)+' 行',original,operator,product,code:value('物料编码'),order:value('采购订单号'),
+    time:formatCell(row[COLUMNS.indexOf('下单日期')])||formatCell(row[COLUMNS.indexOf('下单月份')]),division,channel,needsDivision:!known,needsChannel,candidates});
   }
-  if(row[col]?.v===division)return row;
-  const copy=row.slice();copy[col]={t:'s',v:division,z:'@',sourceDivision:original};return copy;
+  if(row[col]?.v===division&&row[channelCol]?.v===channel)return row;
+  const copy=row.slice();
+  if(row[col]?.v!==division)copy[col]={t:'s',v:division,z:'@',sourceDivision:original};
+  if(row[channelCol]?.v!==channel)copy[channelCol]={t:'s',v:channel,z:'@',sourceChannel:previous};
+  return copy;
  });
  return {...result,rows,divisionReview:review};
 }
@@ -362,8 +396,8 @@ const REVIEW_COLUMNS=['核对类型','来源工作表','来源位置','物料编
 const OPERATOR_CHANNELS=Object.fromEntries([
  ['倪芷涵 王程','海外事业一部*欧洲部*亚马逊英国组'],
  ['雷维明 王青萍 胡鑫敏 富晓霞 范俊 赵雅杰 张梦露','海外事业一部*欧洲部*亚马逊欧盟组'],
- ['金何强 王鑫','海外事业一部*多渠道部'],
- ['薛文乐 赵恬幸','海外事业一部*美洲部']
+ ['金何强 王鑫',MULTI],
+ ['薛文乐 赵恬幸',AMERICAS]
 ].flatMap(([names,channel])=>names.split(' ').map(name=>[name,channel])));
 const OVERSEAS_CHANNELS=new Set(Object.values(OPERATOR_CHANNELS).filter(channel=>channel.startsWith('海外事业一部*')));
 function reviewRows(result,validation){
@@ -383,9 +417,10 @@ function reviewRows(result,validation){
   if(parsedDate?.t==='n'&&parsedMonth?.t==='n'&&(parsedDate.v>=cutoff)!==(parsedMonth.v>=cutoff))dateProblems.push('下单日期和下单月份对2026年10月起的范围判断不一致');
   if(dateProblems.length)records.push({...context,'核对类型':'日期范围','核对字段':'下单日期／下单月份','原值':time,'结果':'需核对','需要处理':dateProblems.join('；')+'。请核实并填写正确的下单时间，再重新上传；本行暂不判断运营归属。'});
   const eligible=!dateProblems.length&&(hasDate?parsedDate:parsedMonth)?.v>=cutoff;
-  const operator=norm(text(row,'运营')),channel=eligible&&Object.hasOwn(OPERATOR_CHANNELS,operator)?OPERATOR_CHANNELS[operator]:null;
+  const operator=norm(text(row,'运营')),rule=operatorAssignment(row);
+  const channel=rule?.channel||(eligible&&Object.hasOwn(OPERATOR_CHANNELS,operator)?OPERATOR_CHANNELS[operator]:null);
   for(const field of result.dimensionReview?[]:['事业部','销售分渠道']){
-   const value=text(row,field),suggestion=field==='事业部'?(divisionOverride(operator,text(row,'物料名称'))??channel?.split('*')[0]??''):(channel||''),problems=[];
+   const value=text(row,field),suggestion=field==='事业部'?(rule?.division??channel?.split('*')[0]??''):(channel||''),problems=[];
    if(!norm(value))problems.push(field+'为空');
    if(suggestion&&norm(value)!==suggestion)problems.push('与运营对应关系不一致');
    if(eligible&&field==='销售分渠道'&&norm(text(row,'事业部'))==='海外事业一部'&&!OVERSEAS_CHANNELS.has(norm(value)))problems.push('海外事业一部须填写四种指定渠道之一');
@@ -419,5 +454,5 @@ function workbook(result){const rows=summaryRows(result.rows,result.sources);con
  }
  return w;
 }
-return {DIVISIONS,divisionName,classifyDivisions,sheetContent,hasDetail,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
+return {DIVISIONS,divisionName,operatorAssignment,classifyDivisions,sheetContent,hasDetail,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
 });

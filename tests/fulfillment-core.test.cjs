@@ -307,8 +307,8 @@ test('事业部只允许七项，历史名称归并，运营和物料规则不�
  const choices=new Map(first.divisionReview.map(r=>[r.index,'销售部-工厂']));
  const fixed=C.classifyDivisions(merged,choices);
  const rows=C.summaryRows(fixed.rows,fixed.sources).sort((a,b)=>Number(a[10].v)-Number(b[10].v));
- assert.deepEqual(rows.map(r=>r[1].v),[...allowed,...Array(4).fill('全球招商事业部'),'供应链管理中心','海外事业一部','国内事业部',...Array(3).fill('销售部-工厂')]);
- assert(rows.every(r=>r[2].v==='原渠道'));
+ assert.deepEqual(rows.map(r=>r[1].v),[...allowed,...Array(4).fill('全球招商事业部'),'供应链管理中心','海外事业一部','全球招商事业部',...Array(3).fill('销售部-工厂')]);
+ assert(rows.every((r,i)=>r[2].v===(i===12?'海外事业一部*多渠道部':'原渠道')));
  assert.deepEqual(merged,before);
  const wrong=new Map([[first.divisionReview[0].index,'不允许']]);
  assert(C.classifyDivisions(merged,wrong).divisionReview.every(r=>r.division===''));
@@ -324,4 +324,46 @@ test('物料名称含夕阳岁月时优先归国内事业部，即使运营为�
  assert.equal(C.summaryRows(result.rows,result.sources)[0][1].v,'国内事业部');
  assert.equal(C.seriesComparison(null,result,true)[0][1].v,'国内事业部');
  assert.equal(data.rows[0][1].v,'海外事业一部');
+});
+
+test('殷亚星、王志豪按运营和物料共同归属，覆盖花名册，两期使用同一规则并保留原渠道匹配依据',()=>{
+ const D=require('../fulfillment-dimensions.js');
+ const names=['王志豪','殷亚星'],multi='海外事业一部*多渠道部',old='国内事业部*TEMU业务部';
+ const records=names.flatMap(运营=>['夕阳岁月款','普通款'].map(物料名称=>({运营,物料名称,事业部:'国内事业部',销售分渠道:old})));
+ records.push({运营:'回晓玲',物料名称:'夕阳岁月款',事业部:'全球招商事业部',销售分渠道:'全球招商事业部*业务一部'});
+ const input=C.merge(reviewFixture(records)),before=structuredClone(input);
+ const roster={byName:new Map(names.map(n=>[n,[{values:['国内事业部']}]]))};
+ const fixed=C.classifyDivisions(D.apply(input,{roster}));
+ assert.deepEqual(input,before);
+ for(const r of fixed.rows){
+  if(r[3].v==='回晓玲'){assert.deepEqual(r.slice(1,3).map(c=>c.v),['全球招商事业部','全球招商事业部*业务一部']);continue;}
+  assert.deepEqual(r.slice(1,3).map(c=>c.v),r[9].v==='普通款'?['海外事业一部',multi]:['国内事业部','国内事业部']);
+  assert.equal(r[2].sourceChannel,old);
+ }
+ const previous=C.classifyDivisions(C.merge(reviewFixture(records.map(r=>names.includes(r.运营)?{...r,销售分渠道:'',事业部:'/'}:r))));
+ assert.deepEqual(C.seriesComparison(previous,fixed,true),[]);
+});
+
+test('李佳艳按实际下单日区分9月7日前后，月份不足以判断时只采用原有效渠道或本次选择',()=>{
+ const us='海外事业一部*美洲部',multi='海外事业一部*多渠道部';
+ const cases=[['2026-09-06','2026年12月',multi,us],[C.dateCell({v:'2026-09-07'}).v,'',us,multi],['','2026-08','',us],
+  ['','2026-10','/',multi],['','2026-09',multi,multi],['2026年9月','','',''],['','','未知渠道',''],['异常','2026-09','/','']];
+ const input=C.merge(reviewFixture(cases.map(([下单日期,下单月份,销售分渠道],i)=>({运营:'李佳艳',物料编码:String(i),下单日期,下单月份,销售分渠道}))));
+ const first=C.classifyDivisions(input);
+ assert.deepEqual(first.rows.map(row=>row[2].v),first.rows.map(row=>cases[Number(row[7].v)][3]));
+ assert.equal(first.divisionReview.length,3);
+ assert(first.divisionReview.every(r=>r.needsChannel&&!r.needsDivision&&r.candidates.join()===us+','+multi));
+ const choices=new Map(first.divisionReview.map(r=>[r.index,us]));
+ const fixed=C.classifyDivisions(input,new Map(),{channelChoices:choices});
+ assert(fixed.rows.every(row=>[us,multi].includes(row[2].v)));
+});
+
+test('渠道占位按事业部、运营和渠道表补齐，多渠道不按首行或多数猜测',()=>{
+ const source=C.merge(reviewFixture([{事业部:'全球招商部',销售分渠道:'／'},{运营:'王鑫',销售分渠道:' '},{运营:'员工甲',销售分渠道:'/'},{运营:'员工乙',销售分渠道:'待核对'}]));
+ const a='海外事业一部*美洲部',b='海外事业一部*多渠道部';
+ const channels={byName:new Map([['员工甲',[{values:[a]}]],['员工乙',[{values:[a]},{values:[a]},{values:[b]}]]])};
+ const result=C.classifyDivisions(source,new Map(),{channels});
+ assert.deepEqual(result.rows.map(row=>row[2].v),['全球招商事业部',b,a,'']);
+ assert.deepEqual(result.divisionReview.map(r=>r.operator),['员工乙']);
+ assert.equal(C.classifyDivisions(source,new Map(),{channels,channelChoices:new Map([[3,'随意填']])}).rows[3][2].v,'');
 });

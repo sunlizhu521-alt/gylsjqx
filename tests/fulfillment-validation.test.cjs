@@ -163,7 +163,9 @@ test('只填采购组和下单人的模板空行不计入汇总和校验，保�
  assert.equal(merged.rows[2][10].v,0);
  assert.equal(checked.checks.find(c=>c.sheet==='操思敏'&&c.field==='未交付数量').sourceTotal,5);
  assert.deepEqual(C.currentScope(merged).sources,merged.sources);
- assert.deepEqual(C.classifyDivisions(merged).divisionReview.map(r=>r.location),[3,5,6,7,8].map(n=>'操思敏 第 '+n+' 行'));
+ const review=C.classifyDivisions(merged).divisionReview;
+ assert.deepEqual(review.filter(r=>r.needsChannel).map(r=>r.location),['徐英 第 2 行','邢芳芳 第 2 行','李奇 第 2 行']);
+ assert.deepEqual(review.filter(r=>r.needsDivision).map(r=>r.location),[3,5,6,7,8].map(n=>'操思敏 第 '+n+' 行'));
  assert.deepEqual(s,before);
  merged.rows.splice(2,1);merged.sources.splice(2,1);merged.counts[1].count--;
  assert.equal(V.validate(book,merged,C).passed,false,'遗漏显式零值仍须阻止下载');

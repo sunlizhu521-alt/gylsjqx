@@ -70,7 +70,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     assert.deepEqual(full.book.SheetNames, ['汇总表', '系列对比', ...names, '孙立柱']);
     const summary = X.utils.sheet_to_json(full.book.Sheets.汇总表, {header: 1, defval: ''});
     assert.deepEqual(summary[0], C.SUMMARY_COLUMNS); assert.deepEqual(summary.slice(1).map(row => row[0]), owners);
-    assert(summary.slice(1).every(row => row[2] === '原渠道' || row[2] === ''), '仅提示，不自动修改渠道');
+    assert(summary.slice(1).every(row => row[2] === (row[3] === '王志豪' ? '海外事业一部*多渠道部' : row[10] === '00011' ? '海外事业二部' : '原渠道')), '按运营和事业部补齐渠道');
     const seriesRows = X.utils.sheet_to_json(full.book.Sheets.系列对比);
     const changedSeries = seriesRows.find(row => row.采购下单人 === '表内其他人' && row.事业部 === '海外事业一部' && row.销售分渠道 === '原渠道');
     assert.equal(changedSeries.差异数量, 1, '按分组定位后仍保留正确数量差异');
@@ -92,7 +92,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     }
     assert(audit.some(row => row[8] === '海外事业一部*欧洲部*亚马逊英国组'));
     assert(!audit.some(row => row[4] === '王志豪' && row[8] === '国内事业部*TEMU业务部'));
-    assert(audit.some(row => row[0] === '事业部／渠道' && row[1] === '操思敏' && row[2] === '第 3 行'));
+    assert(!audit.some(row => row[0] === '事业部／渠道' && row[1] === '操思敏' && row[2] === '第 3 行'));
     for (const division of divisions) {
       const split = await download('[data-download-division="' + division + '"]');
       assert.deepEqual(split.book.SheetNames, ['汇总表']);
@@ -141,7 +141,7 @@ function fixture({delta = 0, badQuantity = false, badFormula = false, placeholde
     const boundaryAudit = await readReview();
     assert(!boundaryAudit.some(row => row.some(value => /下单月份：\s*-/.test(String(value)))), '空日期和异常日期均不带出占位月份');
     assert(!boundaryAudit.some(row => row[0] === '日期范围' && ['00000', '00011'].includes(row[3])), '日期为空且月份为占位符时不新增日期核对');
-    assert(boundaryAudit.some(row => row[0] === '事业部／渠道' && row[3] === '00011' && row[13].includes('为空')), '占位月份不隐藏空事业部或渠道');
+    assert(!boundaryAudit.some(row => row[0] === '事业部／渠道' && row[3] === '00011' && row[13].includes('为空')), '占位月份不妨碍按海外事业二部补齐渠道');
     assert(boundaryAudit.some(row => row[0] === '日期范围' && row[3] === '00020' && row[13].includes('下单日期无法识别') && !row[13].includes('下单月份无法识别')), '真实下单日期异常继续核对');
     assert(boundaryAudit.some(row => row[0] === '日期范围' && row[3] === '00030' && row[13].includes('下单月份无法识别')), '其他无效月份继续核对');
     const boundarySummary = X.utils.sheet_to_json(boundary.book.Sheets.汇总表);

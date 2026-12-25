@@ -1,36 +1,44 @@
 (()=>{'use strict';const C=FulfillmentCore,V=FulfillmentValidation,$=id=>document.getElementById(id);let result=null,filename='',sourceBytes=null,validation=null,formulaInfo=null,busy=false;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const divisionButtons=[...document.querySelectorAll('[data-download-division]')];
-const divisionChoices={current:new Map(),previous:new Map()};
-let divisionChecks=[],missingDivisions=0;
+const divisionChoices={current:new Map(),previous:new Map()},channelChoices={current:new Map(),previous:new Map()};
+let divisionChecks=[],missingAssignments=0;
 function updateDivisionStatus(){
- missingDivisions=divisionChecks.filter(item=>!item.division).length;
- $('division-status').textContent=missingDivisions
-  ?'还有 '+missingDivisions+' 行待确认。请逐行选择事业部，全部确认后才能下载。'
+ missingAssignments=divisionChecks.filter(item=>!item.division||!item.channel).length;
+ $('division-status').textContent=missingAssignments
+  ?'还有 '+missingAssignments+' 行待确认。请补全事业部和销售分渠道，全部确认后才能下载。'
   :'已确认 '+divisionChecks.length+' 行。可重新选择，原工作表保持不变。';
 }
 function showDivisionChecks(){
  divisionChecks=[...result.divisionReview,...(seriesPrevious?.divisionReview||[])];
  $('division-confirmation').hidden=!divisionChecks.length;
  updateDivisionStatus();
- const headers=['版本','来源位置','当前事业部','运营','物料编码','物料名称','采购订单号','确认事业部'];
+ const headers=['版本','来源位置','当前事业部','运营','物料编码','物料名称','采购订单号','下单时间','确认事业部','确认销售分渠道'];
  $('division-items').innerHTML=divisionChecks.length?'<table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+
   divisionChecks.map((item,i)=>{
    const period=i<result.divisionReview.length?'本期':'上期';
-   const cells=[period,item.location,item.original||'（空白）',item.operator,item.code,item.product,item.order];
-   const options=C.DIVISIONS.map(name=>'<option'+(item.division===name?' selected':'')+'>'+name+'</option>').join('');
-   return '<tr>'+cells.map(value=>'<td>'+esc(value)+'</td>').join('')+'<td><select data-review="'+i+'" aria-label="'+esc(period+' '+item.location+' 确认事业部')+'"><option value="">请选择事业部</option>'+options+'</select></td></tr>';
+   const cells=[period,item.location,item.original||'（空白）',item.operator,item.code,item.product,item.order,item.time];
+   const select=(field,label,values)=>'<select data-review="'+i+'" data-field="'+field+'" aria-label="'+esc(period+' '+item.location+' 确认'+label)+'"><option value="">请选择'+label+'</option>'+
+    values.map(name=>'<option'+(item[field]===name?' selected':'')+'>'+esc(name)+'</option>').join('')+'</select>';
+   const division=item.needsDivision?select('division','事业部',C.DIVISIONS):esc(item.division);
+   const channel=item.needsChannel?select('channel','销售分渠道',item.candidates):esc(item.channel||'请先选择事业部');
+   return '<tr>'+cells.map(value=>'<td>'+esc(value)+'</td>').join('')+'<td>'+division+'</td><td>'+channel+'</td></tr>';
   }).join('')+'</tbody></table>':'';
 }
 $('division-items').onchange=({target})=>{
  const i=Number(target.dataset.review),item=divisionChecks[i];
  if(!item||busy||$('file').disabled)return;
- const choices=i<result.divisionReview.length?divisionChoices.current:divisionChoices.previous;
- item.division=C.DIVISIONS.includes(target.value)?target.value:'';
- choices.set(item.index,item.division);
- updateDivisionStatus();
- if(!missingDivisions)render();
- else updateDownloads();
+ const period=i<result.divisionReview.length?'current':'previous';
+ if(target.dataset.field==='channel'){
+  item.channel=item.candidates.includes(target.value)?target.value:'';
+  channelChoices[period].set(item.index,item.channel);
+  updateDivisionStatus();
+  if(missingAssignments){updateDownloads();return;}
+ }else{
+  divisionChoices[period].set(item.index,target.value);
+  channelChoices[period].delete(item.index);
+ }
+ render();
 };
 function showFileReference(name,message,savedAt){
  $('file-reference').textContent=(name?'当前文件：'+name+'\n':'')+message+(savedAt?'\n处理时间：'+new Date(savedAt).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',hour12:false}):'');
@@ -117,13 +125,13 @@ for(const slot of dimensionSlots){
    if(file.size>60*1024*1024)throw Error('文件超过60MB，请缩小后重试');
    const next={name:file.name,bytes:await file.arrayBuffer(),lastModified:file.lastModified,savedAt:new Date().toISOString()},data=parseDimension(next,slot.kind);
    await FulfillmentCache.saveDimension(slot.kind,next);slot.file=next;slot.data=data;slot.cached=true;showDimension(slot);
-   if(slot.kind==='roster')clearDivisionChoices();
+   clearDimensionChoices(slot.kind);
   }catch(e){showDimension(slot,'新文件未保存：'+file.name+'；'+e.message+(slot.file?'。继续保留上次成功上传的文件。':''));}
   finally{slot.busy=false;if(result)render();updateDownloads();}
  };
  slot.clear.onclick=async()=>{
   slot.busy=true;updateDownloads();
-  try{await FulfillmentCache.removeDimension(slot.kind);slot.file=null;slot.data=null;slot.cached=false;if(slot.kind==='roster')clearDivisionChoices();showDimension(slot,'已移除文件并清除缓存，按其余已上传文件重新计算。');}
+  try{await FulfillmentCache.removeDimension(slot.kind);slot.file=null;slot.data=null;slot.cached=false;clearDimensionChoices(slot.kind);showDimension(slot,'已移除文件并清除缓存，按其余已上传文件重新计算。');}
   catch(e){showDimension(slot,'缓存清除失败：'+e.message+'。原文件仍保留，请重试。');}
   finally{slot.busy=false;if(result)render();updateDownloads();}
  };
@@ -158,23 +166,29 @@ function updateDownloads(){
  divisionInput.disabled=loading;divisionClear.disabled=loading;
  for(const slot of dimensionSlots){slot.input.disabled=loading;slot.clear.disabled=loading;}
  $('division-confirmation').disabled=loading;
- $('download').disabled=blocked||missingDivisions>0||!result||!sourceBytes;
+ $('download').disabled=blocked||missingAssignments>0||!result||!sourceBytes;
  $('replace-previous').disabled=blocked||!result||!sourceBytes;
  $('previous-file').disabled=$('replace-previous').disabled;
- for(const button of divisionButtons){const hasRows=divisionResult(button.dataset.downloadDivision).rows.length>0;button.disabled=blocked||missingDivisions>0||!hasRows;button.title=missingDivisions?'请先确认事业部':hasRows?'仅下载该事业部的汇总表':'暂无该事业部数据';}
+ for(const button of divisionButtons){const hasRows=divisionResult(button.dataset.downloadDivision).rows.length>0;button.disabled=blocked||missingAssignments>0||!hasRows;button.title=missingAssignments?'请先确认事业部和销售分渠道':hasRows?'仅下载该事业部的汇总表':'暂无该事业部数据';}
 }
 const conversionInfo=p=>({formulaCount:p.formulaCount,correctedCount:p.correctedCount,preservedAuxiliaryCount:p.preservedAuxiliaryCount||0,imageCount:p.imageCount,converted:p.converted,clearedFilterCount:p.clearedFilterCount||0,normalizedSheetCount:p.normalizedSheetCount||0,failed:p.issues.length>0});
 function checkPrepared(prepared,merged){const check=V.validate(prepared.book,merged,C);if(prepared.issues.length){check.passed=false;check.issues.unshift(...prepared.issues);}return check;}
+function clearDimensionChoices(kind){
+ if(kind==='roster')clearDivisionChoices();
+ if(kind==='channels'){channelChoices.current.clear();channelChoices.previous.clear();}
+}
 function clearDivisionChoices(){
+ channelChoices.current.clear();channelChoices.previous.clear();
  divisionChoices.current.clear();divisionChoices.previous.clear();
- divisionChecks=[];missingDivisions=0;$('division-confirmation').hidden=true;$('division-items').innerHTML='';
+ divisionChecks=[];missingAssignments=0;$('division-confirmation').hidden=true;$('division-items').innerHTML='';
 }
 function resetCurrent(){clearDivisionChoices();result=null;rawCurrent=null;rawPrevious=null;sourceBytes=null;validation=null;formulaInfo=null;seriesBase=[];seriesPrevious=null;$('seriesComparisonSection').hidden=true;$('result').hidden=true;$('quantityValidation').hidden=true;$('mergeReview').hidden=true;$('warnings').textContent='';updateDownloads();}
 function render(){
  const dimensions=Object.fromEntries(dimensionSlots.map(slot=>[slot.kind,slot.data]));
  // Reclassify both comparison views consistently without changing either stored source snapshot.
- result=C.classifyDivisions(FulfillmentDimensions.apply(rawCurrent,dimensions),divisionChoices.current);
- seriesPrevious=C.classifyDivisions(FulfillmentDimensions.apply(rawPrevious,dimensions),divisionChoices.previous);
+ const classify=(raw,period)=>C.classifyDivisions(FulfillmentDimensions.apply(raw,dimensions),divisionChoices[period],{channels:dimensions.channels,channelChoices:channelChoices[period]});
+ result=classify(rawCurrent,'current');
+ seriesPrevious=classify(rawPrevious,'previous');
  showDivisionChecks();
  const series=validation?.passed?C.seriesSources(seriesPrevious,result):null;
  seriesBase=series?C.seriesComparison(series.previous,series.current,true,periodSources.every(slot=>slot.data&&!slot.data.error)):[];
@@ -235,7 +249,7 @@ function render(){
   $('notice-issues-details').hidden=!noticeReview.length;
  }
  $('preview').innerHTML=table(C.SUMMARY_COLUMNS,C.summaryRows(result.rows,result.sources));$('diff-preview').innerHTML=validation?.passed?table(C.DIFF_COLUMNS,result.differences):'<p>本次数量未通过校验，未更新历史和差异。</p>';
- $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)&&row[12].v==='需核对').length} 项；${result.dimensionReview?'已按上传维度表更新可确定的归属，离职人员及归属不唯一的记录保留原值。':'沿用履约表的事业部和渠道。'}${result.productReview?'商品系列需核对 '+result.productReview.length+' 项。':''}下方显示前 100 条核对明细。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
+ $('mergeReview').hidden=false;$('reviewStatus').textContent=`事业部、渠道及日期范围需核对 ${result.review.filter(row=>['事业部／渠道','日期范围'].includes(row[0].v)&&row[12].v==='需核对').length} 项；${result.dimensionReview?'已结合运营规则和上传维度表整理归属。':'已按运营规则和履约表整理归属。'}${result.productReview?'商品系列需核对 '+result.productReview.length+' 项。':''}下方显示前 100 条核对明细。`;$('review-preview').innerHTML=table(C.REVIEW_COLUMNS,result.review);
  $('result').hidden=false;updateDownloads();
 }
 async function show(history,restored=false){
@@ -298,7 +312,7 @@ $('previous-file').onchange=async()=>{
   const check=checkPrepared(prepared,merged);
   if(!check.passed){const issue=check.issues[0];throw Error('数量或公式校验未通过'+(issue?`：${issue.sheet||''}${issue.cell?'!'+issue.cell:''} ${issue.message}`:'，请核对源文件数量'));}
   const history=await FulfillmentCache.replacePrevious({filename:file.name,savedAt:new Date().toISOString(),result:merged,sourceBytes:prepared.bytes,formulaInfo:conversionInfo(prepared)});
-  saved=true;divisionChoices.previous.clear();await show(history);$('status').textContent='已替换上一版：'+file.name+'。之后普通上传只更新本次，上次保持固定。';
+  saved=true;divisionChoices.previous.clear();channelChoices.previous.clear();await show(history);$('status').textContent='已替换上一版：'+file.name+'。之后普通上传只更新本次，上次保持固定。';
  }catch(e){$('status').textContent=saved?'上一版已替换，但页面恢复失败：'+e.message+'。请刷新重试。':'上一版替换失败：'+e.message+'。原上一版和本次保持不变。';}
  finally{busy=false;$('file').disabled=false;input.value='';updateDownloads();}
 };
@@ -311,7 +325,7 @@ async function styledBytes(result){const book=C.workbook(result);const zip=await
  const xfs=styles.getElementsByTagName('cellXfs')[0],existing=[...xfs.children],offset=existing.length;for(const old of existing){const xf=old.cloneNode(true);xf.setAttribute('borderId',borderId);xf.setAttribute('applyBorder','1');xf.setAttribute('applyAlignment','1');xf.setAttribute('fillId','0');for(const a of [...xf.getElementsByTagName('alignment')])a.remove();xf.append(el('alignment',{horizontal:'center',vertical:'center',wrapText:'0',shrinkToFit:'0'}));xfs.append(xf);}const fills=styles.getElementsByTagName('fills')[0],fillId=fills.children.length,fill=el('fill'),pattern=el('patternFill',{patternType:'solid'});pattern.append(el('fgColor',{rgb:'FF315B9D'}),el('bgColor',{indexed:'64'}));fill.append(pattern);fills.append(fill);fills.setAttribute('count',fills.children.length);const fonts=styles.getElementsByTagName('fonts')[0];for(const f of fonts.children){let size=f.getElementsByTagName('sz')[0];if(!size){size=el('sz');f.append(size);}size.setAttribute('val','11');}const fontId=fonts.children.length,font=fonts.children[0].cloneNode(true);for(const c of [...font.getElementsByTagName('color')])c.remove();font.append(el('b'),el('color',{rgb:'FFFFFFFF'}));fonts.append(font);fonts.setAttribute('count',fonts.children.length);const headerStyle=xfs.children.length,header=xfs.children[offset].cloneNode(true);header.setAttribute('fillId',fillId);header.setAttribute('fontId',fontId);header.setAttribute('applyFill','1');header.setAttribute('applyFont','1');xfs.append(header);xfs.setAttribute('count',xfs.children.length);zip.file('xl/styles.xml',serializer.serializeToString(styles));for(const [index,name] of book.SheetNames.entries()){const path='xl/worksheets/sheet'+(index+1)+'.xml',sheet=parser.parseFromString(await zip.file(path).async('string'),'application/xml');for(const c of sheet.getElementsByTagName('c')){const address=c.getAttribute('r'),point=/^([A-Z]+)(\d+)$/.exec(address);c.setAttribute('s',point[2]==='1'?headerStyle:offset+Number(c.getAttribute('s')||0));}for(const r of sheet.getElementsByTagName('row')){r.setAttribute('ht',r.getAttribute('r')==='1'?'22':'18');r.setAttribute('customHeight','1');}zip.file(path,serializer.serializeToString(sheet));}return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});}
 async function download(division=''){
  if(!result||busy||$('file').disabled)return;
- if(missingDivisions||!validation?.passed||(!division&&!sourceBytes))return;
+ if(missingAssignments||!validation?.passed||(!division&&!sourceBytes))return;
  const subset=division?divisionResult(division):null;if(division&&!subset.rows.length)return;
  busy=true;$('file').disabled=true;updateDownloads();
  try{

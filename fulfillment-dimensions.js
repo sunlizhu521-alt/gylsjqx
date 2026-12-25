@@ -83,6 +83,8 @@ function apply(result,{roster=null,channels=null,product=null}={}){
  if(!result||!roster&&!channels)return result;
  const review=[],col=key=>C.COLUMNS.indexOf(key);
  const rows=result.rows.map((original,index)=>{
+  // These assignments depend on the order itself, not the operator's current roster entry.
+  if(C.operatorAssignment(original))return original;
   const row=original.slice(),name=text(original[col('运营')]?.v),source=result.sources?.[index]||{};
   const note=(fields,candidates,reason,status='需核对')=>review.push({
    '核对类型':'事业部／渠道','来源工作表':source.sheet||'汇总表','来源位置':source.row?'第 '+source.row+' 行':'汇总第 '+(index+2)+' 行',

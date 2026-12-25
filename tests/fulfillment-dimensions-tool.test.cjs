@@ -132,6 +132,32 @@ test('花名册未知部门须分别确认本期与上期，下载不绕过校�
  assert.equal(h.get('division-confirmation').hidden,true);
 });
 
+test('两期渠道未补齐前禁止下载，选渠道、换事业部和重新读渠道表都按当前行生效',async()=>{
+ const database=db(),h=harness(database);await flush();await h.uploadCurrent(10);await h.uploadCurrent(12);
+ const history=database.records.get('history'),multi='海外事业一部*多渠道部',us='海外事业一部*美洲部';
+ for(const {result} of [history.current,history.previous]){
+  result.rows[0][1].v='海外事业一部';result.rows[0][2].v='/';
+ }
+ history.current.result.rows[0][1].v='/';
+ const before=structuredClone(history),page=harness(database);await flush();
+ const items=page.get('division-items'),download=page.get('download');
+ const choose=(review,field,value)=>items.onchange({target:{dataset:{review,field},value}});
+ assert.equal(download.disabled,true);
+ choose(0,'division','海外事业一部');
+ assert.equal((items.innerHTML.match(/data-field="channel"/g)||[]).length,2);
+ choose(0,'channel',us);choose(1,'channel','未识别渠道');assert.equal(download.disabled,true);
+ choose(1,'channel',multi);assert.equal(download.disabled,false);
+ assert.match(page.get('preview').innerHTML,/海外事业一部\*美洲部/);
+ assert.match(page.get('series-preview').innerHTML,/海外事业一部\*多渠道部/);
+ choose(0,'division','国内事业部');assert.equal(download.disabled,false);
+ assert.match(page.get('preview').innerHTML,/国内事业部<\/td><td>国内事业部/);
+ choose(0,'division','海外事业一部');assert.equal(download.disabled,true);
+ await page.upload('channels',file('渠道.xlsx',['运营','销售分渠道','事业部'],[['员工甲',multi,'海外事业一部']]));
+ assert.equal(download.disabled,false);assert.match(page.get('preview').innerHTML,/海外事业一部\*多渠道部/);
+ await page.get('channels-clear').onclick();assert.equal(download.disabled,true);
+ assert.deepEqual(structuredClone(database.records.get('history')),before);
+});
+
 test('本期及固定上期的旧缓存排除空行，不产生虚假事业部提示，也不改原来源和历史',async()=>{
  const database=db(),h=harness(database);await flush();await h.uploadCurrent(10);await h.uploadCurrent(12);
  const history=database.records.get('history');

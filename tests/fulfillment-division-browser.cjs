@@ -4,7 +4,7 @@ const divisions=['海外事业一部','海外事业二部','国内事业部','�
 function fixture(departments){
  const book=X.utils.book_new();
  for(const name of [...C.SHEETS,'孙立柱']){
-  const rows=name==='徐英'?departments.map((d,i)=>C.COLUMNS.map(k=>({'事业部':d,'物料编码':'M'+i,'未交付数量':i,'下单日期':'2024年1月12日','下单月份':'2026年10月23日','合同约定交期':'10月陆续交货','OA备货单号':'OA'+i,'采购订单号':'000-ORDER-'+i})[k]??'')):name==='孙立柱'?[C.COLUMNS.map(k=>({'事业部':divisions[0],'物料编码':'EXCLUDED','未交付数量':99})[k]??'')]:[];
+  const rows=name==='徐英'?departments.map((d,i)=>C.COLUMNS.map(k=>({'事业部':d,'销售分渠道':'原渠道','物料编码':'M'+i,'未交付数量':i,'下单日期':'2024年1月12日','下单月份':'2026年10月23日','合同约定交期':'10月陆续交货','OA备货单号':'OA'+i,'采购订单号':'000-ORDER-'+i})[k]??'')):name==='孙立柱'?[C.COLUMNS.map(k=>({'事业部':divisions[0],'物料编码':'EXCLUDED','未交付数量':99})[k]??'')]:[];
   X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([C.COLUMNS,...rows]),name);
  }
  return Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}));
