@@ -30,7 +30,7 @@ const FILTER_KEYS=[
 ];
 let result=null,busy=false,decisions={},page=0;
 let adjustedKeys=new Set(),adjustedSignature='';
-let filters={status:'',merchandiser:'',matchMode:'',poCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false,showAdjusted:false};
+let filters=emptyFilters();
 const currentSourceSignature=()=>{
  const p=sources.purchase.file,f=sources.fulfillment.file;
  if(!p||!f)return '';
@@ -160,9 +160,9 @@ function matchRow(row,cfg,skipKey='',rowKey='',rowIdx=-1){
  for(const {key} of FILTER_KEYS){
   if(key===skipKey)continue;
   const selected=filters[key];
-  if(!selected||cfg.cols[key]===undefined)continue;
+  if(!selected.length||cfg.cols[key]===undefined)continue;
   const vals=rowValuesForKey(row,cfg,key);
-  if(!vals.includes(selected))return false;
+  if(key==='status'?!selected.includes(vals[0]):!vals.includes(selected))return false;
  }
  const q=filters.query.trim().toLowerCase();
  if(q){
@@ -172,6 +172,29 @@ function matchRow(row,cfg,skipKey='',rowKey='',rowIdx=-1){
   if(!terms.every(t=>hay.includes(t)))return false;
  }
  return true;
+}
+function syncStatusOptions(items){
+ const options=$('filterStatusOptions'),summary=$('filterStatusSummary'),selected=filters.status;
+ summary.textContent=selected.length>1?`已选 ${selected.length} 项`:selected[0]||'全部核对结果';
+ summary.title=selected.join('、')||'全部核对结果';
+ $('filterStatusAll').setAttribute('aria-pressed',String(!selected.length));
+ // 复用勾选框，连续多选时保留焦点和菜单滚动位置。
+ while(options.children.length>items.length)options.lastElementChild.remove();
+ items.forEach(([value,count],index)=>{
+  let label=options.children[index];
+  if(!label){
+   label=document.createElement('label');
+   const input=document.createElement('input');
+   input.type='checkbox';
+   label.append(input,document.createTextNode(''),document.createElement('span'));
+   options.append(label);
+  }
+  const input=label.firstElementChild;
+  input.value=value;
+  input.checked=selected.includes(value);
+  input.nextSibling.textContent=value===EMPTY_TOKEN?'（空白）':value;
+  label.lastElementChild.textContent=count;
+ });
 }
 function syncFilterOptions(cfg,rowKeys){
  const statusOrder={'信息异常':0,'数量差异':1,'单号有误':2,'OA号不一致':3,'委外订单':4,'策备订单':5,'一致':6};
@@ -188,7 +211,7 @@ function syncFilterOptions(cfg,rowKeys){
    for(const v of new Set(rowValuesForKey(row,cfg,key)))counts.set(v,(counts.get(v)||0)+1);
   }
   const current=filters[key];
-  if(current&&!counts.has(current))counts.set(current,0);
+  for(const v of key==='status'?current:[current])if(v&&!counts.has(v))counts.set(v,0);
   const items=[...counts.entries()].sort((a,b)=>{
    if(a[0]===EMPTY_TOKEN)return 1;if(b[0]===EMPTY_TOKEN)return -1;
    if(key==='status')return (statusOrder[a[0]]??9)-(statusOrder[b[0]]??9);
@@ -196,6 +219,7 @@ function syncFilterOptions(cfg,rowKeys){
    if(key==='oaCal')return (oaOrder[a[0]]??9)-(oaOrder[b[0]]??9);
    return a[0].localeCompare(b[0],'zh-CN');
   });
+  if(key==='status'){syncStatusOptions(items);continue;}
   select.replaceChildren(new Option(`${label}（${items.length}）`,''));
   for(const [val,count] of items){
    const text=val===EMPTY_TOKEN?'（空白）':val;
@@ -208,11 +232,15 @@ function syncFilterOptions(cfg,rowKeys){
  $('filterNonZeroPo').checked=filters.nonZeroPo;
  if($('filterShowAdjusted'))$('filterShowAdjusted').checked=filters.showAdjusted;
 }
+function emptyFilters(){
+ return {status:[],merchandiser:'',matchMode:'',poCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false,showAdjusted:false};
+}
 function resetFilters(){
- filters={status:'',merchandiser:'',matchMode:'',poCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false,showAdjusted:false};
+ filters=emptyFilters();
+ $('filterStatus').open=false;
 }
 function hasActiveFilter(cfg){
- return filters.onlyDiff||filters.nonZeroPo||filters.showAdjusted||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&Boolean(filters[key]));
+ return filters.onlyDiff||filters.nonZeroPo||filters.showAdjusted||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&filters[key].length);
 }
 function updateUploadSummary(){
  const section=$('uploadSection'),panel=$('uploadPanel'),summary=$('uploadPanelSummary'),toggle=$('toggleUpload');
@@ -275,7 +303,10 @@ function table(){
   const row=body.insertRow(),td=row.insertCell();td.colSpan=headers.length+1;td.className='muted';
   const activeReasons=[];
   if(filters.query.trim())activeReasons.push(`关键词="${filters.query.trim()}"`);
-  for(const {key,label} of FILTER_KEYS)if(cfg.cols[key]!==undefined&&filters[key])activeReasons.push(`${label.replace(/^全部/,'')}=${filters[key]===EMPTY_TOKEN?'空白':filters[key]}`);
+  for(const {key,label} of FILTER_KEYS)if(cfg.cols[key]!==undefined&&filters[key].length){
+   const value=key==='status'?filters.status.join('、'):filters[key];
+   activeReasons.push(`${label.replace(/^全部/,'')}=${value===EMPTY_TOKEN?'空白':value}`);
+  }
   if(filters.nonZeroPo)activeReasons.push('只要金蝶剩余入库非0且非空');
   if(filters.onlyDiff)activeReasons.push('只看需处理');
   if(!filters.showAdjusted&&viewAdjustedCount)activeReasons.push(`已调整隐藏 ${viewAdjustedCount} 条`);
@@ -470,9 +501,20 @@ for(const kind of Object.keys(refs)){
   slot.busy=false;showRef(kind);
  }
 }
+const statusMenu=$('filterStatus');
 for(const {key,id} of FILTER_KEYS){
- $(id).addEventListener('change',()=>{filters[key]=$(id).value;page=0;if(result)table();});
+ $(id).addEventListener('change',()=>{
+  filters[key]=key==='status'?[...statusMenu.querySelectorAll('input:checked')].map(input=>input.value):$(id).value;
+  page=0;if(result)table();
+ });
 }
+$('filterStatusAll').onclick=()=>{filters.status=[];page=0;if(result)table();};
+for(const event of ['click','focusin'])document.addEventListener(event,e=>{
+ if(statusMenu.open&&!statusMenu.contains(e.target))statusMenu.open=false;
+});
+statusMenu.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&statusMenu.open){statusMenu.open=false;$('filterStatusSummary').focus();}
+});
 $('filterQuery').addEventListener('input',()=>{filters.query=$('filterQuery').value;page=0;if(result)table();});
 $('filterOnlyDiff').addEventListener('change',()=>{filters.onlyDiff=$('filterOnlyDiff').checked;page=0;if(result)table();});
 $('filterNonZeroPo').addEventListener('change',()=>{filters.nonZeroPo=$('filterNonZeroPo').checked;page=0;if(result)table();});
