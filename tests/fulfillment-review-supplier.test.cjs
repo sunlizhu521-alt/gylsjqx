@@ -11,7 +11,7 @@ function directory(rows){
  const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([['供应商','供应商简称'],...rows]),'供应商名录');return {filename:'供应商分工.xlsx',book};
 }
 function source(kind,rows){
- const receipt=kind==='receipt',headers=receipt?['入库日期','单据编号','订单单号','供应商','物料编码','实收数量']:['采购日期','单据编号','供应商','物料编码','采购数量','事业部'];
+ const receipt=kind!=='purchase',headers=kind==='notice'?['收料日期','单据编号','采购订单号','供应商','物料编码','交货数量']:receipt?['入库日期','单据编号','订单单号','供应商','物料编码','实收数量']:['采购日期','单据编号','供应商','物料编码','采购数量','事业部'];
  const data=rows.map((row,i)=>{const r={supplier:'迈锐',code:'NEW',order:'CGDD999999',qty:12,date:'2026-11-13',...row};return receipt?[r.date,'CGRK'+(i+1),r.order,r.supplier,r.code,r.qty]:[r.date,r.order,r.supplier,r.code,r.qty,channel];});
  const book=X.utils.book_new();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([headers,...data]),'明细');return P.parse({filename:receipt?'采购入库单.xlsx':'采购订单.xlsx',book},kind);
 }
@@ -77,3 +77,37 @@ for(const kind of ['purchase','receipt']){
   const legacy=run(kind,{override:{filename:'旧履约表.xlsx',purchase:null}});assert.deepEqual(legacy.reviewIssues,[]);
  });
 }
+
+test('迈德斯特（二楼）和电控生产部按同一供应商汇总、补空及跨期对比，原记录不变',()=>{
+ const old='迈德斯特（二楼）',name='电控生产部',other='迈德斯特（宁波）';
+ const previous=snapshot([{'供应商简称':old,'未交付数量':20},{'供应商简称':other,'未交付数量':5,'采购订单号':'CGDD006'}]);
+ const current=snapshot([{'供应商简称':name,'未交付数量':8},{'供应商简称':' 迈德斯特 (二楼) ','未交付数量':5},
+  {'供应商简称':'','未交付数量':2},{'供应商简称':other,'未交付数量':5,'采购订单号':'CGDD006'}]);
+ const original=structuredClone({previous,current}),pair=C.seriesSources(previous,current);
+ assert.equal(pair.current.rows[2][4].v,name,'新旧名称不会造成补空候选冲突');
+ const comparison=C.seriesComparison(pair.previous,pair.current,true);
+ assert.equal(comparison.length,1);
+ assert.equal(comparison[0][3].v,name);assert.deepEqual(comparison[0].slice(6,9).map(c=>c.v),[20,15,-5]);
+ assert.equal(C.difference(previous,current)[0][1].v,name+' / '+other);
+ const book=C.workbook({...current,seriesComparison:comparison,seriesColumns:C.MATERIAL_SERIES_COLUMNS});
+ const output=X.read(X.write(book,{type:'buffer',bookType:'xlsx'}),{type:'buffer'});
+ assert.deepEqual(X.utils.sheet_to_json(output.Sheets.汇总表,{defval:''}).map(r=>r.供应商简称),[name,name,'',other]);
+ assert.equal(output.Sheets.系列对比.D2.v,name);
+ assert.deepEqual({previous,current},original);
+ assert.equal(C.supplierName('迈德斯特（二楼）配件'),'迈德斯特（二楼）配件');
+});
+
+test('旧供应商名称仍匹配采购、入库及收料，名录多家同简称时不猜测',()=>{
+ const name='电控生产部',old='迈德斯特（二楼）',full='合成供应商有限公司',current=snapshot([{'供应商简称':name}]);
+ const doc={code:'001',order:'CGDD015712',qty:12};
+ for(const kind of ['purchase','receipt','notice']){
+  const result=run(kind,{current,records:[{...doc,supplier:old}]});
+  assert.equal(result.rows[0][8].v,12);
+ }
+ const matched=run('purchase',{current,catalog:directory([[full,old]]),records:[{...doc,supplier:full}]});
+ assert.equal(matched.rows[0][8].v,12);
+ const conflict=run('purchase',{current,catalog:directory([[full,old],['第二家有限公司',name]]),records:[{...doc,supplier:full}]});
+ assert.equal(conflict.rows[0][8].v,'待核对');
+ const unmatched=run('purchase',{current,records:[{supplier:old}]});
+ assert.equal(unmatched.reviewIssues[0].supplier,name);
+});

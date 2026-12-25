@@ -1,6 +1,7 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./fulfillment-core.js'),require('./fulfillment-validation.js'),require('./fulfillment-check-core.js'));else root.FulfillmentPurchase=factory(root.XLSX,root.FulfillmentCore,root.FulfillmentValidation,root.FulfillmentCheckCore);})(typeof globalThis!=='undefined'?globalThis:this,function(X,C,V,Check){
 'use strict';
 const norm=Check.norm,text=v=>String(v??'').trim(),cell=v=>({t:'s',v,z:'@'}),key=values=>JSON.stringify(values.map(text));
+const supplierKey=value=>norm(C.supplierName(value));
 function dateRange(filename){
  const matches=[...String(filename).matchAll(/((?:19|20)\d{2})[./年-](\d{1,2})[./月-](\d{1,2})日?\s*[-—–~至]\s*(?:((?:19|20)\d{2})[./年-])?(\d{1,2})[./月-](\d{1,2})日?/g)];
  if(matches.length!==1)return null;
@@ -112,16 +113,16 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
  if(purchase.error){issues.push({source:purchase.filename,reason:purchase.error});return finish(kind==='notice'?'收料通知单待核对':receipt?'入库文件待核对':'采购文件待核对');}
  let catalog,owners=new Map();
  try{
-  catalog=Check.supplierDirectory(directory);
+  catalog=Check.supplierDirectory(directory,supplierKey);
   if(directory){
    const aliases={supplier:fields.supplier,code:['正确物料编码','物料编码'],buyer:fields.buyer},read=reader(directory);
    for(const table of tables(directory,aliases,['supplier','code','buyer']))for(const r of table.rows){
-    const supplier=norm(read(table,r,'supplier')),code=norm(read(table,r,'code')),buyer=text(read(table,r,'buyer'));if(!supplier||!code||!buyer)continue;
+    const supplier=supplierKey(read(table,r,'supplier')),code=norm(read(table,r,'code')),buyer=text(read(table,r,'buyer'));if(!supplier||!code||!buyer)continue;
     const k=key([supplier,code]);if(!owners.has(k))owners.set(k,new Set());owners.get(k).add(buyer);
    }
   }
  }catch(e){issues.push({source:directory?.filename||'供应商分工明细',reason:e.message});return finish('供应商分工待核对');}
- const identity=v=>catalog.identity(v)||norm(v),sameSupplier=(a,b)=>identity(a)===identity(b);
+ const identity=v=>catalog.identity(v)||supplierKey(v),sameSupplier=(a,b)=>identity(a)===identity(b);
  const collect=snapshot=>(snapshot?.rows||[]).map((row,i)=>{
   const source=snapshot.sources?.[i],order=Check.orders(row[22]?.v);
   return {labels:C.seriesLabels(row,byMaterial,source),sourceDivision:row[1]?.sourceDivision,sourceChannel:row[2]?.sourceChannel,code:norm(row[7]?.v),orders:kind==='notice'&&order.error?[]:order.ids,source};
@@ -130,7 +131,7 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
  const currentNames=new Set(now.map(row=>norm(row.labels[3])).filter(Boolean)),reviewNames=new Set(currentNames);
  // Expand only names present in the current workbook; shared aliases do not merge company identities.
  for(const [full,entry]of catalog.full)if(currentNames.has(full)||[...entry.shorts.keys()].some(name=>currentNames.has(name))){reviewNames.add(full);for(const name of entry.shorts.keys())reviewNames.add(name);}
- includeReview=issue=>!norm(issue.supplier)||reviewNames.has(norm(issue.supplier))||currentLinkedIssues.has(issue);
+ includeReview=issue=>!norm(issue.supplier)||reviewNames.has(supplierKey(issue.supplier))||currentLinkedIssues.has(issue);
  const matchesChannel=(value,{labels,sourceChannel})=>norm(value)===norm(labels[2])||sourceChannel&&norm(value)===norm(sourceChannel);
  const department=(value,entry)=>{
   const {labels,sourceDivision}=entry;
@@ -165,10 +166,10 @@ function enrich({filename,comparison=[],current,previous,purchase,directory,seri
    if(candidates.length)stats.uncertainRows++;else stats.unmatchedRows++;
    if(!reason&&!candidates.length)reason='未找到供应商、物料和事业部／渠道一致的系列分组';
    if(!reason&&candidates.length>1)reason='对应多个系列分组，未分配数量';
-   recordIssue({source:record.source,order:record.order,...(linkedDocument?{document:record.document}:{}),code:record.code,supplier:record.supplier,qty:record.qty,reason:[...record.issues,reason].filter(Boolean).join('；')},candidates,currentMatches.length>0);continue;
+   recordIssue({source:record.source,order:record.order,...(linkedDocument?{document:record.document}:{}),code:record.code,supplier:C.supplierName(record.supplier),qty:record.qty,reason:[...record.issues,reason].filter(Boolean).join('；')},candidates,currentMatches.length>0);continue;
   }
   const k=candidates[0],beforeTotal=totals.get(k);
-  try{add(totals,k,record.qty);numeric(totals.get(k));stats.matchedRows++;}catch(e){if(beforeTotal)totals.set(k,beforeTotal);else totals.delete(k);stats.uncertainRows++;recordIssue({source:record.source,...(linkedDocument?{document:record.document,order:record.order,supplier:record.supplier,qty:record.qty}:{}),code:record.code,reason:e.message},[k],currentMatches.length>0);}
+  try{add(totals,k,record.qty);numeric(totals.get(k));stats.matchedRows++;}catch(e){if(beforeTotal)totals.set(k,beforeTotal);else totals.delete(k);stats.uncertainRows++;recordIssue({source:record.source,...(linkedDocument?{document:record.document,order:record.order,supplier:C.supplierName(record.supplier),qty:record.qty}:{}),code:record.code,reason:e.message},[k],currentMatches.length>0);}
  }
  return finish();
 }

@@ -13,6 +13,9 @@ function formatCell(cell){
  if(cell?.t==='n'&&/^0(?:\.0+)?$/.test(cell.z||''))return quantityText(cell.v);
  return cell?.z?X.SSF.format(cell.z,cell.v):String(cell?.v??'');
 }
+const norm=v=>String(v??'').replace(/\s/g,'');
+// Normalize only the supplier field in generated views, leaving both source snapshots intact.
+const supplierName=value=>norm(value).normalize('NFKC')==='迈德斯特(二楼)'?'电控生产部':value;
 function summaryRows(rows,sources=[]){return rows.map((row,index)=>SUMMARY_COLUMNS.map(key=>{
  if(key==='采购跟单员')return {t:'s',v:sources[index]?.sheet||'',z:'@'};
  const sourceKey=key==='OA流程号'?'OA备货单号':key==='为生产预计交付时间'?'未生产预计交付时间':key;
@@ -21,9 +24,9 @@ function summaryRows(rows,sources=[]){return rows.map((row,index)=>SUMMARY_COLUM
  if(QUANTITY_FIELDS.includes(sourceKey)&&cell.t==='n'&&Number.isFinite(cell.v)){
   return {t:'n',v:cell.v,z:'0'};
  }
- return {t:'s',v:formatCell(cell),z:'@'};
+ const text=formatCell(cell);
+ return {t:'s',v:key==='供应商简称'?supplierName(text):text,z:'@'};
 }));}
-const norm=v=>String(v??'').replace(/\s/g,'');
 const DIVISIONS=['供应链管理中心','国内事业部','海外事业二部','海外事业一部','品牌市场部','全球招商事业部','销售部-工厂'];
 function divisionName(value){
  const key=norm(value);
@@ -205,7 +208,7 @@ function seriesSources(previous,current){
   const key=norm(value);
   return ['','/','-','无','未下单','未提交','待核对'].includes(key)?'':key;
  };
- const supplier=row=>String(row[4]?.v??'').trim();
+ const supplier=row=>supplierName(String(row[4]?.v??'').trim());
  for(const snapshot of [previous,current])for(const [i,row] of (snapshot?.rows||[]).entries()){
   const sheet=snapshot.sources?.[i]?.sheet,code=id(row[7]?.v),name=supplier(row);
   if(!code||!id(name)||sheet&&!sheetBuyer(sheet))continue;
@@ -224,6 +227,7 @@ function seriesSources(previous,current){
 }
 function seriesLabels(row,byMaterial,source){
  const labels=(byMaterial?[0,1,2,4,6,7]:[0,1,2,4,6]).map(c=>String(row[c]?.v??'').trim());
+ labels[3]=supplierName(labels[3]);
  if(!labels[0])labels[0]=sheetBuyer(source?.sheet)||'待核对';
  return labels;
 }
@@ -353,7 +357,7 @@ function aggregate(result){
   if(!groups.has(code))groups.set(code,{units:0n,scale:0,values:[new Set(),new Set(),new Set(),new Set(),new Set()]});
   const g=groups.get(code),nextScale=Math.max(g.scale,scale);
   g.units=g.units*10n**BigInt(nextScale-g.scale)+units*10n**BigInt(nextScale-scale);g.scale=nextScale;
-  [0,4,7,8,9].forEach((col,j)=>{const v=String(row[col].v??'').trim();if(v)g.values[j].add(v);});
+  [0,4,7,8,9].forEach((col,j)=>{const v=String(row[col].v??'').trim();if(v)g.values[j].add(col===4?supplierName(v):v);});
  }
  return groups;
 }
@@ -454,5 +458,5 @@ function workbook(result){const rows=summaryRows(result.rows,result.sources);con
  }
  return w;
 }
-return {DIVISIONS,divisionName,operatorAssignment,classifyDivisions,sheetContent,hasDetail,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
+return {DIVISIONS,supplierName,divisionName,operatorAssignment,classifyDivisions,sheetContent,hasDetail,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
 });

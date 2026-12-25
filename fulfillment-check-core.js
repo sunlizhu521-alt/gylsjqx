@@ -319,7 +319,7 @@ function parse(input,kind){
  if(!found)throw Error(input.filename+'：未找到含物料编码、剩余入库数量的采购明细表');
  return {rows,problems};
 }
-function supplierDirectory(input){
+function supplierDirectory(input,supplierKey=norm){
  const full=new Map(),short=new Map(),warnings=[];let found=false;
  if(input){
   const read=V.createReader(input.book);
@@ -338,7 +338,7 @@ function supplierDirectory(input){
    for(const r of rows){
     const at=c=>X.utils.encode_cell({r,c}),source=input.filename+' / '+name+' 第 '+(r+1)+' 行';
     const value=c=>{const cell=sheet[at(c)];if(!cell)return '';if(cell.t==='e')throw Error(source+'（'+at(c)+'）：名称为错误值');try{return String(cell.f||cell.F||cell.D?read(name,at(c)):cell.v??'').trim();}catch(e){throw Error(source+'（'+at(c)+'）：'+e.message);}};
-    const nameValue=value(fc),shortValue=value(sc),n=norm(nameValue),s=norm(shortValue);
+    const nameValue=value(fc),shortValue=value(sc),n=supplierKey(nameValue),s=supplierKey(shortValue);
     if(!n&&!s)continue;
     if(!n){warnings.push(source+'：供应商名称为空，未使用此简称');continue;}
     if(!full.has(n))full.set(n,{name:nameValue,shorts:new Map(),sources:[]});
@@ -352,7 +352,7 @@ function supplierDirectory(input){
   for(const s of entry.shorts.keys()){if(!short.has(s))short.set(s,new Set());short.get(s).add(n);}
  }
  for(const [s,names] of short)if(names.size>1)warnings.push('简称“'+s+'”对应多家供应商，按全称分别核对，不按简称合并。'+[...names].map(n=>full.get(n).name+'（'+full.get(n).sources.join('；')+'）').join('；'));
- const identity=value=>{const n=norm(value);if(full.has(n))return n;const candidates=short.get(n);return candidates?.size===1?[...candidates][0]:'';};
+ const identity=value=>{const n=supplierKey(value);if(full.has(n))return n;const candidates=short.get(n);return candidates?.size===1?[...candidates][0]:'';};
  const display=(value,fallback)=>{
   const n=identity(value),entry=full.get(n);
   if(!entry)return fallback;
