@@ -17,6 +17,34 @@ const purchaseLine=(q,oa=oaA,received=0)=>po('CGDD1',q,'甲有限公司','001','
 const fulfillmentLine=(q,oa=oaA,id='CGDD1')=>fu(id,q,'甲','001','国内事业部','国内事业部','运营甲',0,oa);
 const actions=result=>[...result.summary.map(r=>r[C.SUMMARY.indexOf('建议金蝶更新动作')]),...result.detail.map(r=>r[C.DETAIL.indexOf('调整金蝶建议')]),...result.orderDetail.map(r=>r[C.ORDER_DETAIL.indexOf('调整金蝶建议')])].join('\n');
 
+test('双号均为订单调整时单列数量差异并建议新建，不占用同维度的无 OA 金蝶单',()=>{
+ const r=build([purchaseLine(10,'')],[fulfillmentLine(10,' 订单调整 ','订单调整'),fulfillmentLine(10,'','')]);
+ const adjustment=r.summaryRecords.find(x=>x.status==='数量差异');
+ assert.equal(r.stats.errorCount,0);
+ assert.equal(r.summaryRecords.length,2);
+ assert.equal(r.summaryRecords.find(x=>x.status==='一致').pqty,10);
+ assert.deepEqual([adjustment.pqty,adjustment.fqty,adjustment.poIds],[null,10,[]]);
+ assert.equal(adjustment.action,'1. 新建采购订单');
+ assert.equal(adjustment.fulfillmentAction,'');
+ const detail=r.detail.find(row=>row[0]==='数量差异');
+ assert.equal(detail[C.DETAIL.indexOf('调整金蝶建议')],adjustment.action);
+ assert.match(detail[C.DETAIL.indexOf('履约来源')],/徐英.*第2行/);
+});
+
+test('订单调整不掩盖异常，不影响单个标记、普通无单号和有效单号匹配',()=>{
+ for(const row of [fulfillmentLine(2,'','订单调整'),fulfillmentLine(2,'订单调整','订单调整中'),
+  ...[null,'abc',-1].map(q=>fulfillmentLine(q,'订单调整','订单调整')),
+  fu('订单调整',3,'甲','','国内事业部','国内事业部','运营甲',0,'订单调整')]){
+  const r=build([], [row]);
+  assert.equal(r.summaryRecords[0].status,'信息异常');
+  assert.doesNotMatch(actions(r),/新建采购订单/);
+ }
+ for(const row of [fulfillmentLine(0,'订单调整','订单调整'),fulfillmentLine(3,'','')]){
+  assert.doesNotMatch(actions(build([],[row])),/新建采购订单/);
+ }
+ assert.equal(build([purchaseLine(2)],[fulfillmentLine(2,oaA,'订单调整')]).summaryRecords[0].status,'一致');
+});
+
 test('未交付数量异常仍关联原采购行，不能把未知数量当作零或用部分数量调单',()=>{
  for(const bad of [null,'','  ','abc',-1])for(const id of ['CGDD1',''])for(const valid of [[],[fulfillmentLine(3,oaA,id)]]){
   const r=build([purchaseLine(10)],[...valid,fulfillmentLine(bad,oaA,id)]);
