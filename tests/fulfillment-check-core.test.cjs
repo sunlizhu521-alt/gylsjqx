@@ -31,6 +31,44 @@ test('双号均为订单调整时单列数量差异并建议新建，不占用�
  assert.match(detail[C.DETAIL.indexOf('履约来源')],/徐英.*第2行/);
 });
 
+test('履约采购订单号注明差异需要新增采购订单时，不用相同物料的旧订单抵消',()=>{
+ for(const [note,oa,qty] of [['差异，需要新增采购订单','/',8],['差异, 需要新增采购订单','',1]]){
+  const r=build([purchaseLine(qty,'')],[fulfillmentLine(qty,oa,note)]);
+  assert.equal(r.stats.errorCount,0);
+  const row=r.records.find(x=>x.fulfillment.length);
+  assert.equal(row.status,'数量差异');
+  assert.equal(row.action,'1. 新建采购订单');
+  assert.equal(row.fqty,qty);
+  assert.equal(row.purchase.length,0);
+  assert.match(row.basis,/新增采购订单/);
+  assert.doesNotMatch(row.basis,/均为订单调整/);
+  assert.equal(r.summaryRecords.length,2);
+ }
+ const note='差异，需要新增采购订单';
+ assert.equal(build([purchaseLine(8)],[fulfillmentLine(8,oaA,note)]).summaryRecords[0].status,'一致');
+ for(const row of [fulfillmentLine(-1,'/',note),fulfillmentLine(8,'/','差异，不需要新增采购订单')]){
+  const r=build([], [row]);
+  assert.equal(r.summaryRecords[0].status,'信息异常');
+  assert.doesNotMatch(actions(r),/新建采购订单/);
+ }
+});
+
+test('金蝶仅跳过暂存且单据编号空白的行，排除在匹配与统计外，读取错误仍报异常',()=>{
+ const purchase=makeBook([...ph,'单据状态'],[
+  [...po('',2),'暂存'],[...po('  ',3),' 暂存 '],[...po('CGDD123',5),'暂存'],
+  [...po('',4,'乙','002'),'已审核'],[...po('',8,'丙','003'),'暂存']
+ ]);
+ purchase.book.Sheets.Sheet1.A6={t:'e',v:23,w:'#REF!'};
+ const original=structuredClone(purchase);
+ const r=C.build({purchase,fulfillment:source([fulfillmentLine(5,oaA,'CGDD123')],'f')});
+ assert.equal(r.stats.purchase,3);
+ assert.equal(r.stats.errorCount,2);
+ assert.deepEqual(r.summaryRecords.filter(x=>x.code==='001').map(x=>[x.status,x.pqty,x.poIds]),[['一致',5,['CGDD123']]]);
+ assert.match(r.summaryRecords.find(x=>x.code==='003').action,/读取失败/);
+ assert.deepEqual(purchase,original);
+ assert.equal(build([po('')],[]).stats.errorCount,1);
+});
+
 test('订单调整不掩盖异常，不影响单个标记、普通无单号和有效单号匹配',()=>{
  for(const row of [fulfillmentLine(2,'','订单调整'),fulfillmentLine(2,'订单调整','订单调整中'),
   ...[null,'abc',-1].map(q=>fulfillmentLine(q,'订单调整','订单调整')),

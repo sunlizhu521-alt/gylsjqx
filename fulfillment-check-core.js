@@ -198,6 +198,7 @@ const aliases={
  supplier:['供应商','供应商名称','供应商全称','供应商简称'],
  code:['物料编码'],
  order:['采购订单号','单据编号'],
+ documentStatus:['单据状态'],
  oa:['OA备货流程号','QA备货流程号','OA备货号'],
  qty:['剩余入库数量','未交付数量'],
  closed:['关闭状态'],
@@ -259,10 +260,16 @@ function parse(input,kind){
     catch(e){if(strict)issues.push((kind==='po'?'金蝶':'履约')+'公式读取失败：'+e.message);return '';}
    };
    const isTotalLabel=v=>/^(?:合计|总计|小计)(?:[:：].*|\(.*\)|（.*）)?$/.test(norm(v));
+   const rawOrder=String(get('order',kind==='po')).trim();
+   // 编号读取失败时也会返回空串，不能当成未编号的暂存单跳过。
+   if(kind==='po'&&!rawOrder&&!issues.length&&norm(get('documentStatus',false))==='暂存')continue;
    const rawSupplier=String(get('supplier')).trim(),rawCode=String(get('code')).trim(),code=cleanCode(rawCode);
-   const rawOrder=String(get('order',kind==='po')).trim(),rawOa=String(get('oa',false)).trim();
-   const orderAdjustment=kind==='fulfillment'&&norm(rawOrder)==='订单调整'&&norm(rawOa)==='订单调整';
+   const rawOa=String(get('oa',false)).trim();
    const parsedOrder=orders(rawOrder),parsedOa=oaNumbers(rawOa);
+   const orderAdjustment=kind==='fulfillment'&&(
+    (norm(rawOrder)==='订单调整'&&norm(rawOa)==='订单调整')||
+    (norm(rawOrder)==='差异,需要新增采购订单'&&!parsedOa.ids.length&&!parsedOa.note)
+   );
    const line=contents.get(r)||[];
    const firstCell=sheet[X.utils.encode_cell({r,c:0})]?.v??'';
    if((isTotalLabel(firstCell)||line.some(isTotalLabel))&&!parsedOrder.ids.length&&!parsedOa.ids.length&&(!code||isTotalLabel(code))&&(!rawOrder||isTotalLabel(rawOrder))&&(!rawSupplier||isTotalLabel(rawSupplier)))continue;
@@ -880,7 +887,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const code=unique(all.map(x=>x.code)).join('、');
   const sku=unique(all.map(x=>x.sku)).join('、');
   const name=unique(all.map(x=>x.name)).join('、');
-  const basis=unique([matchMode,first.orderAdjustment?'采购订单号和OA备货流程号均为订单调整':'',extraBasis,...all.map(x=>x.basis),...all.flatMap(x=>x.dimBasis),...all.flatMap(x=>x.dimNotes)]).join('；');
+  const adjustmentNotes=frs.filter(x=>x.orderAdjustment).map(x=>norm(x.rawOrder)==='订单调整'?'采购订单号和OA备货流程号均为订单调整':'采购订单号注明「差异，需要新增采购订单」');
+  const basis=unique([matchMode,...adjustmentNotes,extraBasis,...all.map(x=>x.basis),...all.flatMap(x=>x.dimBasis),...all.flatMap(x=>x.dimNotes)]).join('；');
   // Closed or business-terminated Kingdee POs are excluded from adjustable Kingdee PO calculation, while displayPoIds falls back to fulfillment PO numbers so the 金蝶订单号 column is never blank when fulfillment provides them.
   const openPoIds=unique(prs.filter(x=>!isClosedRow(x)).flatMap(x=>x.ids));
   const fulfillmentPoIds=unique(frs.flatMap(x=>x.ids));
