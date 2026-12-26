@@ -17,6 +17,57 @@ const purchaseLine=(q,oa=oaA,received=0)=>po('CGDD1',q,'甲有限公司','001','
 const fulfillmentLine=(q,oa=oaA,id='CGDD1')=>fu(id,q,'甲','001','国内事业部','国内事业部','运营甲',0,oa);
 const actions=result=>[...result.summary.map(r=>r[C.SUMMARY.indexOf('建议金蝶更新动作')]),...result.detail.map(r=>r[C.DETAIL.indexOf('调整金蝶建议')]),...result.orderDetail.map(r=>r[C.ORDER_DETAIL.indexOf('调整金蝶建议')])].join('\n');
 
+test('采购订单号交叉且各自数量一致，只在履约建议提示，不能带入同单其他物料的调单动作',()=>{
+ for(const secondOa of [oaB,oaA]){
+  const result=build([
+   po('CGDD1',5,'甲','001'),
+   po('CGDD2',7,'甲','002','未关闭','正常','国内事业部','运营甲',12,5,secondOa),
+   po('CGDD1',5,'甲','003')
+  ],[
+   fu('CGDD2',5),fu('CGDD1',7,'甲','002','国内事业部','国内事业部','运营甲',5,secondOa),
+   fu('CGDD1',2,'甲','003')
+  ]);
+  assert.equal(result.stats.wrongPoCount,0);
+  assert.equal(result.stats.matched,2);
+  assert.equal(result.stats.diffCount,1);
+  assert.ok(result.records.find(r=>r.code==='003').action.includes('变更'));
+  for(const [headers,rows] of [[C.SUMMARY,result.summary],[C.DETAIL,result.detail],[C.ORDER_DETAIL,result.orderDetail]]){
+   const pair=rows.filter(row=>['001','002'].includes(row[headers.indexOf('物料编码')]));
+   assert.equal(pair.length,2);
+   for(const row of pair){
+    assert.equal(row[0],'一致');
+    assert.equal(row[headers.findIndex(h=>/金蝶.*(?:动作|建议)/.test(h))],'');
+    const note=row[headers.indexOf('建议履约表动作')];
+    assert.match(note,/采购订单号交叉/);
+    assert.match(note,/CGDD1/);
+    assert.match(note,/CGDD2/);
+    assert.doesNotMatch(note,/有误|删除|补充/);
+   }
+  }
+ }
+});
+
+test('交叉必须双向唯一且逐笔匹配，单向、跨供应商、歧义、数量异常均不豁免',()=>{
+ const p1=po('CGDD1',5,'甲','001'),p2=po('CGDD2',5,'甲','002');
+ const f1=fu('CGDD2',5),f2=fu('CGDD1',5,'甲','002');
+ for(const [ps,fs] of [
+  [[p1,p2],[f1,fu('CGDD3',5,'甲','002')]],
+  [[p1,p2],[f1,fu('CGDD1',5,'乙','002')]],
+  [[p1,po('CGDD2',5,'乙','002')],[f1,fu('CGDD1',5,'乙','002')]],
+  [[p1,po('CGDD2',5,'甲','002','已关闭')],[f1,f2]],
+  [[p1,p2],[f1,fu('CGDD1+CGDD3',5,'甲','002')]],
+  [[p1,p2,po('CGDD2',5,'甲','003')],[f1,f2,fu('CGDD1',5,'甲','003')]],
+  [[p1,p2],[f1,fu('CGDD1',4,'甲','002')]],
+  [[p1,p2],[f1,fu('CGDD1','','甲','002')]],
+  [[p1,po('CGDD2',0,'甲','002')],[f1,fu('CGDD1',0,'甲','002')]],
+  [[p1,p2],[f1,f2,fu('',5,'甲','002')]]
+ ]){
+  const result=build(ps,fs);
+  assert.equal(result.records.find(r=>r.code==='001').status,'单号有误');
+  assert.ok(result.records.every(r=>!r.fulfillmentAction.includes('采购订单号交叉')));
+ }
+});
+
 test('双号均为订单调整时单列数量差异并建议新建，不占用同维度的无 OA 金蝶单',()=>{
  const r=build([purchaseLine(10,'')],[fulfillmentLine(10,' 订单调整 ','订单调整'),fulfillmentLine(10,'','')]);
  const adjustment=r.summaryRecords.find(x=>x.status==='数量差异');
