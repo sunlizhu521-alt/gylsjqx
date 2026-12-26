@@ -250,18 +250,52 @@ test('同单同物料的整单目标汇总所有OA，换行顺序、已入库量
  }
 });
 
-test('履约仍有未交付且原单仅已关闭时建议订单重启，保留添加数量和金蝶补填 OA 提示',()=>{
- const expected='1. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭，建议订单重启）\n2. 金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20251103001，建议金蝶补填）';
+test('已关闭原单全部入库后按履约未交付数量新建，保留金蝶补填 OA 提示',()=>{
+ const expected='1. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭且已全部入库，建议按履约新建采购订单数量5）\n2. 金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20251103001，建议金蝶补填）';
  for(const state of ['正常','业务关闭']){
-  const original=po('CGDD010182',0,'甲有限公司','1010010018','已关闭',state,'国内事业部','运营甲',10,10,'');
+  const original=po('CGDD010182','','甲有限公司','1010010018','已关闭',state,'国内事业部','运营甲',5,5,'');
   const demand=fu('CGDD010182',5,'甲','1010010018','国内事业部','国内事业部','运营甲',5,'MDST-WCBH20251103001');
   const r=build([original],[demand]);
   assert.equal(r.summary[0][C.SUMMARY.indexOf('建议金蝶更新动作')],expected);
   assert.equal(r.detail[0][C.DETAIL.indexOf('调整金蝶建议')],expected);
+  assert.match(r.detail[0][C.DETAIL.indexOf('金蝶采购订单组成')],/已入库完毕（已关闭）/);
   assert.equal(r.summaryRecords[0].fulfillmentAction,'');
   assert.equal(r.summaryRecords[0].difference,5);
   assert.equal(r.summaryRecords[0].status,'数量差异');
-  assert.doesNotMatch(actions(build([original],[fu('CGDD010182',0,'甲','1010010018')])),/建议订单重启/);
+  assert.doesNotMatch(actions(build([original],[fu('CGDD010182',0,'甲','1010010018')])),/重启|新建采购订单/);
+ }
+});
+
+test('原单已关闭时区分实际入库进度和关闭后归零的有效数量',()=>{
+ const closed=(received,remaining)=>po('CGDD1',remaining,'甲有限公司','001','已关闭','正常','国内事业部','运营甲',10,received);
+ for(const [received,remaining] of [[11,''],['',0]]){
+  const text=actions(build([closed(received,remaining)],[fu()]));
+  assert.match(text,/新建采购订单数量5/);
+  assert.doesNotMatch(text,/重启/);
+ }
+ for(const [received,remaining] of [[5,''],[0,10],['',10]]){
+  const r=build([closed(received,remaining)],[fu()]);
+  assert.match(r.detail[0][C.DETAIL.indexOf('金蝶采购订单组成')],/未全部入库/);
+  const text=actions(r);
+  assert.match(text,/原单CGDD1已关闭，建议订单重启/);
+  assert.doesNotMatch(text,/新建采购订单/);
+ }
+ // 同单同物料分两行，第一行入完不能掩盖第二行仍有剩余。
+ assert.match(actions(build([closed(10,0),closed('',5)],[fu()])),/原单CGDD1已关闭，建议订单重启/);
+ for(const [received,remaining] of [['',''],[-1,''],['异常','']]){
+  const unknown=actions(build([closed(received,remaining)],[fu()]));
+  assert.match(unknown,/请核实采购数量、累计入库数量和剩余入库数量/);
+  assert.doesNotMatch(unknown,/建议订单重启|建议按履约新建采购订单/);
+ }
+});
+
+test('多张已关闭单中有一张已全部入库时，不把已入完单一起重启',()=>{
+ const done=po('CGDD1',0,'甲有限公司','001','已关闭','正常','国内事业部','运营甲',10,10);
+ const partial=po('CGDD2',5,'甲有限公司','001','已关闭','正常','国内事业部','运营甲',10,5);
+ for(const orders of [[done,partial],[partial,done]]){
+  const text=actions(build(orders,[fu('CGDD1+CGDD2')]));
+  assert.match(text,/原单CGDD2已关闭，建议订单重启/);
+  assert.doesNotMatch(text,/新建采购订单/);
  }
 });
 
