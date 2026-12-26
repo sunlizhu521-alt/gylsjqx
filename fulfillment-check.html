@@ -49,7 +49,7 @@
 </div>
 <details><summary>查看核对与金蝶状态规则</summary><ul>
 <li>只比较徐英、操思敏、邢芳芳、李奇的工作表（兼容人员名后日期），自动跳过孙立柱、大合同、策备物料等其他工作表。</li>
-<li>核对未交付数量与「已下单未备料未生产、已备料未生产、生产中产品、完工未发产品」的合计。金蝶剩余入库数量与履约未交付数量一致时，不提示分项少填。分项多填或公式异常仍会提示。分项空白和已发货数量不计入合计。</li>
+<li>以履约表的「未交付数量」核对金蝶剩余入库数量并生成调单建议。生产进度四项合计与未交付数量的差额不再提示，无法读取的数量或公式仍会标明位置。</li>
 <li>核心目标：以订单履约表的「事业部＋销售分渠道＋OA号＋供应商＋物料编码」未交付数量为准，校准并调整金蝶采购订单单据。</li>
 <li>同一采购订单下按备货 OA 号分别计算调单数量。不同 OA 的物料分开处理，同一物料在不同 OA 中的差额也不互相抵消。未交付数量空白或异常时，先核实数量，暂不调整该物料。供应商名称冲突会在差异明细中提示双方名称。</li>
 <li>金蝶采购订单中，单据状态为「暂存」且单据编号为空的记录不参与比对和统计，下载文件仍保留采购原表。</li>
@@ -59,7 +59,7 @@
 <li>核对结果分为「一致」、「数量差异」（含订单调整）、「单号有误」（数量一致但履约采购订单号填错）、「OA号不一致」（数量一致但双方 OA 备货流程号不一致／缺漏，仅做提示）、「委外订单」（康之源的数量差异）、「策备订单」（销售分渠道为大合同且无具体物料编码）与「信息异常」（关键字段缺失或无法识别）七类。已关闭单据仍不列入金蝶订单明细。</li>
 <li>履约仍有未交付数量、金蝶原单均已关闭时，按同一采购订单和物料核实入库。累计入库数量达到采购数量，建议按履约未交付数量新建采购订单。仅未入完且未业务终止的原单可建议重启。采购数量或累计入库数量缺失时，参考金蝶原表的剩余入库数量，仍无法判断则提示核实。</li>
 <li>多单入库完结与 OA 号双校准：① 拆分合并单元格内的多个采购订单号，逐单标明「已入库完毕（已关闭）」「已入库完毕（未关闭待关单，剩余=0）」「在途未完（剩余数量）」；② 同一供应商、采购订单号和物料下，优先匹配单独标注的备货 OA 号。金蝶同格列出多个 OA 时，若履约只填其中一个且归属明确，结果只显示匹配的 OA。原表保留全部编号。即使数量一致，存在单号或 OA 待校准项也会纳入差异明细。</li>
-<li>调整金蝶原则与格式（按 1、2、3 分条展示，先给【采购订单号】整单方案，再逐物料行写明变更）：① 履约数量＞金蝶剩余入库时，原采购订单变更增加采购数量；② 履约数量＜金蝶剩余入库（含归 0）时，统一「下推金蝶变更单」，写明原采购数量由 X 改为 Y、剩余入库数量为 Z，原采购订单号保留不变（仅剩余归 0 的单号在履约表建议删除）；③ 原单物料已全部入库、剩余入库为空或 0，履约仍有未交付数量时，单独建议新建采购订单，并在「建议履约表动作」中提示回填新单号。其余剩余入库为空的明细按原规则处理，金蝶与履约均为 0 时免调整。</li>
+<li>调整金蝶原则与格式（按 1、2、3 分条展示，有「金蝶补充信息」时优先列出，再显示整单方案及各物料变更）：① 履约数量＞金蝶剩余入库时，原采购订单变更增加采购数量；② 履约数量＜金蝶剩余入库（含归 0）时，统一「下推金蝶变更单」，写明原采购数量由 X 改为 Y、剩余入库数量为 Z，原采购订单号保留不变（仅剩余归 0 的单号在履约表建议删除）；③ 原单物料已全部入库、剩余入库为空或 0，履约仍有未交付数量时，单独建议新建采购订单，并在「建议履约表动作」中提示回填新单号。其余剩余入库为空的明细按原规则处理，金蝶与履约均为 0 时免调整。</li>
 <li>金蝶状态口径（关闭状态：未关闭／已关闭；业务关闭：正常／业务关闭；业务终止：正常／业务终止）：① 只要业务终止＝业务终止，无论关闭状态／业务关闭，未交付数量一律＝0，视同已完结不参与在途调单；② 业务终止＝正常时按四态计：未关闭＋正常与未关闭＋业务关闭取剩余入库＝未交付数量，已关闭＋正常与已关闭＋业务关闭未交付数量均＝0。</li>
 <li>事业部、销售分渠道与商品维度：履约表优先读现成列，上传／缓存花名册与销售分渠道维度表后按「运营」统一映射两边归属；商品维度表按物料编码匹配「销售产品线」与「销售系列」；供应商名录按全称与简称对应，同简称不合并。</li>
 <li>「核对结果」下的筛选项均可多选。同一栏勾选多项，符合其中任一项就显示。不同栏的条件同时生效。手动筛选只影响预览。跟单员为空且金蝶剩余入库数量、履约未交付数量均为 0 的行，预览和下载的三张核对结果表都不显示，原表仍完整保留。采购订单、订单履约表及四张参考维度表均自动缓存于本机浏览器，刷新自动恢复，需要更新时重新上传覆盖即可。下载结果包含「汇总、差异明细、金蝶订单明细、采购原表、履约全部原表」，保真保留原表，普通数值以整数格式 0 显示。</li>
@@ -88,5 +88,5 @@
 <div class="filter-bar"><div class="filter-bar-left"><label class="filter-toggle"><input id="filterNonZeroPo" type="checkbox"> 只要金蝶剩余入库非0且非空</label><label class="filter-toggle"><input id="filterOnlyDiff" type="checkbox"> 只看需处理（含履约数量不一致）</label><label class="filter-toggle"><input id="filterShowAdjusted" type="checkbox"> <span id="filterShowAdjustedLabel">显示已调整（0）</span></label><button id="filterReset" class="secondary" type="button">清空筛选</button></div><p id="filterSummary" class="filter-summary"></p></div>
 <div class="preview" id="preview"></div></section>
 </main>
-<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=stage-shortfall-20261226"></script><script src="fulfillment-check-export.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-tool.js?v=multi-filters-20261226"></script>
+<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=supplement-first-20261226"></script><script src="fulfillment-check-export.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-tool.js?v=multi-filters-20261226"></script>
 </body></html>

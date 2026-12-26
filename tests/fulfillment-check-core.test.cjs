@@ -214,21 +214,17 @@ function withStages(rows,stages){
  return input;
 }
 
-test('双方数量有差异时，四项合计仍逐行核对，正负差额不抵消',()=>{
+test('双方数量有差异时仍以未交付数量为准，分项多填少填均不影响两列建议',()=>{
  const p=[purchaseLine(209)],f=[fulfillmentLine(200,oaA,'CGDD9'),fulfillmentLine(10,oaA,'CGDD9')];
  const before=build(p,f),after=build(p,f,{fulfillment:withStages(f,[[0,0,0,0],[50,50,50,60]])});
  assert.equal(after.summary[0][0],'数量差异');
  for(const key of ['summary','detail','orderDetail']){
   assert.equal(after[key].length,1);
-  assert.deepEqual(after[key][0].slice(0,-2),before[key][0].slice(0,-2));
-  const text=after[key][0].at(-2);
-  assert.ok(text.startsWith(before[key][0].at(-2)+'\n'));
-  assert.match(text,/徐英第2行.*未交付数量 200.*四项合计 0.*差额 200/);
-  assert.match(text,/徐英第3行.*未交付数量 10.*四项合计 210.*差额 -200/);
+  assert.deepEqual(after[key],before[key]);
  }
 });
 
-test('双方数量一致时省略生产进度少填，分项多填、单号交叉仍提示',()=>{
+test('双方数量一致或双零时不提示生产进度差额，单号交叉仍提示',()=>{
  const demand=[fulfillmentLine(1)];
  const same=build([purchaseLine(1)],demand,{fulfillment:withStages(demand,[[0,0,0,0]])});
  assert.equal(same.summary[0][0],'一致');
@@ -241,7 +237,8 @@ test('双方数量一致时省略生产进度少填，分项多填、单号交�
   const r=build([purchaseLine(q)],f,{fulfillment:withStages(f,[[1,2,3,4]])});
   assert.equal(r.stats.matched,1);
   assert.equal(actions(r).trim(),'');
-  for(const rows of [r.summary,r.detail,r.orderDetail])assert.match(rows[0].at(-2),/履约数量不一致.*四项合计 10/);
+  assert.equal(r.detail.length,0);
+  for(const rows of [r.summary,r.orderDetail])assert.equal(rows[0].at(-2),'');
  }
  const p=[purchaseLine(5),po('CGDD2',7,'甲有限公司','002')];
  const f=[fu('CGDD2',5),fu('CGDD1',7,'甲','002')];
@@ -261,15 +258,17 @@ test('同物料两笔订单数量均一致，分项空白不产生差异，保�
  assert.ok(after.orderDetail.every(row=>row.at(-2)===''));
 });
 
-test('只有汇总数量相等时汇总不提示分项少填，单笔差异和缺失金蝶数量仍提示',()=>{
+test('汇总相等但单笔有差异或金蝶数量缺失时，不额外比较四项进度',()=>{
  const p=[po('CGDD1',6,'甲'),po('CGDD2',4,'甲')],f=[fu('CGDD1'),fu('CGDD2')];
  const r=build(p,f,{fulfillment:withStages(f,[[1,2,2,0],[0,0,0,0]])});
  assert.equal(r.summary[0][0],'一致');
  assert.doesNotMatch(r.summary[0].at(-2),/履约数量不一致/);
- assert.match(r.orderDetail.find(row=>row[3]==='CGDD2').at(-2),/徐英第3行.*四项合计 0/);
- assert.match(r.detail.find(row=>row[8]==='CGDD2').at(-2),/徐英第3行.*四项合计 0/);
+ assert.equal(r.detail.length,2);
+ for(const rows of [r.orderDetail,r.detail]){
+  assert.ok(rows.every(row=>row[0]==='数量差异'&&!row.at(-2).includes('履约数量不一致')));
+ }
  const blank=build([po('CGDD1','')],[f[0]],{fulfillment:withStages([f[0]],[[0,0,0,0]])});
- assert.match(blank.summary[0].at(-2),/履约数量不一致/);
+ assert.doesNotMatch(blank.summary[0].at(-2),/履约数量不一致/);
 });
 
 test('履约分项按表头读取，重算公式，空白跳过，合并数量只计一次，公式错误不冒充零',()=>{
@@ -345,8 +344,31 @@ test('同单同物料按各自 OA 的已入库量及履约数量调整，不受�
  }
 });
 
-test('已关闭原单全部入库后按履约未交付数量新建，保留金蝶补填 OA 提示',()=>{
- const expected='1. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭且已全部入库，建议按履约新建采购订单数量5）\n2. 金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20251103001，建议金蝶补填）';
+test('三张核对表均先列金蝶补充信息，整单方案与物料子项保持相邻',()=>{
+ const id='CGDD010631',oa='MDST-WCBH20260309002+MDST-WCBH20260311006';
+ const demand=[
+  fu(id,20,'甲','1015010059','国内事业部','国内事业部','甲',40,oa),
+  fu(id,50,'甲','1015010060','国内事业部','国内事业部','甲',0,oa)
+ ];
+ const r=build([
+  po(id,120,'甲有限公司','1015010059','未关闭','业务关闭','国内事业部','甲',160,40,''),
+  po(id,50,'甲有限公司','1015010060','未关闭','正常','国内事业部','甲',50,0,'')
+ ],demand,{fulfillment:withStages(demand,[[0,0,0,60],[0,0,0,50]])});
+ const first='1. 金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20260309002＋MDST-WCBH20260311006，建议金蝶补填）';
+ const expected=[first,'2. 【CGDD010631】整单方案：下推金蝶变更单',
+  '   · 1015010059（本行）：原采购数量160改为60，剩余入库数量为20，已业务关闭需先取消',
+  '   · 1015010060（同单）：剩余入库50，履约一致50（保留原单不动）'
+ ].join('\n');
+ for(const rows of [r.summary,r.detail,r.orderDetail]){
+  const row=rows.find(row=>row.includes('1015010059'));
+  assert.equal(row.at(-3),expected);
+  assert.equal(row.at(-2),'');
+  assert.equal(rows.find(row=>row.includes('1015010060')).at(-3),first+'\n2. 【CGDD010631】与物料1015010059合并调整');
+ }
+});
+
+test('已关闭原单全部入库后按履约未交付数量新建，先列金蝶补填 OA 提示',()=>{
+ const expected='1. 金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20251103001，建议金蝶补填）\n2. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭且已全部入库，建议按履约新建采购订单数量5）';
  for(const state of ['正常','业务关闭']){
   const original=po('CGDD010182','','甲有限公司','1010010018','已关闭',state,'国内事业部','运营甲',5,5,'');
   const demand=fu('CGDD010182',5,'甲','1010010018','国内事业部','国内事业部','运营甲',5,'MDST-WCBH20251103001');
