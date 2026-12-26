@@ -579,45 +579,96 @@ function findCrossedOrders(work,claims){
  for(const [g,other] of pairs)if(pairs.get(other)!==g)pairs.delete(g);
  return pairs;
 }
-// 原单已入完时，先找未被有效需求占用的等量余额。只提出核实建议，不转移数量或改写编号。
+// 核实期间暂停调单，避免整单方案和订单明细仍提示调减。原单号和数量不变。
+function holdForOrderReview(r,action,fulfillmentAction){
+ r.reviewOrder=true;
+ r.action=action;
+ r.fulfillmentAction=fulfillmentAction;
+ r.perOrder.clear();
+ r.perOrderFulfillment.clear();
+ r.orderTargets.clear();
+ r.targetRemaining=null;
+}
+// 已关闭或已入完的旧单先查在途余量。仅采购记录已按订单、物料和 OA 分组。
 function reviewAlternateOrders(records){
- const balances=new Map(),pairs=new Map(),uses=new Map();
- const group=(r,qty)=>key(r.supplier,r.code,r.division,r.channel,qty);
- const reliable=r=>r.division&&r.channel&&r.oaIds.length<=1
+ const balances=new Map(),checks=[],uses=new Map();
+ const group=r=>key(r.supplier,r.code,r.division,r.channel);
+ const reliable=r=>r.division&&r.channel
   &&[...r.purchase,...r.fulfillment].every(x=>!x.issues.length&&!x.oaNote&&!x.supplierWarning
    &&x.division===r.division&&x.channel===r.channel);
  for(const r of records){
   if(!(r.pqty>0)||r.poIds.length!==1||!reliable(r))continue;
   if(r.planKind!=='仅采购'&&!(r.planKind==='数量差异'&&r.fqty===0))continue;
   if(!r.purchase.every(x=>isOpenRow(x)&&!x.blankQty))continue;
-  const k=group(r,r.pqty);
+  const k=group(r);
   if(!balances.has(k))balances.set(k,[]);
   balances.get(k).push(r);
  }
  for(const r of records){
-  if(r.planKind!=='已入库补单'&&!(r.planKind==='已关闭补单'&&r.poCal.doneClosed.length===1))continue;
+  const closed=r.planKind==='已关闭补单';
+  if(!closed&&(r.planKind!=='已入库补单'||r.oaIds.length!==1))continue;
   if(r.matchMode!=='按采购订单号'||r.rawFulfillmentOrders.length!==1||r.fulfillment[0].ids.length!==1||
-   r.fOaIds.length!==1||!reliable(r))continue;
-  const candidates=(balances.get(group(r,r.fqty))||[]).filter(b=>b.poIds[0]!==r.fulfillment[0].ids[0]
-   &&(!b.oaIds.length||b.oaIds[0]===r.fOaIds[0]));
-  for(const b of candidates)uses.set(b,(uses.get(b)||0)+1);
-  if(candidates.length===1)pairs.set(r,candidates[0]);
+   !r.fOaIds.length||!r.poOaIds.every(oa=>r.fOaIds.includes(oa))||!reliable(r))continue;
+  const old=r.fulfillment[0].ids[0],byOrder=new Map();
+  for(const b of balances.get(group(r))||[]){
+   const id=b.poIds[0];
+   if(id===old||!b.oaIds.every(oa=>r.fOaIds.includes(oa)))continue;
+   // 缺 OA 仅沿用单一 OA、等量的核实规则，不与有号余量拼单。
+   if(!b.poOaIds.length&&(r.fOaIds.length!==1||b.pqty!==r.fqty))continue;
+   if(!byOrder.has(id))byOrder.set(id,[]);
+   byOrder.get(id).push(b);
+  }
+  if(!byOrder.size)continue;
+  const matches=[];
+  for(const rows of byOrder.values()){
+   const exact=rows.filter(b=>b.pqty===r.fqty);
+   if(exact.length)matches.push(...exact.map(b=>[b]));
+   else if(rows.length>1&&rows.every(b=>b.poOaIds.length===1)&&sum(rows.map(b=>b.pqty))===r.fqty)matches.push(rows);
+  }
+  // 同一余量可能同时命中单个 OA 和多个 OA 的合计，先检查双向唯一性。
+  for(const b of matches.flat())uses.set(b,(uses.get(b)||0)+1);
+  checks.push({need:r,old,closed,byOrder,matches});
  }
- for(const [need,balance] of pairs){
-  if(uses.get(balance)!==1)continue;
-  const old=need.fulfillment[0].ids[0],id=balance.poIds[0],oa=need.fOaIds[0];
+ const extra=new Map(),unresolved=[];
+ for(const check of checks){
+  const {need,old,closed,byOrder,matches}=check;
+  if(matches.length!==1||matches[0].some(b=>uses.get(b)!==1)){
+   if(closed)unresolved.push(check);
+   continue;
+  }
+  const rows=matches[0],id=rows[0].poIds[0];
   const lines=[];
-  if(!balance.poOaIds.length)lines.push(`${KINGDEE_SUPPLEMENT}核实对应关系后，请在${id}的物料${need.code}上补填备货OA号${oa}。`);
-  lines.push(`请核实金蝶采购单号${id}，物料编码${need.code}，剩余入库数量${balance.pqty}，与履约表${old}的未交付数量一致。`);
+  if(!rows[0].poOaIds.length)lines.push(`${KINGDEE_SUPPLEMENT}核实对应关系后，请在${id}的物料${need.code}上补填备货OA号${need.fOaIds[0]}。`);
+  const parts=rows.length>1?rows.map(b=>b.pqty).sort((a,b)=>a-b).join('＋')+'＝':'';
+  lines.push(`请核实金蝶采购单号${id}，物料编码${need.code}，对应剩余入库数量${parts}${need.fqty}件，与履约表${old}的未交付数量一致。`);
+  if(need.fOaIds.length>1)lines.push('对应备货OA：'+rows.map(b=>b.poOaIds.join('＋')+'（'+b.pqty+'件）').join('、')+'。');
   const location=need.fulfillment.map(x=>x.sheet+'第'+x.row+'行').join('、');
-  for(const r of [need,balance]){
-   r.reviewOrder=true;
-   r.action=lines.join('\n');
-   r.fulfillmentAction=`${location}原单${old}已全部入库，请核实采购订单号是否应为${id}。`;
-   r.perOrder.clear();
-   r.perOrderFulfillment.clear();
-   r.orderTargets.clear();
-   r.targetRemaining=null;
+  const hint=`${location}原单${old}${closed?'已关闭':'已全部入库'}，请核实履约表采购订单号是否应改为${id}。`;
+  for(const r of [need,...rows])holdForOrderReview(r,lines.join('\n'),hint);
+  if(closed)for(const b of byOrder.get(id)){
+   if(uses.has(b))continue;
+   const k=key(b.supplier,id,b.poOaIds,b.division,b.channel);
+   if(!extra.has(k))extra.set(k,new Set());
+   extra.get(k).add(b);
+  }
+ }
+ // 数量不同或候选不唯一时只列出依据，不指定换单、不把几张订单拼成一笔。
+ for(const {need,old,byOrder} of unresolved){
+  const notes=[];
+  for(const [id,rows] of byOrder){
+   const total=sum(rows.map(b=>b.pqty)),diff=sum([total,-need.fqty]);
+   const delta=diff?`，金蝶${diff>0?'多':'少'}${Math.abs(diff)}件`:'，归属不唯一';
+   const note=`${id} 物料${need.code}剩余入库${total}件，履约表${old}未交付${need.fqty}件${delta}，请核实对应关系。`;
+   notes.push(note);
+   for(const b of rows)if(!b.reviewOrder)holdForOrderReview(b,note,'请核实该物料对应的采购订单号和数量。');
+  }
+  holdForOrderReview(need,notes.join('\n'),'请核实原单关闭后对应的采购订单号和未交付数量。');
+ }
+ for(const group of extra.values()){
+  const rows=[...group].filter(b=>!b.reviewOrder),total=sum(rows.map(b=>b.pqty));
+  for(const b of rows){
+   const note=`单独核对：${b.poIds[0]} 物料${b.code}剩余${b.pqty}件，未计入换单数量。同单同OA待核对${rows.length}笔，合计${total}件（含本笔）。`;
+   holdForOrderReview(b,note,'请核实该批余量是否漏记或另有对应的履约记录。');
   }
  }
 }
@@ -678,13 +729,7 @@ function reviewMissingMaterials(records,purchase,claims){
     !(r.planKind==='仅采购'||(r.planKind==='数量差异'&&r.fqty===0)))continue;
   const refs=unique(r.quantityPrs.flatMap(p=>[...(pending.get(p)||[])]));
   if(!refs.length)continue;
-  r.reviewOrder=true;
-  r.action=`${r.poIds[0]} 物料${r.code}剩余入库数量${r.pqty}，请先核实是否对应履约表${refs.join('、')}，暂不调减。`;
-  r.fulfillmentAction='';
-  r.perOrder.clear();
-  r.perOrderFulfillment.clear();
-  r.orderTargets.clear();
-  r.targetRemaining=null;
+  holdForOrderReview(r,`${r.poIds[0]} 物料${r.code}剩余入库数量${r.pqty}，请先核实是否对应履约表${refs.join('、')}，暂不调减。`,'');
  }
 }
 function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulfillment=[],issues=[],bizNotes=[],missingPoIds=[],wrongFulfillmentPoIds=[],crossedWith,extraHint='',oaHits=[],poCal,oaCal}){

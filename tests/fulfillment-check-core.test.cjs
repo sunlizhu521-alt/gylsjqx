@@ -290,7 +290,7 @@ test('同量在途单必须双向唯一且未被占用，不能跨OA、供应商
  assert.doesNotMatch(JSON.stringify([same.summary,same.detail,same.orderDetail]),/新建采购订单|删除采购订单号|行终止|补填/);
 });
 
-test('原单已关闭且入完时也先核实同量单，未入完仍提示重启',()=>{
+test('原单已关闭时无论是否入完都先核实同量在途单，找不到才按入库进度判断',()=>{
  const old=po('CGDD1',0,'甲有限公司','001','已关闭','正常','国内事业部','运营甲',10,10,oaA);
  const other=po('CGDD2',3,'甲有限公司','001','未关闭','正常','国内事业部','无',4,1,'');
  const done=build([old,other],[fulfillmentLine(3)]);
@@ -298,8 +298,64 @@ test('原单已关闭且入完时也先核实同量单，未入完仍提示重�
  assert.doesNotMatch(actions(done),/新建采购订单|行终止|下推/);
  old[7]=7;
  const partial=build([old,other],[fulfillmentLine(3)]);
- assert.match(actions(partial),/建议订单重启/);
- assert.doesNotMatch(actions(partial),/核实金蝶采购单号/);
+ assert.match(actions(partial),/核实金蝶采购单号.*CGDD2/);
+ assert.match(actions(partial),/补填备货OA号.*20260101001/);
+ assert.doesNotMatch(actions(partial),/重启|行终止|新建采购订单/);
+ assert.match(actions(build([old],[fulfillmentLine(3)])),/建议订单重启/);
+});
+
+test('瑞朗德：已关闭原单对应六种物料850件，未关闭单按OA核实，另五笔300件单独核对',()=>{
+ const old='CGDD013513',live='CGDD014497',a='MDST-WCBH20260409005',b='MDST-WCBH20260506005';
+ const p=[],f=[];
+ const order=(id,code,oa,q)=>po(id,q,'瑞朗德有限公司',code,id===old?'已关闭':'未关闭','正常','国内事业部','王志豪',q,0,oa);
+ for(const [code,qty] of [['1007010350',120],['1007010351',170],['1007010352',150],['1007010353',20],['1007010354',140],['1007010654',250]]){
+  const split=qty===250;
+  p.push(order(old,code,a,200),order(old,code,b,300),order(live,code,b,split?150:300),order(live,code,a,split?100:qty));
+  f.push(fu(old,qty,'瑞朗德',code,'国内事业部','国内事业部','王志豪',0,b+'+'+a));
+ }
+ const out=build(p,f);
+ assert.doesNotMatch(actions(out),/订单重启|行终止|下推|新建采购订单|合并调整/);
+ for(const [name,id,qty,demand] of [['summary',6,13,14],['detail',8,17,18],['orderDetail',3,23,24]]){
+  const rows=out[name],original=rows.filter(r=>r[id]===old),open=rows.filter(r=>r[id]===live);
+  assert.equal(original.length,name==='orderDetail'?0:6);
+  assert.equal(open.length,12);
+  const extra=open.filter(r=>r[qty]===300),covered=open.filter(r=>r[qty]!==300);
+  assert.equal(covered.reduce((n,r)=>n+r[qty],0),850);
+  assert.equal(extra.length,5);
+  for(const r of [...original,...covered]){
+   assert.match(r.at(-2),/CGDD013513已关闭.*核实.*采购订单号.*改为CGDD014497/);
+   assert.doesNotMatch(r.at(-2),/删除|已全部入库/);
+   if(r[demand]===250)assert.match(r.at(-3),/100＋150.*250/);
+  }
+  for(const r of extra){
+   assert.match(r.at(-3),/单独核对.*300.*1500/);
+   assert.doesNotMatch(r.at(-2),/改为|删除/);
+  }
+ }
+});
+
+test('已关闭单只提示有依据的换单，不跨订单凑数、重复关联或使用已占用的余量',()=>{
+ const closed=(id,q,oa)=>po(id,q,'甲有限公司','001','已关闭','正常','国内事业部','运营甲',q,0,oa);
+ const open=(id,q,oa)=>po(id,q,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',q,0,oa);
+ const both=oaA+'+'+oaB,old=closed('CGDD1',8,both),demand=fulfillmentLine(8,both);
+ const candidates=[open('CGDD2',3,oaA),open('CGDD2',5,oaB)];
+ const split=build([old,...candidates,closed('CGDD3',3,oaA)],[demand,fulfillmentLine(3,oaA,'CGDD3')]);
+ const two=build([old,open('CGDD2',3,oaA),open('CGDD3',5,oaB)],[demand]);
+ const tie=build([old,open('CGDD2',8,oaA),open('CGDD2',8,oaB)],[demand]);
+ for(const out of [split,two,tie]){
+  assert.doesNotMatch(actions(out),/重启|行终止|新建采购订单|与履约表.*一致/);
+  assert.ok(out.detail.every(r=>!r.at(-2).includes('改为')));
+  assert.match(actions(out),/核实|核对/);
+ }
+ const active=build([old,...candidates],[demand,fulfillmentLine(3,oaA,'CGDD2')]);
+ assert.equal(active.records.find(r=>r.fqty===3).status,'一致');
+ assert.doesNotMatch(actions(active),/与履约表.*一致/);
+ const diff=build([old,open('CGDD2',10,oaA)],[demand]);
+ assert.match(actions(diff),/CGDD2.*10.*未交付8.*多2/);
+ assert.doesNotMatch(actions(diff),/重启|行终止/);
+ const other=build([old,open('CGDD2',8,'MDST-WCBH20260409007')],[demand]);
+ assert.match(actions(other),/建议订单重启/);
+ assert.doesNotMatch(other.records.find(r=>r.fqty===8).fulfillmentAction,/CGDD2/);
 });
 
 test('金蝶补好OA且履约改好单号后，已结案的零需求行不再向汇总带入补号提示',()=>{
