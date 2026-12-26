@@ -884,7 +884,41 @@ test('零需求同时引用共用单和独立单，只对独立单剩余量作�
  assert.deepEqual(shared.slice(22,27),[5,null,0,null,'']);
 });
 
-test('同组重复单号去重后金蝶实际剩余大于零，汇总仍报差异；缺单和无效履约数量不豁免',()=>{
+test('无金蝶单且未交付明确为零时直接结案，保留履约原行，不进入结果或差异统计',()=>{
+ const inputs={purchase:source([], 'po'),fulfillment:source([
+  fulfillmentLine(0,oaB,'CGDD9'),fulfillmentLine('0.00',oaB,'CGDD9'),fulfillmentLine(0,'','')
+ ],'f')};
+ const original=structuredClone(inputs),r=C.build(inputs);
+ assert.deepEqual(inputs,original);
+ for(const key of ['records','summary','summarySearch','detail','detailSearch','orderDetail','orderDetailSearch'])assert.deepEqual(r[key],[],key);
+ assert.equal(r.fulfillmentRows.length,3);
+ assert.equal(r.stats.coveredFulfillmentRows,3);
+ assert.equal(r.stats.totalGroups,0);
+ assert.equal(r.stats.diffCount,0);
+ assert.equal(r.stats.onlyFulfillmentCount,0);
+ assert.equal(r.canExport,true);
+});
+
+test('无单零需求先结案再汇总，不掩盖同组有量记录、已匹配订单和异常数量',()=>{
+ const live=fulfillmentLine(5),missing=fulfillmentLine(0,oaA,'CGDD9');
+ const r=build([purchaseLine(5)],[live,missing]);
+ assert.deepEqual(r.summary,build([purchaseLine(5)],[live]).summary);
+ assert.equal(r.detail.length,0);
+ assert.equal(r.stats.coveredFulfillmentRows,2);
+ const open=build([], [missing,fulfillmentLine(4,oaA,'CGDD8')]);
+ assert.equal(open.summary[0][14],4);
+ assert.equal(open.summary[0][6],'CGDD8');
+ assert.equal(open.stats.diffCount,1);
+ assert.match(open.summary[0][16],/添加4/);
+ assert.doesNotMatch(actions(open),/历史已结案|核实并删除/);
+ for(const qty of [null,'','非数值',-1]){
+  const invalid=build([], [fulfillmentLine(qty)]);
+  assert.equal(invalid.detail[0][0],'信息异常');
+ }
+ assert.match(actions(build([purchaseLine(5)],[fulfillmentLine(0)])),/行终止/);
+});
+
+test('同组重复单号去重后金蝶实际剩余大于零，汇总仍报差异，保留无效履约数量提示',()=>{
  const same=build([purchaseLine(5),po('CGDD2',3)],[fulfillmentLine(0),fulfillmentLine(0,oaA,'CGDD1+CGDD2')]);
  assert.equal(same.summary.length,1);
  assert.deepEqual(same.summary[0].slice(13,16),[8,0,-8]);
@@ -899,7 +933,8 @@ test('同组重复单号去重后金蝶实际剩余大于零，汇总仍报差�
  assert.deepEqual([changed.pqty,changed.difference],[5,-3]);
  assert.match(changed.action,/原采购数量5改为2/);
  const missing=build([purchaseLine(5)],[fulfillmentLine(0,oaB,'CGDD9')]);
- assert.equal(missing.records.find(x=>x.fulfillment.length).status,'数量差异');
+ assert.equal(missing.records.length,1);
+ assert.equal(missing.records[0].planKind,'仅采购');
  for(const qty of [null,'','非数值']){
   const invalid=build([purchaseLine(5)],[fulfillmentLine(qty),fulfillmentLine(0,oaB)]);
   assert.equal(invalid.records.find(x=>x.fqty===null).status,'信息异常');
