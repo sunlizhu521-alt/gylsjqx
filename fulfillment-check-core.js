@@ -617,10 +617,11 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
  }
 
  if(planKind==='已关闭补单'){
-  // Closed or business-terminated Kingdee POs cannot be adjusted; treat as no open Kingdee qty and advise creating a new PO per fulfillment.
-  const stateWord=poEntries.length&&poEntries.every(e=>e.isTerminatedOnly)?'已业务终止':(poEntries.some(e=>e.hasTerminated)?'已关闭／已业务终止':'已关闭');
-  lines.push(`无未关闭金蝶单-${itemCode}-添加${fqty}（原单${poEntries.map(e=>e.poId).join('、')}${stateWord}，建议按履约新建采购订单数量${fqty}）`);
-  for(const e of poEntries)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
+  const hasTerminated=poEntries.some(e=>e.hasTerminated);
+  const stateWord=!hasTerminated?'已关闭':poEntries.every(e=>e.isTerminatedOnly)?'已业务终止':'已关闭／已业务终止';
+  const advice=hasTerminated?`建议按履约新建采购订单数量${fqty}`:'建议订单重启';
+  lines.push(`无未关闭金蝶单-${itemCode}-添加${fqty}（原单${poEntries.map(e=>e.poId).join('、')}${stateWord}，${advice}）`);
+  if(hasTerminated)for(const e of poEntries)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
   appendExtraNotes();
   addSharedFulfillmentOaAndMatch();
   return {action:unique(lines).join('\n'),fulfillmentAction:unique(fulfillmentLines).join('\n'),perOrder,perOrderFulfillment,orderTargets,targetRemaining:fqty};

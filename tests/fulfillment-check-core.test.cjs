@@ -250,6 +250,21 @@ test('同单同物料的整单目标汇总所有OA，换行顺序、已入库量
  }
 });
 
+test('履约仍有未交付且原单仅已关闭时建议订单重启，保留添加数量和金蝶补填 OA 提示',()=>{
+ const expected='1. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭，建议订单重启）\n2. 金蝶补充信息：金蝶缺OA号（履约运营OA：MDST-WCBH20251103001，建议金蝶补填）';
+ for(const state of ['正常','业务关闭']){
+  const original=po('CGDD010182',0,'甲有限公司','1010010018','已关闭',state,'国内事业部','运营甲',10,10,'');
+  const demand=fu('CGDD010182',5,'甲','1010010018','国内事业部','国内事业部','运营甲',5,'MDST-WCBH20251103001');
+  const r=build([original],[demand]);
+  assert.equal(r.summary[0][C.SUMMARY.indexOf('建议金蝶更新动作')],expected);
+  assert.equal(r.detail[0][C.DETAIL.indexOf('调整金蝶建议')],expected);
+  assert.equal(r.summaryRecords[0].fulfillmentAction,'');
+  assert.equal(r.summaryRecords[0].difference,5);
+  assert.equal(r.summaryRecords[0].status,'数量差异');
+  assert.doesNotMatch(actions(build([original],[fu('CGDD010182',0,'甲','1010010018')])),/建议订单重启/);
+ }
+});
+
 test('已关闭行不能把仍未关闭的空剩余订单变成补单',()=>{
  for(const id of ['CGDD1','CGDD2']){
   const r=build([po('CGDD1',''),po(id,0,'甲有限公司','001','已关闭')],[fu(id==='CGDD1'?id:'CGDD1+CGDD2',5)]);
