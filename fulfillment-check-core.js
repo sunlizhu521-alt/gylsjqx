@@ -227,7 +227,7 @@ function calibrateOa(prs,frs,allowSharedOa=false){
 }
 const orderOas=(record,row)=>record.oaCal.sharedOa?record.poOaIds:row.oaIds;
 const STAGE_FIELDS=['已下单未备料未生产','已备料未生产','生产中产品','完工未发产品'];
-function stageWarning(sheet,name,r,fields,qty,read){
+function checkStages(sheet,name,r,fields,qty,read){
  const values=[],invalid=[];
  for(const field of STAGE_FIELDS){
   const c=fields[field],a=X.utils.encode_cell({r,c}),source=sheet[a];
@@ -239,9 +239,13 @@ function stageWarning(sheet,name,r,fields,qty,read){
   }catch{invalid.push(a+'（'+field+'）');}
  }
  const where=name+'第'+(r+1)+'行';
- if(invalid.length)return `${where}的${invalid.join('、')}无法核对，请检查数量或公式。`;
+ if(invalid.length)return {stageWarning:`${where}的${invalid.join('、')}无法核对，请检查数量或公式。`};
  const total=sum(values),diff=sum([qty,-total]);
- return diff===0?'':`履约数量不一致（${where}），未交付数量 ${qty}，四项合计 ${total}，差额 ${diff}。请核对未交付数量及分项。`;
+ return {stageShortfall:diff>0,stageWarning:diff===0?'':`履约数量不一致（${where}），未交付数量 ${qty}，四项合计 ${total}，差额 ${diff}。请核对未交付数量及分项。`};
+}
+function stageWarningsFor(record,summaryMatches=false){
+ const matches=summaryMatches||(Number.isFinite(record.pqty)&&Number.isFinite(record.fqty)&&sum([record.fqty,-record.pqty])===0);
+ return unique(record.fulfillment.map(row=>matches&&row.stageShortfall?'':row.stageWarning));
 }
 const aliases={
  ...Object.fromEntries(STAGE_FIELDS.map(field=>[field,[field]])),
@@ -365,7 +369,7 @@ function parse(input,kind){
     rawSupplier,supplier:norm(rawSupplier),code,rawCode,
     rawOrder,ids:parsedOrder.ids,rawOa,oaIds:parsedOa.ids,oaNote:parsedOa.note,orderAdjustment,
     qty,blankQty,effectiveQty,orderQty,receivedQty,shippedQty,
-    stageWarning:kind==='fulfillment'&&!missingStages.length&&qty!==null?stageWarning(sheet,name,r,fields,qty,read):'',
+    ...(kind==='fulfillment'&&!missingStages.length&&qty!==null?checkStages(sheet,name,r,fields,qty,read):{stageWarning:''}),
     closed,bizClosed,bizTerminated,stateLabel:state?.label||'',stateRule:state?.rule||'',receiptStatus,
     rawDivision:String(get('division',false)).trim(),rawChannel:String(get('channel',false)).trim(),owner:String(get('owner',false)).trim(),
     division:'',channel:'',
@@ -1348,10 +1352,6 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  // Aggregate into target reconciliation dimension: 事业部 + 销售分渠道 + OA备货流程号 + 供应商 + 物料编码
  const dimGroups=new Map();
  for(const r of records){
-  // 仅在整单方案、排序确定后追加分项提示，避免改变金蝶建议和汇总中的单号顺序。
-  r.stageWarnings=unique(r.fulfillment.map(x=>x.stageWarning));
-  r.fulfillmentAction=numberActionItems([r.fulfillmentAction,...r.stageWarnings].filter(Boolean).join('\n'));
-  if(r.stageWarnings.length)r.needsCalibration=true;
   const oaKey=r.fOaIds.join('＋')||r.poOaIds.join('＋')||'';
   const dk=r.supplier&&r.code?key(r.division,r.channel,oaKey,r.supplier,r.code,Boolean(r.fulfillment[0]?.orderAdjustment)):'rec:'+dimGroups.size;
   if(!dimGroups.has(dk))dimGroups.set(dk,{division:r.division,channel:r.channel,oaKey,supplier:r.supplier,supplierName:r.supplierName,code:r.code,recs:[]});
@@ -1408,7 +1408,10 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    ?unique(recs.filter(r=>r.planKind==='剩余入库空').map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean))
    :unique(recs.map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean));
   const action=numberActionItems(actions.join('\n'));
-  const rawFulfillmentLines=unique(recs.flatMap(r=>stripActionNumbers(String(r.fulfillmentAction||'')).split('\n')))
+  // 汇总后数量可能相等，但各采购单仍有差异，分别按两层数量判断分项缺口。
+  const rawFulfillmentLines=unique(recs.flatMap(r=>[
+   ...stripActionNumbers(r.fulfillmentAction).split('\n'),...stageWarningsFor(r,hasValidBothQty&&difference===0)
+  ]))
    .filter(line=>!hasSplitCancelOut||!line.startsWith(NEW_PO_HINT));
   // Calibrate multi-PO summary groups by Kingdee remaining receipt qty: any PO with 0 remaining qty should be removed from fulfillment sheet.
   const groupOrderIds=unique([...allFrs.flatMap(x=>x.ids),...recs.flatMap(r=>r.poIds)]).sort();
@@ -1478,6 +1481,11 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   r.pqty,r.fqty,r.difference,r.action,r.fulfillmentAction,r.location
  ]);
  const summarySearch=summaryRecords.map(r=>r.searchExtra||'');
+ for(const r of records){
+  r.stageWarnings=stageWarningsFor(r);
+  r.fulfillmentAction=numberActionItems([r.fulfillmentAction,...r.stageWarnings].filter(Boolean).join('\n'));
+  if(r.stageWarnings.length)r.needsCalibration=true;
+ }
  // Include non-consistent items AND consistent items that require PO receipt status, OA, or dimension calibration.
  const visibleRecords=records.filter(r=>!hideUnassignedZero(r));
  const detailRecords=visibleRecords.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction));

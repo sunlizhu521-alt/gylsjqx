@@ -214,10 +214,10 @@ function withStages(rows,stages){
  return input;
 }
 
-test('四项合计逐行核对，正负差额不抵消，不改金蝶数量、核对结果及原有单号建议',()=>{
- const p=[purchaseLine(210)],f=[fulfillmentLine(200,oaA,'CGDD9'),fulfillmentLine(10,oaA,'CGDD9')];
+test('双方数量有差异时，四项合计仍逐行核对，正负差额不抵消',()=>{
+ const p=[purchaseLine(209)],f=[fulfillmentLine(200,oaA,'CGDD9'),fulfillmentLine(10,oaA,'CGDD9')];
  const before=build(p,f),after=build(p,f,{fulfillment:withStages(f,[[0,0,0,0],[50,50,50,60]])});
- assert.equal(after.summary[0][0],'单号有误');
+ assert.equal(after.summary[0][0],'数量差异');
  for(const key of ['summary','detail','orderDetail']){
   assert.equal(after[key].length,1);
   assert.deepEqual(after[key][0].slice(0,-2),before[key][0].slice(0,-2));
@@ -228,7 +228,14 @@ test('四项合计逐行核对，正负差额不抵消，不改金蝶数量、�
  }
 });
 
-test('双方数量一致或双零仍提示分项差额，整单和逐单建议均保留，已发货不计入四项',()=>{
+test('双方数量一致时省略生产进度少填，分项多填、单号交叉仍提示',()=>{
+ const demand=[fulfillmentLine(1)];
+ const same=build([purchaseLine(1)],demand,{fulfillment:withStages(demand,[[0,0,0,0]])});
+ assert.equal(same.summary[0][0],'一致');
+ assert.equal(same.summary[0].at(-2),'');
+ assert.equal(same.orderDetail[0].at(-2),'');
+ assert.equal(same.detail.length,0);
+ assert.equal(same.stats.calibrationNeededCount,0);
  for(const q of [0,5]){
   const f=[fu('CGDD1',q,'甲','001','国内事业部','国内事业部','运营甲',88)];
   const r=build([purchaseLine(q)],f,{fulfillment:withStages(f,[[1,2,3,4]])});
@@ -241,17 +248,28 @@ test('双方数量一致或双零仍提示分项差额，整单和逐单建议�
  const r=build(p,f,{fulfillment:withStages(f,[[0,0,0,0],[1,2,3,1]])});
  for(const rows of [r.summary,r.detail,r.orderDetail]){
   assert.ok(rows.every(row=>row[0]==='一致'&&row.at(-2).includes('采购订单号交叉')));
-  assert.equal(rows.filter(row=>row.at(-2).includes('履约数量不一致')).length,1);
+  assert.ok(rows.every(row=>!row.at(-2).includes('履约数量不一致')));
  }
 });
 
-test('同一物料两笔订单，仅后一笔分项不符时保留原汇总顺序和各自的建议',()=>{
+test('同物料两笔订单数量均一致，分项空白不产生差异，保留原汇总顺序',()=>{
  const p=[po('CGDD1',5,'甲'),po('CGDD2',5,'甲')],f=[fu('CGDD1'),fu('CGDD2')];
  const after=build(p,f,{fulfillment:withStages(f,[[1,2,2,0],[null,null,null,null]])});
  assert.equal(after.summary[0][6],'CGDD1\nCGDD2');
- assert.equal(after.detail.length,1);
- assert.equal(after.orderDetail.find(r=>r[3]==='CGDD1').at(-2),'');
- assert.match(after.orderDetail.find(r=>r[3]==='CGDD2').at(-2),/徐英第3行.*四项合计 0/);
+ assert.equal(after.detail.length,0);
+ assert.equal(after.summary[0].at(-2),'');
+ assert.ok(after.orderDetail.every(row=>row.at(-2)===''));
+});
+
+test('只有汇总数量相等时汇总不提示分项少填，单笔差异和缺失金蝶数量仍提示',()=>{
+ const p=[po('CGDD1',6,'甲'),po('CGDD2',4,'甲')],f=[fu('CGDD1'),fu('CGDD2')];
+ const r=build(p,f,{fulfillment:withStages(f,[[1,2,2,0],[0,0,0,0]])});
+ assert.equal(r.summary[0][0],'一致');
+ assert.doesNotMatch(r.summary[0].at(-2),/履约数量不一致/);
+ assert.match(r.orderDetail.find(row=>row[3]==='CGDD2').at(-2),/徐英第3行.*四项合计 0/);
+ assert.match(r.detail.find(row=>row[8]==='CGDD2').at(-2),/徐英第3行.*四项合计 0/);
+ const blank=build([po('CGDD1','')],[f[0]],{fulfillment:withStages([f[0]],[[0,0,0,0]])});
+ assert.match(blank.summary[0].at(-2),/履约数量不一致/);
 });
 
 test('履约分项按表头读取，重算公式，空白跳过，合并数量只计一次，公式错误不冒充零',()=>{
@@ -670,7 +688,7 @@ test('多采购订单号合并在一个单元格：逐单校准已入库完毕�
  assert.equal(r.orderDetail.find(x=>x[poCol]==='CGDD3')[receiptCol],'在途未完（剩20）');
 });
 
-test('CGDD012719 同格两个 OA 按物料和履约 OA 分开核对，仍提示四项差额',()=>{
+test('CGDD012719 同格两个 OA 按物料和履约 OA 分开核对，40 对 40 时不提示分项少填 15 件',()=>{
  const id='CGDD012719',a='MDST-WCBH20260514002',b='MDST-WCBH20260514003';
  const order=(code,q,received=0)=>po(id,q,'易乐有限公司',code,'未关闭','正常','国内事业部','甲',q+received,received,b+'+'+a);
  const demand=(code,q,oa)=>fu(id,q,'易乐',code,'国内事业部','国内事业部','甲',0,oa);
@@ -685,10 +703,9 @@ test('CGDD012719 同格两个 OA 按物料和履约 OA 分开核对，仍提示�
   assert.equal(row[5],row[10]==='1010010169'?b:a);
   assert.equal(row[13],row[14]);
  }
- assert.equal(r.detail.length,1);
- assert.deepEqual(r.detail[0].slice(6,9),[b,b,id]);
- assert.deepEqual(r.detail[0].slice(17,20),[40,40,0]);
- assert.match(r.detail[0][24],/^1\. 履约数量不一致.*四项合计 25，差额 15/);
+ assert.equal(r.detail.length,0);
+ assert.deepEqual(r.summary.find(row=>row[10]==='1010010169').slice(13,16),[40,40,0]);
+ assert.ok([...r.summary,...r.orderDetail].every(row=>row.at(-2)===''));
  assert.equal(r.orderDetail.length,3);
  for(const row of r.orderDetail)assert.equal(row[5],row[6]);
  assert.doesNotMatch(JSON.stringify([r.summary,r.detail,r.orderDetail]),/校准OA号|OA校准|OA号不一致/);
