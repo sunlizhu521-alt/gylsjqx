@@ -401,7 +401,62 @@ test('CGDD010786 已入完的物料分别新建并提示回填，不能并入同
  }
 });
 
-test('剩余为空或零不能单独证明入库完毕，已入完也不影响同物料的另一份 OA',()=>{
+test('CGDD012968 同单同物料另有在途行，已入库的 OA 仍需交付时变更原单，不占用其他 OA 数量',()=>{
+ const id='CGDD012968',code='1007010112',oa='MDST-WCBH20260514010',division='海外事业一部';
+ const line=(ref,q,done=false)=>po(id,done?'':q,'甲有限公司',code,'未关闭',done?'业务关闭':'正常',division,done?'赵恬幸':'王鑫',q,done?q:'',ref);
+ const demand=(ref,q)=>fu(id,q,'甲',code,division,division+(ref===oa?'*美洲部':'*多渠道部'),ref===oa?'赵恬幸':'王鑫',0,ref);
+ const p=[line(oaA,30),line(oa,120,true),line(oaB,75)];
+ const f=[demand(oaB,75),demand(oaA,30),demand(oa,120)];
+ const result=build(p,f);
+ for(const rows of [result.summary,result.detail,result.orderDetail]){
+  const row=rows.find(r=>r.includes(oa));
+  const action=rows===result.orderDetail?rows.find(r=>r[5]===oaB).at(-3):row.at(-3);
+  assert.match(action,/CGDD012968.*1007010112.*下推金蝶变更单.*第4行.*由75调整到195/s);
+  assert.ok(action.includes(oaB+'（75件）')&&action.includes(oa+'（120件）'),action);
+  assert.doesNotMatch(row.slice(-3,-1).join(' '),/新建采购订单|回填|订单重启|删除采购订单号/);
+  assert.doesNotMatch(action,/新增行|新增一行|新建|改为15/);
+ }
+ assert.deepEqual(result.orderDetail.filter(r=>r[25]).map(r=>[r[5],r[25]]),[[oaB,120]]);
+ assert.doesNotMatch(result.orderDetail.find(r=>r[5]===oa)[26],/下推|调整到|新建/);
+ for(const [ref,qty] of [[oaA,30],[oaB,75]]){
+  const other=result.summary.find(r=>r[5]===ref);
+  assert.deepEqual(other.slice(13,16),[qty,qty,0]);
+ }
+});
+
+test('两个已入完 OA 调到同一条部分入库行，按来源行只变更一次，不动已关闭、零余量行',()=>{
+ const oaC='MDST-WCBH20260514010';
+ const closed=purchaseLine(90,oaB);
+ closed[9]='已关闭';
+ const p=[purchaseLine(0,oaA,5),purchaseLine(40,oaB,15),purchaseLine(0,oaC,10),closed,purchaseLine(0,oaB,12)];
+ const result=build(p,[fulfillmentLine(5),fulfillmentLine(40,oaB),fulfillmentLine(10,oaC)]);
+ const changed=result.orderDetail.filter(r=>r[25]);
+ assert.equal(changed.length,1);
+ assert.equal(changed[0][25],15);
+ const note=changed[0][26];
+ assert.match(note,/第3行.*累计入库15.*由55调整到70.*剩余入库数量为55/);
+ for(const [ref,q] of [[oaA,5],[oaB,40],[oaC,10]])assert.ok(note.includes(ref+'（'+q+'件）'),note);
+ assert.doesNotMatch(actions(result),/新建采购订单|新增一行|行终止/);
+});
+
+test('同单在途需数量可靠，不跨物料、供应商、已终止行。未认领的原行不重复建议终止',()=>{
+ const done=purchaseLine(0,oaA,120),open=purchaseLine(75,oaB);
+ const suggest=row=>build([done,row],[fu('CGDD1',120,'甲有限公司')]);
+ const alone=suggest(open);
+ assert.match(actions(alone),/第3行.*由75调整到195/);
+ assert.doesNotMatch(actions(alone),/行终止|新建采购订单/);
+ const invalid=[...open];invalid[7]=40;
+ assert.match(actions(suggest(invalid)),/第3行.*核实/);
+ assert.doesNotMatch(actions(suggest(invalid)),/新建采购订单|调整到195/);
+ for(const [i,value] of [[4,'乙有限公司'],[5,'002'],[9,'已关闭'],[8,0]]){
+  const other=[...open];other[i]=value;
+  assert.match(suggest(other).summary.find(r=>r[5]===oaA)[16],/新建采购订单数量120/);
+ }
+ const purchase=makeBook([...ph,'业务终止'],[[...done,'正常'],[...open,'业务终止']]);
+ assert.match(actions(build([],[fulfillmentLine(120)],{purchase})),/新建采购订单数量120/);
+});
+
+test('剩余为空或零不能单独证明入库完毕，同单增量叠加到目标行自身的调整后数量',()=>{
  const original=(left,received)=>po('CGDD1',left,'甲有限公司','001','未关闭','业务关闭','国内事业部','运营甲',10,received);
  const missingOa=build([original('',10)],[fulfillmentLine(6,'')]);
  for(const rows of [missingOa.summary,missingOa.detail,missingOa.orderDetail]){
@@ -412,10 +467,11 @@ test('剩余为空或零不能单独证明入库完毕，已入完也不影响�
  for(const left of ['',0]){
   const r=build([original(left,10),purchaseLine(7,oaB)],[fulfillmentLine(6),fulfillmentLine(5,oaB)]);
   const [done,other]=[oaA,oaB].map(oa=>r.summary.find(row=>row[5]===oa));
-  assert.match(done[16],/新建采购订单数量6/);
-  assert.match(done[17],updateNewOrder);
+  assert.match(done[16],/下推金蝶变更单.*由7调整到11/);
+  assert.doesNotMatch(done[17],updateNewOrder);
   assert.deepEqual(other.slice(13,16),[7,5,-2]);
-  assert.match(other[16],/原采购数量7改为5/);
+  assert.match(other[16],/由7调整到11/);
+  assert.ok(other[16].includes(oaB+'（5件）')&&other[16].includes(oaA+'（6件）'));
   assert.doesNotMatch(other[17],updateNewOrder);
   for(const received of ['',5]){
    const uncertain=build([original(left,received)],[fulfillmentLine(6)]);
