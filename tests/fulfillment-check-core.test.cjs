@@ -134,6 +134,77 @@ test('订单调整不掩盖异常，不影响单个标记、普通无单号和�
  assert.equal(build([purchaseLine(2)],[fulfillmentLine(2,oaA,'订单调整')]).summaryRecords[0].status,'一致');
 });
 
+function withStages(rows,stages){
+ const input=source(rows,'f');
+ // 故意将四项打乱，并在中间插入不参与求和的列。
+ X.utils.sheet_add_aoa(input.book.Sheets.徐英,[
+  ['完工未发产品','生产中产品','其他数量','已下单未备料未生产','已备料未生产'],
+  ...stages.map(([a,b,c,d])=>[d,c,1000,a,b])
+ ],{origin:'J1'});
+ return input;
+}
+
+test('四项合计逐行核对，正负差额不抵消，不改金蝶数量、核对结果及原有单号建议',()=>{
+ const p=[purchaseLine(210)],f=[fulfillmentLine(200,oaA,'CGDD9'),fulfillmentLine(10,oaA,'CGDD9')];
+ const before=build(p,f),after=build(p,f,{fulfillment:withStages(f,[[0,0,0,0],[50,50,50,60]])});
+ assert.equal(after.summary[0][0],'单号有误');
+ for(const key of ['summary','detail','orderDetail']){
+  assert.equal(after[key].length,1);
+  assert.deepEqual(after[key][0].slice(0,-2),before[key][0].slice(0,-2));
+  const text=after[key][0].at(-2);
+  assert.ok(text.startsWith(before[key][0].at(-2)+'\n'));
+  assert.match(text,/徐英第2行.*未交付数量 200.*四项合计 0.*差额 200/);
+  assert.match(text,/徐英第3行.*未交付数量 10.*四项合计 210.*差额 -200/);
+ }
+});
+
+test('双方数量一致或双零仍提示分项差额，整单和逐单建议均保留，已发货不计入四项',()=>{
+ for(const q of [0,5]){
+  const f=[fu('CGDD1',q,'甲','001','国内事业部','国内事业部','运营甲',88)];
+  const r=build([purchaseLine(q)],f,{fulfillment:withStages(f,[[1,2,3,4]])});
+  assert.equal(r.stats.matched,1);
+  assert.equal(actions(r).trim(),'');
+  for(const rows of [r.summary,r.detail,r.orderDetail])assert.match(rows[0].at(-2),/履约数量不一致.*四项合计 10/);
+ }
+ const p=[purchaseLine(5),po('CGDD2',7,'甲有限公司','002')];
+ const f=[fu('CGDD2',5),fu('CGDD1',7,'甲','002')];
+ const r=build(p,f,{fulfillment:withStages(f,[[0,0,0,0],[1,2,3,1]])});
+ for(const rows of [r.summary,r.detail,r.orderDetail]){
+  assert.ok(rows.every(row=>row[0]==='一致'&&row.at(-2).includes('采购订单号交叉')));
+  assert.equal(rows.filter(row=>row.at(-2).includes('履约数量不一致')).length,1);
+ }
+});
+
+test('同一物料两笔订单，仅后一笔分项不符时保留原汇总顺序和各自的建议',()=>{
+ const p=[po('CGDD1',5,'甲'),po('CGDD2',5,'甲')],f=[fu('CGDD1'),fu('CGDD2')];
+ const after=build(p,f,{fulfillment:withStages(f,[[1,2,2,0],[null,null,null,null]])});
+ assert.equal(after.summary[0][6],'CGDD1\nCGDD2');
+ assert.equal(after.detail.length,1);
+ assert.equal(after.orderDetail.find(r=>r[3]==='CGDD1').at(-2),'');
+ assert.match(after.orderDetail.find(r=>r[3]==='CGDD2').at(-2),/徐英第3行.*四项合计 0/);
+});
+
+test('履约分项按表头读取，重算公式，空白跳过，合并数量只计一次，公式错误不冒充零',()=>{
+ const f=[fulfillmentLine(250.3),fulfillmentLine(0)];
+ const input=withStages(f,[['物料通用 约250套',0.1,0.2,null],[null,null,null,null]]);
+ const s=input.book.Sheets.徐英;
+ s['!merges']=[X.utils.decode_range('M2:M3')];
+ s.K2={t:'n',v:99,f:'1/5'};
+ const check=()=>build([purchaseLine(250.3)],f,{fulfillment:input});
+ assert.equal(check().summary[0].at(-2),'');
+ assert.equal(s.K2.v,99);
+ s.K2.f='#REF!';
+ const invalid=check();
+ assert.match(invalid.summary[0].at(-2),/K2.*无法核对/);
+ assert.doesNotMatch(invalid.summary[0].at(-2),/四项合计 250/);
+ assert.equal(invalid.stats.matched,1);
+ assert.equal(invalid.canExport,true);
+ delete s.K1;
+ const incomplete=check();
+ assert.equal(incomplete.summary[0].at(-2),'');
+ assert.ok(incomplete.dimensionWarnings.some(t=>t.includes('徐英')&&t.includes('生产中产品')));
+});
+
 test('未交付数量异常仍关联原采购行，不能把未知数量当作零或用部分数量调单',()=>{
  for(const bad of [null,'','  ','abc',-1])for(const id of ['CGDD1',''])for(const valid of [[],[fulfillmentLine(3,oaA,id)]]){
   const r=build([purchaseLine(10)],[...valid,fulfillmentLine(bad,oaA,id)]);

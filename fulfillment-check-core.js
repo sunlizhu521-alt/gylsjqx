@@ -1,4 +1,4 @@
-(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./fulfillment-validation.js'),require('./fulfillment-dimensions.js'));else root.FulfillmentCheckCore=factory(root.XLSX,root.FulfillmentValidation,root.FulfillmentDimensions);})(typeof globalThis!=='undefined'?globalThis:this,function(X,V,D){
+(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./vendor/xlsx.full.min.js'),require('./fulfillment-validation.js'),require('./fulfillment-dimensions.js'),require('./fulfillment-core.js'));else root.FulfillmentCheckCore=factory(root.XLSX,root.FulfillmentValidation,root.FulfillmentDimensions,root.FulfillmentCore);})(typeof globalThis!=='undefined'?globalThis:this,function(X,V,D,F){
 'use strict';
 const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
 const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','运营','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶剩余入库数量','履约未交付数量','差额','建议金蝶更新动作','建议履约表动作','来源位置'];
@@ -194,7 +194,25 @@ function calibrateOa(prs,frs){
  if(onlyInP.length)diffs.push(`金蝶多出[${onlyInP.join('、')}]`);
  return {category:'OA号不一致',text:`OA号不一致：${diffs.join('；')}（请校准运营备货OA）`,needsCheck:true,pOa,fOa};
 }
+const STAGE_FIELDS=['已下单未备料未生产','已备料未生产','生产中产品','完工未发产品'];
+function stageWarning(sheet,name,r,fields,qty,read){
+ const values=[],invalid=[];
+ for(const field of STAGE_FIELDS){
+  const c=fields[field],a=X.utils.encode_cell({r,c}),source=sheet[a];
+  const cell=F.quantityCell(sheet,r,c),formula=source?.f||source?.F||source?.D;
+  if(cell.invalid||(!formula&&cell.t==='e')){invalid.push(a+'（'+field+'）');continue;}
+  try{
+   const value=formula?read(name,a):cell.v;
+   if(norm(value)!=='')values.push(number(value));
+  }catch{invalid.push(a+'（'+field+'）');}
+ }
+ const where=name+'第'+(r+1)+'行';
+ if(invalid.length)return `${where}的${invalid.join('、')}无法核对，请检查数量或公式。`;
+ const total=sum(values),diff=sum([qty,-total]);
+ return diff===0?'':`履约数量不一致（${where}），未交付数量 ${qty}，四项合计 ${total}，差额 ${diff}。请核对未交付数量及分项。`;
+}
 const aliases={
+ ...Object.fromEntries(STAGE_FIELDS.map(field=>[field,[field]])),
  supplier:['供应商','供应商名称','供应商全称','供应商简称'],
  code:['物料编码'],
  order:['采购订单号','单据编号'],
@@ -249,6 +267,8 @@ function parse(input,kind){
   for(const field of ['supplier','code','qty',...(kind==='po'?['order','closed']:[])])if(fields[field]==null||fields[field]<0)throw Error(input.filename+' / '+name+'：'+aliases[field].join('／')+'表头缺失或重复');
   const hasBizClosed=kind==='po'&&fields.bizClosed>=0;
   const hasBizTerminated=kind==='po'&&fields.bizTerminated>=0;
+  const missingStages=STAGE_FIELDS.filter(field=>!(fields[field]>=0));
+  if(kind==='fulfillment'&&missingStages.length)problems.push(`${name}的${missingStages.join('、')}表头缺失或重复，未校验该表的四项合计。`);
   const rowNumbers=unique(cells.filter(([,c])=>c.v!=null&&c.v!==''||c.f||(c.w!=null&&c.w!=='')).map(([a])=>X.utils.decode_cell(a).r)).filter(r=>r>header).sort((a,b)=>a-b);
   for(const r of rowNumbers){
    const issues=[],softNotes=[],address=f=>fields[f]>=0?X.utils.encode_cell({r,c:fields[f]}):'',get=(f,strict=true)=>{
@@ -313,6 +333,7 @@ function parse(input,kind){
     rawSupplier,supplier:norm(rawSupplier),code,rawCode,
     rawOrder,ids:parsedOrder.ids,rawOa,oaIds:parsedOa.ids,oaNote:parsedOa.note,orderAdjustment,
     qty,blankQty,effectiveQty,orderQty,receivedQty,shippedQty,
+    stageWarning:kind==='fulfillment'&&!missingStages.length&&qty!==null?stageWarning(sheet,name,r,fields,qty,read):'',
     closed,bizClosed,bizTerminated,stateLabel:state?.label||'',stateRule:state?.rule||'',receiptStatus,
     rawDivision:String(get('division',false)).trim(),rawChannel:String(get('channel',false)).trim(),owner:String(get('owner',false)).trim(),
     division:'',channel:'',
@@ -659,7 +680,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
  return {action:unique(lines).join('\n'),fulfillmentAction:unique(fulfillmentLines).join('\n'),perOrder,perOrderFulfillment,orderTargets,targetRemaining:fqty};
 }
 function build({purchase,fulfillment,directory=null,product=null,roster=null,channels=null,decisions={}}){
- const p=parse(purchase,'po').rows,f=parse(fulfillment,'fulfillment').rows;
+ const p=parse(purchase,'po').rows,{rows:f,problems}=parse(fulfillment,'fulfillment');
  const catalog=supplierDirectory(directory);
  const productDim=ensureDimension(product,'product');
  const rosterDim=ensureDimension(roster,'roster');
@@ -1273,7 +1294,6 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  for(const r of records){
   r.supplierWarnings=unique(r.fulfillment.map(x=>x.supplierWarning));
   r.action=numberActionItems([r.action,...r.supplierWarnings].filter(Boolean).join('\n'));
-  r.fulfillmentAction=numberActionItems(r.fulfillmentAction);
   r.needsCalibration=r.planKind==='双零免调'?false:Boolean(r.poCal.needsCheck||r.oaCal.needsCheck||r.fulfillmentAction);
  }
 
@@ -1287,6 +1307,10 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  // Aggregate into target reconciliation dimension: 事业部 + 销售分渠道 + OA备货流程号 + 供应商 + 物料编码
  const dimGroups=new Map();
  for(const r of records){
+  // 仅在整单方案、排序确定后追加分项提示，避免改变金蝶建议和汇总中的单号顺序。
+  r.stageWarnings=unique(r.fulfillment.map(x=>x.stageWarning));
+  r.fulfillmentAction=numberActionItems([r.fulfillmentAction,...r.stageWarnings].filter(Boolean).join('\n'));
+  if(r.stageWarnings.length)r.needsCalibration=true;
   const oaKey=r.fOaIds.join('＋')||r.poOaIds.join('＋')||'';
   const dk=r.supplier&&r.code?key(r.division,r.channel,oaKey,r.supplier,r.code,Boolean(r.fulfillment[0]?.orderAdjustment)):'rec:'+dimGroups.size;
   if(!dimGroups.has(dk))dimGroups.set(dk,{division:r.division,channel:r.channel,oaKey,supplier:r.supplier,supplierName:r.supplierName,code:r.code,recs:[]});
@@ -1441,7 +1465,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const baseActionLines=hasExplicitOwn?ownLines:(r.action?stripActionNumbers(r.action).split('\n'):[]);
    const rowAction=numberActionItems(unique([...baseActionLines,oaLine,...r.supplierWarnings]).join('\n'));
    const ownFulfillment=r.perOrderFulfillment?.get(poId)||[];
-   const rowFulfillmentAction=r.planKind==='双零免调'?'':numberActionItems(unique(ownFulfillment.length?ownFulfillment:(r.fulfillmentAction?stripActionNumbers(r.fulfillmentAction).split('\n'):[])).join('\n'));
+   const rowFulfillmentLines=ownFulfillment.length?[...ownFulfillment,...r.stageWarnings]:stripActionNumbers(r.fulfillmentAction).split('\n');
+   const rowFulfillmentAction=numberActionItems(unique(rowFulfillmentLines).join('\n'));
    orderDetail.push([
     r.status,r.matchMode,r.merchandiser,x.rawOrder,x.receiptStatus,
     x.oaIds.join('\n')||x.rawOa,r.fOaIds.join('\n'),
@@ -1463,7 +1488,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  }
  const matchCounts={'按采购订单号':0,'按OA备货号':0,'按核心维度':0,'仅采购':0,'仅履约':0,'策备订单':0,'信息异常':0};
  for(const r of records)if(r.matchMode in matchCounts)matchCounts[r.matchMode]++;
- const dimensionWarnings=[...dimNoteCounts.entries()].map(([msg,count])=>`${msg}（共 ${count} 行）`);
+ const dimensionWarnings=problems.concat([...dimNoteCounts.entries()].map(([msg,count])=>`${msg}（共 ${count} 行）`));
  const statusCounts=Object.fromEntries(Object.keys(STATUS_ORDER).map(s=>[s,0]));
  for(const r of records)statusCounts[r.status]=(statusCounts[r.status]||0)+1;
  const coveredFulfillmentIds=new Set(records.flatMap(r=>r.fulfillment.map(x=>x.id)));
