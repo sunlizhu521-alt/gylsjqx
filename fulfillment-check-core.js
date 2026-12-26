@@ -52,7 +52,7 @@ function numberActionItems(text){
  if(!text)return '';
  let supplements=[];
  const actions=[];
- const isStop=line=>line.includes('行终止，剩余入库数量为')||line.includes('→0（行终止）');
+ const isStop=line=>line.includes('行终止，剩余入库数量为')||line.includes('→0（行终止）')||line.includes('】建议整单关闭');
  for(const line of stripActionNumbers(text).split('\n')){
   if(!line.trim())continue;
   if(line.startsWith(KINGDEE_SUPPLEMENT))supplements.push(line);
@@ -622,7 +622,7 @@ function describePurchaseChange({row,received,next,remaining,oaNote},onlyPurchas
  return location+`原采购数量${row.orderQty}${change}，剩余入库数量为${remaining}`+(onlyPurchase?`（履约无对应数量${biz}）`:biz);
 }
 // 只在汇总展示层集中同一采购单的变更。来源行是变更的唯一标识，不能按物料、OA 或金额去重。
-function summaryOrderLayout(records,plans,additions){
+function summaryOrderLayout(records,plans,additions,rowsByOrder){
  const orders=new Map(),headers=new Map();
  for(const {poId,byCode} of plans.values())for(const item of byCode.values()){
   if(!item.changes)continue;
@@ -648,6 +648,17 @@ function summaryOrderLayout(records,plans,additions){
   return {text,order};
  }));
  for(const [id,order] of orders){
+  // 整单余量包含不需要变更的物料。只有原采购量调至 0 才是行终止，部分入库后调至已入库量不算。
+  const open=rowsByOrder.get(order.poId).filter(r=>!isClosedRow(r));
+  const balance=orderBalance(open);
+  const stops=open.filter(r=>order.changes.get(r)?.next===0);
+  const stopQty=sum(stops.map(r=>r.effectiveQty));
+  if(balance>0&&balance===stopQty&&open.every(r=>r.effectiveQty===0||order.changes.get(r)?.next===0)){
+   const text=`【${order.poId}】建议整单关闭（整单剩余入库${balance}件，${stops.length}行拟终止合计${stopQty}件）`;
+   order.notice={id,text};
+   order.search=()=>text;
+   continue;
+  }
   if(order.positions.size<2)continue;
   const changes=[...order.changes.values()].sort((a,b)=>Number(b.next===0)-Number(a.next===0)||a.row.row-b.row.row);
   // Excel 单行最高 409 磅。长单在同一格内并排列出两条，保留每条原行及变更数。
@@ -1172,9 +1183,13 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  }
  const suppliers=new Map();for(const row of p)if(row.supplier&&!suppliers.has(row.supplier))suppliers.set(row.supplier,row.rawSupplier);
  const display=(supplier,fallback)=>catalog.display(supplier,fallback||'（供应商为空）');
- const byOrderCode=new Map(),byOaCode=new Map(),knownOrders=new Set();
+ const byOrderCode=new Map(),byOaCode=new Map(),rowsByOrder=new Map();
  for(const row of p){
-  for(const id of row.ids){knownOrders.add(id);const k=key(id,row.code);if(!byOrderCode.has(k))byOrderCode.set(k,[]);byOrderCode.get(k).push(row);}
+  for(const id of row.ids){
+   if(!rowsByOrder.has(id))rowsByOrder.set(id,[]);
+   rowsByOrder.get(id).push(row);
+   const k=key(id,row.code);if(!byOrderCode.has(k))byOrderCode.set(k,[]);byOrderCode.get(k).push(row);
+  }
   for(const oa of row.oaIds){const k=key(oa,row.code);if(!byOaCode.has(k))byOaCode.set(k,[]);byOaCode.get(k).push(row);}
  }
  const aliasesMap=new Map(),choices=[];
@@ -1418,7 +1433,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const overlap=!g.zeroDemand&&candidates.some(r=>isEffectiveOverlapRow(r)&&claims.get(r.id)>1);
   const fq=rows.some(invalidFulfillmentQty)?null:aggregate(rows,'qty');
   if(overlap)bizNotes.push(OVERLAP_NOTE);
-  const missingItemIds=fq>0&&!crossedOrders.has(g)?first.ids.filter(id=>knownOrders.has(id)&&!byOrderCode.has(key(id,first.code))):[];
+  const missingItemIds=fq>0&&!crossedOrders.has(g)?first.ids.filter(id=>rowsByOrder.has(id)&&!byOrderCode.has(key(id,first.code))):[];
   const missingPoIds=matchMode==='按采购订单号'&&candidates.length?first.ids.filter(id=>!missingItemIds.includes(id)&&!candidates.some(r=>r.ids.includes(id))):[];
   if(missingPoIds.length)bizNotes.push('金蝶未查到采购订单号：'+missingPoIds.join('、'));
   if(candidates.length&&missingItemIds.length){
@@ -1948,7 +1963,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
 
  const summaryReminder=createOaReminderFormatter();
  for(const r of summaryRecords)r.action=summaryReminder(r);
- const summaryLayout=summaryOrderLayout(summaryRecords,poPlans,inTransitAdditions),shownOrders=new Set();
+ const summaryLayout=summaryOrderLayout(summaryRecords,poPlans,inTransitAdditions,rowsByOrder),shownOrders=new Set();
  summaryLayout.forEach((layout,i)=>{if(layout)summaryRecords[i].action=summaryAction(layout.parts,shownOrders);});
  const summary=summaryRecords.map(r=>[
   r.status,r.merchandiser,r.division,r.channel,r.owner,(r.oaKey?r.oaKey.split('＋'):r.oaIds).join('\n'),r.displayPoIds.join('\n'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
