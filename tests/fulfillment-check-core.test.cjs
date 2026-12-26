@@ -18,6 +18,45 @@ const fulfillmentLine=(q,oa=oaA,id='CGDD1')=>fu(id,q,'甲','001','国内事业�
 const actions=result=>[...result.summary.map(r=>r[C.SUMMARY.indexOf('建议金蝶更新动作')]),...result.detail.map(r=>r[C.DETAIL.indexOf('调整金蝶建议')]),...result.orderDetail.map(r=>r[C.ORDER_DETAIL.indexOf('调整金蝶建议')])].join('\n');
 const updateNewOrder=/回填新建的采购订单号/;
 
+test('伊康多单：只提示剩余8件的 CGDD014570 将 / 改为唯一关联的备货OA，原来19件的独立订单不参与取号',()=>{
+ const old='CGDD014510',live='CGDD014570',other='CGDD014568',code='1002050058',oa='MDST-WCBH20260507002';
+ const order=(id,q,total,received,ref)=>po(id,q,'伊康有限公司',code,'未关闭',q===''?'业务关闭':'正常','国内事业部','无',total,received,ref);
+ const demand=(ids,q,ref)=>fu(ids,q,'伊康',code,'国内事业部','国内事业部','无',0,ref);
+ const p=[order(old,'',4,4,oa),order(live,8,14,6,'/'),order(other,19,20,1,oa)];
+ for(const ref of ['无',oa]){
+  const out=build(p,[demand(old+'+'+live,8,ref),demand(other,19,oa)]);
+  assert.deepEqual(out.summary[0].slice(13,16),[27,27,0]);
+  assert.deepEqual(out.detail[0].slice(17,20),[8,8,0]);
+  const target=out.orderDetail.find(r=>r[3]===live);
+  assert.equal(target[5],'/');
+  for(const row of [out.summary[0],out.detail[0],target]){
+   assert.equal(row[0],'OA号不一致');
+   assert.match(row.at(-3),/^1\. 金蝶补充信息：CGDD014570.*1002050058.*8.*备货流程号.*[/].*改为.*MDST-WCBH20260507002/);
+   assert.equal(row.at(-3).split('改为').length,2);
+   assert.doesNotMatch(row.at(-3),/CGDD014570.*不处理|新建|行终止|下推/);
+  }
+  for(const row of out.orderDetail.filter(r=>r[3]!==live))assert.doesNotMatch(row.at(-3),/金蝶补充信息|改为/);
+ }
+ // 另一行同一物料有 OA，不能跨行借用。
+ const missing=build(p.slice(1),[demand(live,8,'无'),demand(other,19,oa)]);
+ assert.doesNotMatch(actions(missing),/改为.*MDST/);
+});
+
+test('金蝶斜杠只按本组唯一OA提示，多个OA、冲突、数量不明或多单未分清均不指定替换',()=>{
+ const live=purchaseLine(8,'/',6);
+ const old=ref=>po('CGDD2','','甲有限公司','001','未关闭','正常','国内事业部','运营甲',4,4,ref);
+ const single=build([live],[fulfillmentLine(8)]);
+ assert.match(single.summary[0][16],/CGDD1.*备货流程号.*[/].*改为.*MDST-WCBH20260101001/);
+ const repeated=build([live,po('CGDD1','','甲有限公司','001','未关闭','正常','国内事业部','运营甲',4,4,'/')],[fulfillmentLine(8)]);
+ assert.match(repeated.orderDetail.find(r=>r[22]===8).at(-3),/改为.*MDST/);
+ assert.match(repeated.orderDetail.find(r=>r[22]===null).at(-3),/金蝶缺OA号.*建议金蝶补填/);
+ const split=po('CGDD2',2,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',4,2,oaA);
+ for(const [other,qty,ref] of [[old(oaB),8,oaA],[old(oaA+'+'+oaB),8,'无'],[old(oaA),null,'无'],[old(oaA),5,'无'],[split,10,'无']]){
+  const out=build([live,other],[fulfillmentLine(qty,ref,'CGDD2+CGDD1')]);
+  assert.doesNotMatch(actions(out),/改为.*MDST/);
+ }
+});
+
 test('伊康：原单已入完，另一张未被占用的同物料金蝶单剩余3件，先核实并提示金蝶补填备货OA',()=>{
  const old='CGDD014568',other='CGDD014510',code='1002030159',oa='MDST-WCBH20260507002';
  const purchase=source([

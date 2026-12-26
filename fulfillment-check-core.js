@@ -457,7 +457,28 @@ function sumOptional(rows,field){
  const values=rows.map(r=>r[field]).filter(v=>v!==null&&v!==undefined);
  return values.length?sum(values):null;
 }
-function formatPoOaLine(oaCal){
+// 合并单号中的旧单有 OA，不代表实际还有余额的单也填了 OA。只看同一笔履约直接关联的单据。
+function checkSlashOa(oaCal,prs,qty){
+ const codes=unique([...oaCal.pOa,...oaCal.fOa]);
+ if(codes.length!==1||prs.some(x=>x.oaNote))return;
+ const active=prs.filter(x=>isOpenRow(x)&&x.effectiveQty>0);
+ const ids=unique(active.flatMap(x=>x.ids));
+ if(ids.length!==1||!active.every(x=>norm(x.rawOa)==='/'))return;
+ if(!oaCal.fOa.length&&!prs.some(x=>x.oaIds.includes(codes[0])&&fullyReceived(x)))return;
+ oaCal.slashOrder=ids[0];
+ oaCal.needsCheck=true;
+ oaCal.slashText=`${ids[0]}，物料编码${active[0].code}，未交付数量${qty}，请将OA备货流程号“/”改为“${codes[0]}”。`;
+ if(oaCal.category==='OA号一致'){
+  oaCal.category='金蝶缺OA号';
+  oaCal.text=oaCal.slashText;
+ }
+}
+function formatPoOaLine(oaCal,row){
+ if(oaCal?.slashOrder){
+  if(!row||(row.ids[0]===oaCal.slashOrder&&norm(row.rawOa)==='/'&&row.effectiveQty>0))return KINGDEE_SUPPLEMENT+oaCal.slashText;
+  // 金蝶整组都缺号时，其余行仍沿用原补号提示。
+  if(oaCal.pOa.length)return '';
+ }
  if(oaCal?.category==='金蝶缺OA号')return KINGDEE_SUPPLEMENT+oaCal.text;
  if(oaCal?.category==='OA号不一致')return `OA校准：${oaCal.text}`;
  return '';
@@ -572,7 +593,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   const id=poEntries.length===1?poEntries[0].poId:'';
   if(newOrder)addFulfillmentLine(id,`${NEW_PO_HINT}（原单：${poLabel}）`);
   else for(const missing of missingPoIds)addFulfillmentLine(missing,`${missing}-${itemCode}-删除`);
-  if(oaCal?.category==='履约缺OA号')addFulfillmentLine(id,`${poLabel}-${itemCode}-补充OA号：${oaCal.pOa.join('＋')}`);
+  if(oaCal?.category==='履约缺OA号')addFulfillmentLine(oaCal.slashOrder||id,`${oaCal.slashOrder||poLabel}-${itemCode}-补充OA号：${oaCal.pOa.join('＋')}`);
   else if(oaCal?.category==='OA号不一致')addFulfillmentLine(id,`${poLabel}-${itemCode}-校准OA号（金蝶：${oaCal.pOa.join('＋')}；履约：${oaCal.fOa.join('＋')}）`);
   if(newOrder)return;
   if(crossedWith){
@@ -664,7 +685,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    if(isMultiPo)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
   }
   for(const e of activeOpen){
-   if(blankOnlyEntries.length)addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-保持${e.rem}，不处理`,e.rem);
+   if(blankOnlyEntries.length&&oaCal.slashOrder!==e.poId)addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-保持${e.rem}，不处理`,e.rem);
    else orderTargets.set(e.poId,e.rem);
   }
   appendExtraNotes();
@@ -1104,6 +1125,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const poChs=unique(dimPrs.map(x=>x.channel)).sort(),fuChs=unique(rows.map(x=>x.channel)).sort();
   const divMismatch=dimPrs.length>0&&poDivs.length>0&&fuDivs.length>0&&poDivs.join('、')!==fuDivs.join('、');
   const chMismatch=dimPrs.length>0&&poChs.length>0&&fuChs.length>0&&poChs.join('、')!==fuChs.join('、');
+  if(allowSharedOa&&fq>0&&fq===pq&&!dataIssues.length&&!divMismatch&&!chMismatch&&!rows.some(x=>x.supplierWarning||x.oaNote)){
+   checkSlashOa(oaCal,candidates,fq);
+  }
   if(divMismatch)bizNotes.push(`事业部不一致（金蝶：${poDivs.join('、')}；履约：${fuDivs.join('、')}）`);
   if(chMismatch)bizNotes.push(`销售分渠道不一致（金蝶：${poChs.join('、')}；履约：${fuChs.join('、')}）`);
   const allCandidatePoIds=unique(candidates.flatMap(x=>x.ids));
@@ -1582,9 +1606,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    // 多单逐行核对原始剩余数量，保留同组仍有余额的采购明细。
    if(isClosedRow(x)||isSettledZero(r,x.qty))continue;
    const poId=x.ids[0]||x.rawOrder||'无单号';
-   const hasExplicitOwn=Boolean(r.perOrder?.has(poId));
+   const hasExplicitOwn=Boolean(r.perOrder?.has(poId)||r.oaCal.slashOrder);
    const ownLines=r.perOrder?.get(poId)||[];
-   const oaLine=r.reviewOrder||r.planKind==='双零免调'?'':formatPoOaLine(r.oaCal);
+   const oaLine=r.reviewOrder||r.planKind==='双零免调'?'':formatPoOaLine(r.oaCal,x);
    const referenceOnly=!r.quantityPrs.includes(x);
    const baseActionLines=referenceOnly&&r.planKind!=='零需求引用'?[]:hasExplicitOwn?ownLines:stripActionNumbers(r.action).split('\n');
    const rowAction=numberActionItems(unique([...baseActionLines,oaLine,...r.supplierWarnings]).join('\n'));
