@@ -49,14 +49,27 @@ function stripActionNumbers(text){
 }
 function numberActionItems(text){
  if(!text)return '';
- const supplements=[],actions=[];
+ let supplements=[];
+ const actions=[];
+ const isStop=line=>line.includes('行终止，剩余入库数量为');
  for(const line of stripActionNumbers(text).split('\n')){
   if(!line.trim())continue;
   if(line.startsWith(KINGDEE_SUPPLEMENT))supplements.push(line);
-  else actions.push(line);
+  else if(/^\s+·\s*/.test(line)&&actions.length){
+   const group=actions[actions.length-1];
+   (isStop(line)?group.stops:group.items).push(line);
+  }else actions.push({title:line,stops:[],items:[]});
+ }
+ // 整单方案连同物料一起排序，避免行终止挂到另一张采购单下。
+ const hasStop=group=>group.stops.length>0||isStop(group.title);
+ actions.sort((a,b)=>Number(hasStop(b))-Number(hasStop(a)));
+ if(supplements.length>1&&actions.some(hasStop)){
+  const notes=unique(supplements.map(line=>line.slice(KINGDEE_SUPPLEMENT.length)));
+  supplements=[KINGDEE_SUPPLEMENT+notes.join('；')];
  }
  let idx=0;
- return [...supplements,...actions].map(line=>{
+ const lines=actions.flatMap(group=>[group.title,...group.stops,...group.items]);
+ return [...supplements,...lines].map(line=>{
   if(/^\s+·\s*/.test(line))return '   · '+line.replace(/^\s+·\s*/,'');
   return `${++idx}. ${line}`;
  }).join('\n');
