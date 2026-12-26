@@ -1138,8 +1138,10 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const allowSharedOa=matchMode==='按采购订单号'&&!overlap&&!missingPoIds.length;
   const poCal=calibratePoOrders(candidates,rows),oaCal=calibrateOa(candidates,rows,allowSharedOa);
   const dimPrs=openPrs.length?openPrs:candidates;
-  const poDivs=unique(dimPrs.map(x=>x.division)).sort(),fuDivs=unique(rows.map(x=>x.division)).sort();
-  const poChs=unique(dimPrs.map(x=>x.channel)).sort(),fuChs=unique(rows.map(x=>x.channel)).sort();
+  // 仅归属核对排除明确零未交付的履约行，保留原始来源、OA 核对及数量异常。
+  const dimFrs=rows.filter(x=>x.qty!==0);
+  const poDivs=unique(dimPrs.map(x=>x.division)).sort(),fuDivs=unique(dimFrs.map(x=>x.division)).sort();
+  const poChs=unique(dimPrs.map(x=>x.channel)).sort(),fuChs=unique(dimFrs.map(x=>x.channel)).sort();
   const divMismatch=dimPrs.length>0&&poDivs.length>0&&fuDivs.length>0&&poDivs.join('、')!==fuDivs.join('、');
   const chMismatch=dimPrs.length>0&&poChs.length>0&&fuChs.length>0&&poChs.join('、')!==fuChs.join('、');
   if(allowSharedOa&&fq>0&&fq===pq&&!dataIssues.length&&!divMismatch&&!chMismatch&&!rows.some(x=>x.supplierWarning||x.oaNote)){

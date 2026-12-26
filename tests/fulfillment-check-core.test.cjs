@@ -1005,6 +1005,40 @@ test('多张订单逐单核对全部 OA，重复引用不重复计数，缺少�
  assert.doesNotMatch(note.action,/重叠/);
 });
 
+test('立宇 1015010059：零未交付的运营不触发事业部和销售分渠道差异，仍提示补 OA',()=>{
+ const id='CGDD010781',code='1015010059',oa='MDST-WCBH20260226001';
+ const purchase=po(id,98,'立宇有限公司',code,'未关闭','正常','国内事业部','无',100,2,'无');
+ const active=fu(id,98,'立宇',code,'国内事业部','国内事业部','贺慧',1,oa);
+ const settled=fu(id,0,'立宇',code,'销售部-工厂','销售部-工厂','陈倩',1,oa);
+ for(const rows of [[active,settled],[settled,active]]){
+  const out=build([purchase],rows);
+  assert.deepEqual(out.summary[0].slice(13,16),[98,98,0]);
+  assert.equal(out.records[0].fulfillment.length,2);
+  for(const sheet of [out.summary,out.detail,out.orderDetail]){
+   assert.equal(sheet.length,1);
+   assert.equal(sheet[0][0],'OA号不一致');
+   assert.equal(sheet[0].at(-3),'1. 金蝶补充信息：金蝶缺OA号（履约运营OA：'+oa+'，建议金蝶补填）');
+  }
+ }
+});
+
+test('仅排除明确为零的履约归属，保留非零差异、空白异常和金蝶余量处理',()=>{
+ const domestic=fulfillmentLine(5);
+ const other=q=>fu('CGDD1',q,'甲','001','销售部-工厂','销售部-工厂','乙',0,oaA);
+ const p=[purchaseLine(5)];
+ const mixed=build(p,[fulfillmentLine(0),other(5)]);
+ assert.match(actions(mixed),/事业部不一致（金蝶：国内事业部；履约：销售部-工厂）/);
+ assert.match(actions(mixed),/销售分渠道不一致（金蝶：国内事业部；履约：销售部-工厂）/);
+ const invalid=build(p,[domestic,other('')]);
+ assert.equal(invalid.records[0].fqty,null);
+ assert.match(actions(invalid),/未交付空/);
+ const zero=build(p,[other('0.00')]);
+ assert.equal(zero.summary[0][0],'数量差异');
+ assert.deepEqual(zero.summary[0].slice(13,16),[5,0,-5]);
+ assert.doesNotMatch(actions(zero),/事业部不一致|销售分渠道不一致/);
+ assert.match(actions(zero),/行终止/);
+});
+
 test('零需求不占用采购数量，非零记录数量一致但 OA 不同时仍校准',()=>{
  const r=build([purchaseLine(20)],[fulfillmentLine(0),fulfillmentLine(20,oaB)]);
  const zero=r.records.find(x=>x.fqty===0),live=r.records.find(x=>x.fqty===20);
