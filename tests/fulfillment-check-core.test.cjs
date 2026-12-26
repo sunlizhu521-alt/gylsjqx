@@ -778,7 +778,52 @@ test('同物料优先单独标注的 OA，另一个采购单或另一 OA 的数�
  assert.equal(r.detail.length,0);
 });
 
-test('重叠导致金蝶剩余为空且履约为零时判一致，不影响共用订单的非零记录',()=>{
+test('迈锐 1015010082：零需求引用同单不分摊，两个 OA 的 16+20 与未交付 36 一致',()=>{
+ const a='MDST-WCBH20260113002',b='MDST-WCBH20260117002',c='MDST-GYLTB20261008243';
+ const order=(id,q,oa)=>po(id,q,'迈锐有限公司','1015010082','未关闭','正常','全球招商事业部','陈晓霞',20,20-q,oa);
+ const demand=(ids,qty,oa)=>fu(ids,qty,'迈锐','1015010082','全球招商事业部','全球招商事业部','陈晓霞',0,oa);
+ const combined=demand('CGDD013603+CGDD013602',36,a+'+'+b);
+ const zero=fu('CGDD013602',0,'迈锐','1015010082','全球招商事业部','全球招商事业部','汪雨琪',4,c);
+ for(const rows of [
+  [combined,zero],[zero,combined],
+  [demand('CGDD013602\nCGDD013603',36,a+'\n'+b),zero],
+  [demand('CGDD013602、CGDD013603、CGDD013602',16,b+'＋'+a+'＋'+b),zero,demand('CGDD013603+CGDD013602',20,a+'+'+b)],
+  [combined,demand('CGDD013602\nCGDD013603',0,c)]
+ ]){
+  const r=build([order('CGDD013602',16,a),order('CGDD013603',20,b)],rows);
+  const live=r.summary.find(row=>row[14]===36),ref=r.summary.find(row=>row[14]===0);
+  assert.equal(live[0],'一致');
+  assert.equal(live[5],a+'\n'+b);
+  assert.equal(live[6],'CGDD013602\nCGDD013603');
+  assert.deepEqual(r.orderDetail.filter(row=>row[24]===36).map(row=>[row[3],row[5],row[23]]),[['CGDD013602',a,16],['CGDD013603',b,20]]);
+  assert.deepEqual(live.slice(13,18),[36,36,0,'','']);
+  assert.equal(ref[0],'一致');
+  assert.deepEqual(ref.slice(13,16),[null,0,null]);
+  assert.match(ref[17],/校准OA号/);
+  assert.equal(r.detail.length,1);
+  assert.equal(r.detail[0][18],0);
+  assert.equal(r.orderDetail.find(row=>row[24]===0)[23],null);
+  assert.equal(r.orderDetail.reduce((n,row)=>n+row[23],0),36);
+  assert.doesNotMatch(actions(r),/未分摊|行终止|变更单/);
+ }
+});
+
+test('多张订单逐单核对全部 OA，重复引用不重复计数，缺少的编号仍提示',()=>{
+ const a=oaA,b=oaB,c='MDST-WCBH20260101003',pair=b+'+'+a;
+ const purchases=[purchaseLine(16,pair,4),po('CGDD2',20,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',20,0,b)];
+ const zero=fulfillmentLine(0,c,'CGDD2+CGDD1');
+ const r=build(purchases,[fulfillmentLine(36,pair,'CGDD1+CGDD2'),zero]);
+ const live=r.records.find(rec=>rec.fqty===36);
+ assert.deepEqual([live.status,live.pqty,live.purchase.length],['一致',36,2]);
+ const missing=build(purchases,[fulfillmentLine(36,pair+'+'+c,'CGDD1+CGDD2+CGDD3'),zero]);
+ const note=missing.records.find(rec=>rec.fqty===36);
+ assert.deepEqual([note.pqty,note.oaCal.category],[36,'OA号不一致']);
+ assert.ok(note.action.includes(c));
+ assert.match(note.action,/金蝶未查到采购订单号：CGDD3/);
+ assert.doesNotMatch(note.action,/重叠/);
+});
+
+test('零需求不占用采购数量，非零记录数量一致但 OA 不同时仍校准',()=>{
  const r=build([purchaseLine(20)],[fulfillmentLine(0),fulfillmentLine(20,oaB)]);
  const zero=r.records.find(x=>x.fqty===0),live=r.records.find(x=>x.fqty===20);
  for(const rec of [zero,r.summaryRecords.find(x=>x.fqty===0)]){
@@ -788,13 +833,16 @@ test('重叠导致金蝶剩余为空且履约为零时判一致，不影响共�
   assert.equal(rec.action,'');
   assert.equal(rec.fulfillmentAction,'');
  }
- assert.equal(live.status,'数量差异');
- assert.equal(live.pqty,null);
- assert.match(live.action,/关联金蝶订单与其他履约记录重叠/);
+ assert.equal(live.status,'OA号不一致');
+ assert.equal(live.pqty,20);
+ assert.equal(live.difference,0);
+ assert.match(live.action,/OA校准/);
+ assert.doesNotMatch(actions(r),/重叠|行终止/);
  assert.equal(r.detail.length,1);
  assert.equal(r.detail[0][18],20);
  assert.equal(r.stats.matched,1);
- assert.equal(r.stats.diffCount,1);
+ assert.equal(r.stats.diffCount,0);
+ assert.equal(r.stats.oaMismatchCount,1);
  const order=r.orderDetail.find(row=>row[24]===0);
  assert.equal(order[0],'一致');
  assert.equal(order[22],20,'金蝶原始剩余数量不改');
@@ -813,17 +861,43 @@ test('跨 OA 共用金蝶行且履约均为零时保留独立的 OA 核对，剔
  for(const row of r.summary)assert.deepEqual(row.slice(13,16),[null,0,null]);
 });
 
+test('零需求不抢占按 OA 找回的单号或按核心维度找回的无号订单',()=>{
+ const wrong=build([purchaseLine(8)],[fulfillmentLine(0),fulfillmentLine(8,oaA,'CGDD9')]);
+ const live=wrong.records.find(r=>r.fqty===8);
+ assert.equal(live.status,'单号有误');
+ assert.equal(live.pqty,8);
+ const history=build([purchaseLine(8,'')],[fulfillmentLine(0,''),fulfillmentLine(8,'','')]);
+ const row=history.records.find(r=>r.fqty===8);
+ assert.equal(row.matchMode,'按核心维度');
+ assert.deepEqual([row.status,row.pqty,row.difference],['一致',8,0]);
+ for(const r of [history,wrong])assert.doesNotMatch(actions(r),/重叠|行终止|新建采购订单/);
+});
+
+test('零需求同时引用共用单和独立单，只对独立单剩余量作调减建议',()=>{
+ const r=build([purchaseLine(5),po('CGDD2',3)],[fulfillmentLine(5),fulfillmentLine(0,oaA,'CGDD1+CGDD2')]);
+ const zero=r.records.find(x=>x.fqty===0);
+ assert.equal(zero.pqty,3);
+ assert.match(zero.action,/CGDD2/);
+ assert.doesNotMatch(zero.action,/CGDD1|重叠/);
+ assert.deepEqual(r.summary[0].slice(13,16),[8,5,-3]);
+ const shared=r.orderDetail.find(row=>row[3]==='CGDD1'&&row[24]===0);
+ assert.deepEqual(shared.slice(22,27),[5,null,0,null,'']);
+});
+
 test('同组重复单号去重后金蝶实际剩余大于零，汇总仍报差异；缺单和无效履约数量不豁免',()=>{
  const same=build([purchaseLine(5),po('CGDD2',3)],[fulfillmentLine(0),fulfillmentLine(0,oaA,'CGDD1+CGDD2')]);
  assert.equal(same.summary.length,1);
  assert.deepEqual(same.summary[0].slice(13,16),[8,0,-8]);
  assert.equal(same.summary[0][0],'数量差异');
- assert.match(same.summary[0][16],/重叠/);
+ assert.doesNotMatch(actions(same),/重叠/);
  const mixed=build([purchaseLine(5),po('CGDD2',3)],[fulfillmentLine(0),fulfillmentLine(2,oaB),fulfillmentLine(3,oaA,'CGDD2')]);
  const group=mixed.summary.find(row=>row[5]===oaA);
- assert.deepEqual(group.slice(13,16),[null,3,null]);
- assert.equal(group[0],'数量差异');
- assert.match(group[16],/重叠/);
+ assert.deepEqual(group.slice(13,16),[3,3,0]);
+ assert.equal(group[0],'一致');
+ assert.doesNotMatch(actions(mixed),/重叠/);
+ const changed=mixed.records.find(r=>r.fqty===2);
+ assert.deepEqual([changed.pqty,changed.difference],[5,-3]);
+ assert.match(changed.action,/原采购数量5改为2/);
  const missing=build([purchaseLine(5)],[fulfillmentLine(0,oaB,'CGDD9')]);
  assert.equal(missing.records.find(x=>x.fulfillment.length).status,'数量差异');
  for(const qty of [null,'','非数值']){
@@ -839,9 +913,12 @@ test('同格多 OA 未命中、缺号或两个履约 OA 争用同一行时，不
  assert.match(unmatched.records[0].fulfillmentAction,/校准OA号/);
  const absent=build([purchaseLine(40,pair)],[fulfillmentLine(40,'')]);
  assert.equal(absent.records[0].oaCal.category,'履约缺OA号');
- const overlap=build([purchaseLine(40,pair)],[fulfillmentLine(15,oaA),fulfillmentLine(25,oaB)]);
- assert.equal(overlap.records.length,2);
- for(const rec of overlap.records){
+ const overlap=build([purchaseLine(40,pair)],[fulfillmentLine(15,oaA),fulfillmentLine(25,oaB),fulfillmentLine(0,'')]);
+ assert.equal(overlap.records.length,3);
+ const zero=overlap.records.find(r=>r.fqty===0);
+ assert.equal(zero.status,'一致');
+ assert.doesNotMatch(zero.action,/重叠/);
+ for(const rec of overlap.records.filter(r=>r.fqty>0)){
   assert.equal(rec.planKind,'重叠');
   assert.equal(rec.pqty,null);
  }
