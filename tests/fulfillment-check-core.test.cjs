@@ -18,6 +18,79 @@ const fulfillmentLine=(q,oa=oaA,id='CGDD1')=>fu(id,q,'甲','001','国内事业�
 const actions=result=>[...result.summary.map(r=>r[C.SUMMARY.indexOf('建议金蝶更新动作')]),...result.detail.map(r=>r[C.DETAIL.indexOf('调整金蝶建议')]),...result.orderDetail.map(r=>r[C.ORDER_DETAIL.indexOf('调整金蝶建议')])].join('\n');
 const updateNewOrder=/回填新建的采购订单号/;
 
+test('伊康：原单已入完，另一张未被占用的同物料金蝶单剩余3件，先核实并提示金蝶补填备货OA',()=>{
+ const old='CGDD014568',other='CGDD014510',code='1002030159',oa='MDST-WCBH20260507002';
+ const purchase=source([
+  po(old,'','浙江伊康医疗科技有限公司',code,'未关闭','业务关闭','国内事业部','孙喜阳',10,10,oa),
+  po(other,3,'浙江伊康医疗科技有限公司',code,'未关闭','正常','国内事业部','无',4,1,'无')
+ ],'po');
+ const fulfillment=source([
+  fu(other,0,'伊康',code,'国内事业部','国内事业部','无',10,'无'),
+  fu(old,3,'伊康',code,'国内事业部','国内事业部','孙喜阳',7,oa)
+ ],'f');
+ const directory=makeBook(['供应商名称','供应商简称'],[['浙江伊康医疗科技有限公司','伊康']]);
+ const original=structuredClone({purchase,fulfillment});
+ const out=C.build({purchase,fulfillment,directory});
+ assert.deepEqual({purchase,fulfillment},original);
+ assert.deepEqual(out.summary.find(r=>r[6]===old).slice(13,15),[null,3]);
+ assert.deepEqual(out.summary.find(r=>r[6]===other).slice(13,15),[3,0]);
+ for(const rows of [out.summary,out.detail,out.orderDetail]){
+  assert.equal(rows.length,2);
+  for(const row of rows){
+   assert.match(row.at(-3),/^1\. 金蝶补充信息：.*CGDD014510.*补填.*MDST-WCBH20260507002/);
+   assert.match(row.at(-3),/核实金蝶采购单号.*CGDD014510.*1002030159.*剩余入库数量3/);
+   assert.match(row.at(-2),/CGDD014568.*CGDD014510/);
+   assert.doesNotMatch(row.slice(-3,-1).join(' '),/新建|回填|行终止|下推|改为1|删除采购订单号/);
+  }
+ }
+});
+
+test('同量在途单必须双向唯一且未被占用，不能跨OA、供应商、部门或物料取用',()=>{
+ const original=po('CGDD1',0,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',10,10,oaA);
+ const other=po('CGDD2',3,'甲有限公司','001','未关闭','正常','国内事业部','无',4,1,'');
+ const demand=fulfillmentLine(3);
+ const change=(row,index,value)=>row.map((v,i)=>i===index?value:v);
+ for(const [p,f] of [
+  [[change(other,1,oaB)],[]],[[change(other,1,'不明编号')],[]],[[change(other,4,'乙有限公司')],[]],
+  [[change(other,2,'海外事业二部')],[]],[[change(other,5,'002')],[]],[[change(other,8,2)],[]],
+  [[change(other,9,'已关闭')],[]],[[other,change(other,0,'CGDD3')],[]],
+  [[other],[fulfillmentLine(1,'','CGDD2')]],[[other],[fulfillmentLine(null,'','CGDD2')]],
+  [[other,change(original,0,'CGDD3')],[fulfillmentLine(3,oaA,'CGDD3')]]
+ ]){
+  const out=build([original,...p],[demand,...f]);
+  assert.doesNotMatch(actions(out),/核实金蝶采购单号/);
+  assert.match(out.records.find(r=>r.poIds.includes('CGDD1')).action,/新建采购订单数量3/);
+ }
+ const same=build([original,change(other,1,oaA)],[demand]);
+ assert.match(same.summary[0][16],/核实金蝶采购单号.*CGDD2/);
+ assert.doesNotMatch(JSON.stringify([same.summary,same.detail,same.orderDetail]),/新建采购订单|删除采购订单号|行终止|补填/);
+});
+
+test('原单已关闭且入完时也先核实同量单，未入完仍提示重启',()=>{
+ const old=po('CGDD1',0,'甲有限公司','001','已关闭','正常','国内事业部','运营甲',10,10,oaA);
+ const other=po('CGDD2',3,'甲有限公司','001','未关闭','正常','国内事业部','无',4,1,'');
+ const done=build([old,other],[fulfillmentLine(3)]);
+ assert.match(actions(done),/核实金蝶采购单号.*CGDD2/);
+ assert.doesNotMatch(actions(done),/新建采购订单|行终止|下推/);
+ old[7]=7;
+ const partial=build([old,other],[fulfillmentLine(3)]);
+ assert.match(actions(partial),/建议订单重启/);
+ assert.doesNotMatch(actions(partial),/核实金蝶采购单号/);
+});
+
+test('金蝶补好OA且履约改好单号后，已结案的零需求行不再向汇总带入补号提示',()=>{
+ const out=build([
+  po('CGDD014568','','甲有限公司','001','未关闭','业务关闭','国内事业部','运营甲',10,10,oaA),
+  po('CGDD014510',3,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',4,1,oaA)
+ ],[fulfillmentLine(0,'无','CGDD014510'),fulfillmentLine(3,oaA,'CGDD014510')]);
+ assert.deepEqual(out.summary[0].slice(13,18),[3,3,0,'','']);
+ assert.equal(out.summary[0][6],'CGDD014510');
+ assert.equal(out.detail.length,0);
+ assert.equal(out.orderDetail.length,1);
+ assert.equal(out.stats.coveredFulfillmentRows,2);
+ assert.equal(out.stats.coveredOpenPurchaseRows,2);
+});
+
 test('CGDD010786 已入完的物料分别新建并提示回填，不能并入同一 OA 的调减行',()=>{
  const id='CGDD010786',oa='MDST-WCBH20260311008';
  const line=(code,q,received)=>po(id,received?'':q,'甲有限公司',code,'未关闭',received?'业务关闭':'正常','国内事业部','运营甲',q,received,oa);

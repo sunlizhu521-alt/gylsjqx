@@ -486,6 +486,48 @@ function findCrossedOrders(work,claims){
  for(const [g,other] of pairs)if(pairs.get(other)!==g)pairs.delete(g);
  return pairs;
 }
+// 原单已入完时，先找未被有效需求占用的等量余额。只提出核实建议，不转移数量或改写编号。
+function reviewAlternateOrders(records){
+ const balances=new Map(),pairs=new Map(),uses=new Map();
+ const group=(r,qty)=>key(r.supplier,r.code,r.division,r.channel,qty);
+ const reliable=r=>r.division&&r.channel&&r.oaIds.length<=1
+  &&[...r.purchase,...r.fulfillment].every(x=>!x.issues.length&&!x.oaNote&&!x.supplierWarning
+   &&x.division===r.division&&x.channel===r.channel);
+ for(const r of records){
+  if(!(r.pqty>0)||r.poIds.length!==1||!reliable(r))continue;
+  if(r.planKind!=='仅采购'&&!(r.planKind==='数量差异'&&r.fqty===0))continue;
+  if(!r.purchase.every(x=>isOpenRow(x)&&!x.blankQty))continue;
+  const k=group(r,r.pqty);
+  if(!balances.has(k))balances.set(k,[]);
+  balances.get(k).push(r);
+ }
+ for(const r of records){
+  if(r.planKind!=='已入库补单'&&!(r.planKind==='已关闭补单'&&r.poCal.doneClosed.length===1))continue;
+  if(r.matchMode!=='按采购订单号'||r.rawFulfillmentOrders.length!==1||r.fulfillment[0].ids.length!==1||
+   r.fOaIds.length!==1||!reliable(r))continue;
+  const candidates=(balances.get(group(r,r.fqty))||[]).filter(b=>b.poIds[0]!==r.fulfillment[0].ids[0]
+   &&(!b.oaIds.length||b.oaIds[0]===r.fOaIds[0]));
+  for(const b of candidates)uses.set(b,(uses.get(b)||0)+1);
+  if(candidates.length===1)pairs.set(r,candidates[0]);
+ }
+ for(const [need,balance] of pairs){
+  if(uses.get(balance)!==1)continue;
+  const old=need.fulfillment[0].ids[0],id=balance.poIds[0],oa=need.fOaIds[0];
+  const lines=[];
+  if(!balance.poOaIds.length)lines.push(`${KINGDEE_SUPPLEMENT}核实对应关系后，请在${id}的物料${need.code}上补填备货OA号${oa}。`);
+  lines.push(`请核实金蝶采购单号${id}，物料编码${need.code}，剩余入库数量${balance.pqty}，与履约表${old}的未交付数量一致。`);
+  const location=need.fulfillment.map(x=>x.sheet+'第'+x.row+'行').join('、');
+  for(const r of [need,balance]){
+   r.reviewOrder=true;
+   r.action=lines.join('\n');
+   r.fulfillmentAction=`${location}原单${old}已全部入库，请核实采购订单号是否应为${id}。`;
+   r.perOrder.clear();
+   r.perOrderFulfillment.clear();
+   r.orderTargets.clear();
+   r.targetRemaining=null;
+  }
+ }
+}
 function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulfillment=[],issues=[],bizNotes=[],missingPoIds=[],wrongFulfillmentPoIds=[],crossedWith,extraHint='',oaHits=[],poCal,oaCal}){
  const lines=[],fulfillmentLines=[],perOrder=new Map(),perOrderFulfillment=new Map(),orderTargets=new Map();
  const itemCode=code||'无编码';
@@ -1131,10 +1173,11 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   pushRecord({status,planKind,matchMode:planKind==='策备订单'?'策备订单':'仅采购',prs,frs:[],pqty:bothBlankConsistent?0:pq,fqty:bothBlankConsistent?0:null,difference:bothBlankConsistent?0:null,orderQtySum,receivedQtySum,targetRemaining:bothBlankConsistent?0:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction});
  }
 
+ reviewAlternateOrders(records);
  // 采购单号相同也必须区分 OA。两边分别入键，防止一边缺号或两边编号冲突时串单。
  const poPlans=new Map(),plansByRecord=new Map();
  for(const r of records){
-  if(!r.poIds.length||!r.code||r.planKind==='已入库补单'||r.planKind==='零需求引用')continue;
+  if(r.reviewOrder||!r.poIds.length||!r.code||r.planKind==='已入库补单'||r.planKind==='零需求引用')continue;
   const plans=new Map();
   plansByRecord.set(r,plans);
   for(const poId of r.poIds){
@@ -1376,6 +1419,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   r.stageWarnings=unique(r.fulfillment.map(row=>row.stageWarning));
   r.fulfillmentAction=numberActionItems([r.fulfillmentAction,...r.stageWarnings].filter(Boolean).join('\n'));
   if(r.stageWarnings.length)r.needsCalibration=true;
+  // 已结案的空余额和已由有效需求认领的零需求引用，不向汇总带入旧单号或补 OA 提示。
+  if(isSettledZero(r)&&(r.purchase.every(pr=>pr.blankQty)||
+   (r.planKind==='零需求引用'&&r.purchase.every(pr=>claims.has(pr.id)))))continue;
   const oaKey=r.fOaIds.join('＋')||r.poOaIds.join('＋')||'';
   const dk=r.supplier&&r.code?key(r.division,r.channel,oaKey,r.supplier,r.code,Boolean(r.fulfillment[0]?.orderAdjustment)):'rec:'+dimGroups.size;
   if(!dimGroups.has(dk))dimGroups.set(dk,{division:r.division,channel:r.channel,oaKey,supplier:r.supplier,supplierName:r.supplierName,code:r.code,recs:[]});
@@ -1433,6 +1479,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const oaCalTexts=unique(recs.filter(r=>r.oaCal.needsCheck).map(r=>r.oaCal.text));
   const oaCalCategories=unique(recs.map(r=>r.oaCal.category));
   const hasSplitCancelOut=resolvedZeroDiff
+   &&!recs.some(r=>r.reviewOrder)
    &&recs.some(r=>r.planKind==='仅履约'||r.planKind==='已关闭补单'||r.planKind==='已入库补单')
    &&recs.some(r=>r.planKind==='仅采购')
    &&!recs.some(r=>r.planKind==='数量差异');
@@ -1468,7 +1515,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     const numOpen=bucket.open.filter(r=>!r.blankQty&&r.qty!==null);
     const isZero=(bucket.open.length===0&&bucket.closed.length>0)||(bucket.open.length>0&&numOpen.length===bucket.open.length&&sum(numOpen.map(r=>r.qty))===0);
     const isAddTarget=recs.some(r=>r.orderTargets?.get(id)>0);
-    if(isZero&&!isAddTarget)delSet.add(id);
+    if(isZero&&!isAddTarget&&!recs.some(r=>r.reviewOrder&&r.displayPoIds.includes(id)))delSet.add(id);
    }
    if(delSet.size){
     const delIds=groupOrderIds.filter(id=>delSet.has(id)).concat([...delSet].filter(id=>!groupOrderIds.includes(id)));
@@ -1537,7 +1584,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const poId=x.ids[0]||x.rawOrder||'无单号';
    const hasExplicitOwn=Boolean(r.perOrder?.has(poId));
    const ownLines=r.perOrder?.get(poId)||[];
-   const oaLine=r.planKind==='双零免调'?'':formatPoOaLine(r.oaCal);
+   const oaLine=r.reviewOrder||r.planKind==='双零免调'?'':formatPoOaLine(r.oaCal);
    const referenceOnly=!r.quantityPrs.includes(x);
    const baseActionLines=referenceOnly&&r.planKind!=='零需求引用'?[]:hasExplicitOwn?ownLines:stripActionNumbers(r.action).split('\n');
    const rowAction=numberActionItems(unique([...baseActionLines,oaLine,...r.supplierWarnings]).join('\n'));
