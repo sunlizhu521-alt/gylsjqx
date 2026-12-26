@@ -17,6 +17,7 @@ const isClosedRow=r=>r?.closed==='已关闭'||isTerminatedRow(r);
 const isOpenRow=r=>r?.closed==='未关闭'&&!isTerminatedRow(r);
 const NEW_PO_HINT='请回填新建的采购订单号';
 const KINGDEE_SUPPLEMENT='金蝶补充信息：';
+const OVERLAP_NOTE='关联金蝶订单与其他履约记录重叠，请明确数量归属，未分摊采购数量';
 const fullyReceived=r=>r.orderQty>0&&r.receivedQty>=r.orderQty&&(r.blankQty||r.qty===0);
 const norm=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').trim();
 const cleanCode=value=>{const s=norm(value);return ['/','-','无'].includes(s)?'':s;};
@@ -1009,7 +1010,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  for(const g of work){
   const {matchMode,rows,first,candidates}=g,dataIssues=[...g.issues],bizNotes=[...g.softNotes];
   const overlap=candidates.some(r=>isEffectiveOverlapRow(r)&&claims.get(r.id).length>1);
-  if(overlap)bizNotes.push('关联金蝶订单与其他履约记录重叠，请明确数量归属，未分摊采购数量');
+  const fq=rows.some(invalidFulfillmentQty)?null:aggregate(rows,'qty');
+  if(overlap&&fq!==0)bizNotes.push(OVERLAP_NOTE);
   const missingPoIds=matchMode==='按采购订单号'&&candidates.length?first.ids.filter(id=>!candidates.some(r=>r.ids.includes(id))):[];
   if(missingPoIds.length)bizNotes.push('金蝶未查到采购订单号：'+missingPoIds.join('、'));
   const missingOaIds=matchMode==='按OA备货号'&&candidates.length?first.oaIds.filter(oa=>!candidates.some(r=>r.oaIds.includes(oa))):[];
@@ -1027,7 +1029,6 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   if(!overlap)candidates.forEach(r=>used.add(r.id));
   const openPrs=candidates.filter(isOpenRow),closedPrs=candidates.filter(isClosedRow);
   const numericOpenPrs=openPrs.filter(r=>!r.blankQty),blankOpenPrs=openPrs.filter(r=>r.blankQty);
-  const fq=rows.some(invalidFulfillmentQty)?null:aggregate(rows,'qty');
   const allBlankOpen=openPrs.length>0&&numericOpenPrs.length===0;
   const pq=overlap?null:!candidates.length?null:allBlankOpen?null:numericOpenPrs.length?aggregate(numericOpenPrs,'effectiveQty'):(closedPrs.length?0:null);
   const qtySource=openPrs.length?openPrs:candidates;
@@ -1059,7 +1060,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    // Both Kingdee remaining qty and fulfillment undelivered qty are 0 => no adjustment needed on either side.
    planKind='双零免调';status='一致';difference=0;
   }else if(overlap){
-   planKind='重叠';status='数量差异';
+   // 保留重叠关系及未分摊的空值，零需求不占用或调整共用采购行。
+   planKind='重叠';status=fq===0?'一致':'数量差异';
   }else if(!candidates.length){
    planKind='仅履约';status='数量差异';
   }else if(fq>0&&openPrs.length&&openPrs.every(fullyReceived)){
@@ -1388,6 +1390,12 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const difference=hasValidBothQty
    ?sum([fqty,-pqty])
    :(allRecsHaveDiff?sum(dVals):null);
+  // 去重后还有实际差额，或跨组共用采购行且本组仍有需求时，汇总不能沿用零需求明细的“一致”。
+  const groupOverlapDiff=hasOverlapRec&&(hasValidBothQty?difference!==0:fqty>0)
+   &&recs.every(r=>r.planKind!=='重叠'||r.fqty===0);
+  if(groupOverlapDiff&&worstStatus!=='信息异常'){
+   worstStatus=isOutsourceSupplier(g.supplier,g.supplierName)?'委外订单':'数量差异';
+  }
   const resolvedZeroDiff=difference===0&&(worstStatus==='数量差异'||worstStatus==='委外订单');
   if(resolvedZeroDiff){
    const anyWrongPo=recs.some(r=>r.status==='单号有误');
@@ -1407,6 +1415,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const actions=hasSplitCancelOut
    ?unique(recs.filter(r=>r.planKind==='剩余入库空').map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean))
    :unique(recs.map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean));
+  if(groupOverlapDiff)actions.unshift(OVERLAP_NOTE);
   const action=numberActionItems(actions.join('\n'));
   const rawFulfillmentLines=unique(recs.flatMap(r=>stripActionNumbers(r.fulfillmentAction).split('\n')))
    .filter(line=>!hasSplitCancelOut||!line.startsWith(NEW_PO_HINT));
