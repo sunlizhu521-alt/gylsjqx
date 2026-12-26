@@ -1318,7 +1318,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const items=[...byCode.values()].sort((a,b)=>a.code.localeCompare(b.code));
   for(const item of items){
    const recs=item.recs,openRows=[...item.rows],numericOpen=openRows.filter(r=>!r.blankQty);
-   item.bizClosed=openRows.some(r=>r.bizClosed==='业务关闭');
+   item.bizClosed=openRows.some(r=>r.bizClosed==='业务关闭'&&!fullyReceived(r));
    item.isBlankOnly=!numericOpen.length;
    item.rem=aggregate(numericOpen,'qty');
    item.orderQty=sumOptional(numericOpen.length?numericOpen:openRows,'orderQty');
@@ -1429,6 +1429,12 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     if(r.planKind==='信息异常'||r.planKind==='重叠')continue;
     r.perOrder.set(poId,[note]);
     groupedLines.push(note);
+    updatedAny=true;
+   }else if(primary&&primary!==r&&item.rem===item.newQty){
+    // 同单有其他物料变更时，本物料无需跟调。补号、核销等独立提示仍由各自的规则生成。
+    const notes=r.difference===0?ownLines.filter(line=>!line.endsWith('不处理')):ownLines;
+    r.perOrder.set(poId,notes);
+    groupedLines.push(...notes);
     updatedAny=true;
    }else if(primary&&primary!==r){
     // Another row already carries the complete whole-PO plan for this PO; point to that material code instead of duplicating Kingdee actions.

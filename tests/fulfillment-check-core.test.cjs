@@ -571,7 +571,25 @@ test('三张核对表均先列金蝶补充信息，整单方案与物料子项�
   const row=rows.find(row=>row.includes('1015010059'));
   assert.equal(row.at(-3),expected);
   assert.equal(row.at(-2),'');
-  assert.equal(rows.find(row=>row.includes('1015010060')).at(-3),'1. 金蝶补充信息：【CGDD010631】与物料编码1015010059同时调整（含补填OA号）');
+  assert.equal(rows.find(row=>row.includes('1015010060')).at(-3),'1. 金蝶补充信息：与物料编码1015010059同时调整');
+ }
+});
+
+test('CGDD010640 只给需调量的物料写金蝶动作，数量一致的物料保留履约补号提示',()=>{
+ const id='CGDD010640',oa='MDST-WCBH20260311005';
+ const order=(code,q,received,biz='正常')=>po(id,q,'甲有限公司',code,'未关闭',biz,'国内事业部','甲',Number(q)+received,received,oa);
+ const demand=(code,q)=>fu(id,q,'甲',code,'国内事业部','国内事业部','甲',0,'');
+ const r=build([order('1015010034',100,264),order('1015010034','',40,'业务关闭'),order('1015010026',25,5),order('1015010139',49,1)],
+  [demand('1015010034',0),demand('1015010026',25),demand('1015010139',49)]);
+ for(const rows of [r.summary,r.detail,r.orderDetail]){
+  const plan=rows.find(row=>row.includes('1015010034')).at(-3);
+  assert.match(plan,/原采购数量364改为264，剩余入库数量为0/);
+  assert.doesNotMatch(plan,/需先取消/);
+  for(const code of ['1015010026','1015010139']){
+   const row=rows.find(row=>row.includes(code));
+   assert.equal(row.at(-3),'');
+   assert.equal(row.at(-2),'1. '+id+'-'+code+'-补充OA号：'+oa);
+  }
  }
 });
 
@@ -888,10 +906,7 @@ test('整单方案统一为下推金蝶变更单：调少／归0／同单多物�
   '   · 1015010999（本行）：原采购数量30改为15，剩余入库数量为0（履约无对应数量）',
   '   · 1015010110（同单）：剩余入库空，不处理'
  ]);
- assert.deepEqual(rec110.action.split('\n'),[
-  '1. 【CGDD012015】与物料1015010999合并调整',
-  '2. 【CGDD013725】与物料1015010065合并调整'
- ],'同单其他物料行只提示与主承载物料合并调整，不重复输出整单方案');
+ assert.equal(rec110.action,'','未变更的物料不跟随其他物料合并调整');
  // 1015010110 留在原单 CGDD013725 不动，履约删空剩余的 CGDD012015 并明确保留 CGDD013725；1015010065 下推变更单原单号不变
  assert.deepEqual(rec110.fulfillmentAction.split('\n'),[
   '1. 删除采购订单号：CGDD012015',
