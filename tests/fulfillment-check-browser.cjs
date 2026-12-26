@@ -305,14 +305,17 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   await frame.locator('#filterOnlyDiff').check();
   const preview=await frame.locator('#preview').innerText();
   assert.match(preview,/供应商名称差异/);
-  assert.match(preview,/原采购数量10改为9/);
+  assert.match(preview,/原采购订单数量由3调整到4/);
+  assert.match(preview,/原采购数量7改为5/);
+  assert.doesNotMatch(preview,/原采购数量10改为9|合并调整/);
   assert.doesNotMatch(preview,/行终止|新建采购订单/);
   const second=X.read(await download(page,frame,2),{type:'buffer',cellNF:true});
   const rows=name=>X.utils.sheet_to_json(second.Sheets[name],{header:1,defval:null}).slice(1);
   const byCode=code=>rows('汇总').filter(r=>r[10]===code);
   assert.equal(byCode('M1')[0][0],'信息异常');
   assert.deepEqual(byCode('M2').map(r=>r[15]),[4,-4]);
-  assert.match(byCode('M3').map(r=>r[16]).join(''),/原采购数量10改为9/);
+  assert.match(byCode('M3').find(r=>r[5]==='MDST-OA4')[16],/原采购订单数量由3调整到4/);
+  assert.match(byCode('M3').find(r=>r[5]==='MDST-OA5')[16],/原采购数量7改为5/);
   assert.match(byCode('M4')[0][16],/剩余入库空，不处理/);
   assert.match(byCode('M5')[0][16],/供应商名称差异/);
   for(const name of ['汇总','差异明细','金蝶订单明细']){
