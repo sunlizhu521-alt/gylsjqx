@@ -621,6 +621,72 @@ function reviewAlternateOrders(records){
   }
  }
 }
+function orderBalance(lines){
+ if(lines.some(p=>p.issues.length||(p.blankQty&&!fullyReceived(p))))return null;
+ return sum(lines.map(p=>p.effectiveQty));
+}
+// 订单存在但没有该物料。其他订单的余量只供核实，不改原匹配或分摊数量。
+function reviewMissingMaterials(records,purchase,claims){
+ const needs=records.filter(r=>r.missingItemIds.length&&r.planKind==='仅履约');
+ if(!needs.length)return;
+ const byItem=new Map(needs.map(r=>[key(r.supplier,r.code),new Map()]));
+ for(const p of purchase){
+  const orders=byItem.get(key(p.canonical,p.code));
+  if(!orders)continue;
+  const id=p.ids.length===1?p.ids[0]:p.rawOrder||'单号待核实';
+  if(!orders.has(id))orders.set(id,[]);
+  orders.get(id).push(p);
+ }
+ const pending=new Map();
+ for(const r of needs){
+  const other=[],depleted=[],original=r.fulfillment[0].ids;
+  for(const [id,rows] of byItem.get(key(r.supplier,r.code))){
+   if(original.includes(id))continue;
+   const lines=rows.filter(p=>!isClosedRow(p));
+   if(!lines.length){
+    if(rows.every(fullyReceived))depleted.push(id);
+    continue;
+   }
+   const qty=orderBalance(lines);
+   if(qty===0){depleted.push(id);continue;}
+   const used=lines.some(p=>claims.has(p.id)&&p.effectiveQty>0);
+   other.push(`${id} 剩余入库数量${qty??'待核实'}${used?'（已关联其他履约记录）':''}`);
+   for(const p of lines){
+    if(!(p.effectiveQty>0)||claims.has(p.id))continue;
+    if(!pending.has(p))pending.set(p,new Set());
+    for(const f of r.fulfillment)pending.get(p).add(f.sheet+'第'+f.row+'行');
+   }
+  }
+  const uncertainSupplier=r.fulfillment.some(f=>f.supplierUnresolved||f.supplierWarning);
+  const create=!other.length&&!uncertainSupplier;
+  const label=create?'履约表所填采购订单':r.missingItemIds.join('、');
+  const notes=[`${label}中未找到物料编码${r.code}，请核实采购订单号和物料编码。`];
+  if(other.length)notes.push('同供应商其他订单：'+other.join('；')+'。');
+  else if(depleted.length)notes.push(`${depleted.join('、')} 剩余入库数量为0。`);
+  if(uncertainSupplier)notes.push('请先核实供应商对应关系。');
+  if(create){
+   notes.push(`未找到其他可用余量，核实后建议金蝶新建采购订单数量${r.fqty}。`);
+   r.displayPoIds=[];
+  }
+  r.action=notes.join('\n');
+  r.fulfillmentAction=create?NEW_PO_HINT:'请核实采购订单号和物料编码，有误再修正履约表。';
+  r.reviewOrder=true;
+ }
+ // 候选单在核实前不能同时建议终止。已匹配其他有效需求的行按原规则核对。
+ for(const r of records){
+  if(r.reviewOrder||r.poIds.length!==1||!(r.pqty>0)||
+    !(r.planKind==='仅采购'||(r.planKind==='数量差异'&&r.fqty===0)))continue;
+  const refs=unique(r.quantityPrs.flatMap(p=>[...(pending.get(p)||[])]));
+  if(!refs.length)continue;
+  r.reviewOrder=true;
+  r.action=`${r.poIds[0]} 物料${r.code}剩余入库数量${r.pqty}，请先核实是否对应履约表${refs.join('、')}，暂不调减。`;
+  r.fulfillmentAction='';
+  r.perOrder.clear();
+  r.perOrderFulfillment.clear();
+  r.orderTargets.clear();
+  r.targetRemaining=null;
+ }
+}
 function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulfillment=[],issues=[],bizNotes=[],missingPoIds=[],wrongFulfillmentPoIds=[],crossedWith,extraHint='',oaHits=[],poCal,oaCal}){
  const lines=[],fulfillmentLines=[],perOrder=new Map(),perOrderFulfillment=new Map(),orderTargets=new Map();
  const itemCode=code||'无编码';
@@ -949,9 +1015,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  }
  const suppliers=new Map();for(const row of p)if(row.supplier&&!suppliers.has(row.supplier))suppliers.set(row.supplier,row.rawSupplier);
  const display=(supplier,fallback)=>catalog.display(supplier,fallback||'（供应商为空）');
- const byOrderCode=new Map(),byOaCode=new Map();
+ const byOrderCode=new Map(),byOaCode=new Map(),knownOrders=new Set();
  for(const row of p){
-  for(const id of row.ids){const k=key(id,row.code);if(!byOrderCode.has(k))byOrderCode.set(k,[]);byOrderCode.get(k).push(row);}
+  for(const id of row.ids){knownOrders.add(id);const k=key(id,row.code);if(!byOrderCode.has(k))byOrderCode.set(k,[]);byOrderCode.get(k).push(row);}
   for(const oa of row.oaIds){const k=key(oa,row.code);if(!byOaCode.has(k))byOaCode.set(k,[]);byOaCode.get(k).push(row);}
  }
  const aliasesMap=new Map(),choices=[];
@@ -1144,7 +1210,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
 
  const records=[],settledIds=[];
  const aggregate=(rows,field='effectiveQty')=>rows.length&&rows.every(r=>r[field]!==null)?sum(rows.map(r=>r[field])):null;
- const pushRecord=({status,planKind,matchMode,prs,quantityPrs=prs,frs,pqty,fqty,difference,orderQtySum,receivedQtySum,targetRemaining,perOrder,perOrderFulfillment,orderTargets,poCal,oaCal,action,fulfillmentAction,extraBasis=''})=>{
+ const pushRecord=({status,planKind,matchMode,prs,quantityPrs=prs,frs,pqty,fqty,difference,orderQtySum,receivedQtySum,targetRemaining,perOrder,perOrderFulfillment,orderTargets,poCal,oaCal,action,fulfillmentAction,extraBasis='',missingItemIds=[]})=>{
   const first=frs[0]||prs[0],all=[...frs,...prs];
   const supplier=first.canonical||first.supplier||'';
   const supplierName=display(supplier,suppliers.get(supplier)||first.rawSupplier);
@@ -1160,7 +1226,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const name=unique(all.map(x=>x.name)).join('、');
   const adjustmentNotes=frs.filter(x=>x.orderAdjustment).map(x=>norm(x.rawOrder)==='订单调整'?'采购订单号和OA备货流程号均为订单调整':'采购订单号注明「差异，需要新增采购订单」');
   const basis=unique([matchMode,...adjustmentNotes,extraBasis,...all.map(x=>x.basis),...all.flatMap(x=>x.dimBasis),...all.flatMap(x=>x.dimNotes)]).join('；');
-  // Closed or business-terminated Kingdee POs are excluded from adjustable Kingdee PO calculation, while displayPoIds falls back to fulfillment PO numbers so the 金蝶订单号 column is never blank when fulfillment provides them.
+  // 先回显履约单号。原单无此物料且确认需要新建时，仅清空结果列。
   const openPoIds=unique(prs.filter(x=>!isClosedRow(x)).flatMap(x=>x.ids));
   const fulfillmentPoIds=unique(frs.flatMap(x=>x.ids));
   const displayPoIds=openPoIds.length?openPoIds:fulfillmentPoIds;
@@ -1170,7 +1236,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    orderQtySum,receivedQtySum,pqty,fqty,difference,targetRemaining,perOrder,perOrderFulfillment,orderTargets,
    stateDist:stateDistribution(prs),
    poIds:openPoIds,
-   displayPoIds,
+   displayPoIds,missingItemIds,
    poOaIds:oaCal.pOa,
    fOaIds:oaCal.fOa,
    oaIds:unique([...oaCal.pOa,...oaCal.fOa]),
@@ -1195,8 +1261,17 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const overlap=!g.zeroDemand&&candidates.some(r=>isEffectiveOverlapRow(r)&&claims.get(r.id)>1);
   const fq=rows.some(invalidFulfillmentQty)?null:aggregate(rows,'qty');
   if(overlap)bizNotes.push(OVERLAP_NOTE);
-  const missingPoIds=matchMode==='按采购订单号'&&candidates.length?first.ids.filter(id=>!candidates.some(r=>r.ids.includes(id))):[];
+  const missingItemIds=fq>0&&!crossedOrders.has(g)?first.ids.filter(id=>knownOrders.has(id)&&!byOrderCode.has(key(id,first.code))):[];
+  const missingPoIds=matchMode==='按采购订单号'&&candidates.length?first.ids.filter(id=>!missingItemIds.includes(id)&&!candidates.some(r=>r.ids.includes(id))):[];
   if(missingPoIds.length)bizNotes.push('金蝶未查到采购订单号：'+missingPoIds.join('、'));
+  if(candidates.length&&missingItemIds.length){
+   bizNotes.push(`${missingItemIds.join('、')}中未找到物料编码${first.code}，请核实采购订单号和物料编码。`);
+   const open=candidates.filter(isOpenRow);
+   for(const id of unique(open.flatMap(p=>p.ids))){
+    const qty=orderBalance(open.filter(p=>p.ids.includes(id)));
+    bizNotes.push(`${id} 物料${first.code}剩余入库数量${qty??'待核实'}。`);
+   }
+  }
   let extraHint='',oaHits=[];
   if(!candidates.length&&matchMode==='按采购订单号'){
    if(first.ids.some(id=>(byOrderCode.get(key(id,first.code))||[]).length))bizNotes.push('同采购订单号、物料的供应商不一致，请核实双方供应商');
@@ -1265,7 +1340,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const effectiveMatchMode=planKind==='仅履约'?'仅履约':(planKind==='策备订单'?'策备订单':(planKind==='信息异常'&&matchMode==='信息异常'?'信息异常':matchMode));
   const plan=buildPerOrderPlan({planKind,matchMode:effectiveMatchMode,code:first.code,fqty:fq,pqty:pq,diff:difference,purchase:referenceOnly?candidates:quantityPrs,fulfillment:rows,issues:dataIssues,bizNotes,missingPoIds,wrongFulfillmentPoIds:g.wrongFulfillmentPoIds,crossedWith,extraHint,oaHits,poCal,oaCal});
   const hasBlankOrder=blankOpenPrs.length>0;
-  pushRecord({status,planKind,matchMode:effectiveMatchMode,prs:candidates,quantityPrs,frs:rows,pqty:pq,fqty:fq,difference,orderQtySum,receivedQtySum,targetRemaining:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction,extraBasis:hasBlankOrder?'含剩余入库空单据（不处理）':''});
+  pushRecord({status,planKind,matchMode:effectiveMatchMode,prs:candidates,quantityPrs,frs:rows,pqty:pq,fqty:fq,difference,orderQtySum,receivedQtySum,targetRemaining:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction,missingItemIds,extraBasis:hasBlankOrder?'含剩余入库空单据（不处理）':''});
  }
 
  const remaining=new Map();
@@ -1293,6 +1368,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  }
 
  reviewAlternateOrders(records);
+ reviewMissingMaterials(records,p,claims);
  // 采购单号相同也必须区分 OA。两边分别入键，防止一边缺号或两边编号冲突时串单。
  const poPlans=new Map(),plansByRecord=new Map();
  for(const r of records){
@@ -1630,7 +1706,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const rawFulfillmentLines=unique(recs.flatMap(r=>stripActionNumbers(r.fulfillmentAction).split('\n')))
    .filter(line=>!hasSplitCancelOut||!line.startsWith(NEW_PO_HINT));
   // Calibrate multi-PO summary groups by Kingdee remaining receipt qty: any PO with 0 remaining qty should be removed from fulfillment sheet.
-  const groupOrderIds=unique([...allFrs.flatMap(x=>x.ids),...recs.flatMap(r=>r.poIds)]).sort();
+  const groupOrderIds=unique(recs.filter(r=>r.displayPoIds.length).flatMap(r=>[...r.fulfillment.flatMap(x=>x.ids),...r.poIds])).sort();
   let finalFulfillmentLines=rawFulfillmentLines;
   if(allFrs.length&&!allFrs.some(invalidFulfillmentQty)&&!(pqty===0&&fqty===0)&&groupOrderIds.length>1){
    const poRemMap=new Map();
@@ -1678,7 +1754,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    orderQtySum,receivedQtySum,pqty,fqty,difference:finalDifference,targetRemaining,
    stateDist:stateDistribution(allPrs),
    poIds:unique(recs.flatMap(r=>r.poIds)),
-   displayPoIds:(()=>{const openIds=unique(recs.flatMap(r=>r.poIds));return openIds.length?openIds:unique(allFrs.flatMap(x=>x.ids));})(),
+   displayPoIds:(()=>{const openIds=unique(recs.flatMap(r=>r.poIds));return openIds.length?openIds:unique(recs.flatMap(r=>r.displayPoIds));})(),
    poCalSummary:poCalTexts.length?poCalTexts.join('｜'):poCalCategories.join('；'),
    oaIds:unique(recs.flatMap(r=>r.oaIds)),
    oaCalSummary:oaCalTexts.length?oaCalTexts.join('｜'):oaCalCategories.join('；'),
