@@ -63,6 +63,7 @@
 <li>两笔履约记录的采购订单号相互交叉，且各自能唯一匹配同一供应商的金蝶明细、双方数量分别一致时，核对结果为「一致」。只在「建议履约表动作」提示交叉行号及双方单号，金蝶无需调整。单向填错仍提示「单号有误」。</li>
 <li>履约表一格填写多个备货 OA 号时，每张金蝶采购单命中其中任一完整编号即可通过 OA 核对。同一条金蝶明细只计一次，数量和采购订单号仍单独核对。</li>
 <li>同一供应商、事业部和销售分渠道下，若多个物料的金蝶和履约 OA 号组合相同，首个物料显示完整的 OA 号差异，其他物料引用首个物料编码。各物料的核对结果及其他建议保留。</li>
+<li>汇总表的「建议金蝶更新动作」按供应商和采购订单号集中提醒一次。每条变更保留物料编码、备货 OA、采购表原行号和调整前后数量。筛选后显示在首条可见的相关记录上。「差异明细」和「金蝶订单明细」仍逐行显示。</li>
 <li>同单有其他物料需要调量时，本物料数量一致且无需处理的，金蝶更新动作留空。补填 OA 号等独立提醒仍保留。</li>
 <li>同一供应商、采购订单号和履约备货 OA 号的补填提醒，每张表只完整显示一次。其他物料引用首个物料编码，同时保留各自的数量调整建议。</li>
 <li>只有匹配到履约记录的金蝶采购单才提示补填 OA 号。提醒列出缺号的采购单和履约表的备货 OA 号。多个候选请逐单核实，履约表也缺号时先核实来源。</li>
@@ -105,5 +106,5 @@
 <div class="filter-bar"><div class="filter-bar-left"><label class="filter-toggle"><input id="filterNonZeroPo" type="checkbox"> 只要金蝶剩余入库非0且非空</label><label class="filter-toggle"><input id="filterOnlyDiff" type="checkbox"> 只看需处理（含履约数量不一致）</label><label class="filter-toggle"><input id="filterShowAdjusted" type="checkbox"> <span id="filterShowAdjustedLabel">显示已调整（0）</span></label><button id="filterReset" class="secondary" type="button">清空筛选</button></div><p id="filterSummary" class="filter-summary"></p></div>
 <div class="preview" id="preview"></div></section>
 </main>
-<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=same-order-in-transit-20261226"></script><script src="fulfillment-check-export.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-tool.js?v=multi-filters-20261226"></script>
+<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=summary-order-actions-20261226"></script><script src="fulfillment-check-export.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-tool.js?v=summary-order-actions-20261226"></script>
 </body></html>

@@ -52,7 +52,7 @@ function numberActionItems(text){
  if(!text)return '';
  let supplements=[];
  const actions=[];
- const isStop=line=>line.includes('行终止，剩余入库数量为');
+ const isStop=line=>line.includes('行终止，剩余入库数量为')||line.includes('→0（行终止）');
  for(const line of stripActionNumbers(text).split('\n')){
   if(!line.trim())continue;
   if(line.startsWith(KINGDEE_SUPPLEMENT))supplements.push(line);
@@ -620,6 +620,70 @@ function describePurchaseChange({row,received,next,remaining,oaNote},onlyPurchas
  if(next>row.orderQty)return location+`剩余入库${row.qty} → 原采购订单变更（原采购订单数量由${row.orderQty}调整到${next}${biz}）`;
  const change=next===0?(showRow?'行终止（调整后0）':'行终止'):'改为'+next;
  return location+`原采购数量${row.orderQty}${change}，剩余入库数量为${remaining}`+(onlyPurchase?`（履约无对应数量${biz}）`:biz);
+}
+// 只在汇总展示层集中同一采购单的变更。来源行是变更的唯一标识，不能按物料、OA 或金额去重。
+function summaryOrderLayout(records,plans,additions){
+ const orders=new Map(),headers=new Map();
+ for(const {poId,byCode} of plans.values())for(const item of byCode.values()){
+  if(!item.changes)continue;
+  for(const [row,change] of item.changes){
+   const id=key(row.canonical,poId);
+   if(!orders.has(id))orders.set(id,{poId,changes:new Map(),positions:new Set()});
+   const order=orders.get(id);
+   order.changes.set(row,{...change,onlyPurchase:item.onlyPurchase});
+   // 仅替换调单程序实际生成的标题，保留补 OA、核实数量等独立提示。
+   for(const r of item.recs){
+    const title=r.perOrder.get(poId)?.[0];
+    if(title?.startsWith(`【${poId}】`))headers.set(key(r.supplier,title),order);
+   }
+   for(const r of additions.get(row)||[]){
+    const title=stripActionNumbers(r.action).split('\n')[0];
+    headers.set(key(r.supplier,title),order);
+   }
+  }
+ }
+ const blocks=records.map((r,index)=>stripActionNumbers(r.action).split(/\n(?!\s*·)/).map(text=>{
+  const order=headers.get(key(r.supplier,text.split('\n')[0]));
+  if(order)order.positions.add(index);
+  return {text,order};
+ }));
+ for(const [id,order] of orders){
+  if(order.positions.size<2)continue;
+  const changes=[...order.changes.values()].sort((a,b)=>Number(b.next===0)-Number(a.next===0)||a.row.row-b.row.row);
+  // Excel 单行最高 409 磅。长单在同一格内并排列出两条，保留每条原行及变更数。
+  const compact=changes.length>22;
+  const sheet=compact&&changes.every(c=>c.row.sheet===changes[0].row.sheet)?changes[0].row.sheet:'';
+  const lines=[],byMaterial=new Map();
+  const width=text=>[...text].reduce((n,ch)=>n+(ch.codePointAt(0)>255?2:1),0);
+  for(const {row,received,next,remaining,oaNote,onlyPurchase} of changes){
+   const oa=oaNote||row.oaIds.join('＋')||'OA未填';
+   const qty=`${row.orderQty}→${next}${next===0?'（行终止）':''}`;
+   const biz=row.bizClosed==='业务关闭'?'，先取消业务关闭':'';
+   const ref=`${sheet?'':row.sheet+' '}第${row.row}行｜${row.code}｜${oa}｜`;
+   const note=compact?ref+qty+biz:ref+`采购${qty}，已入库${received}，剩余${remaining}${biz}`+(onlyPurchase?'（履约无对应数量）':'');
+   if(!byMaterial.has(row.code))byMaterial.set(row.code,[]);
+   byMaterial.get(row.code).push(note);
+   if(compact&&lines.length&&width(lines.at(-1))+width(note)<=132)lines[lines.length-1]+='  /  '+note;
+   else lines.push('  · '+note);
+  }
+  const plan=changes.every(c=>c.delta>0&&!c.oaNote)?'在原单上调增采购数量':'下推金蝶变更单';
+  const title=`【${order.poId}】整单方案：${plan}（${sheet?sheet+'，':''}${changes.length}条明细）`;
+  order.notice={id,text:[title,...lines].join('\n')};
+  order.search=code=>[title,...(byMaterial.get(code)||[])].join(' ');
+ }
+ return blocks.map((parts,i)=>parts.some(p=>p.order?.notice)?{
+  search:parts.map(p=>p.order?.notice?p.order.search(records[i].code):p.text).join(' '),
+  parts:parts.map(p=>p.order?.notice||{text:p.text})
+ }:null);
+}
+// 筛选或隐藏已调整行时，整单提示跟随第一条仍可见的相关记录，不修改全量下载结果。
+function summaryAction(parts,shown){
+ return numberActionItems(parts.filter(({id})=>{
+  if(!id)return true;
+  if(shown.has(id))return false;
+  shown.add(id);
+  return true;
+ }).map(p=>p.text).join('\n'));
 }
 // 只认同一供应商下唯一的双向互换。单向笔误、重复认领和数量差异仍走原核对规则。
 function findCrossedOrders(work,claims){
@@ -1884,6 +1948,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
 
  const summaryReminder=createOaReminderFormatter();
  for(const r of summaryRecords)r.action=summaryReminder(r);
+ const summaryLayout=summaryOrderLayout(summaryRecords,poPlans,inTransitAdditions),shownOrders=new Set();
+ summaryLayout.forEach((layout,i)=>{if(layout)summaryRecords[i].action=summaryAction(layout.parts,shownOrders);});
  const summary=summaryRecords.map(r=>[
   r.status,r.merchandiser,r.division,r.channel,r.owner,(r.oaKey?r.oaKey.split('＋'):r.oaIds).join('\n'),r.displayPoIds.join('\n'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
   r.pqty,r.fqty,r.difference,r.action,r.fulfillmentAction,r.location
@@ -1963,7 +2029,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const coveredFulfillmentIds=new Set([...settledIds,...records.flatMap(r=>r.fulfillment.map(x=>x.id))]);
  const coveredOpenPurchaseIds=new Set(records.flatMap(r=>r.purchase.filter(isOpenRow).map(x=>x.id)));
  return {
-  summary,detail,orderDetail,summarySearch,detailSearch,orderDetailSearch,records,summaryRecords,choices,
+  summary,detail,orderDetail,summarySearch,detailSearch,orderDetailSearch,records,summaryRecords,summaryLayout,choices,
   directoryWarnings:catalog.warnings,dimensionWarnings,
   purchaseRows:p,fulfillmentRows:f,
   stats:{
@@ -1997,5 +2063,5 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   canExport:true
  };
 }
-return {build,parse,supplierDirectory,poStateInfo,singleOrderReceiptStatus,calibratePoOrders,calibrateOa,orders,oaNumbers,number,norm,SUMMARY,DETAIL,ORDER_DETAIL,STATE_RULES};
+return {build,parse,supplierDirectory,poStateInfo,singleOrderReceiptStatus,calibratePoOrders,calibrateOa,orders,oaNumbers,number,norm,summaryAction,SUMMARY,DETAIL,ORDER_DETAIL,STATE_RULES};
 });

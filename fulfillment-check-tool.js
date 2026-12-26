@@ -113,7 +113,7 @@ function viewConfig(view){
  }
  const h=C.SUMMARY;
  return {
-  rows:result.summary,searchExtras:result.summarySearch||[],headers:h,
+  rows:result.summary,searchExtras:result.summarySearch||[],headers:h,layout:result.summaryLayout,
   wrap:new Set(['金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置']),
   cols:{
    status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),
@@ -156,7 +156,9 @@ function matchRow(row,cfg,skipKey='',rowKey='',rowIdx=-1){
   const pq=row[cfg.cols.pqty];
   if(typeof pq!=='number'||!Number.isFinite(pq)||pq===0)return false;
  }
- if(filters.onlyDiff&&!rowNeedsAttention(row,cfg))return false;
+ // 按本行原有内容筛选，避免整单提示中的其他物料使本行也命中搜索。
+ const layout=cfg.layout?.[rowIdx];
+ if(filters.onlyDiff&&!layout&&!rowNeedsAttention(row,cfg))return false;
  for(const {key} of FILTER_KEYS){
   if(key===skipKey)continue;
   const selected=filters[key];
@@ -167,7 +169,7 @@ function matchRow(row,cfg,skipKey='',rowKey='',rowIdx=-1){
  if(q){
   const terms=q.split(/\s+/).filter(Boolean);
   const extra=rowIdx>=0&&cfg.searchExtras?.[rowIdx]?String(cfg.searchExtras[rowIdx]):'';
-  const hay=(cfg.searchCols.map(c=>String(row[c]??'')).join(' ')+' '+extra).toLowerCase();
+  const hay=(cfg.searchCols.map(c=>layout&&c===cfg.cols.action?layout.search:String(row[c]??'')).join(' ')+' '+extra).toLowerCase();
   if(!terms.every(t=>hay.includes(t)))return false;
  }
  return true;
@@ -265,9 +267,16 @@ function table(){
  const viewAdjustedCount=rowKeys.filter(k=>adjustedKeys.has(k)).length;
  if($('filterShowAdjustedLabel'))$('filterShowAdjustedLabel').textContent=`显示已调整（${viewAdjustedCount}）`;
  syncFilterOptions(cfg,rowKeys);
- const filteredItems=[];
+ const filteredItems=[],shownOrders=new Set();
  for(let i=0;i<cfg.rows.length;i++){
-  if(matchRow(cfg.rows[i],cfg,'',rowKeys[i],i))filteredItems.push({row:cfg.rows[i],key:rowKeys[i]});
+  if(!matchRow(cfg.rows[i],cfg,'',rowKeys[i],i))continue;
+  let row=cfg.rows[i];
+  const layout=cfg.layout?.[i];
+  if(layout){
+   row=row.slice();
+   row[cfg.cols.action]=C.summaryAction(layout.parts,shownOrders);
+  }
+  filteredItems.push({row,key:rowKeys[i]});
  }
  const filtered=filteredItems.map(item=>item.row);
  const active=hasActiveFilter(cfg);
