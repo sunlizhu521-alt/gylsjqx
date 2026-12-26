@@ -202,7 +202,7 @@ function calibratePoOrders(prs,frs){
  const hint=doneOpen.length?'；剩余为0的未关闭单建议金蝶关单':(isMulti&&doneClosed.length&&inTransit.length?'；已入库完毕单号建议从履约表核销移除':'');
  return {category,text:prefix+parts.join('；')+hint,needsCheck,doneClosed,partialClosed,unknownClosed,doneTerminated,doneOpen,inTransit,blankOnly};
 }
-function calibrateOa(prs,frs){
+function calibrateOa(prs,frs,allowSharedOa=false){
  const pOa=unique(prs.flatMap(r=>r.oaIds)).sort();
  const fOa=unique(frs.flatMap(r=>r.oaIds)).sort();
  if(!prs.length||!frs.length){
@@ -213,6 +213,10 @@ function calibrateOa(prs,frs){
  if(!pOa.length&&!fOa.length)return {category:'双方均无OA号',text:'双方均无OA号',needsCheck:false,pOa,fOa};
  if(!pOa.length&&fOa.length)return {category:'金蝶缺OA号',text:`金蝶缺OA号（履约运营OA：${fOa.join('＋')}，建议金蝶补填）`,needsCheck:true,pOa,fOa};
  if(pOa.length&&!fOa.length)return {category:'履约缺OA号',text:`履约缺OA号（金蝶OA：${pOa.join('＋')}，请核对运营备货OA）`,needsCheck:true,pOa,fOa};
+ // 金蝶会把整张采购订单的多个 OA 写在每个物料上。只在每一行均包含该履约 OA 时按单号和物料归属。
+ if(allowSharedOa&&fOa.length===1&&pOa.length>1&&prs.every(p=>p.oaIds.includes(fOa[0]))){
+  return {category:'OA号一致',text:'OA号一致',needsCheck:false,pOa:fOa,fOa,sharedOa:true};
+ }
  const pSet=new Set(pOa),fSet=new Set(fOa);
  const onlyInP=pOa.filter(x=>!fSet.has(x)),onlyInF=fOa.filter(x=>!pSet.has(x));
  if(!onlyInP.length&&!onlyInF.length)return {category:'OA号一致',text:'OA号一致',needsCheck:false,pOa,fOa};
@@ -221,6 +225,7 @@ function calibrateOa(prs,frs){
  if(onlyInP.length)diffs.push(`金蝶多出[${onlyInP.join('、')}]`);
  return {category:'OA号不一致',text:`OA号不一致：${diffs.join('；')}（请校准运营备货OA）`,needsCheck:true,pOa,fOa};
 }
+const orderOas=(record,row)=>record.oaCal.sharedOa?record.poOaIds:row.oaIds;
 const STAGE_FIELDS=['已下单未备料未生产','已备料未生产','生产中产品','完工未发产品'];
 function stageWarning(sheet,name,r,fields,qty,read){
  const values=[],invalid=[];
@@ -914,6 +919,10 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   if(matchMode==='按采购订单号')candidates=unique(first.ids.flatMap(id=>{
    const lines=(byOrderCode.get(key(id,first.code))||[]).filter(x=>x.canonical===first.canonical);
    const byOa=lines.filter(x=>first.oaIds.length?x.oaIds.some(oa=>first.oaIds.includes(oa)):!x.oaIds.length);
+   if(first.oaIds.length===1){
+    const exact=byOa.filter(x=>x.oaIds.length===1);
+    if(exact.length)return exact;
+   }
    // A single mismatched/missing OA still needs the original PO for OA calibration.
    return byOa.length?byOa:lines;
   }));
@@ -1023,7 +1032,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const qtySource=openPrs.length?openPrs:candidates;
   const orderQtySum=overlap?null:sumOptional(qtySource,'orderQty');
   const receivedQtySum=overlap?null:sumOptional(qtySource,'receivedQty');
-  const poCal=calibratePoOrders(candidates,rows),oaCal=calibrateOa(candidates,rows);
+  const allowSharedOa=matchMode==='按采购订单号'&&!overlap&&!missingPoIds.length;
+  const poCal=calibratePoOrders(candidates,rows),oaCal=calibrateOa(candidates,rows,allowSharedOa);
   const dimPrs=openPrs.length?openPrs:candidates;
   const poDivs=unique(dimPrs.map(x=>x.division)).sort(),fuDivs=unique(rows.map(x=>x.division)).sort();
   const poChs=unique(dimPrs.map(x=>x.channel)).sort(),fuChs=unique(rows.map(x=>x.channel)).sort();
@@ -1105,7 +1115,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   for(const poId of r.poIds){
    const rows=r.purchase.filter(x=>isOpenRow(x)&&x.ids[0]===poId&&x.code===r.code);
    if(!rows.length)continue;
-   const oa=unique(rows.flatMap(x=>x.oaIds)).sort();
+   const oa=unique(rows.flatMap(x=>orderOas(r,x))).sort();
    const scope=key(poId,oa,r.fOaIds.length?r.fOaIds:oa);
    if(!poPlans.has(scope))poPlans.set(scope,{poId,byCode:new Map()});
    const plan=poPlans.get(scope);
@@ -1454,7 +1464,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    oaIds:unique(recs.flatMap(r=>r.oaIds)),
    oaCalSummary:oaCalTexts.length?oaCalTexts.join('｜'):oaCalCategories.join('；'),
    rawFulfillmentOrders:unique(allFrs.map(x=>x.rawOrder)),
-   searchExtra:unique([g.supplier,g.supplierName,...allPrs.map(x=>x.rawSupplier),...allPrs.map(x=>x.supplier),...allFrs.map(x=>x.rawSupplier),...allFrs.map(x=>x.supplier),...allPrs.flatMap(x=>x.ids),...allFrs.flatMap(x=>x.ids),...allPrs.flatMap(x=>x.oaIds),...allFrs.flatMap(x=>x.oaIds)]).join(' '),
+   searchExtra:unique([g.supplier,g.supplierName,...allPrs.map(x=>x.rawSupplier),...allPrs.map(x=>x.supplier),...allFrs.map(x=>x.rawSupplier),...allFrs.map(x=>x.supplier),...allPrs.flatMap(x=>x.ids),...allFrs.flatMap(x=>x.ids),...recs.flatMap(r=>r.oaIds)]).join(' '),
    action,fulfillmentAction,location:locationText
   };
  }).filter(r=>!hideUnassignedZero(r)).sort((a,b)=>{
@@ -1477,7 +1487,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    r.status,r.matchMode,r.merchandiser,r.division,r.channel,r.owner,r.poOaIds.join('\n'),r.fOaIds.join('\n'),r.displayPoIds.join('\n'),r.supplierName,
    unique(r.fulfillment.map(x=>directory?display(x.canonical,suppliers.get(x.canonical)||x.rawSupplier):x.rawSupplier)).join('、'),
    r.productLine,r.series,r.code,r.sku,r.name,
-   r.purchase.map(x=>`${x.rawOrder}${x.oaIds.length?'['+x.oaIds.join('+')+']':''}（${x.receiptStatus}｜${x.stateLabel}｜采购:${x.orderQty??'-'}｜入库:${x.receivedQty??'-'}｜剩余:${x.qty??'空'}；${x.sheet} 第${x.row}行）`).join('\n'),
+   r.purchase.map(x=>`${x.rawOrder}${x.oaIds.length?'['+orderOas(r,x).join('+')+']':''}（${x.receiptStatus}｜${x.stateLabel}｜采购:${x.orderQty??'-'}｜入库:${x.receivedQty??'-'}｜剩余:${x.qty??'空'}；${x.sheet} 第${x.row}行）`).join('\n'),
    r.pqty,r.fqty,r.difference,
    formatLocations([],visiblePrs),
    formatLocations(r.fulfillment,[]),
@@ -1502,7 +1512,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const rowFulfillmentAction=numberActionItems(unique(rowFulfillmentLines).join('\n'));
    orderDetail.push([
     r.status,r.matchMode,r.merchandiser,x.rawOrder,x.receiptStatus,
-    x.oaIds.join('\n')||x.rawOa,r.fOaIds.join('\n'),
+    orderOas(r,x).join('\n')||x.rawOa,r.fOaIds.join('\n'),
     x.closed,x.bizClosed,x.bizTerminated,x.stateLabel,
     x.division,x.channel,formatOwners([x.owner]),r.supplierName,
     x.productLine,x.series,x.code,x.sku,x.name,

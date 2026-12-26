@@ -670,6 +670,60 @@ test('多采购订单号合并在一个单元格：逐单校准已入库完毕�
  assert.equal(r.orderDetail.find(x=>x[poCol]==='CGDD3')[receiptCol],'在途未完（剩20）');
 });
 
+test('CGDD012719 同格两个 OA 按物料和履约 OA 分开核对，仍提示四项差额',()=>{
+ const id='CGDD012719',a='MDST-WCBH20260514002',b='MDST-WCBH20260514003';
+ const order=(code,q,received=0)=>po(id,q,'易乐有限公司',code,'未关闭','正常','国内事业部','甲',q+received,received,b+'+'+a);
+ const demand=(code,q,oa)=>fu(id,q,'易乐',code,'国内事业部','国内事业部','甲',0,oa);
+ const r=C.build({
+  purchase:source([order('1010010169',10,10),order('1010010169',30),order('1010010225',30)],'po'),
+  fulfillment:withStages([demand('1010010169',40,b),demand('1010010225',30,a)],[[0,17,0,8],[0,30,0,0]])
+ });
+ assert.equal(r.stats.oaCalibrationCount,0);
+ assert.equal(r.summary.length,2);
+ for(const row of r.summary){
+  assert.equal(row[0],'一致');
+  assert.equal(row[5],row[10]==='1010010169'?b:a);
+  assert.equal(row[13],row[14]);
+ }
+ assert.equal(r.detail.length,1);
+ assert.deepEqual(r.detail[0].slice(6,9),[b,b,id]);
+ assert.deepEqual(r.detail[0].slice(17,20),[40,40,0]);
+ assert.match(r.detail[0][24],/^1\. 履约数量不一致.*四项合计 25，差额 15/);
+ assert.equal(r.orderDetail.length,3);
+ for(const row of r.orderDetail)assert.equal(row[5],row[6]);
+ assert.doesNotMatch(JSON.stringify([r.summary,r.detail,r.orderDetail]),/校准OA号|OA校准|OA号不一致/);
+ for(const row of r.purchaseRows)assert.deepEqual(row.oaIds,[a,b]);
+});
+
+test('同物料优先单独标注的 OA，另一个采购单或另一 OA 的数量不混入',()=>{
+ const pair=oaA+'+'+oaB;
+ const other=po('CGDD2',9,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',9,0,oaA);
+ const r=build([purchaseLine(15,pair),purchaseLine(40,oaA),other],[fulfillmentLine(40,oaA),fulfillmentLine(15,oaB),fulfillmentLine(9,oaA,'CGDD2')]);
+ assert.equal(r.records.length,3);
+ for(const rec of r.records){
+  assert.equal(rec.status,'一致');
+  assert.equal(rec.purchase.length,1);
+  assert.deepEqual(rec.poOaIds,rec.fOaIds);
+  assert.equal(rec.pqty,rec.fqty);
+ }
+ assert.equal(r.detail.length,0);
+});
+
+test('同格多 OA 未命中、缺号或两个履约 OA 争用同一行时，不推断归属',()=>{
+ const pair=oaA+'+'+oaB;
+ const unmatched=build([purchaseLine(40,pair)],[fulfillmentLine(40,'MDST-WCBH20260514099')]);
+ assert.equal(unmatched.records[0].oaCal.category,'OA号不一致');
+ assert.match(unmatched.records[0].fulfillmentAction,/校准OA号/);
+ const absent=build([purchaseLine(40,pair)],[fulfillmentLine(40,'')]);
+ assert.equal(absent.records[0].oaCal.category,'履约缺OA号');
+ const overlap=build([purchaseLine(40,pair)],[fulfillmentLine(15,oaA),fulfillmentLine(25,oaB)]);
+ assert.equal(overlap.records.length,2);
+ for(const rec of overlap.records){
+  assert.equal(rec.planKind,'重叠');
+  assert.equal(rec.pqty,null);
+ }
+});
+
 test('OA号校准：精准识别OA号一致、金蝶缺OA号、履约缺OA号与OA号不一致',()=>{
  const r=build(
   [po('CGDD1',5,'甲有限公司','001','未关闭','正常','国内事业部','甲',10,5,'MDST-WCBH20260101001'),
