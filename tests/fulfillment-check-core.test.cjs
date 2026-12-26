@@ -682,6 +682,100 @@ test('同单同物料不同OA逐笔比对，差异相抵也必须显示两个差
  assert.equal(same.summary.length,2);
 });
 
+test('同单多行按采购来源给出变更，两个同单物料不共用合计数量，订单明细只提示本行',()=>{
+ const line=(code,q,received,left)=>po('CGDD014269',left,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',q,received);
+ const p=[line('2809010022',95,57,38),line('2809010023',95,57,38),line('2809010022',10,'',10),line('2809010023',10,0,10)];
+ const out=build(p,[]);
+ assert.doesNotMatch(actions(out),/原采购数量105|合并调整/);
+ for(const rows of [out.summary,out.detail]){
+  for(const [i,code] of ['2809010022','2809010023'].entries()){
+   const note=rows.find(r=>r.includes(code)).at(-3);
+   assert.match(note,new RegExp('Sheet1 第'+(i+2)+'行.*累计入库57.*原采购数量95改为57'));
+   assert.match(note,new RegExp('Sheet1 第'+(i+4)+'行.*原采购数量10行终止'));
+  }
+ }
+ for(const r of out.orderDetail){
+  const row=r.at(-1).match(/采购订单表｜Sheet1｜第(\d+)行/)[1];
+  assert.deepEqual(r.at(-3).match(/Sheet1 第\d+行/g),['Sheet1 第'+row+'行']);
+  assert.match(r.at(-3),r[20]===95?/95改为57/:/10行终止/);
+ }
+});
+
+test('重复采购行下限不明或采购、入库与剩余冲突时仅提示核实，不给出不安全的变更及删单建议',()=>{
+ for(const [order,received,rem] of [[100,85,30],[100,101,5],[10,-1,11],[10,'不详',10],[10,'',5],['',3,2]]){
+  const bad=po('CGDD1',rem,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',order,received);
+  for(const lines of [[bad],[bad,purchaseLine(10)]]){
+   const out=build([...lines,po('CGDD2',4,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',4,0)],[fulfillmentLine(4,oaA,'CGDD1+CGDD2')]);
+   for(const rows of [out.summary,out.detail,out.orderDetail]){
+    const advice=rows.filter(r=>r.join(' ').includes('CGDD1')).map(r=>r.slice(-3,-1).join(' ')).join('\n');
+    assert.match(advice,/Sheet1 第2行.*核实/);
+    assert.doesNotMatch(advice,/行终止|原采购数量.*改为|删除采购订单号：CGDD1/);
+   }
+  }
+ }
+});
+
+test('CGDD012004 同物料逐行调减，累计入库为下限，调增落在末条在途行，已入完行不承接',()=>{
+ const id='CGDD012004',code='1007010526';
+ const poRow=(q,received)=>po(id,q,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',100,received);
+ const data=[poRow(50,50),poRow(70,30),poRow('',100)];
+ const change=qty=>build(data,[fu(id,qty,'甲',code)]);
+ const cut=change(10);
+ for(const r of [cut.summary[0],cut.detail[0]]){
+  assert.match(r.at(-3),/Sheet1 第2行.*累计入库50.*100改为60，剩余入库数量为10/);
+  assert.match(r.at(-3),/Sheet1 第3行.*累计入库30.*100改为30，剩余入库数量为0/);
+  assert.doesNotMatch(r.at(-3),/原采购数量200|第4行|行终止/);
+  assert.doesNotMatch(r.at(-2),/删除/);
+ }
+ assert.deepEqual(cut.orderDetail.map(r=>r[25]),[-40,-70,null]);
+ assert.doesNotMatch(cut.orderDetail[0][26],/第3行/);
+ assert.doesNotMatch(cut.orderDetail[1][26],/第2行/);
+ const add=change(135);
+ assert.match(add.summary[0][16],/Sheet1 第3行.*由100调整到115/);
+ assert.deepEqual(add.orderDetail.map(r=>r[25]),[null,15,null]);
+ assert.equal(add.orderDetail[0][26],'');
+ assert.equal(add.orderDetail[2][26],'');
+ for(const qty of [0,1,49,50,51,70,100,119,121,240]){
+  const res=change(qty);
+  let target=0;
+  for(const r of res.orderDetail){
+   const next=r[20]+(r[25]??0);
+   assert.ok(next>=r[21]);
+   target+=next-r[21];
+  }
+  assert.equal(target,qty);
+ }
+});
+
+test('调减优先未入库行，同类从后向前，调增仍取最后一条在途行',()=>{
+ const unreceived=purchaseLine(20);
+ unreceived[7]='';
+ const rows=[purchaseLine(10),purchaseLine(30,oaA,20),unreceived,purchaseLine(40,oaA,15)];
+ const adjust=qty=>build(rows,[fulfillmentLine(qty)]).orderDetail.map(r=>r[25]);
+ assert.deepEqual(adjust(85),[null,null,-15,null]);
+ assert.deepEqual(adjust(65),[-10,null,-20,-5]);
+ assert.deepEqual(adjust(5),[-10,-25,-20,-40]);
+ assert.deepEqual(adjust(110),[null,null,null,10]);
+});
+
+test('多张采购单关联同一履约需求时，逐行差额不重复计入其他订单',()=>{
+ const rows=[purchaseLine(20),purchaseLine(30,oaA,10),po('CGDD2',40,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',45,5)];
+ const adjust=qty=>build(rows,[fulfillmentLine(qty,oaA,'CGDD1+CGDD2')]).orderDetail.map(r=>r[25]);
+ assert.deepEqual(adjust(70),[-20,null,null]);
+ assert.deepEqual(adjust(35),[-20,-30,-5]);
+ assert.deepEqual(adjust(100),[null,null,10]);
+});
+
+test('累计入库公式错误不能当成未入库，单据数量不能跨 OA 调减',()=>{
+ const purchase=source([purchaseLine(10),purchaseLine(20),purchaseLine(7,oaB,5)],'po');
+ purchase.book.Sheets.Sheet1.H2={t:'e',v:23,w:'#REF!'};
+ const out=build([], [fulfillmentLine(0),fulfillmentLine(2,oaB)],{purchase});
+ const issue=out.summary.find(r=>r[5]===oaA),ok=out.summary.find(r=>r[5]===oaB);
+ assert.match(issue[16],/第2行.*核实/);
+ assert.doesNotMatch(issue[16],/行终止|改为/);
+ assert.match(ok[16],/原采购数量12改为7/);
+});
+
 test('同单同物料按各自 OA 的已入库量及履约数量调整，不受换行顺序和匹配方式影响',()=>{
  for(const id of ['','CGDD1'])for(const received of [0,2]){
   const p=[purchaseLine(3,oaA,received),purchaseLine(7,oaB)];
@@ -2004,7 +2098,7 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
   assert.equal(r742.action,[
    '1. 【CGDD010866】整单方案：下推金蝶变更单',
    '   · 1007010750（同单）：原采购数量10行终止，剩余入库数量为0（履约无对应数量）',
-   '   · 1007010742（本行）：原采购数量50改为20，剩余入库数量为20'
+   '   · 1007010742（本行）：Sheet1 第2行（累计入库0）：原采购数量50改为20，剩余入库数量为20'
   ].join('\n'));
   const r751=termRes.summaryRecords.find(r=>r.code==='1007010751');
   assert.equal(r751.action,[
