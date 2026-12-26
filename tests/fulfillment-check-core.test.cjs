@@ -235,10 +235,13 @@ test('双方数量一致或双零时不提示生产进度差额，单号交叉�
  for(const q of [0,5]){
   const f=[fu('CGDD1',q,'甲','001','国内事业部','国内事业部','运营甲',88)];
   const r=build([purchaseLine(q)],f,{fulfillment:withStages(f,[[1,2,3,4]])});
-  assert.equal(r.stats.matched,1);
+  assert.equal(r.stats.matched,q===0?0:1);
   assert.equal(actions(r).trim(),'');
   assert.equal(r.detail.length,0);
-  for(const rows of [r.summary,r.orderDetail])assert.equal(rows[0].at(-2),'');
+  for(const rows of [r.summary,r.orderDetail]){
+   if(q===0)assert.deepEqual(rows,[]);
+   else assert.equal(rows[0].at(-2),'');
+  }
  }
  const p=[purchaseLine(5),po('CGDD2',7,'甲有限公司','002')];
  const f=[fu('CGDD2',5),fu('CGDD1',7,'甲','002')];
@@ -459,7 +462,7 @@ test('已关闭行不能把仍未关闭的空剩余订单变成补单',()=>{
  }
 });
 
-test('三张核对结果只隐藏跟单员空白且两侧数量均为零的行，保留原表和核对覆盖数',()=>{
+test('三张核对结果不论跟单员是否空白都隐藏双零行，保留原表和核对覆盖数',()=>{
  const purchase=source([
   po('CGDD1','','甲','001'),po('CGDD2',0,'甲','002'),po('CGDD3',0,'甲','003'),
   po('CGDD4',4,'甲','004'),po('CGDD5',0,'甲','005'),po('CGDD6','异常','甲','006')
@@ -472,15 +475,15 @@ test('三张核对结果只隐藏跟单员空白且两侧数量均为零的行�
  assert.equal(r.stats.coveredFulfillmentRows,2);
  for(const [field,headers] of [['summary',C.SUMMARY],['detail',C.DETAIL],['orderDetail',C.ORDER_DETAIL]]){
   const rows=r[field],codes=rows.map(row=>row[headers.indexOf('物料编码')]);
-  // 002 是 0 与缺失，003 是有跟单员的双零（正常一致不进差异明细），004、005 为单边正数。
-  assert.deepEqual(codes.sort(),field==='detail'?['002','004','005','006']:['002','003','004','005','006'],field);
+  // 002 是 0 与缺失，003 是有跟单员的双零，004、005 为单边正数。
+  assert.deepEqual(codes.sort(),['002','004','005','006'],field);
   assert.equal(r[field+'Search'].length,rows.length);
  }
  assert.equal(r.stats.summaryGroups,r.summary.length);
  assert.equal(r.stats.orderDetailCount,r.orderDetail.length);
- assert.equal(r.stats.totalGroups,5);
+ assert.equal(r.stats.totalGroups,4);
  assert.equal(r.stats.matchCounts['仅采购'],3);
- assert.equal(r.stats.matched,1);
+ assert.equal(r.stats.matched,0);
  assert.equal(r.stats.errorCount,1);
  assert.equal(r.stats.blankQtyCount,1);
 });
@@ -495,11 +498,27 @@ test('仅有无跟单员双零行时仍允许导出原表，三个结果和相�
  }
 });
 
-test('单号唯一不能掩盖供应商名称冲突，页面与差异明细均提示双方名称',()=>{
+test('空白剩余不当成零，多订单中只有双零的明细结案，保留同组未结数量',()=>{
+ const blank=build([po('CGDD1','')],[fu('CGDD1',0)]);
+ assert.deepEqual(blank.summary[0].slice(13,15),[null,0]);
+ assert.equal(blank.orderDetail[0][22],null);
+ const multi=build([po('CGDD1',0),po('CGDD2',5)],[fu('CGDD1+CGDD2',0)]);
+ assert.deepEqual(multi.summary[0].slice(13,16),[5,0,-5]);
+ assert.deepEqual(multi.orderDetail.map(row=>row[3]),['CGDD2']);
+ assert.equal(multi.stats.orderDetailCount,1);
+ assert.equal(multi.stats.coveredOpenPurchaseRows,2);
+});
+
+test('单号唯一时仍提示供应商名称冲突，双零行直接结案',()=>{
  const a='北京甲方医疗有限公司',b='广州乙方电子有限公司';
  for(const directory of [null,makeBook(['供应商名称','供应商简称'],[[a,'北京甲方'],[b,'广州乙方']])]){
   for(const q of [0,5]){
    const r=build([po('CGDD1',q,a)],[fu('CGDD1',q,b)],{directory});
+   if(q===0){
+    assert.equal(r.stats.totalGroups,0);
+    for(const rows of [r.summary,r.detail,r.orderDetail])assert.deepEqual(rows,[]);
+    continue;
+   }
    assert.equal(r.detail.length,1);
    for(const note of [r.summary[0][C.SUMMARY.indexOf('建议金蝶更新动作')],r.detail[0][C.DETAIL.indexOf('调整金蝶建议')],r.orderDetail[0][C.ORDER_DETAIL.indexOf('调整金蝶建议')]]){
     assert.match(note,/供应商名称差异/);assert.ok(note.includes(a)&&note.includes(b));
@@ -1524,7 +1543,7 @@ test('金蝶「业务终止」状态：只要业务终止=业务终止，未交�
   [
    // 1) 未关闭 + 正常 + 业务终止，履约无记录 => 有效剩余=0，视同已完结，不进「仅采购」也不进 orderDetail
    ['CGDDT1','MDST-OAT1','国内事业部','甲','甲有限公司','MT01',50,10,40,'未关闭','正常','业务终止'],
-   // 2) 未关闭 + 业务关闭 + 业务终止，履约也为0 => 双零免调「一致」
+   // 2) 未关闭 + 业务关闭 + 业务终止，履约也为0 => 双零结案
    ['CGDDT2','MDST-OAT2','国内事业部','甲','甲有限公司','MT02',30,10,20,'未关闭','业务关闭','业务终止'],
    // 3) 多单合并：CGDDT3(未关闭+正常+业务终止) + CGDDT4(未关闭+正常+正常, 剩15)，履约=15 => 一致且建议履约删掉已终止单 CGDDT3
    ['CGDDT3','MDST-OAT3','国内事业部','甲','甲有限公司','MT03',20,0,20,'未关闭','正常','业务终止'],
@@ -1544,7 +1563,8 @@ test('金蝶「业务终止」状态：只要业务终止=业务终止，未交�
  ],'f');
  const res=C.build({purchase:pBook,fulfillment:fBook});
  assert.equal(res.summaryRecords.find(r=>r.code==='MT01'),undefined,'已业务终止且履约无记录的单据不作为仅采购差异出现');
- const r2=res.summaryRecords.find(r=>r.code==='MT02');
+ assert.equal(res.summaryRecords.find(r=>r.code==='MT02'),undefined);
+ const r2=res.records.find(r=>r.code==='MT02');
  assert.equal(r2.status,'一致');assert.equal(r2.pqty,0);assert.equal(r2.fqty,0);assert.equal(r2.difference,0);assert.equal(r2.action,'');
  const r3=res.summaryRecords.find(r=>r.code==='MT03');
  assert.equal(r3.status,'一致');assert.equal(r3.pqty,15);assert.equal(r3.fqty,15);assert.equal(r3.difference,0);
@@ -1573,7 +1593,7 @@ test('履约未交付数量为空或 0 且金蝶剩余入库有数量时，跟�
   [
    po('CGDDK1',25,'甲有限公司','MK01','未关闭','正常','国内事业部','甲',25,0,'MDST-OAK1'), // 仅金蝶有(履约无记录)
    po('CGDDK2',15,'甲有限公司','MK02','未关闭','正常','国内事业部','甲',20,5,'MDST-OAK2'), // 履约未交付=0，金蝶剩15
-   po('CGDDK3',0,'甲有限公司','MK03','未关闭','正常','国内事业部','甲',10,10,'MDST-OAK3'), // 双零免调：金蝶剩0，保留原跟单员
+   po('CGDDK3',0,'甲有限公司','MK03','未关闭','正常','国内事业部','甲',10,10,'MDST-OAK3'), // 有跟单员的双零记录也结案
    po('CGDDK4',12,'甲有限公司','MK04','未关闭','正常','国内事业部','甲',20,8,'MDST-OAK4')  // 履约有数量10，保留原跟单员
   ],
   [
@@ -1585,7 +1605,8 @@ test('履约未交付数量为空或 0 且金蝶剩余入库有数量时，跟�
  const byCode=code=>res.summaryRecords.find(r=>r.code===code);
  assert.equal(byCode('MK01').merchandiser,'仅金蝶有');
  assert.equal(byCode('MK02').merchandiser,'仅金蝶有');
- assert.equal(byCode('MK03').merchandiser,'徐英');
+ assert.equal(byCode('MK03'),undefined);
+ assert.equal(res.records.find(r=>r.code==='MK03').merchandiser,'徐英');
  assert.equal(byCode('MK04').merchandiser,'徐英');
  const odMerch=code=>res.orderDetail.find(row=>row[C.ORDER_DETAIL.indexOf('物料编码')]===code)[C.ORDER_DETAIL.indexOf('跟单员')];
  assert.equal(odMerch('MK01'),'仅金蝶有');

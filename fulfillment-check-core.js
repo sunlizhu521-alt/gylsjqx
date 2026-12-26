@@ -42,7 +42,7 @@ const formatMerchandiser=(frs,fqty,pqty)=>{
  return unique(frs.map(x=>x.sheet)).join('、');
 };
 // 各视图按最终展示的两个数量判断。缺值不等于 0，原始记录仍参与匹配和整单计算。
-const hideUnassignedZero=(r,pqty=r.pqty)=>!r.merchandiser.trim()&&pqty===0&&r.fqty===0;
+const isSettledZero=(r,pqty=r.pqty)=>pqty===0&&r.fqty===0;
 function stripActionNumbers(text){
  if(!text)return '';
  return String(text).split('\n').map(line=>line.replace(/^\d+\.\s+/,'')).join('\n');
@@ -1499,7 +1499,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    searchExtra:unique([g.supplier,g.supplierName,...allPrs.map(x=>x.rawSupplier),...allPrs.map(x=>x.supplier),...allFrs.map(x=>x.rawSupplier),...allFrs.map(x=>x.supplier),...allPrs.flatMap(x=>x.ids),...allFrs.flatMap(x=>x.ids),...recs.flatMap(r=>r.oaIds)]).join(' '),
    action,fulfillmentAction,location:locationText
   };
- }).filter(r=>!hideUnassignedZero(r)).sort((a,b)=>{
+ }).filter(r=>!isSettledZero(r)).sort((a,b)=>{
   const s=(STATUS_ORDER[a.status]??9)-(STATUS_ORDER[b.status]??9);
   if(s!==0)return s;
   return (a.division.localeCompare(b.division,'zh-CN')||a.channel.localeCompare(b.channel,'zh-CN')||a.oaKey.localeCompare(b.oaKey)||a.supplierName.localeCompare(b.supplierName,'zh-CN')||a.code.localeCompare(b.code));
@@ -1511,7 +1511,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  ]);
  const summarySearch=summaryRecords.map(r=>r.searchExtra||'');
  // Include non-consistent items AND consistent items that require PO receipt status, OA, or dimension calibration.
- const visibleRecords=records.filter(r=>!hideUnassignedZero(r));
+ const visibleRecords=records.filter(r=>!isSettledZero(r));
  const detailRecords=visibleRecords.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction));
  const detail=detailRecords.map(r=>{
   const visiblePrs=r.purchase.filter(x=>!isClosedRow(x)||x.issues?.length);
@@ -1529,10 +1529,10 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  });
  const detailSearch=detailRecords.map(r=>unique([r.supplier,r.supplierName,...r.purchase.map(x=>x.rawSupplier),...r.fulfillment.map(x=>x.rawSupplier),...r.purchase.flatMap(x=>x.ids),...r.fulfillment.flatMap(x=>x.ids)]).join(' '));
  const orderDetail=[],orderDetailSearch=[];
- for(const r of records){
+ for(const r of visibleRecords){
   for(const x of r.purchase){
-   // Closed or business-terminated Kingdee POs are not shown as adjustable Kingdee order detail rows.
-   if(isClosedRow(x)||hideUnassignedZero(r,x.effectiveQty))continue;
+   // 多单逐行看原始剩余数量，避免把参与计算时折为 0 的空白当成已结案。
+   if(isClosedRow(x)||isSettledZero(r,x.qty))continue;
    const poId=x.ids[0]||x.rawOrder||'无单号';
    const hasExplicitOwn=Boolean(r.perOrder?.has(poId));
    const ownLines=r.perOrder?.get(poId)||[];
