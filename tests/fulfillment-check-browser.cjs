@@ -130,14 +130,40 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   await frame.locator('#filterReset').click();
   await frame.locator('#view').selectOption('summary');
 
-  // Filter by merchandiser (sheet name), OA calibration, PO receipt status calibration, match mode, OA keyword
-  await frame.locator('#filterMerchandiser').selectOption('邢芳芳');
+  // 同一字段取并集，跨字段取交集，切换视图保留共同筛选条件。
+  const option=(id,value)=>frame.locator(`#${id}Options input[type="checkbox"][value="${value}"]`);
+  const selectValues=async(id,...values)=>{
+   await frame.locator('#'+id+'Summary').click();
+   for(const value of values)await option(id,value).check();
+   await page.keyboard.press('Escape');
+   assert.equal(await frame.locator('#'+id).getAttribute('open'),null);
+  };
+  await frame.locator('#filterMerchandiserSummary').click();
+  await option('filterMerchandiser','邢芳芳').check();
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
   assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
+  assert.equal(await option('filterSupplier','乙简称一').count(),0);
+  await option('filterMerchandiser','徐英').check();
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 3 \/ 3 条/);
+  assert.equal(await option('filterSupplier','乙简称一').count(),1);
+  await page.keyboard.press('Escape');
+  await selectValues('filterSupplier','甲简称一');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条/);
+  assert.doesNotMatch(await frame.locator('#preview').innerText(),/乙简称一/);
   await frame.locator('#view').selectOption('orderDetail');
+  assert.equal(await frame.locator('#filterMerchandiserOptions input:checked').count(),2);
+  assert(await option('filterSupplier','甲简称一').isChecked());
+  await frame.locator('#filterMerchandiserSummary').click();
+  await option('filterMerchandiser','徐英').uncheck();
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 2 条金蝶订单/);
   assert.match(await frame.locator('#preview').innerText(),/邢芳芳/);
+  await frame.locator('#filterMerchandiserAll').click();
+  assert.equal(await frame.locator('#filterMerchandiserOptions input:checked').count(),0);
+  assert(await option('filterSupplier','甲简称一').isChecked());
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 2 条金蝶订单/);
+  await frame.locator('#filterQuery').click();
   await frame.locator('#filterReset').click();
+  assert.equal(await frame.locator('#filterPanel details input:checked').count(),0);
   await frame.locator('#view').selectOption('summary');
 
   await frame.locator('#filterOnlyDiff').check();
@@ -146,7 +172,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
 
   await frame.locator('#view').selectOption('detail');
   assert(await frame.locator('#filterMatchModeWrap').isVisible());
-  await frame.locator('#filterMatchMode').selectOption('按OA备货号');
+  await selectValues('filterMatchMode','按OA备货号');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
   assert.match(await frame.locator('#preview').innerText(),/1\. 【CGDD4】整单方案：无需关闭，在原单CGDD4添加对应物料差异数量/);
   assert.match(await frame.locator('#preview').innerText(),/· 002（本行）：剩余入库10 → 原采购订单变更（原采购订单数量由20调整到22）/);
@@ -155,8 +181,10 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   await frame.locator('#view').selectOption('orderDetail');
   assert(await frame.locator('#filterOwnerWrap').isVisible());
   assert(await frame.locator('#filterStateWrap').isVisible());
-  await frame.locator('#filterState').selectOption('未关闭+业务关闭');
+  await selectValues('filterState','未关闭+业务关闭');
   assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(5)').allInnerTexts(),['CGDD2']);
+  await selectValues('filterState','未关闭+正常');
+  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(5)').allInnerTexts(),['CGDD4','CGDD2']);
   await frame.locator('#filterReset').click();
   await frame.locator('#filterQuery').fill('MDST-WCBH20260101004');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 2 条金蝶订单/);

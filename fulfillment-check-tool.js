@@ -16,8 +16,8 @@ const refs=Object.fromEntries(Object.keys(refMeta).map(k=>[k,{file:null,data:nul
 const failures={},versionKey='fulfillment-check-export-versions',adjustedStorageKey='fulfillment-check-adjusted-rows',memoryVersions={};
 const EMPTY_TOKEN='__EMPTY__';
 const FILTER_KEYS=[
- {key:'status',id:'filterStatus',label:'全部核对结果'},
- {key:'merchandiser',id:'filterMerchandiser',label:'全部跟单员'},
+ {key:'status',id:'filterStatus',label:'全部核对结果',title:'核对结果（可多选）'},
+ {key:'merchandiser',id:'filterMerchandiser',label:'全部跟单员',title:'跟单员（履约Sheet）'},
  {key:'matchMode',id:'filterMatchMode',label:'全部匹配基准',wrap:'filterMatchModeWrap'},
  {key:'poCal',id:'filterPoCal',label:'全部单据入库状态',wrap:'filterPoCalWrap'},
  {key:'division',id:'filterDivision',label:'全部事业部'},
@@ -161,8 +161,7 @@ function matchRow(row,cfg,skipKey='',rowKey='',rowIdx=-1){
   if(key===skipKey)continue;
   const selected=filters[key];
   if(!selected.length||cfg.cols[key]===undefined)continue;
-  const vals=rowValuesForKey(row,cfg,key);
-  if(key==='status'?!selected.includes(vals[0]):!vals.includes(selected))return false;
+  if(!rowValuesForKey(row,cfg,key).some(value=>selected.includes(value)))return false;
  }
  const q=filters.query.trim().toLowerCase();
  if(q){
@@ -173,11 +172,13 @@ function matchRow(row,cfg,skipKey='',rowKey='',rowIdx=-1){
  }
  return true;
 }
-function syncStatusOptions(items){
- const options=$('filterStatusOptions'),summary=$('filterStatusSummary'),selected=filters.status;
- summary.textContent=selected.length>1?`已选 ${selected.length} 项`:selected[0]||'全部核对结果';
- summary.title=selected.join('、')||'全部核对结果';
- $('filterStatusAll').setAttribute('aria-pressed',String(!selected.length));
+const filterText=value=>value===EMPTY_TOKEN?'（空白）':value;
+function syncMenuOptions(id,items,values,allLabel){
+ const options=$(id+'Options'),summary=$(id+'Summary'),selected=values.map(filterText);
+ summary.firstElementChild.textContent=selected.length>1?`已选 ${selected.length} 项`:selected[0]||allLabel;
+ summary.title=selected.join('、')||allLabel;
+ summary.classList.toggle('selected',!!selected.length);
+ $(id+'All').setAttribute('aria-pressed',String(!selected.length));
  // 复用勾选框，连续多选时保留焦点和菜单滚动位置。
  while(options.children.length>items.length)options.lastElementChild.remove();
  items.forEach(([value,count],index)=>{
@@ -191,19 +192,18 @@ function syncStatusOptions(items){
   }
   const input=label.firstElementChild;
   input.value=value;
-  input.checked=selected.includes(value);
-  input.nextSibling.textContent=value===EMPTY_TOKEN?'（空白）':value;
+  input.checked=values.includes(value);
+  input.nextSibling.textContent=filterText(value);
   label.lastElementChild.textContent=count;
  });
 }
 function syncFilterOptions(cfg,rowKeys){
  const statusOrder={'信息异常':0,'数量差异':1,'单号有误':2,'OA号不一致':3,'委外订单':4,'策备订单':5,'一致':6};
  const modeOrder={'按采购订单号':0,'按OA备货号':1,'按核心维度':2,'仅采购':3,'仅履约':4,'策备订单':5,'信息异常':6};
- const oaOrder={'OA号不一致':0,'金蝶缺OA号':1,'履约缺OA号':2,'仅履约有OA号':3,'仅金蝶有OA号':4,'双方均无OA号':5,'OA号一致':6};
  for(const {key,id,label,wrap} of FILTER_KEYS){
-  const select=$(id),available=cfg.cols[key]!==undefined;
+  const available=cfg.cols[key]!==undefined;
   if(wrap)$(wrap).hidden=!available;
-  if(!available){select.replaceChildren(new Option(label,''));select.value='';continue;}
+  if(!available){$(id).open=false;$(id+'Options').replaceChildren();continue;}
   const counts=new Map();
   for(let i=0;i<cfg.rows.length;i++){
    const row=cfg.rows[i];
@@ -211,21 +211,14 @@ function syncFilterOptions(cfg,rowKeys){
    for(const v of new Set(rowValuesForKey(row,cfg,key)))counts.set(v,(counts.get(v)||0)+1);
   }
   const current=filters[key];
-  for(const v of key==='status'?current:[current])if(v&&!counts.has(v))counts.set(v,0);
+  for(const v of current)if(!counts.has(v))counts.set(v,0);
   const items=[...counts.entries()].sort((a,b)=>{
    if(a[0]===EMPTY_TOKEN)return 1;if(b[0]===EMPTY_TOKEN)return -1;
    if(key==='status')return (statusOrder[a[0]]??9)-(statusOrder[b[0]]??9);
    if(key==='matchMode')return (modeOrder[a[0]]??9)-(modeOrder[b[0]]??9);
-   if(key==='oaCal')return (oaOrder[a[0]]??9)-(oaOrder[b[0]]??9);
    return a[0].localeCompare(b[0],'zh-CN');
   });
-  if(key==='status'){syncStatusOptions(items);continue;}
-  select.replaceChildren(new Option(`${label}（${items.length}）`,''));
-  for(const [val,count] of items){
-   const text=val===EMPTY_TOKEN?'（空白）':val;
-   select.append(new Option(`${text} (${count})`,val));
-  }
-  select.value=current;
+  syncMenuOptions(id,items,current,label);
  }
  $('filterQuery').value=filters.query;
  $('filterOnlyDiff').checked=filters.onlyDiff;
@@ -233,11 +226,11 @@ function syncFilterOptions(cfg,rowKeys){
  if($('filterShowAdjusted'))$('filterShowAdjusted').checked=filters.showAdjusted;
 }
 function emptyFilters(){
- return {status:[],merchandiser:'',matchMode:'',poCal:'',division:'',channel:'',supplier:'',productLine:'',series:'',state:'',owner:'',query:'',onlyDiff:false,nonZeroPo:false,showAdjusted:false};
+ return {...Object.fromEntries(FILTER_KEYS.map(({key})=>[key,[]])),query:'',onlyDiff:false,nonZeroPo:false,showAdjusted:false};
 }
 function resetFilters(){
  filters=emptyFilters();
- $('filterStatus').open=false;
+ for(const menu of $('filterPanel').querySelectorAll('details[open]'))menu.open=false;
 }
 function hasActiveFilter(cfg){
  return filters.onlyDiff||filters.nonZeroPo||filters.showAdjusted||Boolean(filters.query.trim())||FILTER_KEYS.some(({key})=>cfg.cols[key]!==undefined&&filters[key].length);
@@ -304,8 +297,7 @@ function table(){
   const activeReasons=[];
   if(filters.query.trim())activeReasons.push(`关键词="${filters.query.trim()}"`);
   for(const {key,label} of FILTER_KEYS)if(cfg.cols[key]!==undefined&&filters[key].length){
-   const value=key==='status'?filters.status.join('、'):filters[key];
-   activeReasons.push(`${label.replace(/^全部/,'')}=${value===EMPTY_TOKEN?'空白':value}`);
+   activeReasons.push(`${label.replace(/^全部/,'')}=${filters[key].map(filterText).join('、')}`);
   }
   if(filters.nonZeroPo)activeReasons.push('只要金蝶剩余入库非0且非空');
   if(filters.onlyDiff)activeReasons.push('只看需处理');
@@ -501,19 +493,29 @@ for(const kind of Object.keys(refs)){
   slot.busy=false;showRef(kind);
  }
 }
-const statusMenu=$('filterStatus');
-for(const {key,id} of FILTER_KEYS){
- $(id).addEventListener('change',()=>{
-  filters[key]=key==='status'?[...statusMenu.querySelectorAll('input:checked')].map(input=>input.value):$(id).value;
+for(const {key,id,label,title,wrap} of FILTER_KEYS){
+ const field=$('filterTemplate').content.firstElementChild.cloneNode(true);
+ if(wrap){field.id=wrap;field.hidden=true;}
+ const heading=field.querySelector('.filter-title'),menu=field.querySelector('details');
+ const summary=menu.querySelector('summary'),all=menu.querySelector('button'),options=menu.querySelector('[role=group]');
+ heading.id=id+'Label';heading.textContent=title||label.replace(/^全部/,'');
+ menu.id=id;summary.id=id+'Summary';all.id=id+'All';options.id=id+'Options';
+ summary.setAttribute('aria-labelledby',heading.id+' '+summary.id);
+ options.setAttribute('aria-labelledby',heading.id);
+ all.textContent=label;
+ $('filterPanel').append(field);
+ const update=values=>{
+  filters[key]=values;
   page=0;if(result)table();
+ };
+ options.addEventListener('change',()=>update([...options.querySelectorAll('input:checked')].map(input=>input.value)));
+ all.onclick=()=>update([]);
+ menu.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&menu.open){menu.open=false;summary.focus();}
  });
 }
-$('filterStatusAll').onclick=()=>{filters.status=[];page=0;if(result)table();};
 for(const event of ['click','focusin'])document.addEventListener(event,e=>{
- if(statusMenu.open&&!statusMenu.contains(e.target))statusMenu.open=false;
-});
-statusMenu.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&statusMenu.open){statusMenu.open=false;$('filterStatusSummary').focus();}
+ for(const menu of $('filterPanel').querySelectorAll('details[open]'))if(!menu.contains(e.target))menu.open=false;
 });
 $('filterQuery').addEventListener('input',()=>{filters.query=$('filterQuery').value;page=0;if(result)table();});
 $('filterOnlyDiff').addEventListener('change',()=>{filters.onlyDiff=$('filterOnlyDiff').checked;page=0;if(result)table();});
