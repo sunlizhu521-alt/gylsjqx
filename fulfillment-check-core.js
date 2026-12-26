@@ -220,6 +220,10 @@ function calibratePoOrders(prs,frs){
  const hint=doneOpen.length?'；剩余为0的未关闭单建议金蝶关单':(isMulti&&doneClosed.length&&inTransit.length?'；已入库完毕单号建议从履约表核销移除':'');
  return {category,text:prefix+parts.join('；')+hint,needsCheck,doneClosed,partialClosed,unknownClosed,doneTerminated,doneOpen,inTransit,blankOnly};
 }
+function missingOaText(ids,oaIds,multiOrder=ids.length>1){
+ const hint=multiOrder&&oaIds.length>1?'请逐单核实对应关系后补填':'建议金蝶补填';
+ return `金蝶缺OA号（采购订单号：${ids.join('、')||'待核实'}，履约运营OA：${oaIds.join('＋')}，${hint}）`;
+}
 function calibrateOa(prs,frs,allowSharedOa=false){
  const pOa=unique(prs.flatMap(r=>r.oaIds)).sort();
  const fOa=unique(frs.flatMap(r=>r.oaIds)).sort();
@@ -229,7 +233,10 @@ function calibrateOa(prs,frs,allowSharedOa=false){
   return {category:'仅金蝶有OA号',text:'仅金蝶有OA号（履约未匹配）',needsCheck:false,pOa,fOa};
  }
  if(!pOa.length&&!fOa.length)return {category:'双方均无OA号',text:'双方均无OA号',needsCheck:false,pOa,fOa};
- if(!pOa.length&&fOa.length)return {category:'金蝶缺OA号',text:`金蝶缺OA号（履约运营OA：${fOa.join('＋')}，建议金蝶补填）`,needsCheck:true,pOa,fOa};
+ if(!pOa.length&&fOa.length){
+  const missingOrders=unique(prs.flatMap(r=>r.ids)).sort();
+  return {category:'金蝶缺OA号',text:missingOaText(missingOrders,fOa),needsCheck:true,pOa,fOa,missingOrders};
+ }
  if(pOa.length&&!fOa.length)return {category:'履约缺OA号',text:`履约缺OA号（金蝶OA：${pOa.join('＋')}，请核对运营备货OA）`,needsCheck:true,pOa,fOa};
  // 金蝶会把整张采购订单的多个 OA 写在每个物料上。只在每一行均包含该履约 OA 时按单号和物料归属。
  if(allowSharedOa&&fOa.length===1&&pOa.length>1&&prs.every(p=>p.oaIds.includes(fOa[0]))){
@@ -479,7 +486,10 @@ function formatPoOaLine(oaCal,row){
   // 金蝶整组都缺号时，其余行仍沿用原补号提示。
   if(oaCal.pOa.length)return '';
  }
- if(oaCal?.category==='金蝶缺OA号')return KINGDEE_SUPPLEMENT+oaCal.text;
+ if(oaCal?.category==='金蝶缺OA号'){
+  if(row&&oaCal.missingOrders?.length>1)return KINGDEE_SUPPLEMENT+missingOaText(row.ids,oaCal.fOa,true);
+  return KINGDEE_SUPPLEMENT+oaCal.text;
+ }
  if(oaCal?.category==='OA号不一致')return `OA校准：${oaCal.text}`;
  return '';
 }
@@ -1530,7 +1540,16 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    ?unique(recs.filter(r=>r.planKind==='剩余入库空').map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean))
    :unique(recs.map(r=>stripActionNumbers(String(r.action||'').trim())).filter(Boolean));
   if(unclaimedDiff)actions.unshift(`请核对金蝶订单${unique(unclaimed.flatMap(x=>x.ids)).join('、')}的剩余入库数量，关联履约记录未交付数量均为0`);
-  const action=numberActionItems(actions.join('\n'));
+  // 汇总组按履约 OA 组合分组，同一组的补号建议合并列出实际缺号的金蝶单。
+  const missing=recs.filter(r=>r.oaCal.missingOrders&&!r.oaCal.slashOrder&&r.action.includes(formatPoOaLine(r.oaCal)));
+  let actionLines=actions.join('\n');
+  if(!hasSplitCancelOut&&missing.length>1){
+   const notes=new Set(missing.map(r=>formatPoOaLine(r.oaCal)));
+   const ids=unique(missing.flatMap(r=>r.oaCal.missingOrders)).sort();
+   const merged=KINGDEE_SUPPLEMENT+missingOaText(ids,missing[0].oaCal.fOa);
+   actionLines=[merged,...actionLines.split('\n').filter(line=>!notes.has(line))].join('\n');
+  }
+  const action=numberActionItems(actionLines);
   const rawFulfillmentLines=unique(recs.flatMap(r=>stripActionNumbers(r.fulfillmentAction).split('\n')))
    .filter(line=>!hasSplitCancelOut||!line.startsWith(NEW_PO_HINT));
   // Calibrate multi-PO summary groups by Kingdee remaining receipt qty: any PO with 0 remaining qty should be removed from fulfillment sheet.
@@ -1635,7 +1654,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const oaLine=r.reviewOrder||r.planKind==='双零免调'?'':formatPoOaLine(r.oaCal,x);
    const referenceOnly=!r.quantityPrs.includes(x);
    const baseActionLines=referenceOnly&&r.planKind!=='零需求引用'?[]:hasExplicitOwn?ownLines:stripActionNumbers(r.action).split('\n');
-   const rowAction=numberActionItems(unique([...baseActionLines,oaLine,...r.supplierWarnings]).join('\n'));
+   // 总建议可能列出多张单，逐单明细只带本行的补号提示。
+   const groupOaLine=r.oaCal.missingOrders?.length>1?formatPoOaLine(r.oaCal):'';
+   const rowAction=numberActionItems(unique([...baseActionLines.filter(line=>line!==groupOaLine),oaLine,...r.supplierWarnings]).join('\n'));
    const ownFulfillment=r.perOrderFulfillment?.get(poId)||[];
    const rowFulfillmentLines=ownFulfillment.length?[...ownFulfillment,...r.stageWarnings]:stripActionNumbers(r.fulfillmentAction).split('\n');
    const rowFulfillmentAction=numberActionItems(unique(rowFulfillmentLines).join('\n'));
