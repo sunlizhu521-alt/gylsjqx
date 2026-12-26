@@ -225,7 +225,7 @@ function missingOaText(ids,oaIds,multiOrder=ids.length>1){
  const hint=oaIds.length>1?(multiOrder?'请逐单核实对应关系后补填':'请核实对应的备货OA号后补填'):'建议金蝶补填';
  return `金蝶缺OA号（采购订单号：${ids.join('、')||'待核实'}，履约运营OA：${oaIds.join('＋')}，${hint}）`;
 }
-function calibrateOa(prs,frs,allowSharedOa=false){
+function calibrateOa(prs,frs,allowSharedOa=false,matchedOrderTotal=false){
  const pOa=unique(prs.flatMap(r=>r.oaIds)).sort();
  const fOa=unique(frs.flatMap(r=>r.oaIds)).sort();
  if(!prs.length||!frs.length){
@@ -238,6 +238,8 @@ function calibrateOa(prs,frs,allowSharedOa=false){
  if(!pOa.length&&fOa.length)return missing();
  if(!pOa.length)return {category:'双方均无OA号',text:'双方均无OA号',needsCheck:false,pOa,fOa};
  if(pOa.length&&!fOa.length)return {category:'履约缺OA号',text:`履约缺OA号（金蝶OA：${pOa.join('＋')}，请核对运营备货OA）`,needsCheck:true,pOa,fOa};
+ // 同单合计已确认唯一归属，订单明细仍展示每条金蝶记录的原始 OA。
+ if(matchedOrderTotal)return missingOrders.length?missing():{category:'OA号一致',text:'OA号一致',needsCheck:false,pOa,fOa};
  // 金蝶会把整张采购订单的多个 OA 写在每个物料上。只在每一行均包含该履约 OA 时按单号和物料归属。
  if(allowSharedOa&&fOa.length===1&&pOa.length>1&&prs.every(p=>p.oaIds.includes(fOa[0]))){
   return {category:'OA号一致',text:'OA号一致',needsCheck:false,pOa:fOa,fOa,sharedOa:true};
@@ -509,11 +511,38 @@ function formatPoOaLine(oaCal,row){
  }
  return '';
 }
+function shortenMissingOaReminders(r,action,firstCodes){
+ const lines=stripActionNumbers(action).split('\n'),merged=new Set();
+ let changed=false;
+ const revised=lines.map(line=>{
+  if(!line.startsWith(KINGDEE_SUPPLEMENT))return line;
+  const notes=line.slice(KINGDEE_SUPPLEMENT.length).split('；').map(note=>{
+   const match=note.match(/^金蝶缺OA号（采购订单号：([^，]+)，履约运营OA：[^，]+，[^）]+）$/);
+   if(!match||match[1]==='待核实')return note;
+   // 完整提示包含缺号采购单、履约 OA 和处理方式，三者相同才可引用。
+   const group=key(r.supplier,note),first=firstCodes.get(group);
+   if(!first){firstCodes.set(group,r.code);return note;}
+   changed=true;
+   if(first===r.code)return '';
+   const ref=`与物料编码${first}同时调整`;
+   const merge=`【${match[1]}】与物料${first}合并调整`;
+   if(!lines.includes(merge))return ref;
+   merged.add(merge);
+   return `【${match[1]}】${ref}（含补填OA号）`;
+  }).filter(Boolean);
+  return notes.length?KINGDEE_SUPPLEMENT+notes.join('；'):'';
+ });
+ return changed?numberActionItems(revised.filter(line=>!merged.has(line)).join('\n')):action;
+}
 // 每张表按实际输出顺序确定首个物料。相同物料拆成多张采购单时不引用自身。
 function createOaReminderFormatter(){
- const firstCodes=new Map();
+ const firstCodes=new Map(),firstMissingCodes=new Map();
  return (r,action=r.action)=>{
-  if(!r.supplier||!r.code||!action.includes('OA校准：'))return action;
+  if(!r.supplier||!r.code)return action;
+  if(action.includes('金蝶缺OA号（采购订单号：')&&action.includes('，履约运营OA：')){
+   action=shortenMissingOaReminders(r,action,firstMissingCodes);
+  }
+  if(!action.includes('OA校准：'))return action;
   for(const cal of r.oaMismatches||[r.oaCal]){
    if(cal.category!=='OA号不一致')continue;
    const note=formatPoOaLine(cal);
@@ -847,6 +876,27 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
  addSharedFulfillmentOaAndMatch();
  return {action:unique(lines).join('\n'),fulfillmentAction:unique(fulfillmentLines).join('\n'),perOrder,perOrderFulfillment,orderTargets,targetRemaining:fqty};
 }
+// 同单同物料可能分散在几个 OA 下。须等按单号和按 OA 匹配都完成后，才知道是否只有一组需求。
+function matchOrderTotals(demandGroups,byOrderCode){
+ const demands=new Map();
+ for(const g of demandGroups){
+  for(const id of unique([...g.first.ids,...g.candidates.flatMap(p=>p.ids)])){
+   const k=key(g.first.canonical,id,g.first.code);
+   demands.set(k,demands.has(k)?null:g);
+  }
+ }
+ for(const g of demands.values()){
+  if(!g||g.matchMode!=='按采购订单号'||g.first.ids.length!==1||g.issues.length)continue;
+  const {canonical,ids,code,oaIds}=g.first;
+  if(!oaIds.length||!g.candidates.some(p=>isOpenRow(p)&&p.oaIds.some(oa=>oaIds.includes(oa))))continue;
+  const lines=byOrderCode.get(key(ids[0],code)).filter(p=>p.canonical===canonical&&isOpenRow(p));
+  if(!lines.some(p=>p.effectiveQty>0&&!g.candidates.includes(p)))continue;
+  if(lines.some(p=>p.ids.length!==1||p.issues.length||(p.blankQty&&!fullyReceived(p))))continue;
+  if(sum(lines.map(p=>p.effectiveQty))!==sum(g.rows.map(f=>f.qty)))continue;
+  g.candidates=unique([...g.candidates,...lines]);
+  g.matchedOrderTotal=true;
+ }
+}
 function build({purchase,fulfillment,directory=null,product=null,roster=null,channels=null,decisions={}}){
  const p=parse(purchase,'po').rows,{rows:f,problems}=parse(fulfillment,'fulfillment');
  const catalog=supplierDirectory(directory);
@@ -1084,6 +1134,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    g.softNotes=g.softNotes.filter(n=>!/采购订单号与OA备货流程号均为空|OA备货流程号无标准编号/.test(n));
   }
  }
+ matchOrderTotals(demandGroups,byOrderCode);
  const claims=new Map(),zeroRefs=new Map();
  for(const g of work)for(const r of g.candidates){
   const index=g.zeroDemand?zeroRefs:claims;
@@ -1164,7 +1215,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const orderQtySum=overlap||referenceOnly?null:sumOptional(qtySource,'orderQty');
   const receivedQtySum=overlap||referenceOnly?null:sumOptional(qtySource,'receivedQty');
   const allowSharedOa=matchMode==='按采购订单号'&&!overlap&&!missingPoIds.length;
-  const poCal=calibratePoOrders(candidates,rows),oaCal=calibrateOa(candidates,rows,allowSharedOa);
+  const poCal=calibratePoOrders(candidates,rows),oaCal=calibrateOa(candidates,rows,allowSharedOa,g.matchedOrderTotal);
   const dimPrs=openPrs.length?openPrs:candidates;
   // 仅归属核对排除明确零未交付的履约行，保留原始来源、OA 核对及数量异常。
   const dimFrs=rows.filter(x=>x.qty!==0);

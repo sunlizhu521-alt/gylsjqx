@@ -57,6 +57,38 @@ test('仅相同供应商和双方 OA 组合的提示能简写，保留各物料�
  }
 });
 
+test('伊康 CGDD011762 同单同 OA 只完整提醒一次，其他物料引用首个编码，已填号的关联单不提示',()=>{
+ const ids=['CGDD011762','CGDD014570'],oa='MDST-WCBH20260507002',p=[],f=[];
+ for(const code of ['1002050056','1002030158']){
+  for(const [i,id] of ids.entries())p.push(po(id,5,'伊康有限公司',code,'未关闭','正常','国内事业部','甲',5,0,i?oa:'无'));
+  f.push(fu(ids.join('+'),10,'伊康',code,'国内事业部','国内事业部','甲',0,oa));
+ }
+ const out=build(p,f);
+ for(const [sheet,col] of [['summary',10],['detail',13],['orderDetail',17]]){
+  const rows=out[sheet].filter(r=>sheet!=='orderDetail'||r[3]===ids[0]);
+  assert.deepEqual(rows.map(r=>r[col]),['1002030158','1002050056']);
+  assert.equal(rows[0].at(-3),'1. 金蝶补充信息：金蝶缺OA号（采购订单号：CGDD011762，履约运营OA：'+oa+'，建议金蝶补填）');
+  assert.equal(rows[1].at(-3),'1. 金蝶补充信息：与物料编码1002030158同时调整');
+  assert.ok(rows.every(r=>r[0]==='OA号不一致'));
+ }
+ assert.ok(out.orderDetail.filter(r=>r[3]===ids[1]).every(r=>!r.at(-3)));
+});
+
+test('缺 OA 补号提示按供应商、缺号采购单和履约 OA 隔离，空白来源和其他核对内容保留',()=>{
+ const p=[],f=[];
+ for(const [code,id,oa,supplier] of [['001','CGDD1',oaA,'甲'],['002','CGDD1',oaA,'甲'],['003','CGDD1',oaB,'甲'],['004','CGDD2',oaA,'甲'],['005','CGDD1',oaA,'乙'],['006','CGDD1','','甲'],['007','CGDD1','','甲']]){
+  p.push(po(id,5,supplier+'有限公司',code,'未关闭','正常','国内事业部','甲',5,0,''));
+  f.push(fu(id,5,supplier,code,'国内事业部',code==='002'?'其他渠道':'国内事业部','甲',0,oa));
+ }
+ const out=build(p,f);
+ for(const [sheet,col] of [['summary',10],['detail',13],['orderDetail',17]]){
+  const note=code=>out[sheet].find(row=>row[col]===code).at(-3);
+  assert.match(note('002'),/与物料编码001同时调整\n2\. 销售分渠道不一致/);
+  for(const code of ['001','003','004','005'])assert.match(note(code),/金蝶缺OA号.*履约运营OA/);
+  for(const code of ['006','007'])assert.match(note(code),/请先核实履约表/);
+ }
+});
+
 test('郎成两单缺 OA：汇总和差异明细列出两单，订单明细只提示本单，不推断 OA 对应顺序',()=>{
  const ids=['CGDD010177','CGDD010180'],oa='MDST-WCBH20251103001＋MDST-WCBH20251212003';
  const order=(id,q)=>po(id,q,'郎成有限公司','1015010097','未关闭','正常','国内事业部','甲',q,0,'');
@@ -66,7 +98,7 @@ test('郎成两单缺 OA：汇总和差异明细列出两单，订单明细只�
  const expected=label=>'1. 金蝶补充信息：金蝶缺OA号（采购订单号：'+label+'，履约运营OA：'+oa+'，请逐单核实对应关系后补填）';
  for(const sheet of [out.summary,out.detail])assert.equal(sheet[0].at(-3),expected(ids.join('、')));
  assert.equal(out.orderDetail.length,3);
- for(const row of out.orderDetail)assert.equal(row.at(-3),expected(row[3]));
+ for(const id of ids)assert.deepEqual(out.orderDetail.filter(r=>r[3]===id).map(r=>r.at(-3)).filter(Boolean),[expected(id)]);
 });
 
 test('金蝶缺 OA 只列实际匹配的单号，履约表多填的未找到单号保留独立提醒',()=>{
@@ -539,7 +571,7 @@ test('三张核对表均先列金蝶补充信息，整单方案与物料子项�
   const row=rows.find(row=>row.includes('1015010059'));
   assert.equal(row.at(-3),expected);
   assert.equal(row.at(-2),'');
-  assert.equal(rows.find(row=>row.includes('1015010060')).at(-3),first+'\n2. 【CGDD010631】与物料1015010059合并调整');
+  assert.equal(rows.find(row=>row.includes('1015010060')).at(-3),'1. 金蝶补充信息：【CGDD010631】与物料编码1015010059同时调整（含补填OA号）');
  }
 });
 
@@ -967,6 +999,43 @@ test('CGDD012719 同格两个 OA 按物料和履约 OA 分开核对，40 对 40 
  for(const row of r.orderDetail)assert.equal(row[5],row[6]);
  assert.doesNotMatch(JSON.stringify([r.summary,r.detail,r.orderDetail]),/校准OA号|OA校准|OA号不一致/);
  for(const row of r.purchaseRows)assert.deepEqual(row.oaIds,[a,b]);
+});
+
+test('CGDD012719 同单同物料唯一履约需求，原 OA 已入完、另一行有余额，合计相等即一致',()=>{
+ const id='CGDD012719',a='MDST-WCBH20260514002',b='MDST-WCBH20260514003',p=[],f=[];
+ for(const [code,q] of [['1010010225',30],['1010010226',20]]){
+  p.push(po(id,'','易乐有限公司',code,'未关闭','业务关闭','国内事业部','甲',q,q,a),
+   po(id,q,'易乐有限公司',code,'未关闭','正常','国内事业部','甲',q,'',b));
+  f.push(fu(id,q,'易乐',code,'国内事业部','国内事业部','甲',0,a));
+ }
+ for(const orders of [p,[...p].reverse()]){
+  const out=build(orders,f);
+  assert.deepEqual(out.summary.map(r=>[r[0],r[5],r[10],...r.slice(13,18)]),[
+   ['一致',a,'1010010225',30,30,0,'',''],['一致',a,'1010010226',20,20,0,'','']
+  ]);
+  assert.equal(out.detail.length,0);
+  assert.equal(out.orderDetail.length,4);
+  assert.deepEqual(out.orderDetail.map(row=>row[5]).sort(),[a,a,b,b]);
+  assert.ok(out.orderDetail.every(row=>row[0]==='一致'&&!row.at(-3)&&!row.at(-2)));
+ }
+});
+
+test('同单多行合计仅用于唯一需求且命中 OA，每行只计一次，零需求不占用，异常仍需核对',()=>{
+ const p=[purchaseLine(3),purchaseLine(4,oaB),purchaseLine(3,oaB)];
+ const match=build(p,[fulfillmentLine(4),fulfillmentLine(6),fulfillmentLine(0,oaB)]);
+ assert.equal(match.summary.length,1);
+ assert.deepEqual(match.summary[0].slice(13,18),[10,10,0,'','']);
+ assert.equal(match.summary[0][0],'一致');
+ assert.equal(match.orderDetail.reduce((n,r)=>n+r[23],0),10);
+ const noHit=build(p,[fulfillmentLine(10,'MDST-WCBH20261231001')]);
+ assert.equal(noHit.summary[0][0],'OA号不一致');
+ const bad=build(p,[fulfillmentLine(10),fulfillmentLine(null,oaB)]);
+ assert.ok(bad.summary.some(row=>row[0]==='信息异常'));
+ assert.ok(!bad.summary.some(row=>row[0]==='一致'));
+ const other=build([purchaseLine(3),purchaseLine(7,oaB)],[fulfillmentLine(10),fulfillmentLine(7,oaB,'')]);
+ assert.deepEqual(other.summary.find(r=>r[5]===oaA).slice(13,16),[3,10,7]);
+ const wrongQty=build(p,[fulfillmentLine(9)]);
+ assert.ok(wrongQty.summary.some(r=>r[0]==='数量差异'));
 });
 
 test('同物料优先单独标注的 OA，另一个采购单或另一 OA 的数量不混入',()=>{
