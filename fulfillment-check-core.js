@@ -41,8 +41,9 @@ const formatMerchandiser=(frs,fqty,pqty)=>{
  if(isFulfillmentEmptyOrZero&&hasKingdeeQty)return '仅金蝶有';
  return unique(frs.map(x=>x.sheet)).join('、');
 };
-// 各视图按最终展示的两个数量判断。缺值不等于 0，原始记录仍参与匹配和整单计算。
-const isSettledZero=(r,pqty=r.pqty)=>pqty===0&&r.fqty===0;
+// 履约未交付须明确为零。异常导致的空值仍需核对，原始记录继续参与匹配和整单计算。
+const isSettledZero=(r,pqty=r.pqty)=>r.fqty===0&&(pqty===0||
+ (pqty===null&&r.status!=='信息异常'&&r.status!=='策备订单'));
 function stripActionNumbers(text){
  if(!text)return '';
  return String(text).split('\n').map(line=>line.replace(/^\d+\.\s+/,'')).join('\n');
@@ -1531,7 +1532,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const orderDetail=[],orderDetailSearch=[];
  for(const r of visibleRecords){
   for(const x of r.purchase){
-   // 多单逐行看原始剩余数量，避免把参与计算时折为 0 的空白当成已结案。
+   // 多单逐行核对原始剩余数量，保留同组仍有余额的采购明细。
    if(isClosedRow(x)||isSettledZero(r,x.qty))continue;
    const poId=x.ids[0]||x.rawOrder||'无单号';
    const hasExplicitOwn=Boolean(r.perOrder?.has(poId));
