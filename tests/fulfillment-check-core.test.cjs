@@ -261,6 +261,42 @@ test('已关闭行不能把仍未关闭的空剩余订单变成补单',()=>{
  }
 });
 
+test('三张核对结果只隐藏跟单员空白且两侧数量均为零的行，保留原表和核对覆盖数',()=>{
+ const purchase=source([
+  po('CGDD1','','甲','001'),po('CGDD2',0,'甲','002'),po('CGDD3',0,'甲','003'),
+  po('CGDD4',4,'甲','004'),po('CGDD5',0,'甲','005'),po('CGDD6','异常','甲','006')
+ ],'po');
+ const fulfillment=source([fu('CGDD3',0,'甲','003'),fu('CGDD5',4,'甲','005')],'f');
+ const inputs={purchase,fulfillment},original=structuredClone(inputs);
+ const r=C.build(inputs);
+ assert.deepEqual(inputs,original);
+ assert.equal(r.stats.coveredOpenPurchaseRows,6);
+ assert.equal(r.stats.coveredFulfillmentRows,2);
+ for(const [field,headers] of [['summary',C.SUMMARY],['detail',C.DETAIL],['orderDetail',C.ORDER_DETAIL]]){
+  const rows=r[field],codes=rows.map(row=>row[headers.indexOf('物料编码')]);
+  // 002 是 0 与缺失，003 是有跟单员的双零（正常一致不进差异明细），004、005 为单边正数。
+  assert.deepEqual(codes.sort(),field==='detail'?['002','004','005','006']:['002','003','004','005','006'],field);
+  assert.equal(r[field+'Search'].length,rows.length);
+ }
+ assert.equal(r.stats.summaryGroups,r.summary.length);
+ assert.equal(r.stats.orderDetailCount,r.orderDetail.length);
+ assert.equal(r.stats.totalGroups,5);
+ assert.equal(r.stats.matchCounts['仅采购'],3);
+ assert.equal(r.stats.matched,1);
+ assert.equal(r.stats.errorCount,1);
+ assert.equal(r.stats.blankQtyCount,1);
+});
+
+test('仅有无跟单员双零行时仍允许导出原表，三个结果和相关计数均为空',()=>{
+ const r=build([po('CGDD1','')],[]);
+ assert.equal(r.canExport,true);
+ assert.equal(r.purchaseRows.length,1);
+ for(const field of ['summary','detail','orderDetail'])assert.deepEqual(r[field],[]);
+ for(const key of ['totalGroups','summaryGroups','orderDetailCount','matched','calibrationNeededCount','poCalibrationCount','oaCalibrationCount']){
+  assert.equal(r.stats[key],0,key);
+ }
+});
+
 test('单号唯一不能掩盖供应商名称冲突，页面与差异明细均提示双方名称',()=>{
  const a='北京甲方医疗有限公司',b='广州乙方电子有限公司';
  for(const directory of [null,makeBook(['供应商名称','供应商简称'],[[a,'北京甲方'],[b,'广州乙方']])]){
@@ -341,11 +377,7 @@ test('汇总按事业部＋销售分渠道＋OA号＋供应商＋物料编码分
  assert.equal(blankPoOnly.pqty,0);
  assert.equal(blankPoOnly.fqty,0);
  assert.equal(blankPoOnly.difference,0);
- const blankPoSummary=blank.summaryRecords.find(x=>x.code==='1015010071');
- assert.equal(blankPoSummary.status,'一致');
- assert.equal(blankPoSummary.pqty,0);
- assert.equal(blankPoSummary.fqty,0);
- assert.equal(blankPoSummary.difference,0);
+ assert.equal(blank.summaryRecords.some(x=>x.code==='1015010071'),false);
  assert.equal(blank.stats.pendingCount,0);
  assert.equal(blank.stats.blankQtyCount,2);
  assert.doesNotMatch(blankPos.action,/[A-Z]+\d+：/);

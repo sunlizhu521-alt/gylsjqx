@@ -37,6 +37,8 @@ const formatMerchandiser=(frs,fqty,pqty)=>{
  if(isFulfillmentEmptyOrZero&&hasKingdeeQty)return '仅金蝶有';
  return unique(frs.map(x=>x.sheet)).join('、');
 };
+// 各视图按最终展示的两个数量判断。缺值不等于 0，原始记录仍参与匹配和整单计算。
+const hideUnassignedZero=(r,pqty=r.pqty)=>!r.merchandiser.trim()&&pqty===0&&r.fqty===0;
 function stripActionNumbers(text){
  if(!text)return '';
  return String(text).split('\n').map(line=>line.replace(/^\d+\.\s+/,'')).join('\n');
@@ -1425,7 +1427,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    searchExtra:unique([g.supplier,g.supplierName,...allPrs.map(x=>x.rawSupplier),...allPrs.map(x=>x.supplier),...allFrs.map(x=>x.rawSupplier),...allFrs.map(x=>x.supplier),...allPrs.flatMap(x=>x.ids),...allFrs.flatMap(x=>x.ids),...allPrs.flatMap(x=>x.oaIds),...allFrs.flatMap(x=>x.oaIds)]).join(' '),
    action,fulfillmentAction,location:locationText
   };
- }).sort((a,b)=>{
+ }).filter(r=>!hideUnassignedZero(r)).sort((a,b)=>{
   const s=(STATUS_ORDER[a.status]??9)-(STATUS_ORDER[b.status]??9);
   if(s!==0)return s;
   return (a.division.localeCompare(b.division,'zh-CN')||a.channel.localeCompare(b.channel,'zh-CN')||a.oaKey.localeCompare(b.oaKey)||a.supplierName.localeCompare(b.supplierName,'zh-CN')||a.code.localeCompare(b.code));
@@ -1437,7 +1439,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  ]);
  const summarySearch=summaryRecords.map(r=>r.searchExtra||'');
  // Include non-consistent items AND consistent items that require PO receipt status, OA, or dimension calibration.
- const detailRecords=records.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction));
+ const visibleRecords=records.filter(r=>!hideUnassignedZero(r));
+ const detailRecords=visibleRecords.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction));
  const detail=detailRecords.map(r=>{
   const visiblePrs=r.purchase.filter(x=>!isClosedRow(x)||x.issues?.length);
   return [
@@ -1457,7 +1460,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  for(const r of records){
   for(const x of r.purchase){
    // Closed or business-terminated Kingdee POs are not shown as adjustable Kingdee order detail rows.
-   if(isClosedRow(x))continue;
+   if(isClosedRow(x)||hideUnassignedZero(r,x.effectiveQty))continue;
    const poId=x.ids[0]||x.rawOrder||'无单号';
    const hasExplicitOwn=Boolean(r.perOrder?.has(poId));
    const ownLines=r.perOrder?.get(poId)||[];
@@ -1487,10 +1490,10 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   else if(x.stateLabel in stateCounts)stateCounts[x.stateLabel]++;
  }
  const matchCounts={'按采购订单号':0,'按OA备货号':0,'按核心维度':0,'仅采购':0,'仅履约':0,'策备订单':0,'信息异常':0};
- for(const r of records)if(r.matchMode in matchCounts)matchCounts[r.matchMode]++;
+ for(const r of visibleRecords)if(r.matchMode in matchCounts)matchCounts[r.matchMode]++;
  const dimensionWarnings=problems.concat([...dimNoteCounts.entries()].map(([msg,count])=>`${msg}（共 ${count} 行）`));
  const statusCounts=Object.fromEntries(Object.keys(STATUS_ORDER).map(s=>[s,0]));
- for(const r of records)statusCounts[r.status]=(statusCounts[r.status]||0)+1;
+ for(const r of visibleRecords)statusCounts[r.status]=(statusCounts[r.status]||0)+1;
  const coveredFulfillmentIds=new Set(records.flatMap(r=>r.fulfillment.map(x=>x.id)));
  const coveredOpenPurchaseIds=new Set(records.flatMap(r=>r.purchase.filter(isOpenRow).map(x=>x.id)));
  return {
@@ -1506,12 +1509,12 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    coveredOpenPurchaseRows:coveredOpenPurchaseIds.size,
    stateCounts,matchCounts,
    fulfillment:f.length,
-   totalGroups:records.length,
+   totalGroups:visibleRecords.length,
    summaryGroups:summaryRecords.length,
    matched:statusCounts['一致'],
-   calibrationNeededCount:records.filter(r=>r.needsCalibration).length,
-   poCalibrationCount:records.filter(r=>r.poCal.needsCheck).length,
-   oaCalibrationCount:records.filter(r=>r.oaCal.needsCheck).length,
+   calibrationNeededCount:visibleRecords.filter(r=>r.needsCalibration).length,
+   poCalibrationCount:visibleRecords.filter(r=>r.poCal.needsCheck).length,
+   oaCalibrationCount:visibleRecords.filter(r=>r.oaCal.needsCheck).length,
    diffCount:statusCounts['数量差异'],
    wrongPoCount:statusCounts['单号有误'],
    oaMismatchCount:statusCounts['OA号不一致'],
