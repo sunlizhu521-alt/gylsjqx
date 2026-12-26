@@ -18,6 +18,45 @@ const fulfillmentLine=(q,oa=oaA,id='CGDD1')=>fu(id,q,'甲','001','国内事业�
 const actions=result=>[...result.summary.map(r=>r[C.SUMMARY.indexOf('建议金蝶更新动作')]),...result.detail.map(r=>r[C.DETAIL.indexOf('调整金蝶建议')]),...result.orderDetail.map(r=>r[C.ORDER_DETAIL.indexOf('调整金蝶建议')])].join('\n');
 const updateNewOrder=/回填新建的采购订单号/;
 
+test('同组重复 OA 校准在三张表各自引用首个物料，首个物料的多张采购单不自引',()=>{
+ const a='MDST-WCBH20260306001',b='MDST-WCBH20260312003',ids=['CGDD010810','CGDD014505'];
+ const codes=['1002030084','1002030096','1002030113','1002040038'],p=[],f=[];
+ for(const code of codes.slice().reverse()){
+  const orders=code===codes[2]?ids.slice(0,1):ids;
+  for(const id of orders)p.push(po(id,10,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',10,0,a));
+  f.push(fu(orders.join('+'),orders.length*10,'甲',code,'国内事业部','国内事业部','运营甲',0,code===codes[1]?b+'+'+a:a+'+'+b));
+ }
+ const out=build(p,f);
+ for(const [sheet,col] of [['summary',10],['detail',13],['orderDetail',17]]){
+  const rows=out[sheet];
+  assert.equal(rows.length,sheet==='orderDetail'?7:4);
+  assert.equal(rows[0][col],codes[0]);
+  for(const row of rows){
+   assert.equal(row[0],'OA号不一致');
+   assert.equal(row.at(-3),row[col]===codes[0]?'1. OA校准：OA号不一致：履约多出['+b+']（请校准运营备货OA）':'1. OA校准：与物料编码1002030084一致');
+   assert.ok(row.at(-2).includes(row[col]));
+  }
+ }
+});
+
+test('仅相同供应商和双方 OA 组合的提示能简写，保留各物料数量调整并跳过结案行',()=>{
+ const p=[],f=[];
+ for(const [code,qty,supplier,oa] of [['001',0,'甲',oaA],['002',9,'甲',oaA],['003',9,'甲',oaA],['004',9,'乙',oaA],['005',9,'甲','MDST-WCBH20260101003']]){
+  const id='CGDD'+code;
+  p.push(po(id,qty?10:0,supplier+'有限公司',code,'未关闭','正常','国内事业部','运营甲',10,qty?0:10,oa));
+  f.push(fu(id,qty,supplier,code,'国内事业部','国内事业部','运营甲',0,oa+'+'+oaB));
+ }
+ const out=build(p,f);
+ for(const [sheet,col] of [['summary',10],['detail',13],['orderDetail',17]]){
+  assert.equal(out[sheet].length,4);
+  for(const row of out[sheet]){
+   assert.equal(row[0],'数量差异');
+   assert.match(row.at(-3),row[col]==='003'?/OA校准：与物料编码002一致/:/OA校准：OA号不一致：履约多出/);
+   assert.ok(row.at(-3).includes('CGDD'+row[col]));
+  }
+ }
+});
+
 test('伊康多单：只提示剩余8件的 CGDD014570 将 / 改为唯一关联的备货OA，原来19件的独立订单不参与取号',()=>{
  const old='CGDD014510',live='CGDD014570',other='CGDD014568',code='1002050058',oa='MDST-WCBH20260507002';
  const order=(id,q,total,received,ref)=>po(id,q,'伊康有限公司',code,'未关闭',q===''?'业务关闭':'正常','国内事业部','无',total,received,ref);

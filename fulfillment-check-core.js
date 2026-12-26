@@ -483,6 +483,23 @@ function formatPoOaLine(oaCal,row){
  if(oaCal?.category==='OA号不一致')return `OA校准：${oaCal.text}`;
  return '';
 }
+// 每张表按实际输出顺序确定首个物料。相同物料拆成多张采购单时不引用自身。
+function createOaReminderFormatter(){
+ const firstCodes=new Map();
+ return (r,action=r.action)=>{
+  if(!r.supplier||!r.code||!action.includes('OA校准：'))return action;
+  for(const cal of r.oaMismatches||[r.oaCal]){
+   if(cal.category!=='OA号不一致')continue;
+   const note=formatPoOaLine(cal);
+   if(!action.includes(note))continue;
+   const group=key(r.supplier,r.division,r.channel,cal.pOa,cal.fOa);
+   const first=firstCodes.get(group);
+   if(!first)firstCodes.set(group,r.code);
+   else if(first!==r.code)action=action.replaceAll(note,`OA校准：与物料编码${first}一致`);
+  }
+  return action;
+ };
+}
 function formatReduceOrderQty(orderQty,cut){
  if(orderQty===null)return `原采购数量减少${cut}`;
  const nextOrderQty=sum([orderQty,-cut]);
@@ -1567,6 +1584,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    poCalSummary:poCalTexts.length?poCalTexts.join('｜'):poCalCategories.join('；'),
    oaIds:unique(recs.flatMap(r=>r.oaIds)),
    oaCalSummary:oaCalTexts.length?oaCalTexts.join('｜'):oaCalCategories.join('；'),
+   oaMismatches:recs.map(r=>r.oaCal).filter(cal=>cal.category==='OA号不一致'),
    rawFulfillmentOrders:unique(allFrs.map(x=>x.rawOrder)),
    searchExtra:unique([g.supplier,g.supplierName,...allPrs.map(x=>x.rawSupplier),...allPrs.map(x=>x.supplier),...allFrs.map(x=>x.rawSupplier),...allFrs.map(x=>x.supplier),...allPrs.flatMap(x=>x.ids),...allFrs.flatMap(x=>x.ids),...recs.flatMap(r=>r.oaIds)]).join(' '),
    action,fulfillmentAction,location:locationText
@@ -1577,6 +1595,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   return (a.division.localeCompare(b.division,'zh-CN')||a.channel.localeCompare(b.channel,'zh-CN')||a.oaKey.localeCompare(b.oaKey)||a.supplierName.localeCompare(b.supplierName,'zh-CN')||a.code.localeCompare(b.code));
  });
 
+ const summaryReminder=createOaReminderFormatter();
+ for(const r of summaryRecords)r.action=summaryReminder(r);
  const summary=summaryRecords.map(r=>[
   r.status,r.merchandiser,r.division,r.channel,r.owner,(r.oaKey?r.oaKey.split('＋'):r.oaIds).join('\n'),r.displayPoIds.join('\n'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
   r.pqty,r.fqty,r.difference,r.action,r.fulfillmentAction,r.location
@@ -1585,6 +1605,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  // Include non-consistent items AND consistent items that require PO receipt status, OA, or dimension calibration.
  const visibleRecords=records.filter(r=>!isSettledZero(r));
  const detailRecords=visibleRecords.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction));
+ const detailReminder=createOaReminderFormatter();
  const detail=detailRecords.map(r=>{
   const visiblePrs=r.purchase.filter(x=>!isClosedRow(x)||x.issues?.length);
   return [
@@ -1595,12 +1616,13 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    r.pqty,r.fqty,r.difference,
    formatLocations([],visiblePrs),
    formatLocations(r.fulfillment,[]),
-   r.basis,r.action,r.fulfillmentAction,
+   r.basis,detailReminder(r),r.fulfillmentAction,
    formatLocations(r.fulfillment,visiblePrs)
   ];
  });
  const detailSearch=detailRecords.map(r=>unique([r.supplier,r.supplierName,...r.purchase.map(x=>x.rawSupplier),...r.fulfillment.map(x=>x.rawSupplier),...r.purchase.flatMap(x=>x.ids),...r.fulfillment.flatMap(x=>x.ids)]).join(' '));
  const orderDetail=[],orderDetailSearch=[];
+ const orderReminder=createOaReminderFormatter();
  for(const r of visibleRecords){
   for(const x of r.purchase){
    // 多单逐行核对原始剩余数量，保留同组仍有余额的采购明细。
@@ -1622,7 +1644,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     x.division,x.channel,formatOwners([x.owner]),r.supplierName,
     x.productLine,x.series,x.code,x.sku,x.name,
     x.orderQty,x.receivedQty,x.qty,referenceOnly?null:x.effectiveQty,
-    r.fqty,referenceOnly?null:r.difference,rowAction,rowFulfillmentAction,
+    r.fqty,referenceOnly?null:r.difference,orderReminder(r,rowAction),rowFulfillmentAction,
     formatLocations(r.fulfillment,[x])
    ]);
    orderDetailSearch.push(unique([r.supplier,r.supplierName,x.rawSupplier,...r.fulfillment.map(fr=>fr.rawSupplier)]).join(' '));
