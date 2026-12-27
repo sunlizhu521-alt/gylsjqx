@@ -792,7 +792,7 @@ test('CGDD012208 汇总按金蝶原行列出运营和调整前的三项数量，
  assert.equal(result.detail[0].at(-3).match(/Sheet1 第\d+行/g).length,3);
 });
 
-test('同单交错的物料先归在一起，再按行终止、调减、调增排列，同样的调整数值相邻',()=>{
+test('同单先集中所有行终止，再按物料及调减、调增排列，同样的调整数值相邻',()=>{
  const p=[],f=[];
  for(const [code,q,need] of [
   ['A',15,20],['B',20,0],['A',15,5],['C',10,5],['B',25,0],
@@ -806,10 +806,27 @@ test('同单交错的物料先归在一起，再按行终止、调减、调增�
  assert.equal(notes.length,1);
  const lines=notes[0].split('\n').slice(1);
  assert.deepEqual(lines.map(line=>line.match(/· (\w+)｜/)[1]+line.match(/调整(\d+→\d+)/)[1]),[
-  'B20→0','B20→0','B25→0','B50→30','A10→0','A15→5','A15→5','A20→5','A15→20','C10→5'
+  'B20→0','B20→0','B25→0','A10→0','B50→30','A15→5','A15→5','A20→5','A15→20','C10→5'
  ]);
  assert.equal(C.summaryAction(out.summaryLayout.findLast(Boolean).parts,new Set()),notes[0]);
  assert.equal(new Set(lines.map(s=>s.split('｜')[1])).size,p.length);
+});
+
+test('CGDD013071 长单的21条行终止排在16条变更之前，两类不并排在同一行',()=>{
+ const p=[];
+ for(let i=0;i<37;i++){
+  const received=i<21?0:25;
+  p.push(po('CGDD013071',35-received,'甲有限公司',String(1002010110+i%3),'未关闭','正常','国内事业部','甲',35,received,''));
+ }
+ const result=build(p,[]),notes=result.summary.map(r=>r[16]).filter(Boolean);
+ assert.equal(notes.length,1);
+ const lines=notes[0].split('\n').slice(1);
+ assert.ok(lines.every(l=>!l.includes('行终止')||!l.includes('35→25')));
+ const items=lines.flatMap(l=>l.split('  /  '));
+ assert.equal(items.length,37);
+ assert.ok(items.slice(0,21).every(l=>l.includes('35→0（行终止）')));
+ assert.ok(items.slice(21).every(l=>l.includes('35→25')));
+ assert.equal(result.orderDetail.length,37);
 });
 
 test('CGDD013508 汇总仅一格列出同单各 OA 的逐行变更，明细表仍能逐条核实',()=>{

@@ -663,18 +663,19 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    continue;
   }
   if(order.positions.size<2&&!order.hasLineDetails)continue;
-  // 只对展示结果排序。先列有终止行的物料，同一物料、同一种变更连排，保留每条原行。
+  // 只对展示结果排序。先集中整单所有终止行，再在两组内按物料、动作和调整数量排列。
   const materialRank=new Map();
   for(const {code} of [...stops,...open])if(!materialRank.has(code))materialRank.set(code,materialRank.size);
-  const actionRank=c=>c.next===0?0:c.delta<0?1:c.delta>0?2:3;
+  const actionRank=c=>c.delta<0?1:c.delta>0?2:3;
   const changes=[...order.changes.values()].sort((a,b)=>
+   Number(b.next===0)-Number(a.next===0)||
    materialRank.get(a.row.code)-materialRank.get(b.row.code)||
    actionRank(a)-actionRank(b)||a.row.orderQty-b.row.orderQty||a.next-b.next||a.row.row-b.row.row);
   // Excel 单行最高 409 磅。长单在同一格内并排列出两条，保留每条原行及变更数。
   const compact=changes.length>22;
   const lines=[],byMaterial=new Map();
   const width=text=>[...text].reduce((n,ch)=>n+(ch.codePointAt(0)>255?2:1),0);
-  for(const {row,received,next,remaining,oaNote,onlyPurchase} of changes){
+  for(const [i,{row,received,next,remaining,oaNote,onlyPurchase}] of changes.entries()){
    const oa=row.oaIds.join('＋')||(row.oaNote?'OA待核实':'OA未填');
    const owner=formatOwners([row.owner]).replaceAll('\n','、')||'运营未填';
    const ref=`${row.code}｜${oa}｜${owner}｜`;
@@ -685,7 +686,8 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    const note=ref+amounts+biz+(oaNote?'，在途数量备注：'+oaNote:onlyPurchase&&!compact?'（履约无对应数量）':'');
    if(!byMaterial.has(row.code))byMaterial.set(row.code,[]);
    byMaterial.get(row.code).push(note);
-   if(compact&&lines.length&&width(lines.at(-1))+width(note)<=132)lines[lines.length-1]+='  /  '+note;
+   // 终止项和其余变更分行显示。
+   if(compact&&lines.length&&i!==stops.length&&width(lines.at(-1))+width(note)<=132)lines[lines.length-1]+='  /  '+note;
    else lines.push('  · '+note);
   }
   if(order.positions.size===1&&order.unchangedNotes)lines.push(...order.unchangedNotes);
