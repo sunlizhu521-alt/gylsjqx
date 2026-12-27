@@ -18,6 +18,68 @@ const fulfillmentLine=(q,oa=oaA,id='CGDD1')=>fu(id,q,'甲','001','国内事业�
 const actions=result=>[...result.summary.map(r=>r[C.SUMMARY.indexOf('建议金蝶更新动作')]),...result.detail.map(r=>r[C.DETAIL.indexOf('调整金蝶建议')]),...result.orderDetail.map(r=>r[C.ORDER_DETAIL.indexOf('调整金蝶建议')])].join('\n');
 const updateNewOrder=/回填新建的采购订单号/;
 
+const divisionOne='海外事业一部',americas=divisionOne+'*美洲部',multi=divisionOne+'*多渠道部';
+const channelPo=(code,q,received=0,group=divisionOne)=>po('CGDD013670',q,'甲有限公司',code,'未关闭','正常',group,'运营甲',q+received,received);
+const channelFu=(code,q,group,owner='运营甲')=>fu('CGDD013670',q,'甲',code,divisionOne,group,owner,0);
+test('按销售分渠道拆单，以履约行数最少为准，原行终止后再编变更行号',()=>{
+ const p=[channelPo('001',11,8),channelPo('002',50),channelPo('001',11),channelPo('003',100),channelPo('003',140),channelPo('004',5),channelPo('005',10),channelPo('006',1)];
+ const f=[channelFu('001',22,multi),channelFu('002',40,americas),channelFu('003',226,multi),channelFu('004',5,americas),channelFu('005',12,americas),channelFu('006',0,multi)];
+ const b=build(p,f);
+ const notices=b.summary.map(r=>r.at(-3)).filter(Boolean);
+ assert.equal(notices.length,1);
+ const note=notices[0];
+ assert.match(note,/原单事业部.*海外事业一部.*销售分渠道.*美洲部/);
+ assert.match(note,/多渠道部.*新建采购订单.*2行.*248件/);
+ assert.doesNotMatch(note,/销售分渠道不一致|整单关闭/);
+ assert.deepEqual([...note.matchAll(/采购订单内第(\d+)行/g)].map(m=>+m[1]),[1,3,4,5,8]);
+ assert.deepEqual([...note.matchAll(/变更单第(\d+)行/g)].map(m=>+m[1]),[1,3]);
+ assert.match(note,/已入库8.*行终止（剩余11→0）/);
+ assert.match(note,/变更单第1行.*50→40/);
+ assert.match(note,/变更单第3行.*10→12/);
+ assert.equal(note.match(/新单第\d+行[^\n]*22件/g).length,1);
+ assert.equal(note.match(/新单第\d+行[^\n]*226件/g).length,1);
+ for(const [sheet,col] of [['summary',10],['detail',13],['orderDetail',17]]){
+  const moved=b[sheet].filter(r=>['001','003'].includes(r[col]));
+  assert.equal(moved.length,sheet==='orderDetail'?4:2);
+  assert.equal(moved.filter(row=>updateNewOrder.test(row.at(-2))).length,2);
+  for(const row of moved){
+   assert.doesNotMatch(row.at(-2),/删除采购订单号/);
+   if(sheet!=='summary')assert.match(row.at(-3),/行终止.*多渠道部/);
+   if(sheet==='orderDetail')assert.equal(row[25],-row[22]);
+  }
+ }
+ assert.deepEqual(b.summary.find(r=>r[10]==='003').slice(13,16),[240,226,-14]);
+ assert.equal(b.purchaseRows[0].receivedQty,8);
+});
+
+test('分渠道仅取有效需求，行数相同优先保留原单渠道，缺少渠道或数量矛盾时不盲拆',()=>{
+ const p=['001','002','003'].map(code=>channelPo(code,5,0,americas));
+ const f=[channelFu('001',5,multi),channelFu('002',5,americas),channelFu('003',0,multi)];
+ assert.match(actions(build(p,f)),/原单事业部.*销售分渠道.*美洲部.*多渠道部.*新建采购订单/);
+ const missing=[channelFu('001',5,'','运营乙'),...f.slice(1)];
+ assert.doesNotMatch(actions(build(p,missing)),/原单事业部|回填新建/);
+ const channels=makeBook(['运营','销售分渠道','事业部'],[['运营乙',multi,divisionOne]],'分渠道表.xlsx');
+ assert.match(actions(build(p,missing,{channels})),/多渠道部.*新建采购订单.*5件/);
+ const bad=p.map(r=>r.slice());bad[0][6]=3;
+ assert.doesNotMatch(actions(build(bad,f)),/新建采购订单|行终止（剩余5→0）.*多渠道部/);
+ assert.doesNotMatch(actions(build(p,[channelFu('001',0,multi),...f.slice(1)])),/原单事业部|新建采购订单/);
+});
+
+test('缺少渠道时明确提示来源，补齐后只在每笔需求首个在途行提醒回填，按原单顺序编新单行号',()=>{
+ const p=[channelPo('002',0,1),channelPo('002',2),channelPo('001',5),channelPo('002',8),channelPo('003',1),channelPo('004',1),channelPo('005',1)];
+ const f=[channelFu('001',5,multi),channelFu('002',9,multi),channelFu('003',1,americas),channelFu('004',1,americas),channelFu('005',1,'')];
+ const missing=actions(build(p,f));
+ assert.match(missing,/暂不拆单.*徐英.*第6行.*销售分渠道维度表/);
+ assert.doesNotMatch(missing,/原单事业部/);
+ f[4][1]=americas;
+ const b=build(p,f),notice=b.summary.map(r=>r[16]).join('');
+ assert.match(notice,/采购订单内第2行.*新单第1行 9件/);
+ assert.match(notice,/采购订单内第3行.*新单第2行 5件/);
+ const lines=b.orderDetail.filter(row=>row[17]==='002');
+ assert.deepEqual(lines.map(row=>updateNewOrder.test(row.at(-2))),[false,true,false]);
+ assert.equal(lines[0].at(-3),'');
+});
+
 test('同组无交集的 OA 校准在三张表各自引用首个物料，首个物料的多张采购单不自引',()=>{
  const a='MDST-WCBH20260306001',b='MDST-WCBH20260312003',ids=['CGDD010810','CGDD014505'];
  const codes=['1002030084','1002030096','1002030113','1002040038'],p=[],f=[];
