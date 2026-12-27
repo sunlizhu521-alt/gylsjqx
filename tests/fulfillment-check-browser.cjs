@@ -175,7 +175,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   await selectValues('filterMatchMode','按OA备货号');
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
   assert.match(await frame.locator('#preview').innerText(),/1\. 【CGDD4】整单方案：无需关闭，在原单CGDD4添加对应物料差异数量/);
-  assert.match(await frame.locator('#preview').innerText(),/· 002（本行）：剩余入库10 → 原采购订单变更（原采购订单数量由20调整到22）/);
+  assert.match(await frame.locator('#preview').innerText(),/· 002（本行）：变更单第1行，剩余入库10 → 原采购订单变更（原采购订单数量由20调整到22）/);
   await frame.locator('#filterReset').click();
 
   await frame.locator('#view').selectOption('orderDetail');
