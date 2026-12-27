@@ -685,11 +685,10 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    (a.stop&&a.row.orderLine-b.row.orderLine)||
    materialRank.get(a.row.code)-materialRank.get(b.row.code)||
    actionRank(a)-actionRank(b)||a.row.orderQty-b.row.orderQty||a.next-b.next||a.row.row-b.row.row);
-  // Excel 单行最高 409 磅。长单在同一格内并排列出两条，保留每条原行及变更数。
+  // 长单只精简字段，行终止和变更均在同一格内逐条换行。
   const compact=changes.length>22;
   const lines=[],byMaterial=new Map();
-  const width=text=>[...text].reduce((n,ch)=>n+(ch.codePointAt(0)>255?2:1),0);
-  for(const [i,{row,received,next,remaining,oaNote,onlyPurchase,stop}] of changes.entries()){
+  for(const {row,received,next,remaining,oaNote,onlyPurchase,stop} of changes){
    const oa=row.oaIds.join('＋')||(row.oaNote?'OA待核实':'OA未填');
    const owner=formatOwners([row.owner]).replaceAll('\n','、')||'运营未填';
    const ref=`${changePosition(row,stop)}｜${row.code}｜`+(compact?'':`${oa}｜${owner}｜`);
@@ -699,9 +698,7 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    const note=ref+amounts+(oaNote?'，在途数量备注：'+oaNote:onlyPurchase&&!compact?'（履约无对应数量）':'');
    if(!byMaterial.has(row.code))byMaterial.set(row.code,[]);
    byMaterial.get(row.code).push(compact?`${note} ${oa} ${owner}`:note);
-   // 终止项和其余变更分行显示。
-   if(compact&&lines.length&&i!==stops.length&&width(lines.at(-1))+width(note)<=132)lines[lines.length-1]+='  /  '+note;
-   else lines.push('  · '+note);
+   lines.push('  · '+note);
   }
   if(order.positions.size===1&&order.unchangedNotes)lines.push(...order.unchangedNotes);
   const plan=purchasePlanTitle(changes,changes.every(c=>c.delta>0&&!c.oaNote)?'在原单上调增采购数量':'下推金蝶变更单');

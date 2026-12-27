@@ -912,7 +912,7 @@ test('同单终止按完整原单行序排列，其他变更仍按物料、调�
  assert.equal(new Set(lines.map(s=>s.split('｜')[2])).size,p.length);
 });
 
-test('CGDD013071 长单的33条行终止排在4条变更之前，两类不并排在同一行',()=>{
+test('CGDD013071 长单的33条行终止排在4条变更之前，每条操作独占一行',()=>{
  const p=[],f=[];
  for(let i=0;i<37;i++){
   const sample=i===26||i===33;
@@ -928,11 +928,10 @@ test('CGDD013071 长单的33条行终止排在4条变更之前，两类不并排
  assert.match(notes[0],/采购订单内第34行｜1002010115｜150｜120｜30｜行终止（剩余30→0）/);
  assert.doesNotMatch(actions(result),/150(?:→|改为)(?:110|120)/);
  const lines=notes[0].split('\n').slice(1);
- assert.ok(lines.every(l=>!l.includes('行终止')||!l.includes('35→30')));
- const items=lines.flatMap(l=>l.split('  /  '));
- assert.equal(items.length,37);
- assert.ok(items.slice(0,33).every(l=>l.includes('行终止（剩余')));
- assert.ok(items.slice(33).every(l=>l.includes('35→30')));
+ assert.equal(lines.length,37);
+ assert.ok(lines.slice(0,33).every(l=>l.includes('行终止（剩余')));
+ assert.ok(lines.slice(33).every((l,i)=>l.trim().startsWith(`· 变更单第${i+1}行｜`)&&l.endsWith('35→30')));
+ assert.doesNotMatch(notes[0],/  \/  /);
  assert.equal(result.orderDetail.length,37);
 });
 

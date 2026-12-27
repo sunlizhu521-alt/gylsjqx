@@ -54,8 +54,10 @@ function mergeStyles(base,donor,theme){
  }
  return {xml:base,offset:counts.cellXfs,dxfOffset:counts.dxfs};
 }
+const PLAN_FONT_SIZES=[10,9,8,7];
 function addResultStyles(xml,rows){
- let m=appendStyle(xml,'fonts','<font><sz val="11"/><name val="等线"/><color rgb="FF172033"/></font><font><b/><sz val="11"/><name val="等线"/><color rgb="FFFFFFFF"/></font>');xml=m.xml;const font=m.offset;
+ const bodyFont=size=>`<font><sz val="${size}"/><name val="等线"/><color rgb="FF172033"/></font>`;
+ let m=appendStyle(xml,'fonts',bodyFont(11)+'<font><b/><sz val="11"/><name val="等线"/><color rgb="FFFFFFFF"/></font>'+PLAN_FONT_SIZES.map(bodyFont).join(''));xml=m.xml;const font=m.offset;
  m=appendStyle(xml,'fills','<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF315B9D"/><bgColor indexed="64"/></patternFill></fill>');xml=m.xml;const fill=m.offset;
  m=appendStyle(xml,'borders','<border>'+['left','right','top','bottom'].map(side=>`<${side} style="thin"><color rgb="FFBFBFBF"/></${side}>`).join('')+'<diagonal/></border>');xml=m.xml;const border=m.offset;
  // Built-in numFmtId 1 is '0' (integer display without decimal point or thousands separator), preserving exact numeric value.
@@ -63,9 +65,11 @@ function addResultStyles(xml,rows){
  for(const row of rows)for(const value of row)if(typeof value==='number'){
   if(!Number.isFinite(value))throw Error('核对数量超出有效范围');
  }
- const xf=(header,wrap,format=49)=>`<xf numFmtId="${format}" fontId="${font+(header?1:0)}" fillId="${fill+(header?1:0)}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="${wrap?1:0}"/></xf>`;
- m=appendStyle(xml,'cellXfs',xf(true,false)+xf(false,false)+xf(false,true)+[...formats.values()].map(id=>xf(false,false,id)).join(''));
- return {xml:m.xml,header:m.offset,text:m.offset+1,wrap:m.offset+2,numbers:new Map([...formats.keys()].map((format,i)=>[format,m.offset+3+i]))};
+ const xf=(header,wrap,format=49,fontId=font+(header?1:0))=>`<xf numFmtId="${format}" fontId="${fontId}" fillId="${fill+(header?1:0)}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="${wrap?1:0}"/></xf>`;
+ const plans=PLAN_FONT_SIZES.map((_,i)=>xf(false,true,49,font+2+i));
+ m=appendStyle(xml,'cellXfs',xf(true,false)+xf(false,false)+xf(false,true)+[...formats.values()].map(id=>xf(false,false,id)).join('')+plans.join(''));
+ const planStyles=new Map(PLAN_FONT_SIZES.map((size,i)=>[size,m.offset+3+formats.size+i]));
+ return {xml:m.xml,header:m.offset,text:m.offset+1,wrap:m.offset+2,planStyles,numbers:new Map([...formats.keys()].map((format,i)=>[format,m.offset+3+i]))};
 }
 const width=v=>Math.max(...String(v??'').split('\n').map(line=>[...line].reduce((n,c)=>n+(c.codePointAt(0)>255?2:1),0)));
 const ACTION_EXPORT_HEADERS=new Set(['建议金蝶更新动作','调整金蝶建议','建议履约表动作']);
@@ -81,10 +85,16 @@ function resultSheet(headers,rows,styles,wrapHeaders){
  });
  const cellText=v=>esc(String(v).replace(/_x[0-9a-f]{4}_/gi,m=>'_x005F_'+m.slice(1)).replace(/[\u0000-\u0008\u000B-\u001F]/g,''));
  const xml=data.map((row,r)=>{
-  const lines=r?Math.max(1,...row.map((v,c)=>notes.has(c)?String(v??'').split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(width(l)/Math.max(10,widths[c]-2))),0):1)):1;
-  // Excel caps a row at 409 points; full text also remains in the cell and edit bar.
+  const lineCounts=r?row.map((v,c)=>notes.has(c)?String(v??'').split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(width(l)/Math.max(10,widths[c]-2))),0):1):[];
+  const lines=Math.max(1,...lineCounts);
   return `<row r="${r+1}" ht="${Math.min(409,Math.max(28,lines*17+8))}" customHeight="1">`+headers.map((_,c)=>{
-   const v=row[c],s=r===0?styles.header:typeof v==='number'?styles.numbers.get('0'):notes.has(c)?styles.wrap:styles.text,a=X.utils.encode_cell({r,c});
+   const v=row[c],a=X.utils.encode_cell({r,c});
+   let s=r===0?styles.header:typeof v==='number'?styles.numbers.get('0'):notes.has(c)?styles.wrap:styles.text;
+   // Excel 单行最高 409 磅。仅长整单建议按行数适配字号，保留每条操作的换行。
+   if(headers[c]==='建议金蝶更新动作'&&lineCounts[c]>23&&String(v).includes('整单方案')){
+    const size=PLAN_FONT_SIZES.find(pt=>lineCounts[c]*pt*1.4+8<=409)??7;
+    s=styles.planStyles.get(size);
+   }
    if(v===null||v===undefined)return `<c r="${a}" s="${s}"/>`;
    if(typeof v==='number'){if(!Number.isFinite(v))throw Error('核对数量超出有效范围');return `<c r="${a}" s="${s}"><v>${v}</v></c>`;}
    if(String(v).length>32767)throw Error('核对说明超过 Excel 单元格上限，请缩小文件范围后重试');
