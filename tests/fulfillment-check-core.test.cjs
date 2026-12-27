@@ -798,6 +798,38 @@ test('同单跨物料和 OA，行终止用全部原行，变更单只计可变�
  assert.match(summary,/采购订单内第9行｜H｜.*行终止（剩余30→0）/);
 });
 
+test('CGDD013639 先终止原单第2、3、8行，再操作变更单第1、2行，和重新导入已终止的采购单一致',()=>{
+ const id='CGDD013639',codes=['1007010650','1007010651','1007010652','1007010653','1007010171','1007010172','1007010170','1007010262','1007010264'];
+ const p=[20,10,20,30,5,10,10,50,15].map((q,i)=>{
+  const done=i>=4&&i<=6,received=done?q:i===8?14:0;
+  return [...po(id,q-received,'甲有限公司',codes[i],'未关闭',done?'业务关闭':'正常','国内事业部','甲',q,received),'正常'];
+ });
+ const f=[fu(id,15,'甲',codes[0]),fu(id,10,'甲',codes[3]),fu(id,1,'甲',codes[8])];
+ const compare=rows=>build([],f,{purchase:makeBook([...ph,'业务终止'],rows)});
+ const before=compare(p),after=compare(p.map((row,i)=>[2,3,8].includes(i+1)?[...row.slice(0,-1),'业务终止']:row));
+ assert.deepEqual([...before.summary.find(r=>r[16].includes('整单方案'))[16].matchAll(/采购订单内第(\d+)行/g)].map(m=>+m[1]),[2,3,8]);
+ for(const key of ['summary','detail','orderDetail']){
+  for(const result of [before,after]){
+   const notes=result[key].map(r=>r.at(-3)).join('\n');
+   assert.match(notes,/变更单第1行.*20(?:→|改为)15/);
+   assert.match(notes,/变更单第2行.*30(?:→|改为)10/);
+   assert.doesNotMatch(notes,/变更单第4行/);
+  }
+ }
+});
+
+test('同单跨 OA 追加和调单引用都使用终止后的位置，待核实的行保留占位',()=>{
+ const line=(code,q,done=0)=>po('CGDD1',q,'甲有限公司',code,'未关闭','正常','国内事业部','甲',10,done,oaA);
+ // 错误组倒序选中第二行后发现首行数量冲突，整组都不能视为已终止。
+ const p=[line('停',10),line('错',9),line('错',10),purchaseLine(0,oaA,5),purchaseLine(40,oaB,15)];
+ const r=build(p,[fulfillmentLine(5),fulfillmentLine(40,oaB)]);
+ assert.match(actions(r),/采购订单内第1行.*行终止/);
+ assert.match(actions(r),/变更单第1行，源表Sheet1 第3行请核实/);
+ assert.match(r.orderDetail.find(row=>row[5]===oaB)[26],/变更单第3行.*由55调整到60/);
+ assert.match(actions(r),/调单见变更单第3行/);
+ assert.doesNotMatch(actions(r),/采购订单内第[23]行|变更单第4行/);
+});
+
 test('CGDD013508 终止明细按全部25行定位，已终止和业务关闭行占位，变更行另行编号',()=>{
  const id='CGDD013508',targets=new Map([[12,'1007010370'],[13,'1007010371'],[14,'1007010368'],[15,'1007010372'],[23,'1007010373'],[24,'1007010800'],[25,'1007010458']]);
  const p=[],f=[];
@@ -813,7 +845,7 @@ test('CGDD013508 终止明细按全部25行定位，已终止和业务关闭行�
  for(const rows of [r.summary,r.detail,r.orderDetail]){
   const plan=rows.map(row=>row.at(-3)).find(text=>text.includes('整单方案'));
   assert.deepEqual([...plan.matchAll(/采购订单内第(\d+)行/g)].map(m=>+m[1]),expected);
-  assert.match(plan,/变更单第16行/);
+  assert.match(plan,/变更单第12行/);
  }
  for(const [n,code] of targets)assert.ok(r.orderDetail.find(row=>row[17]===code)[26].includes('采购订单内第'+n+'行'));
 });
@@ -876,7 +908,7 @@ test('同单终止按完整原单行序排列，其他变更仍按物料、调�
   'B20→0','B25→0','A10→0','B20→0','B50→30','A15→5','A15→5','A20→5','A15→20','C10→5'
  ]);
  assert.equal(C.summaryAction(out.summaryLayout.findLast(Boolean).parts,new Set()),notes[0]);
- assert.deepEqual(lines.map(s=>Number(s.match(/(?:变更单|采购订单内)第(\d+)行/)[1])),[2,5,6,7,10,3,9,8,1,4]);
+ assert.deepEqual(lines.map(s=>Number(s.match(/(?:变更单|采购订单内)第(\d+)行/)[1])),[2,5,6,7,6,2,5,4,1,3]);
  assert.equal(new Set(lines.map(s=>s.split('｜')[2])).size,p.length);
 });
 
@@ -919,7 +951,7 @@ test('CGDD013508 汇总仅一格列出同单各 OA 的逐行变更，明细表�
  assert.equal(lines.length,p.length);
  assert.doesNotMatch(notes[0],/Sheet1/);
  for(const [iRow,source] of p.entries()){
-  const ref=(iRow===2?'变更单':'采购订单内')+`第${iRow+1}行｜${source[5]}｜${source[1]}｜${source[3]}｜采购${source[6]}｜已入库${source[7]}｜剩余入库${source[8]}｜`+
+  const ref=(iRow===2?'变更单第1行':`采购订单内第${iRow+1}行`)+`｜${source[5]}｜${source[1]}｜${source[3]}｜采购${source[6]}｜已入库${source[7]}｜剩余入库${source[8]}｜`+
    (iRow===2?'调整200→105，剩余5':'行终止（剩余300→0）');
   const i=lines.findIndex(l=>l.includes(ref));
   assert.notEqual(i,-1,ref);
@@ -1556,7 +1588,7 @@ test('同单逐行区分部分调减、剩余归零、调增，未变更的物�
  assert.doesNotMatch(withPlan3725[0].action,/1015010069|1015010110/);
  assert.equal(r4.summaryRecords.find(x=>x.code==='1015010068').action,'');
  assert.match(withPlan3725[0].action,/1015010068.*10→17/);
- assert.match(r4.records.find(x=>x.code==='1015010068').action,/【CGDD013725】与物料1015010065合并调整，变更单第2行，.*由10调整到17/);
+ assert.match(r4.records.find(x=>x.code==='1015010068').action,/【CGDD013725】与物料1015010065合并调整，变更单第1行，.*由10调整到17/);
  assert.ok(!r4.summaryRecords.some(x=>x.code==='1015010069'),'两张采购单剩余都空白且未交付为零，OA 不一致也结案');
  assert.deepEqual(r4.summaryRecords.find(x=>x.code==='1015010110').action.split('\n'),[
   '1. CGDD012015-1015010110-剩余入库空，不处理',
