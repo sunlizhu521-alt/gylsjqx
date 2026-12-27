@@ -593,8 +593,9 @@ function planPurchaseRows(rows,delta,additions){
   const ownChange=Math.max(-qty,left),needs=additions.get(row);
   const change=needs?sum([ownChange,...needs.map(r=>r.fqty)]):ownChange;
   const remaining=sum([qty,change]),next=sum([received,remaining]);
+  // 用原采购量反查实际调减量，避免大数舍入掩盖超减。
   if(orderQty===null||received===null||received<0||sum([received,qty])!==sum([orderQty])||
-   next<received||!Number.isFinite(next)||next>Number.MAX_SAFE_INTEGER){
+   remaining<0||next<received||sum([orderQty,-next,-qty])>0||!Number.isFinite(next)||next>Number.MAX_SAFE_INTEGER){
    return {warning:`${row.sheet} 第${row.row}行请核实采购数量（${orderQty??'不明'}）、累计入库（${received??'不明'}）和剩余入库（${qty}），本物料暂不调整`};
   }
   if(change!==0||needs){
@@ -1014,7 +1015,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    }
   }
   for(const e of zeroOpen){
-   addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-调整到0（建议金蝶关闭）`,0);
+   addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0，采购数量不调减（建议金蝶关闭）`,0);
    if(isMultiPo)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
   }
   for(const e of activeOpen){
@@ -1044,7 +1045,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    if(e.isBlankOnly){
     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库空，不处理`,null);
    }else if(e.rem===0){
-    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-调整到0（履约无记录，建议金蝶关闭）`,0);
+    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0，采购数量不调减（履约无记录，建议金蝶关闭）`,0);
    }else if(e.rem!==null){
     orderTargets.set(e.poId,0);
     addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-核实是否漏记（金蝶剩余入库${e.rem}）`);
@@ -1087,7 +1088,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   }
   const addTargetIfZero=diff>0&&!activeOpen.length&&zeroOpen.length?zeroOpen[zeroOpen.length-1]:null;
   for(const e of zeroOpen){
-   if(diff<0||activeOpen.length)addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-调整到0（建议金蝶关闭）`,0);
+   if(diff<0||activeOpen.length)addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0，采购数量不调减（建议金蝶关闭）`,0);
    if(isMultiPo&&e!==addTargetIfZero)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
   }
   if(diff>0){
@@ -2026,7 +2027,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const item=plansByRecord.get(r)?.get(poId)?.byCode.get(x.code);
    const change=item?.changes?.get(x);
    const splitChange=item?.changes&&(item.rows.size>1||change?.oaNote);
-   const useRowDelta=splitChange||(item&&r.planKind==='数量差异'&&r.orderTargets.has(poId));
+   // 调减只认已校验的本行变更，不把整组负差额写给待核实或无可减余量的行。
+   const useRowDelta=r.difference<0||splitChange||(item&&r.planKind==='数量差异'&&r.orderTargets.has(poId));
    const rowDifference=referenceOnly||item?.warning||r.inTransitTarget?null:useRowDelta?change?.delta||null:r.difference;
    if(!referenceOnly&&splitChange){
     baseActionLines=change?[`【${poId}】${item.code} 下推金蝶变更单`,'  · '+describePurchaseChange(change,item.onlyPurchase,true)]:[];

@@ -925,6 +925,46 @@ test('重复采购行下限不明或采购、入库与剩余冲突时仅提示�
  }
 });
 
+test('采购100已入库50，每行最多减50，剩余归零也不终止已入库行',()=>{
+ for(const need of [0,1,20,49]){
+  const out=build([purchaseLine(50,oaA,50)],[fulfillmentLine(need)]);
+  assert.equal(out.orderDetail[0][25],need-50);
+  for(const rows of [out.summary,out.detail,out.orderDetail]){
+   assert.ok(rows[0].at(-3).includes(`原采购数量100改为${50+need}，剩余入库数量为${need}`));
+   assert.doesNotMatch(rows[0].at(-3),/行终止|整单关闭/);
+  }
+ }
+});
+
+test('待核实换单的两行各剩50，不把整组差额-100当作每行的调减量',()=>{
+ const old=po('CGDD1',0,'甲有限公司','001','已关闭','正常','国内事业部','运营甲',100,100);
+ const live=po('CGDD2',50,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',100,50);
+ const out=build([old,live,live],[fulfillmentLine(100),fulfillmentLine(0,oaA,'CGDD2')]);
+ assert.deepEqual(out.orderDetail.map(r=>r[25]),[null,null]);
+ assert.match(actions(out),/请核实金蝶采购单号CGDD2/);
+ assert.doesNotMatch(actions(out),/改为0|行终止|下推金蝶变更单/);
+});
+
+test('同组已全部入库的单据不分担调减，也不提示采购数量调到0',()=>{
+ for(const balance of ['',0]){
+  const full=po('CGDD2',balance,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',100,100);
+  const out=build([purchaseLine(50,oaA,50),full],[fulfillmentLine(5,oaA,'CGDD1+CGDD2')]);
+  assert.deepEqual(out.orderDetail.map(r=>r[25]),[-45,null]);
+  assert.match(actions(out),/原采购数量100改为55/);
+  assert.doesNotMatch(actions(out),/调整到0|行终止/);
+ }
+});
+
+test('大数舍入后仍不能调减超过本行剩余量，正常小数差额可用',()=>{
+ const conflict=po('CGDD1',1,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',1000000000000004,1000000000000000);
+ const out=build([conflict],[fulfillmentLine(0)]);
+ assert.equal(out.orderDetail[0][25],null);
+ assert.match(actions(out),/请核实采购数量/);
+ const decimal=build([purchaseLine(0.1,oaA,99.8)],[fulfillmentLine(0)]);
+ assert.equal(decimal.orderDetail[0][25],-0.1);
+ assert.match(actions(decimal),/改为99\.8/);
+});
+
 test('CGDD012004 同物料逐行调减，累计入库为下限，调增落在末条在途行，已入完行不承接',()=>{
  const id='CGDD012004',code='1007010526';
  const poRow=(q,received)=>po(id,q,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',100,received);
@@ -2365,6 +2405,11 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
     assert(!/原采购数量\d+(?:\.\d+)?改为0(?:[^\d.]|$)/.test(r.action||''),`record 不应出现原采购数量改为0(trial ${t})`);
    }
    for(const row of fuzzRes.orderDetail){
+    if(row[diffCol]<0){
+     const [ordered,received,remaining]=row.slice(20,23);
+     assert(remaining>0&&-row[diffCol]<=remaining,`调减量超过本行剩余入库数量(trial ${t})`);
+     assert(ordered+row[diffCol]>=received-1e-9,`调后采购量低于本行累计入库数量(trial ${t})`);
+    }
     assert(!((row[0]==='数量差异'||row[0]==='委外订单')&&row[diffCol]===0),`orderDetail 违反零差额不变量(trial ${t})`);
    }
   }
