@@ -411,7 +411,10 @@ test('CGDD012968 同单同物料另有在途行，已入库的 OA 仍需交付�
  for(const rows of [result.summary,result.detail,result.orderDetail]){
   const row=rows.find(r=>r.includes(oa));
   const action=rows===result.orderDetail?rows.find(r=>r[5]===oaB).at(-3):row.at(-3);
-  assert.match(action,/CGDD012968.*1007010112.*下推金蝶变更单.*第4行.*由75调整到195/s);
+  if(rows===result.summary){
+   assert.match(action,/CGDD012968.*下推金蝶变更单.*1007010112.*王鑫｜采购75｜已入库0｜剩余入库75｜调整75→195/s);
+   assert.doesNotMatch(action,/Sheet1|第4行/);
+  }else assert.match(action,/CGDD012968.*1007010112.*下推金蝶变更单.*第4行.*由75调整到195/s);
   assert.ok(action.includes(oaB+'（75件）')&&action.includes(oa+'（120件）'),action);
   assert.doesNotMatch(row.slice(-3,-1).join(' '),/新建采购订单|回填|订单重启|删除采购订单号/);
   assert.doesNotMatch(action,/新增行|新增一行|新建|改为15/);
@@ -773,6 +776,22 @@ test('整单校验包含未变更的正余量，不确定的剩余量或未入�
  assert.doesNotMatch(actions(build([purchaseLine(10,oaA,3)],[])),/整单关闭/);
 });
 
+test('CGDD012208 汇总按金蝶原行列出运营和调整前的三项数量，两个相同的 30 件均保留',()=>{
+ const id='CGDD012208',code='1002010111';
+ const line=(owner,q,received)=>po(id,q-received,'甲有限公司',code,'未关闭','正常','国内事业部',owner,q,received,'/');
+ const result=build([line('王鑫',30,''),line('王鑫',30,''),line('薛文乐',150,130)],[]);
+ assert.equal(result.summary.length,1);
+ const row=result.summary[0],note=row[16];
+ assert.equal(row[13],80);
+ assert.match(note,/CGDD012208.*下推金蝶变更单.*3条明细/);
+ assert.equal(note.split('1002010111｜OA未填｜王鑫｜采购30｜已入库0｜剩余入库30｜调整30→0（行终止）').length-1,2);
+ assert.match(note,/1002010111｜OA未填｜薛文乐｜采购150｜已入库130｜剩余入库20｜调整150→130，剩余0/);
+ assert.doesNotMatch(note,/Sheet1|第\d+行|整单关闭/);
+ assert.match(row[18],/Sheet1｜第2、3、4行/);
+ assert.deepEqual(result.orderDetail.map(r=>r[26].match(/Sheet1 第(\d+)行/)[1]),['2','3','4']);
+ assert.equal(result.detail[0].at(-3).match(/Sheet1 第\d+行/g).length,3);
+});
+
 test('CGDD013508 汇总仅一格列出同单各 OA 的逐行变更，明细表仍能逐条核实',()=>{
  const id='CGDD013508';
  const line=(code,oa,qty,received=0)=>po(id,qty-received,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',qty,received,oa);
@@ -784,11 +803,14 @@ test('CGDD013508 汇总仅一格列出同单各 OA 的逐行变更，明细表�
  assert.equal(notes.length,1);
  assert.match(notes[0],/【CGDD013508】.*下推金蝶变更单/);
  assert.doesNotMatch(notes[0],/合并调整/);
- for(const [i,source] of p.entries()){
-  const lines=notes[0].split('\n').filter(l=>l.includes('第'+(i+2)+'行'));
-  assert.equal(lines.length,1);
-  assert.ok(lines[0].includes(source[1])&&lines[0].includes(source[5]),lines[0]);
-  assert.ok(lines[0].includes(source[6]+'→'+source[7]),lines[0]);
+ const lines=notes[0].split('\n').slice(1);
+ assert.equal(lines.length,p.length);
+ assert.doesNotMatch(notes[0],/Sheet1|第\d+行/);
+ for(const source of p){
+  const ref=`${source[5]}｜${source[1]}｜${source[3]}｜采购${source[6]}｜已入库${source[7]}｜剩余入库${source[8]}｜调整${source[6]}→${source[7]}`;
+  const i=lines.findIndex(l=>l.includes(ref));
+  assert.notEqual(i,-1,ref);
+  lines.splice(i,1);
  }
  assert.equal(r.detail.filter(row=>row.at(-3)).length,4);
  assert.equal(r.orderDetail.filter(row=>row.at(-3)).length,5);
@@ -808,9 +830,10 @@ test('长单汇总的每个采购原行只列一次，独立的数量异常仍�
  assert.equal(notes.length,2);
  const grouped=notes.find(t=>t.includes('35条明细'));
  assert.ok(grouped);
- assert.equal(grouped.match(/第\d+行/g).length,35);
- for(let i=0;i<35;i++)assert.ok(grouped.includes(`第${i+2}行｜${p[i][5]}｜${oaA}｜10→5`));
- assert.doesNotMatch(grouped,/第37行/);
+ assert.match(grouped,/物料编码｜OA备货流程号｜运营｜采购数量｜已入库数量｜剩余入库数量｜采购量调整/);
+ assert.equal(grouped.match(/10→5/g).length,35);
+ for(let i=0;i<35;i++)assert.ok(grouped.includes(`${p[i][5]}｜${oaA}｜运营甲｜10｜5｜5｜10→5`));
+ assert.doesNotMatch(grouped,/Sheet1|第\d+行/);
  assert.match(result.summary.find(r=>r[10]==='998')[16],/第37行.*核实/);
 });
 
@@ -820,8 +843,8 @@ test('同单同物料不同OA逐笔比对，差异相抵也必须显示两个差
  assert.equal(r.detail.length,2);
  assert.equal(r.orderDetail.length,2);
  assert.ok(r.summary.every(row=>row[0]==='数量差异'));
- assert.match(r.summary[0][16],/第2行.*3→7/);
- assert.match(r.summary[0][16],/第3行.*7→3/);
+ assert.match(r.summary[0][16],new RegExp(oaA+'.*3→7'));
+ assert.match(r.summary[0][16],new RegExp(oaB+'.*7→3'));
  assert.equal(r.summary[1][16],'');
  assert.match(r.detail.find(row=>row[6]===oaA).at(-3),/由3调整到7/);
  assert.match(r.detail.find(row=>row[6]===oaB).at(-3),/原采购数量7改为3/);
@@ -838,8 +861,8 @@ test('同单多行按采购来源给出变更，两个同单物料不共用合�
  assert.doesNotMatch(actions(out),/原采购数量105|合并调整/);
  assert.equal(out.summary[1][16],'');
  for(const [i,code] of ['2809010022','2809010023'].entries()){
-   assert.match(out.summary[0][16],new RegExp('第'+(i+2)+'行.*'+code+'.*95→57.*已入库57'));
-   assert.match(out.summary[0][16],new RegExp('第'+(i+4)+'行.*'+code+'.*10→0（行终止）'));
+   assert.match(out.summary[0][16],new RegExp(code+'.*采购95｜已入库57｜剩余入库38｜调整95→57'));
+   assert.match(out.summary[0][16],new RegExp(code+'.*采购10｜已入库0｜剩余入库10｜调整10→0（行终止）'));
    const note=out.detail.find(r=>r.includes(code)).at(-3);
    assert.match(note,new RegExp('Sheet1 第'+(i+2)+'行.*累计入库57.*原采购数量95改为57'));
    assert.match(note,new RegExp('Sheet1 第'+(i+4)+'行.*原采购数量10行终止'));
@@ -871,9 +894,11 @@ test('CGDD012004 同物料逐行调减，累计入库为下限，调增落在末
  const data=[poRow(50,50),poRow(70,30),poRow('',100)];
  const change=qty=>build(data,[fu(id,qty,'甲',code)]);
  const cut=change(10);
+ assert.match(cut.summary[0][16],/采购100｜已入库50｜剩余入库50｜调整100→60，剩余10/);
+ assert.match(cut.summary[0][16],/采购100｜已入库30｜剩余入库70｜调整100→30，剩余0/);
+ assert.match(cut.detail[0].at(-3),/Sheet1 第2行.*累计入库50.*100改为60，剩余入库数量为10/);
+ assert.match(cut.detail[0].at(-3),/Sheet1 第3行.*累计入库30.*100改为30，剩余入库数量为0/);
  for(const r of [cut.summary[0],cut.detail[0]]){
-  assert.match(r.at(-3),/Sheet1 第2行.*累计入库50.*100改为60，剩余入库数量为10/);
-  assert.match(r.at(-3),/Sheet1 第3行.*累计入库30.*100改为30，剩余入库数量为0/);
   assert.doesNotMatch(r.at(-3),/原采购数量200|第4行|行终止/);
   assert.doesNotMatch(r.at(-2),/删除/);
  }
@@ -881,7 +906,8 @@ test('CGDD012004 同物料逐行调减，累计入库为下限，调增落在末
  assert.doesNotMatch(cut.orderDetail[0][26],/第3行/);
  assert.doesNotMatch(cut.orderDetail[1][26],/第2行/);
  const add=change(135);
- assert.match(add.summary[0][16],/Sheet1 第3行.*由100调整到115/);
+ assert.match(add.summary[0][16],/采购100｜已入库30｜剩余入库70｜调整100→115，剩余85/);
+ assert.match(add.detail[0].at(-3),/Sheet1 第3行.*由100调整到115/);
  assert.deepEqual(add.orderDetail.map(r=>r[25]),[null,15,null]);
  assert.equal(add.orderDetail[0][26],'');
  assert.equal(add.orderDetail[2][26],'');
@@ -981,9 +1007,12 @@ test('CGDD010640 只给需调量的物料写金蝶动作，数量一致的物料
  const demand=(code,q)=>fu(id,q,'甲',code,'国内事业部','国内事业部','甲',0,'');
  const r=build([order('1015010034',100,264),order('1015010034','',40,'业务关闭'),order('1015010026',25,5),order('1015010139',49,1)],
   [demand('1015010034',0),demand('1015010026',25),demand('1015010139',49)]);
+ const summary=r.summary.find(row=>row.includes('1015010034'))[16];
+ assert.match(summary,/1015010026（同单）.*履约一致25（保留原单不动）/);
+ assert.match(summary,/1015010139（同单）.*履约一致49（保留原单不动）/);
  for(const rows of [r.summary,r.detail,r.orderDetail]){
   const plan=rows.find(row=>row.includes('1015010034')).at(-3);
-  assert.match(plan,/原采购数量364改为264，剩余入库数量为0/);
+  assert.match(plan,rows===r.summary?/采购364｜已入库264｜剩余入库100｜调整364→264，剩余0/:/原采购数量364改为264，剩余入库数量为0/);
   assert.doesNotMatch(plan,/需先取消/);
   for(const code of ['1015010026','1015010139']){
    const row=rows.find(row=>row.includes(code));

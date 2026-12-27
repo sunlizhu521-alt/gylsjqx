@@ -630,6 +630,9 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    const id=key(row.canonical,poId);
    if(!orders.has(id))orders.set(id,{poId,changes:new Map(),positions:new Set()});
    const order=orders.get(id);
+   // 同一物料的多条采购明细可能只占一条汇总记录，仍须按原行分别说明。
+   order.hasLineDetails||=item.separate||item.rows.size>1;
+   if(item.unchangedNotes)order.unchangedNotes=item.unchangedNotes;
    order.changes.set(row,{...change,onlyPurchase:item.onlyPurchase});
    // 仅替换调单程序实际生成的标题，保留补 OA、核实数量等独立提示。
    for(const r of item.recs){
@@ -659,26 +662,30 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    order.search=()=>text;
    continue;
   }
-  if(order.positions.size<2)continue;
+  if(order.positions.size<2&&!order.hasLineDetails)continue;
   const changes=[...order.changes.values()].sort((a,b)=>Number(b.next===0)-Number(a.next===0)||a.row.row-b.row.row);
   // Excel 单行最高 409 磅。长单在同一格内并排列出两条，保留每条原行及变更数。
   const compact=changes.length>22;
-  const sheet=compact&&changes.every(c=>c.row.sheet===changes[0].row.sheet)?changes[0].row.sheet:'';
   const lines=[],byMaterial=new Map();
   const width=text=>[...text].reduce((n,ch)=>n+(ch.codePointAt(0)>255?2:1),0);
   for(const {row,received,next,remaining,oaNote,onlyPurchase} of changes){
-   const oa=oaNote||row.oaIds.join('＋')||'OA未填';
-   const qty=`${row.orderQty}→${next}${next===0?'（行终止）':''}`;
+   const oa=row.oaIds.join('＋')||(row.oaNote?'OA待核实':'OA未填');
+   const owner=formatOwners([row.owner]).replaceAll('\n','、')||'运营未填';
+   const ref=`${row.code}｜${oa}｜${owner}｜`;
+   const qty=next===row.orderQty?'采购量不变':`${row.orderQty}→${next}${next===0?'（行终止）':''}`;
    const biz=row.bizClosed==='业务关闭'?'，先取消业务关闭':'';
-   const ref=`${sheet?'':row.sheet+' '}第${row.row}行｜${row.code}｜${oa}｜`;
-   const note=compact?ref+qty+biz:ref+`采购${qty}，已入库${received}，剩余${remaining}${biz}`+(onlyPurchase?'（履约无对应数量）':'');
+   const amounts=compact?`${row.orderQty}｜${received}｜${row.qty}｜${qty}`
+    :`采购${row.orderQty}｜已入库${received}｜剩余入库${row.qty}｜${next===row.orderQty?'':'调整'}${qty}，剩余${remaining}`;
+   const note=ref+amounts+biz+(oaNote?'，在途数量备注：'+oaNote:onlyPurchase&&!compact?'（履约无对应数量）':'');
    if(!byMaterial.has(row.code))byMaterial.set(row.code,[]);
    byMaterial.get(row.code).push(note);
    if(compact&&lines.length&&width(lines.at(-1))+width(note)<=132)lines[lines.length-1]+='  /  '+note;
    else lines.push('  · '+note);
   }
+  if(order.positions.size===1&&order.unchangedNotes)lines.push(...order.unchangedNotes);
   const plan=changes.every(c=>c.delta>0&&!c.oaNote)?'在原单上调增采购数量':'下推金蝶变更单';
-  const title=`【${order.poId}】整单方案：${plan}（${sheet?sheet+'，':''}${changes.length}条明细）`;
+  const title=`【${order.poId}】整单方案：${plan}（${changes.length}条明细）`+
+   (compact?'  物料编码｜OA备货流程号｜运营｜采购数量｜已入库数量｜剩余入库数量｜采购量调整':'');
   order.notice={id,text:[title,...lines].join('\n')};
   order.search=code=>[title,...(byMaterial.get(code)||[])].join(' ');
  }
@@ -1719,8 +1726,15 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     const selfLine=formatPoLine(item,true);
     if(selfLine)block.push(selfLine);
     else block.push(...ownLines.map(l=>'  · '+l));
-    const otherLines=info.items.filter(o=>o.code!==item.code).map(o=>formatPoLine(o,false)).filter(Boolean);
-    block.push(...otherLines);
+    // 替换变更明细的来源行号时，保留同单无需调量或需核实的说明。
+    item.unchangedNotes=[];
+    for(const other of info.items){
+     if(other.code===item.code)continue;
+     const line=formatPoLine(other,false);
+     if(!line)continue;
+     block.push(line);
+     if(!other.changes)item.unchangedNotes.push(line);
+    }
     r.perOrder.set(poId,unique(block));
     groupedLines.push(...unique(block));
     updatedAny=true;
