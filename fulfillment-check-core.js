@@ -1966,7 +1966,6 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const merged=KINGDEE_SUPPLEMENT+missingOaText(ids,missing[0].oaCal.fOa);
    actionLines=[merged,...actionLines.split('\n').filter(line=>!notes.has(line))].join('\n');
   }
-  const action=numberActionItems(actionLines);
   const rawFulfillmentLines=unique(recs.flatMap(r=>stripActionNumbers(r.fulfillmentAction).split('\n')))
    .filter(line=>!hasSplitCancelOut||!line.startsWith(NEW_PO_HINT));
   // Calibrate multi-PO summary groups by Kingdee remaining receipt qty: any PO with 0 remaining qty should be removed from fulfillment sheet.
@@ -2008,6 +2007,14 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    }
   }
   const fulfillmentAction=numberActionItems(finalFulfillmentLines.join('\n'));
+  // 汇总不重复列出无需操作的单号说明。不能按差额整格清空，补 OA、关单等仍须显示。
+  if(hasValidBothQty&&finalDifference===0){
+   actionLines=actionLines.split(/\n(?!\s*·)/).filter(block=>{
+    if(block.split('\n').every(line=>line.includes('剩余入库')&&line.endsWith('，不处理')))return false;
+    return !(block.startsWith('金蝶数量一致（无需调整金蝶）；履约采购订单号填写有误')&&fulfillmentAction.includes('履约采购订单号填写有误'));
+   }).join('\n');
+  }
+  const action=numberActionItems(actionLines);
   const visiblePrs=allPrs.filter(x=>!isClosedRow(x)||x.issues?.length);
   const locationText=formatLocations(allFrs,visiblePrs);
   const ownerText=formatOwners((allFrs.length?allFrs:allPrs).map(x=>x.owner))||formatOwners([...allFrs,...allPrs].map(x=>x.owner));

@@ -95,7 +95,7 @@ function resultSheet(headers,rows,styles,wrapHeaders){
     const size=PLAN_FONT_SIZES.find(pt=>lineCounts[c]*pt*1.4+8<=409)??7;
     s=styles.planStyles.get(size);
    }
-   if(v===null||v===undefined)return `<c r="${a}" s="${s}"/>`;
+   if(v===null||v===undefined||(v===''&&headers[c]==='建议金蝶更新动作'))return `<c r="${a}" s="${s}"/>`;
    if(typeof v==='number'){if(!Number.isFinite(v))throw Error('核对数量超出有效范围');return `<c r="${a}" s="${s}"><v>${v}</v></c>`;}
    if(String(v).length>32767)throw Error('核对说明超过 Excel 单元格上限，请缩小文件范围后重试');
    return `<c r="${a}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${cellText(v)}</t></is></c>`;

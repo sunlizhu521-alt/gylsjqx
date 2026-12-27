@@ -944,6 +944,49 @@ test('多单按完整组合相邻，单号相交不拆并，空号各自保留�
  assert.deepEqual(r.purchaseRows.map(row=>row.rawOrder),[a,b,a,b,a,b]);
 });
 
+test('CGDD010875 数量一致时汇总只提示履约删留单号，同单其他物料仍提示行终止',()=>{
+ const old='CGDD010849',live='CGDD010875',codes=['1007010268','1007010269','1007010272'];
+ const p=codes.flatMap(code=>[
+  po(old,'','甲有限公司',code,'未关闭','业务关闭','国内事业部','运营甲',10,10),
+  po(live,10,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',20,10)
+ ]);
+ p.push(po(live,20,'甲有限公司','1007010112','未关闭','正常','国内事业部','运营甲',20,0));
+ const r=build(p,codes.map(code=>fu(live+'+'+old,10,'甲',code)));
+ for(const code of codes){
+  const row=r.summary.find(row=>row[10]===code);
+  assert.deepEqual(row.slice(13,18),[10,10,0,'','1. 删除采购订单号：'+old+'\n2. 保留采购订单号：'+live]);
+  assert.match(r.detail.find(x=>x[13]===code)[23],/剩余入库空，不处理/);
+  assert.match(r.orderDetail.find(x=>x[17]===code&&x[3]===live)[26],/保持10，不处理/);
+ }
+ assert.equal(r.summary.filter(row=>row[16]).length,1);
+ assert.match(r.summary.find(row=>row[10]==='1007010112')[16],/采购订单内第4行.*行终止（剩余20→0）/);
+});
+
+test('同组多张订单合计一致时整段不处理说明留空，合计不一致时仍显示',()=>{
+ const old='CGDD013588',live='CGDD016028',closed='CGDD014182',a='1015010131',b='1015010135';
+ const p=[po(old,'','甲有限公司',a),po(old,'','甲有限公司',b),po(live,5,'甲有限公司',a),po(closed,0,'甲有限公司',a,'已关闭')];
+ const row=q=>build(p,[fu(old+'+'+closed,q,'甲',a),fu(old,0,'甲',b),fu(live,5,'甲',a)]).summary[0];
+ assert.deepEqual(row(0).slice(13,18),[5,5,0,'','1. 删除采购订单号：CGDD014182\n2. 保留采购订单号：CGDD013588、CGDD016028']);
+ assert.match(row(5)[16],/【CGDD013588】整单方案：剩余入库空，不处理/);
+});
+
+test('多单数量相等时保留补OA、关闭建议，金蝶剩余全空时仍提示核实',()=>{
+ const closed=po('CGDD1',0,'甲有限公司','001','已关闭','业务关闭','国内事业部','运营甲',10,10);
+ const blank=po('CGDD2','','甲有限公司','001','未关闭','业务关闭','国内事业部','运营甲',10,10);
+ const live=po('CGDD3',5);
+ const f=[fu('CGDD1+CGDD2+CGDD3')];
+ const needsOa=build([closed,blank,live.with(1,'')],f).summary[0];
+ assert.match(needsOa[16],/^1\. 金蝶补充信息：.*CGDD3/);
+ assert.doesNotMatch(needsOa[16],/不处理/);
+ assert.match(needsOa[17],/保留采购订单号：CGDD3/);
+ const needsClose=build([closed,blank.with(8,0).with(10,'正常'),live],f).summary[0];
+ assert.match(needsClose[16],/建议金蝶关闭/);
+ assert.doesNotMatch(needsClose[16],/不处理/);
+ const unknown=build([blank.with(7,5)],[fu('CGDD2')]).summary[0];
+ assert.equal(unknown[13],null);
+ assert.match(unknown[16],/剩余入库空，不处理/);
+});
+
 test('CGDD013071 长单的33条行终止排在4条变更之前，每条操作独占一行',()=>{
  const p=[],f=[];
  for(let i=0;i<37;i++){
@@ -1600,7 +1643,7 @@ test('同单逐行区分部分调减、剩余归零、调增，未变更的物�
  assert.equal(r3.records.find(x=>x.code==='M1').fulfillmentAction,'');
  assert.equal(r3.records.find(x=>x.code==='M2').fulfillmentAction,'');
 
- // 情形4：履约多 OA 命中一个即可。保留空剩余提示，不跨 OA 组合合并调单。
+ // 情形4：履约多 OA 命中一个即可。数量一致的空剩余提示仅保留在明细，不跨 OA 组合合并调单。
  const r4=build(
   [po('CGDD012015','','甲有限公司','1015010110','未关闭','正常','全球招商事业部','甲',20,20,'MDST-OA1'),
    po('CGDD012015','','甲有限公司','1015010069','未关闭','正常','全球招商事业部','甲',10,10,'MDST-OA2'),
@@ -1621,7 +1664,8 @@ test('同单逐行区分部分调减、剩余归零、调增，未变更的物�
  assert.match(withPlan3725[0].action,/1015010068.*10→17/);
  assert.match(r4.records.find(x=>x.code==='1015010068').action,/【CGDD013725】与物料1015010065合并调整，变更单第1行，.*由10调整到17/);
  assert.ok(!r4.summaryRecords.some(x=>x.code==='1015010069'),'两张采购单剩余都空白且未交付为零，OA 不一致也结案');
- assert.deepEqual(r4.summaryRecords.find(x=>x.code==='1015010110').action.split('\n'),[
+ assert.equal(r4.summaryRecords.find(x=>x.code==='1015010110').action,'');
+ assert.deepEqual(r4.detail.find(x=>x[13]==='1015010110')[23].split('\n'),[
   '1. CGDD012015-1015010110-剩余入库空，不处理',
   '2. CGDD013725-1015010110-剩余入库20-保持20，不处理'
  ]);
@@ -2381,7 +2425,8 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(fbRec.fqty,7);
  assert.equal(fbRec.difference,0);
  assert.deepEqual(fbRec.displayPoIds,['CGDD014998']);
- assert.equal(fbRec.action,'1. 金蝶数量一致（无需调整金蝶）；履约采购订单号填写有误：CGDD014999（金蝶同OA正确单号：CGDD014998）');
+ assert.equal(fbRec.action,'');
+ assert.equal(oaFallbackRes.detail[0][23],'1. 金蝶数量一致（无需调整金蝶）；履约采购订单号填写有误：CGDD014999（金蝶同OA正确单号：CGDD014998）');
  assert.equal(fbRec.fulfillmentAction,'1. 履约采购订单号填写有误：请将 CGDD014999 修正为 CGDD014998（按同OA号 MDST-WCBH20260914001 校验）');
  // 多行共享已关闭／0剩余／空剩余旧单（CGDD004824、CGDD010983）且有效单 CGDD011660 与履约数量一致 => 不误判重叠与数量差异
  const sharedClosedRes=build(
@@ -2602,7 +2647,8 @@ test('金蝶「业务终止」状态：只要业务终止=业务终止，未交�
  const r3=res.summaryRecords.find(r=>r.code==='MT03');
  assert.equal(r3.status,'一致');assert.equal(r3.pqty,15);assert.equal(r3.fqty,15);assert.equal(r3.difference,0);
  assert.deepEqual(r3.poIds,['CGDDT4']);
- assert.match(r3.action,/CGDDT3-MT03-剩余入库0-已业务终止，不处理/);
+ assert.equal(r3.action,'');
+ assert.match(res.detail.find(row=>row[13]==='MT03')[23],/CGDDT3-MT03-剩余入库0-已业务终止，不处理/);
  assert.match(r3.fulfillmentAction,/删除采购订单号：CGDDT3/);
  assert.match(r3.fulfillmentAction,/保留采购订单号：CGDDT4/);
  const r5=res.summaryRecords.find(r=>r.code==='MT05');

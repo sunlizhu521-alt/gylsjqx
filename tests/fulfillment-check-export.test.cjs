@@ -62,6 +62,17 @@ test('长单逐条换行后只缩小汇总建议的字号，保留单格、换�
  for(const addr of ['R2','Q3'])assert.match(font(addr),/<sz val="11"/);
 });
 
+test('汇总无需金蝶更新时保留空单元格样式和履约动作',async()=>{
+ const keep='1. 删除采购订单号：CGDD010849\n2. 保留采购订单号：CGDD010875';
+ const summary=[result.summary[0].with(16,'').with(17,keep)];
+ const bytesOut=await E(bytes(book('采购')),bytes(book('徐英')),{...result,summary});
+ const sheet=X.read(bytesOut,{type:'array',sheetStubs:true}).Sheets.汇总;
+ assert.equal(sheet.Q2?.v,undefined);
+ assert.equal(sheet.R2.v,keep);
+ const zip=await Z.loadAsync(bytesOut);
+ assert.match(await zip.file('xl/fulfillment-check-import/result0.xml').async('string'),/<c r="Q2" s="\d+"\/>/);
+});
+
 test('名称冲突不覆盖源表；无公式与名称的采购表可安全改名',async()=>{
  const p=book('同名'),b=book('同名');delete p.Sheets.同名.B4.f;delete p.Sheets.同名['!autofilter'];
  const out=await E(bytes(p),bytes(b),result);
