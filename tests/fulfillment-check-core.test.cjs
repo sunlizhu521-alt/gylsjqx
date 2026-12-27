@@ -912,6 +912,38 @@ test('同单终止按完整原单行序排列，其他变更仍按物料、调�
  assert.equal(new Set(lines.map(s=>s.split('｜')[2])).size,p.length);
 });
 
+test('同一金蝶订单的多种核对结果相邻，物料顺序、整单建议和检索信息同步',()=>{
+ const a='CGDD013707',b='CGDD013708';
+ const parts=[[a,'001',4],[b,'002',4],[a,'003',2],[b,'004',5],[a,'005',5]];
+ const r=build(parts.map(([id,code])=>po(id,5,'甲有限公司',code)),parts.map(([id,code,n])=>fu(id,n,'甲',code)));
+ for(const [rows,extra,id,code,expected] of [
+  [r.summary,r.summarySearch,6,10,['001','003','005','002','004']],
+  [r.detail,r.detailSearch,8,13,['001','003','002']],
+  [r.orderDetail,r.orderDetailSearch,3,17,['001','003','005','002','004']]
+ ]){
+  assert.deepEqual(rows.map(row=>row[code]),expected);
+  assert.equal(extra.length,rows.length);
+  assert.deepEqual(rows.map(row=>row[id]),expected.map(c=>parts.find(p=>p[1]===c)[0]));
+ }
+ assert.deepEqual(r.summaryRecords.map(s=>s.code),r.summary.map(row=>row[10]));
+ assert.equal(r.summary.filter(row=>row[16].includes('【'+a+'】整单方案')).length,1);
+ const filtered=r.summaryLayout[1];
+ assert.match(C.summaryAction(filtered.parts,new Set()),/【CGDD013707】整单方案/);
+ assert.match(filtered.search,/003/);
+});
+
+test('多单按完整组合相邻，单号相交不拆并，空号各自保留，订单明细按实际单号排列',()=>{
+ const a='CGDD1',b='CGDD2',items=[['001',[a,b]],['002',[a]],['003',[b,a]],['004',[b]],['005',[]],['006',[]]];
+ const r=build(items.flatMap(([code,ids])=>ids.map(id=>po(id,5,'甲有限公司',code))),
+  items.map(([code,ids])=>fu(ids.join('+'),3,'甲',code)));
+ for(const [rows,id,code] of [[r.summary,6,10],[r.detail,8,13]]){
+  assert.deepEqual(rows.map(row=>row[id]),[a+'\n'+b,a+'\n'+b,a,b,'','']);
+  assert.deepEqual(rows.map(row=>row[code]),['001','003','002','004','005','006']);
+ }
+ assert.deepEqual(r.orderDetail.map(row=>row[3]),[a,a,a,b,b,b]);
+ assert.deepEqual(r.purchaseRows.map(row=>row.rawOrder),[a,b,a,b,a,b]);
+});
+
 test('CGDD013071 长单的33条行终止排在4条变更之前，每条操作独占一行',()=>{
  const p=[],f=[];
  for(let i=0;i<37;i++){

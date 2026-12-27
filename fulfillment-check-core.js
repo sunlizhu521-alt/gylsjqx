@@ -539,6 +539,17 @@ function shortenMissingOaReminders(r,action,firstCodes){
  });
  return changed?numberActionItems(revised.filter(line=>!merged.has(line)).join('\n')):action;
 }
+// 仅调整结果展示顺序。按单号首次出现的顺序分组，保留组内原顺序；多单按完整组合，空号逐条保留。
+function groupByOrder(rows,idsOf=r=>r.displayPoIds){
+ const groups=new Map();
+ for(const row of rows){
+  const ids=idsOf(row);
+  const id=ids.length?[...ids].sort().join('\n'):row;
+  if(!groups.has(id))groups.set(id,[]);
+  groups.get(id).push(row);
+ }
+ return [...groups.values()].flat();
+}
 // 每张表按实际输出顺序确定首个物料。相同物料拆成多张采购单时不引用自身。
 function createOaReminderFormatter(){
  const firstCodes=new Map(),firstMissingCodes=new Map();
@@ -1886,7 +1897,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   if(!dimGroups.has(dk))dimGroups.set(dk,{division:r.division,channel:r.channel,oaKey,supplier:r.supplier,supplierName:r.supplierName,code:r.code,recs:[]});
   dimGroups.get(dk).recs.push(r);
  }
- const summaryRecords=[...dimGroups.values()].map(g=>{
+ const sortedSummary=[...dimGroups.values()].map(g=>{
   const recs=g.recs;
   const allPrs=unique(recs.flatMap(r=>r.purchase));
   // 同一汇总组内仅被多条零需求引用的采购余额，只在汇总时核对一次。
@@ -2022,6 +2033,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   return (a.division.localeCompare(b.division,'zh-CN')||a.channel.localeCompare(b.channel,'zh-CN')||a.oaKey.localeCompare(b.oaKey)||a.supplierName.localeCompare(b.supplierName,'zh-CN')||a.code.localeCompare(b.code));
  });
 
+ const summaryRecords=groupByOrder(sortedSummary);
  const summaryReminder=createOaReminderFormatter();
  for(const r of summaryRecords)r.action=summaryReminder(r);
  const summaryLayout=summaryOrderLayout(summaryRecords,poPlans,inTransitAdditions,rowsByOrder),shownOrders=new Set();
@@ -2033,7 +2045,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const summarySearch=summaryRecords.map(r=>r.searchExtra||'');
  // Include non-consistent items AND consistent items that require PO receipt status, OA, or dimension calibration.
  const visibleRecords=records.filter(r=>!isSettledZero(r));
- const detailRecords=visibleRecords.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction));
+ const detailRecords=groupByOrder(visibleRecords.filter(r=>r.status!=='一致'||r.needsCalibration||Boolean(r.action)||Boolean(r.fulfillmentAction)));
  const detailReminder=createOaReminderFormatter();
  const detail=detailRecords.map(r=>{
   const visiblePrs=r.purchase.filter(x=>!isClosedRow(x)||x.issues?.length);
@@ -2052,10 +2064,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const detailSearch=detailRecords.map(r=>unique([r.supplier,r.supplierName,...r.purchase.map(x=>x.rawSupplier),...r.fulfillment.map(x=>x.rawSupplier),...r.purchase.flatMap(x=>x.ids),...r.fulfillment.flatMap(x=>x.ids)]).join(' '));
  const orderDetail=[],orderDetailSearch=[];
  const orderReminder=createOaReminderFormatter();
- for(const r of visibleRecords){
-  for(const x of r.purchase){
-   // 多单逐行核对原始剩余数量，保留同组仍有余额的采购明细。
-   if(isClosedRow(x)||isSettledZero(r,x.qty))continue;
+ // 多单记录先展开，再按各条采购明细的单据编号排列。
+ const orderRows=visibleRecords.flatMap(r=>r.purchase.filter(x=>!isClosedRow(x)&&!isSettledZero(r,x.qty)).map(x=>({r,x})));
+ for(const {r,x} of groupByOrder(orderRows,entry=>entry.x.ids)){
    const poId=x.ids[0]||x.rawOrder||'无单号';
    const hasExplicitOwn=Boolean(r.perOrder?.has(poId)||r.oaCal.slashOrder);
    const ownLines=r.perOrder?.get(poId)||[];
@@ -2090,7 +2101,6 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     formatLocations(r.fulfillment,[x])
    ]);
    orderDetailSearch.push(unique([r.supplier,r.supplierName,x.rawSupplier,...r.fulfillment.map(fr=>fr.rawSupplier)]).join(' '));
-  }
  }
 
  const stateCounts={'未关闭+正常':0,'未关闭+业务关闭':0,'已关闭+正常':0,'已关闭+业务关闭':0,'业务终止':0};
