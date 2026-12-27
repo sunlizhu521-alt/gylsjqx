@@ -69,7 +69,9 @@ function numberActionItems(text,keepItemOrder=false){
   supplements=[KINGDEE_SUPPLEMENT+notes.join('；')];
  }
  let idx=0;
- const lines=actions.flatMap(group=>[group.title,...group.stops,...group.items]);
+ // 同单的物料子项可能按编码传入，行终止按原单位置逐行提示。
+ const stopLine=line=>Number(line.match(/采购订单内第(\d+)行/)?.[1]||0);
+ const lines=actions.flatMap(group=>[group.title,...group.stops.sort((a,b)=>stopLine(a)-stopLine(b)),...group.items]);
  return [...supplements,...lines].map(line=>{
   if(/^\s+·\s*/.test(line))return '   · '+line.replace(/^\s+·\s*/,'');
   return `${++idx}. ${line}`;
@@ -558,7 +560,10 @@ function createOaReminderFormatter(){
   return action;
  };
 }
-const changePosition=(row,stop=false)=>row.changeLine?`${stop?'单内':'变更单'}第${row.changeLine}行`:'业务关闭行（请先取消业务关闭再核对行号）';
+function changePosition(row,stop=false){
+ if(stop)return `采购订单内第${row.orderLine}行`+(row.bizClosed==='业务关闭'?'（请先取消业务关闭）':'');
+ return row.changeLine?`变更单第${row.changeLine}行`:'业务关闭行（请先取消业务关闭再核对行号）';
+}
 // OA 用于核对各自的数量，是否能变更原单则要回看同供应商、同单、同物料的所有行。
 function collectInTransitAdditions(records,byOrderCode){
  const additions=new Map();
@@ -671,12 +676,13 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    continue;
   }
   if(order.positions.size<2&&!order.hasLineDetails)continue;
-  // 只对展示结果排序。先集中整单所有终止行，再在两组内按物料、动作和调整数量排列。
+  // 终止时按完整采购单的行序操作，其他变更仍按物料、动作和调整数量排列。
   const materialRank=new Map();
   for(const {code} of [...stops,...open])if(!materialRank.has(code))materialRank.set(code,materialRank.size);
   const actionRank=c=>c.delta<0?1:c.delta>0?2:3;
   const changes=[...order.changes.values()].sort((a,b)=>
    Number(b.stop)-Number(a.stop)||
+   (a.stop&&a.row.orderLine-b.row.orderLine)||
    materialRank.get(a.row.code)-materialRank.get(b.row.code)||
    actionRank(a)-actionRank(b)||a.row.orderQty-b.row.orderQty||a.next-b.next||a.row.row-b.row.row);
   // Excel 单行最高 409 磅。长单在同一格内并排列出两条，保留每条原行及变更数。
@@ -700,7 +706,7 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
   if(order.positions.size===1&&order.unchangedNotes)lines.push(...order.unchangedNotes);
   const plan=purchasePlanTitle(changes,changes.every(c=>c.delta>0&&!c.oaNote)?'在原单上调增采购数量':'下推金蝶变更单');
   const title=`【${order.poId}】整单方案：${plan}（${changes.length}条明细）`+
-   (compact?'  单内行号｜物料编码｜采购数量｜已入库数量｜剩余入库数量｜操作':'');
+   (compact?'  操作行号｜物料编码｜采购数量｜已入库数量｜剩余入库数量｜操作':'');
   order.notice={id,text:[title,...lines].join('\n')};
   order.search=code=>[title,...(byMaterial.get(code)||[])].join(' ');
  }
@@ -1214,10 +1220,13 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   }
   for(const oa of row.oaIds){const k=key(oa,row.code);if(!byOaCode.has(k))byOaCode.set(k,[]);byOaCode.get(k).push(row);}
  }
- // 变更单按每张采购单的原始明细顺序编号。未调整的可见行也占位，分组、筛选和本次拟终止均不重排。
+ // 行终止在原单上操作。变更单只显示仍有余量的有效行，两套行号均按操作前的原始顺序确定。
  for(const rows of rowsByOrder.values()){
   let line=0;
-  for(const row of rows)if(isOpenRow(row)&&row.bizClosed!=='业务关闭')row.changeLine=++line;
+  for(const [index,row] of rows.entries()){
+   row.orderLine=index+1;
+   if(isOpenRow(row)&&row.bizClosed!=='业务关闭'&&row.effectiveQty>0)row.changeLine=++line;
+  }
  }
  const aliasesMap=new Map(),choices=[];
  for(const supplier of unique(f.map(r=>r.supplier))){
