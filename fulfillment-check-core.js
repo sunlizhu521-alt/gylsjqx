@@ -607,17 +607,53 @@ function changePosition(row,stop=false){
  if(row.changeLine)return `变更单第${row.changeLine}行`;
  return row.bizClosed==='业务关闭'?'业务关闭行（请先取消业务关闭再核对行号）':`采购订单内第${row.orderLine}行（拟终止）`;
 }
-// OA 用于核对各自的数量，是否能变更原单则要回看同供应商、同单、同物料的所有行。
+// 金蝶导出可以只有事业部。优先核对在途行本身对应的履约渠道，未认领时再用金蝶及维度表。
+function transitChannel(row){
+ const dest=demandChannel(row);
+ if(!dest||(dest.division==='海外事业一部'&&dest.channel===dest.division))return '';
+ return key(dest.division,dest.channel);
+}
 function collectInTransitAdditions(records,byOrderCode){
- const additions=new Map();
+ const additions=new Map(),assigned=new Map();
+ for(const r of records){
+  if(!(r.fqty>0))continue;
+  const routes=r.fulfillment.filter(f=>f.qty>0).map(transitChannel);
+  for(const row of r.quantityPrs){
+   if(!(row.effectiveQty>0))continue;
+   if(!assigned.has(row))assigned.set(row,new Set());
+   for(const route of routes)assigned.get(row).add(route);
+  }
+ }
+ const routeOf=row=>{
+  const claims=assigned.get(row);
+  const source=transitChannel(row);
+  if(!claims)return source;
+  if(claims.size!==1||(source&&!claims.has(source)))return '';
+  return [...claims][0];
+ };
  for(const r of records){
   if(r.reviewOrder||r.matchMode!=='按采购订单号'||!(r.fqty>0))continue;
   if(r.planKind!=='已入库补单'&&!(r.planKind==='已关闭补单'&&r.purchase.every(fullyReceived)))continue;
   const ids=r.fulfillment[0].ids;
   if(ids.length!==1)continue;
   const id=ids[0],lines=byOrderCode.get(key(id,r.code))||[];
-  const target=lines.findLast(x=>x.canonical===r.supplier&&isOpenRow(x)&&x.effectiveQty>0);
-  if(!target)continue;
+  const open=lines.filter(x=>x.canonical===r.supplier&&isOpenRow(x)&&x.effectiveQty>0);
+  if(!open.length)continue;
+  // 已入完行只提供需求来源，不承担任何调增数量。
+  r.transitSource=true;
+  const demand=r.fulfillment.filter(f=>f.qty>0),route=transitChannel(demand[0]);
+  const known=route&&demand.every(f=>transitChannel(f)===route);
+  const target=known&&open.findLast(x=>routeOf(x)===route);
+  if(!target){
+   if(!known||open.some(x=>!routeOf(x))||r.oaCal.needsCheck||!r.fOaIds.length){
+    holdForOrderReview(r,`【${id}】物料${r.code}请先核实销售分渠道及备货OA，暂不追加。`,'');
+   }else{
+    const {channel}=demandChannel(demand[0]);
+    holdForOrderReview(r,`【${id}】物料${r.code}原行已入库，其他在途行销售分渠道不同，按${channel}新建采购订单${r.fqty}件。`,`${NEW_PO_HINT}（原单：${id}）`);
+    r.channelNew=true;
+   }
+   continue;
+  }
   // 先暂停新建，待整单终止行确定后再填写调增或核实提示中的行号。
   holdForOrderReview(r,'','');
   r.inTransitTarget=target;
@@ -671,12 +707,14 @@ function demandChannel(row){
 }
 // 只拆分能逐项对应到一张原单的需求。一个履约物料及 OA 组合即使对应多条采购行，也只新建一次。
 function planChannelSplits(records,plansByRecord,additions){
- const orders=new Map();
+ const orders=new Map(),splits=new Map();
  for(const r of records){
   if(!r.fulfillment.length||r.fqty===0)continue;
+  // 允许追加的需求随承接行一起比较，不再独立计入第二次。
+  if(r.inTransitTarget&&additions.get(r.inTransitTarget)?.includes(r))continue;
   for(const poId of unique([...r.poIds,...r.fulfillment.flatMap(f=>f.ids)])){
    const id=key(r.supplier,poId);
-   if(!orders.has(id))orders.set(id,{poId,groups:new Map(),blocked:false,unresolved:[]});
+   if(!orders.has(id))orders.set(id,{poId,supplier:r.supplier,groups:new Map(),blocked:false,unresolved:[]});
    const order=orders.get(id),item=plansByRecord.get(r)?.get(poId)?.byCode.get(r.code);
    const demand=r.fulfillment.filter(f=>f.qty>0);
    const destinations=demand.map(demandChannel),dest=destinations[0];
@@ -684,53 +722,72 @@ function planChannelSplits(records,plansByRecord,additions){
     order.unresolved.push(...demand.filter((f,i)=>!destinations[i]));
     order.review??=r;
    }
+   const attached=additions.get(item?.target)||[];
+   const matched=item&&item.recs.length===1&&!item.warning&&item.rem>0&&
+    item.newQty===sum([r.fqty,...attached.map(x=>x.fqty)])&&['一致','数量差异'].includes(r.planKind);
    if(!dest||destinations.some(d=>d?.channel!==dest.channel||d.division!==dest.division)||
-      r.matchMode!=='按采购订单号'||r.poIds.length!==1||demand.some(f=>f.ids.length!==1||f.ids[0]!==poId)||
-      !['一致','数量差异'].includes(r.planKind)||r.oaCal.needsCheck||r.poCal.needsCheck||
-      !item||item.recs.length!==1||item.warning||item.newQty!==r.fqty||!(item.rem>0)||item.target){
+      r.matchMode!=='按采购订单号'||demand.some(f=>f.ids.length!==1||f.ids[0]!==poId)||
+      (!r.channelNew&&(!matched||r.poIds.length!==1||r.oaCal.needsCheck||r.poCal.needsCheck))){
     order.blocked=true;
     continue;
    }
    const groupKey=key(dest.division,dest.channel);
-   if(!order.groups.has(groupKey))order.groups.set(groupKey,{...dest,items:[],current:false});
+   if(!order.groups.has(groupKey))order.groups.set(groupKey,{...dest,items:[],fresh:[],saved:0,current:false});
    const group=order.groups.get(groupKey);
+   if(r.channelNew){
+    group.fresh.push(r);
+    continue;
+   }
    item.activeRows=[...item.rows].filter(row=>row.effectiveQty>0);
    group.items.push(item);
+   group.saved+=1+attached.length;
    group.current||=[...item.rows].some(row=>norm(row.rawChannel||row.rawDivision)===dest.channel);
   }
  }
- for(const {poId,groups,blocked,unresolved,review} of orders.values()){
+ for(const [id,{poId,supplier,groups,blocked,unresolved,review}] of orders){
   if(groups.size<2)continue;
   if(blocked){
    if(review)review.channelReview=`${poId} 暂不拆单，${formatLocations(unresolved).replaceAll('\n','、')}的销售分渠道未确定。请补齐履约原表或上传销售分渠道维度表后重新核对。`;
    continue;
   }
-  // 保留可节省新建行数最多的渠道，行数相同时优先沿用原单渠道。
-  const [keep,...others]=[...groups.values()].sort((a,b)=>b.items.length-a.items.length||Number(b.current)-Number(a.current));
-  const moves=[],totals=[];
-  for(const group of others){
-   group.items.sort((a,b)=>a.activeRows[0].orderLine-b.activeRows[0].orderLine);
-   const qty=sum(group.items.map(i=>i.newQty));
-   totals.push(`按${group.channel}新建采购订单（${group.items.length}行，共${qty}件）`);
-   for(const [index,item] of group.items.entries()){
-    const {changes,warning}=planPurchaseRows(item.activeRows,-item.rem,additions);
+  // 已入完且不能同渠道追加的需求无论保留哪边都要新建，不能算作保留原单节省的行数。
+  const [keep,...others]=[...groups.values()].sort((a,b)=>b.saved-a.saved||Number(b.current)-Number(a.current));
+  if(!keep.saved)continue;
+  const moves=[],totals=[],fresh=[];
+  for(const group of [...others,keep]){
+   const items=group===keep?[]:group.items.sort((a,b)=>a.activeRows[0].orderLine-b.activeRows[0].orderLine);
+   for(const [index,item] of items.entries()){
+    // 移出渠道时原行只终止自己的余量，原拟追加的需求另列，避免终止时反而调增。
+    group.fresh.push(...(additions.get(item.target)||[]));
+    const {changes,warning}=planPurchaseRows(item.activeRows,-item.rem,new Map());
     if(warning)item.recs[0].channelReview=poId+' 暂不拆单，'+warning;
     else moves.push({item,changes,first:item.activeRows[0],channel:group.channel,line:index+1});
+   }
+   const count=items.length+group.fresh.length;
+   if(!count)continue;
+   const qty=sum([...items.map(i=>i.recs[0].fqty),...group.fresh.map(r=>r.fqty)]);
+   totals.push(`按${group.channel}新建采购订单（${count}行，共${qty}件）`);
+   for(const [i,r] of group.fresh.entries()){
+    fresh.push({r,channel:group.channel,line:items.length+i+1});
    }
   }
   // 任一原行数量有矛盾时不能给出部分拆单建议。
   if(moves.length!==others.reduce((n,g)=>n+g.items.length,0))continue;
   const retain=`原单事业部设为${keep.division}，销售分渠道设为${keep.channel}`;
-  const split={retain,notice:[retain,...totals].join('。')};
+  const split={poId,supplier,retain,notice:[retain,...totals].join('。'),fresh};
+  splits.set(id,split);
   for(const group of groups.values())for(const item of group.items){
    const r=item.recs[0];
-   item.split=split;
    const before=r.action;
    r.action=before.split('\n').filter(line=>!/^(事业部|销售分渠道)不一致（/.test(line)).join('\n');
    if(before!==r.action&&group===keep)r.channelReview=`【${poId}】${retain}`;
   }
   for(const {item,changes,first,channel,line} of moves){
    const r=item.recs[0];
+   if(item.target){
+    additions.delete(item.target);
+    delete item.target;
+   }
    for(const change of changes.values()){
     change.transfer=change.row===first?`${channel}新单第${line}行 ${r.fqty}件`:`并入${channel}新单第${line}行，不重复下单`;
    }
@@ -741,7 +798,18 @@ function planChannelSplits(records,plansByRecord,additions){
    r.perOrderFulfillment.set(poId,[...(r.perOrderFulfillment.get(poId)||[]),hint]);
    item.transferHint=hint;
   }
+  for(const entry of fresh){
+   const {r,channel,line}=entry;
+   delete r.inTransitTarget;
+   entry.note=`${r.code}｜${r.fOaIds.join('＋')}｜${r.owner.replaceAll('\n','、')}｜原行已入库，不跨渠道追加，${channel}新单第${line}行 ${r.fqty}件`;
+   const action=`【${poId}】${entry.note}`;
+   const hint=`${channel}未交付${r.fqty}件，${NEW_PO_HINT}（原单：${poId}）`;
+   holdForOrderReview(r,action,hint);
+   r.perOrder.set(poId,[action]);
+   r.perOrderFulfillment.set(poId,[hint]);
+  }
  }
+ return splits;
 }
 function purchasePlanTitle(changes,normal='下推金蝶变更单'){
  const count=changes.filter(c=>c.stop).length;
@@ -763,18 +831,21 @@ function describePurchaseChange({row,received,next,remaining,oaNote,stop,transfe
  return prefix+`原采购数量${row.orderQty}改为${next}，剩余入库数量为${remaining}`+(onlyPurchase?'（履约无对应数量）':'');
 }
 // 只在汇总展示层集中同一采购单的变更。来源行是变更的唯一标识，不能按物料、OA 或金额去重。
-function summaryOrderLayout(records,plans,additions,rowsByOrder){
+function summaryOrderLayout(records,plans,additions,rowsByOrder,splits){
  const orders=new Map(),headers=new Map();
+ for(const [id,split] of splits){
+  const {poId,retain,fresh}=split;
+  const order={poId,split,changes:new Map(),positions:new Set(),hasLineDetails:true};
+  orders.set(id,order);
+  headers.set(key(split.supplier,`【${poId}】${retain}`),order);
+  for(const {note} of fresh)headers.set(key(split.supplier,`【${poId}】${note}`),order);
+ }
  for(const {poId,byCode} of plans.values())for(const item of byCode.values()){
   if(!item.changes)continue;
   for(const [row,change] of item.changes){
    const id=key(row.canonical,poId);
    if(!orders.has(id))orders.set(id,{poId,changes:new Map(),positions:new Set()});
    const order=orders.get(id);
-   if(item.split){
-    order.split=item.split;
-    headers.set(key(row.canonical,`【${poId}】${item.split.retain}`),order);
-   }
    // 同一物料的多条采购明细可能只占一条汇总记录，仍须按原行分别说明。
    order.hasLineDetails||=item.separate||item.rows.size>1;
    if(item.unchangedNotes)order.unchangedNotes=item.unchangedNotes;
@@ -825,9 +896,14 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    byMaterial.get(row.code).push(compact?`${note} ${oa} ${owner}`:note);
    lines.push('  · '+note);
   }
+  for(const {r,note} of order.split?.fresh||[]){
+   if(!byMaterial.has(r.code))byMaterial.set(r.code,[]);
+   byMaterial.get(r.code).push(note);
+   lines.push('  · '+note);
+  }
   if(order.positions.size===1&&order.unchangedNotes)lines.push(...order.unchangedNotes);
   const plan=purchasePlanTitle(changes,changes.every(c=>c.delta>0&&!c.oaNote)?'在原单上调增采购数量':'下推金蝶变更单');
-  const title=`【${order.poId}】整单方案：${plan}（${changes.length}条明细）`+
+  const title=`【${order.poId}】整单方案：`+(changes.length?`${plan}（${changes.length}条明细）`:'原单数量不变')+
    (order.split?'。'+order.split.notice+'。':'')+
    (compact&&changes.some(c=>!c.stop&&c.delta<0)?' 调减前先核实关联数量≤新采购量。':'')+
    (compact?'  操作行号｜物料编码｜采购数量｜已入库数量｜剩余入库数量｜操作':'');
@@ -1805,7 +1881,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   }
  }
  // 原单保留完整行序。先执行本次行终止，再下推变更单，未调整的在途行也占位。
- planChannelSplits(records,plansByRecord,inTransitAdditions);
+ const channelSplits=planChannelSplits(records,plansByRecord,inTransitAdditions);
  const stoppedRows=new Set();
  for(const plan of poPlans.values())for(const item of plan.byCode.values()){
   if(item.changes)for(const change of item.changes.values())if(change.stop)stoppedRows.add(change.row);
@@ -2225,7 +2301,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const summaryRecords=groupByOrder(sortedSummary);
  const summaryReminder=createOaReminderFormatter();
  for(const r of summaryRecords)r.action=summaryReminder(r);
- const summaryLayout=summaryOrderLayout(summaryRecords,poPlans,inTransitAdditions,rowsByOrder),shownOrders=new Set();
+ const summaryLayout=summaryOrderLayout(summaryRecords,poPlans,inTransitAdditions,rowsByOrder,channelSplits),shownOrders=new Set();
  summaryLayout.forEach((layout,i)=>{if(layout)summaryRecords[i].action=summaryAction(layout.parts,shownOrders);});
  const summary=summaryRecords.map(r=>[
   r.status,r.merchandiser,r.division,r.channel,r.owner,(r.oaKey?r.oaKey.split('＋'):r.oaIds).join('\n'),r.displayPoIds.join('\n'),r.supplierName,r.productLine,r.series,r.code,r.sku,r.name,
@@ -2267,7 +2343,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const splitChange=item?.changes&&(item.rows.size>1||change?.oaNote||item.transferRow);
    // 调减只认已校验的本行变更，不把整组负差额写给待核实或无可减余量的行。
    const useRowDelta=r.difference<0||splitChange||(item&&r.planKind==='数量差异'&&r.orderTargets.has(poId));
-   const rowDifference=referenceOnly||item?.warning||r.inTransitTarget?null:useRowDelta?change?.delta||null:r.difference;
+   const rowDifference=referenceOnly||item?.warning||r.transitSource?null:useRowDelta?change?.delta||null:r.difference;
    if(!referenceOnly&&(splitChange||change?.stop)){
     baseActionLines=change?[`【${poId}】${item.code} ${purchasePlanTitle([change])}`,'  · '+describePurchaseChange(change,item.onlyPurchase,true)]:[];
    }

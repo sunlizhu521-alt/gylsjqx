@@ -543,10 +543,79 @@ test('CGDD010786 已入完的物料分别新建并提示回填，不能并入同
  }
 });
 
-test('CGDD012968 同单同物料另有在途行，已入库的 OA 仍需交付时变更原单，不占用其他 OA 数量',()=>{
+test('CGDD012968 跨渠道的四笔需求不能追加，最少新建行数按可留在原单的需求计算',()=>{
+ const id='CGDD012968',ref='MDST-WCBH20260514010',p=[],f=[];
+ const add=(code,qty,channel,done=false)=>{
+  const american=channel===americas,owner=american?'赵恬幸':'王鑫',oa=american?ref:oaA;
+  const q=done?200:qty;
+  p.push(po(id,done?'':q,'甲有限公司',code,'未关闭',done?'业务关闭':'正常',divisionOne,owner,q,done?q:0,oa));
+  f.push(fu(id,qty,'甲',code,divisionOne,channel,owner,0,oa));
+ };
+ for(const [code,original,extra] of [['1007010528',30,100],['1007010526',30,110],['1007010541',40,170],['1007010112',75,120]]){
+  add(code,extra,americas,true);
+  add(code,original,multi);
+ }
+ for(const code of ['001','002','003'])add(code,5,americas);
+ const result=build(p,f),notes=result.summary.map(r=>r.at(-3)).filter(Boolean);
+ assert.equal(notes.length,1);
+ assert.match(notes[0],/销售分渠道设为海外事业一部\*多渠道部.*美洲部新建采购订单（7行，共515件）/);
+ assert.deepEqual([...notes[0].matchAll(/采购订单内第(\d+)行/g)].map(m=>+m[1]),[9,10,11]);
+ assert.doesNotMatch(actions(result),/在途数量备注|下推金蝶变更单|调整到195|75→195/);
+ for(const [sheet,col] of [['summary',5],['detail',7],['orderDetail',6]]){
+  const moved=result[sheet].filter(r=>r[col]===ref);
+  assert.equal(moved.filter(r=>updateNewOrder.test(r.at(-2))).length,7);
+ }
+ const closed=result.orderDetail.filter(r=>r[8]==='业务关闭');
+ assert.ok(closed.every(r=>r[25]===null&&!r[26].includes('行终止')));
+ assert.deepEqual(result.orderDetail.filter(r=>r[25]).map(r=>r[25]),[-5,-5,-5]);
+ assert.equal([...notes[0].matchAll(/新单第\d+行 (\d+)件/g)].reduce((q,m)=>q+Number(m[1]),0),515);
+});
+
+test('只有其他渠道同物料在途时原行不动，渠道未确定时提示补齐，不推断可追加',()=>{
+ const done=channelPo('001',0,120),open=channelPo('001',75);
+ open[1]=oaB;
+ const extra=channelFu('001',120,americas),active=channelFu('001',75,multi);
+ active[3]=oaB;
+ const result=build([done,open],[extra,active]);
+ assert.match(actions(result),/美洲部.*新建采购订单.*120件/);
+ assert.doesNotMatch(actions(result),/变更单第|行终止|在途数量备注/);
+ assert.equal(result.orderDetail.find(r=>r[5]===oaA)[25],null);
+ assert.equal(result.orderDetail.find(r=>r[5]===oaB)[25],0);
+ active[1]='';
+ const missing=build([done,open],[extra,active]);
+ assert.match(actions(missing),/核实.*销售分渠道/);
+ assert.doesNotMatch(actions(missing),/调整到195|75→195|新建采购订单/);
+});
+
+test('在途追加跳过最后一条异渠道行，匹配同渠道在途行并在终止后重新编号',()=>{
+ const other=channelPo('001',10),done=channelPo('001',0,120),active=channelPo('001',75);
+ const d=channelFu('001',120,americas),f=channelFu('001',75,americas),g=channelFu('001',10,multi);
+ active[1]=f[3]=oaB;
+ other[1]=g[3]='MDST-WCBH20260515001';
+ const out=build([done,active,other],[d,f,g]);
+ assert.match(actions(out),/变更单第1行.*75→195/);
+ assert.match(actions(out),/采购订单内第3行.*行终止.*多渠道部/);
+ assert.doesNotMatch(actions(out),/10→130/);
+});
+
+test('同渠道承接行转到新单时，其原有需求和追加 OA 各算一次，已入库行保留',()=>{
+ const done=channelPo('001',0,9),active=channelPo('001',3,2);
+ const add=channelFu('001',8,americas),current=channelFu('001',3,americas);
+ current[3]=active[1]=oaB;
+ const others=['002','003','004'];
+ const out=build([done,active,...others.map(c=>channelPo(c,5))],[add,current,...others.map(c=>channelFu(c,5,multi))]);
+ const note=out.summary.map(r=>r.at(-3)).join('');
+ assert.match(note,/销售分渠道设为海外事业一部\*多渠道部.*美洲部新建采购订单（2行，共11件）/);
+ assert.match(note,/采购订单内第2行.*行终止（剩余3→0）.*新单第1行 3件/);
+ assert.match(note,/新单第2行 8件/);
+ assert.doesNotMatch(actions(out),/在途数量备注|调整到13|变更单第/);
+ assert.deepEqual(out.orderDetail.filter(r=>r[25]).map(r=>r[25]),[-3]);
+});
+
+test('同渠道同单同物料另有在途行，已入库的 OA 仍需交付时变更原单，不占用其他 OA 数量',()=>{
  const id='CGDD012968',code='1007010112',oa='MDST-WCBH20260514010',division='海外事业一部';
  const line=(ref,q,done=false)=>po(id,done?'':q,'甲有限公司',code,'未关闭',done?'业务关闭':'正常',division,done?'赵恬幸':'王鑫',q,done?q:'',ref);
- const demand=(ref,q)=>fu(id,q,'甲',code,division,division+(ref===oa?'*美洲部':'*多渠道部'),ref===oa?'赵恬幸':'王鑫',0,ref);
+ const demand=(ref,q)=>fu(id,q,'甲',code,division,multi,ref===oa?'赵恬幸':'王鑫',0,ref);
  const p=[line(oaA,30),line(oa,120,true),line(oaB,75)];
  const f=[demand(oaB,75),demand(oaA,30),demand(oa,120)];
  const result=build(p,f);
