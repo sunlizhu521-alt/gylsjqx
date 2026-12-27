@@ -848,7 +848,7 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder,splits){
    const order=orders.get(id);
    // 同一物料的多条采购明细可能只占一条汇总记录，仍须按原行分别说明。
    order.hasLineDetails||=item.separate||item.rows.size>1;
-   if(item.unchangedNotes)order.unchangedNotes=item.unchangedNotes;
+   if(item.reviewNotes)order.reviewNotes=item.reviewNotes;
    order.changes.set(row,{...change,onlyPurchase:item.onlyPurchase});
    // 仅替换调单程序实际生成的标题，保留补 OA、核实数量等独立提示。
    for(const r of item.recs){
@@ -901,7 +901,7 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder,splits){
    byMaterial.get(r.code).push(note);
    lines.push('  · '+note);
   }
-  if(order.positions.size===1&&order.unchangedNotes)lines.push(...order.unchangedNotes);
+  if(order.positions.size===1&&order.reviewNotes)lines.push(...order.reviewNotes);
   const plan=purchasePlanTitle(changes,changes.every(c=>c.delta>0&&!c.oaNote)?'在原单上调增采购数量':'下推金蝶变更单');
   const title=`【${order.poId}】整单方案：`+(changes.length?`${plan}（${changes.length}条明细）`:'原单数量不变')+
    (order.split?'。'+order.split.notice+'。':'')+
@@ -1144,6 +1144,11 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   }
   if(poId&&target!==null)orderTargets.set(poId,target);
  };
+ // 显式保留空建议，避免多单明细回退到其他订单的调整动作。数量分摊仍使用原余额。
+ const keepOrder=({poId,rem})=>{
+  perOrder.set(poId,[]);
+  if(rem!==null)orderTargets.set(poId,rem);
+ };
  const addFulfillmentLine=(poId,line)=>{
   if(!line)return;
   fulfillmentLines.push(line);
@@ -1204,7 +1209,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
  const blankOnlyEntries=poEntries.filter(e=>e.isBlankOnly);
  const emitBlankOrders=(removeFromFulfillment=true)=>{
   for(const e of blankOnlyEntries){
-   addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库空，不处理`,null);
+   keepOrder(e);
    if(removeFromFulfillment&&fulfillment.length)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
   }
  };
@@ -1264,7 +1269,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   emitBlankOrders();
   if(isMultiPo){
    for(const e of closedOnly){
-    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-${e.isTerminatedOnly?'已业务终止':'已关闭'}，不处理`,0);
+    keepOrder(e);
     addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
    }
   }
@@ -1273,7 +1278,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
    if(isMultiPo)addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
   }
   for(const e of activeOpen){
-   if(blankOnlyEntries.length&&oaCal.slashOrder!==e.poId)addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-保持${e.rem}，不处理`,e.rem);
+   if(blankOnlyEntries.length&&oaCal.slashOrder!==e.poId)keepOrder(e);
    else orderTargets.set(e.poId,e.rem);
   }
   appendExtraNotes();
@@ -1297,7 +1302,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
  if(planKind==='仅采购'){
   for(const e of poEntries){
    if(e.isBlankOnly){
-    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库空，不处理`,null);
+    keepOrder(e);
    }else if(e.rem===0){
     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0，采购数量不调减（履约无记录，建议金蝶关闭）`,0);
    }else if(e.rem!==null){
@@ -1336,7 +1341,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   emitBlankOrders();
   if(isMultiPo){
    for(const e of closedOnly){
-    addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库0-${e.isTerminatedOnly?'已业务终止':'已关闭'}，不处理`,0);
+    keepOrder(e);
     addFulfillmentLine(e.poId,`${e.poId}-${itemCode}-删除`);
    }
   }
@@ -1352,7 +1357,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
     if(e===targetEntry){
      orderTargets.set(e.poId,sum([e.rem,diff]));
     }else{
-     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-调整到${e.rem}（保持不变）`,e.rem);
+     keepOrder(e);
     }
    }
    if(!activeOpen.length&&targetEntry){
@@ -1368,7 +1373,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
     if(cut>0){
      orderTargets.set(e.poId,next);
     }else{
-     addOrderLine(e.poId,`${e.poId}-${itemCode}-剩余入库${e.rem}-调整到${e.rem}（保持不变）`,e.rem);
+     keepOrder(e);
     }
    }
   }
@@ -1661,7 +1666,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
 
  const records=[],settledIds=[];
  const aggregate=(rows,field='effectiveQty')=>rows.length&&rows.every(r=>r[field]!==null)?sum(rows.map(r=>r[field])):null;
- const pushRecord=({status,planKind,matchMode,prs,quantityPrs=prs,frs,pqty,fqty,difference,orderQtySum,receivedQtySum,targetRemaining,perOrder,perOrderFulfillment,orderTargets,poCal,oaCal,action,fulfillmentAction,extraBasis='',missingItemIds=[],hasWrongPo=false})=>{
+ const pushRecord=({status,planKind,matchMode,prs,quantityPrs=prs,frs,pqty,fqty,difference,orderQtySum,receivedQtySum,targetRemaining,perOrder,perOrderFulfillment,orderTargets,poCal,oaCal,action,fulfillmentAction,extraBasis='',missingItemIds=[]})=>{
   const first=frs[0]||prs[0],all=[...frs,...prs];
   const supplier=first.canonical||first.supplier||'';
   const supplierName=display(supplier,suppliers.get(supplier)||first.rawSupplier);
@@ -1687,7 +1692,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    orderQtySum,receivedQtySum,pqty,fqty,difference,targetRemaining,perOrder,perOrderFulfillment,orderTargets,
    stateDist:stateDistribution(prs),
    poIds:openPoIds,
-   displayPoIds,missingItemIds,hasWrongPo,
+   displayPoIds,missingItemIds,
    poOaIds:oaCal.pOa,
    fOaIds:oaCal.fOa,
    oaIds:unique([...oaCal.pOa,...oaCal.fOa]),
@@ -1783,7 +1788,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const effectiveMatchMode=planKind==='仅履约'?'仅履约':(planKind==='策备订单'?'策备订单':(planKind==='信息异常'&&matchMode==='信息异常'?'信息异常':matchMode));
   const plan=buildPerOrderPlan({planKind,matchMode:effectiveMatchMode,code:first.code,fqty:fq,pqty:pq,diff:difference,purchase:referenceOnly?candidates:quantityPrs,fulfillment:rows,issues:dataIssues,bizNotes,missingPoIds,missingItemIds,wrongFulfillmentPoIds:g.wrongFulfillmentPoIds,crossedWith,extraHint,oaHits,poCal,oaCal});
   const hasBlankOrder=blankOpenPrs.length>0;
-  pushRecord({status,planKind,matchMode:effectiveMatchMode,prs:candidates,quantityPrs,frs:rows,pqty:pq,fqty:fq,difference,orderQtySum,receivedQtySum,targetRemaining:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction,missingItemIds,hasWrongPo,extraBasis:hasBlankOrder?'含剩余入库空单据（不处理）':''});
+  pushRecord({status,planKind,matchMode:effectiveMatchMode,prs:candidates,quantityPrs,frs:rows,pqty:pq,fqty:fq,difference,orderQtySum,receivedQtySum,targetRemaining:plan.targetRemaining,perOrder:plan.perOrder,perOrderFulfillment:plan.perOrderFulfillment,orderTargets:plan.orderTargets,poCal,oaCal,action:plan.action,fulfillmentAction:plan.fulfillmentAction,missingItemIds,extraBasis:hasBlankOrder?'含剩余入库空单据（不处理）':''});
  }
 
  const remaining=new Map();
@@ -1900,7 +1905,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     const note=`【${poId}】物料${item.code} `+(item.warning||'下推金蝶变更单，'+describePurchaseChange(changes.get(target),false,true));
     for(const r of inTransitAdditions.get(target)){
      r.action=note;
-     if(!item.warning)r.perOrder.set(poId,[`本行已入库，保持不变。调单见${changePosition(target)}。`]);
+     if(!item.warning)r.perOrder.set(poId,[`调单见${changePosition(target)}。`]);
     }
    }else if(changes&&!item.separate){
     item.changeText=describePurchaseChange(changes.values().next().value,item.onlyPurchase,item.rows.size>1);
@@ -1913,41 +1918,28 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const addedItems=items.filter(i=>!i.reduced&&!i.onlyPurchase&&!i.isBlankOnly&&i.rem!==null&&i.newQty!==null&&i.newQty>i.rem);
   const consistentKeep=items.filter(i=>!i.reduced&&!i.onlyPurchase&&!i.isBlankOnly&&i.rem!==null&&i.rem>0&&i.newQty===i.rem);
   const noFulfillOpen=items.filter(i=>i.onlyPurchase&&i.rem!==null&&i.rem>0);
-  const blankItems=items.filter(i=>i.isBlankOnly);
   const hasReduced=reducedKeep.length>0||reducedZero.length>0;
-  let mode='none',planText='';
+  let planText='';
   if(hasReduced){
-   mode='change-order';
    planText='下推金蝶变更单';
   }else if(addedItems.length){
-   mode='add-only';
    planText=`无需关闭，在原单${poId}添加对应物料差异数量`;
   }else if(noFulfillOpen.length&&!consistentKeep.length){
-   mode='po-only-change';
    planText='下推金蝶变更单';
-  }else if(blankItems.length&&!consistentKeep.length&&!noFulfillOpen.length){
-   mode='blank-only';
-   planText=`剩余入库空，不处理`;
   }
-  if(planText&&mode!=='blank-only')planText=purchasePlanTitle(items.flatMap(i=>i.changes?[...i.changes.values()]:[]),planText);
-  Object.assign(plan,{items,hasReduced,mode,planText});
+  if(planText)planText=purchasePlanTitle(items.flatMap(i=>i.changes?[...i.changes.values()]:[]),planText);
+  Object.assign(plan,{items,hasReduced,planText});
  }
  const formatPoLine=(item,isSelf)=>{
   const tag=isSelf?'（本行）':'（同单）';
   if(item.blocked)return `  · ${item.code}${tag}：数量或归属待核实，暂不调整`;
-  if(item.isBlankOnly)return `  · ${item.code}${tag}：剩余入库空，不处理`;
-  if(item.changeText)return `  · ${item.code}${tag}：${item.changeText}`;
-  if(item.onlyPurchase&&item.rem===0)return `  · ${item.code}${tag}：剩余入库0，履约无对应数量（无需变更）`;
-  if(item.rem!==null&&item.rem>0){
-   return `  · ${item.code}${tag}：剩余入库${item.rem}，履约一致${item.rem}（保留原单不动）`;
-  }
-  return '';
+  return item.changeText?`  · ${item.code}${tag}：${item.changeText}`:'';
  };
  // 每个采购单和 OA 组合只选一个主行。
- const shouldShowStructured=(r,poId,info,item,sortedPoIds)=>{
-  if(item.blocked||item.separate)return false;
+ const shouldShowStructured=(r,info,item,sortedPoIds)=>{
+  if(!item.changeText||item.blocked||item.separate)return false;
   const hasRelevantOthers=info.items.some(o=>o.code!==item.code&&(o.isBlankOnly||(o.rem!==null&&o.rem>0)||(o.newQty!==null&&o.newQty>0)));
-  const showStructured=Boolean(info.planText&&(info.hasReduced||hasRelevantOthers||sortedPoIds.length>1||(r.status!=='一致'&&info.mode!=='blank-only')));
+  const showStructured=Boolean(info.planText&&(info.hasReduced||hasRelevantOthers||sortedPoIds.length>1||r.status!=='一致'));
   return showStructured&&!(r.status==='一致'&&!info.hasReduced&&!r.needsCalibration&&!item.isBlankOnly&&sortedPoIds.length===1);
  };
  const poPrimaryRank=(r,item)=>{
@@ -1964,8 +1956,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const sortedPoIds=[...r.poIds].sort();
   for(const poId of sortedPoIds){
    const info=plansByRecord.get(r).get(poId),item=info?.byCode.get(r.code);
-   if(!info||!item||info.mode==='blank-only')continue;
-   if(!shouldShowStructured(r,poId,info,item,sortedPoIds))continue;
+   if(!info||!item)continue;
+   if(!shouldShowStructured(r,info,item,sortedPoIds))continue;
    const rank=poPrimaryRank(r,item);
    const prev=info.primary;
    if(!prev||rank[0]<prev.rank[0]||(rank[0]===prev.rank[0]&&(rank[1]<prev.rank[1]||(rank[1]===prev.rank[1]&&rank[2].localeCompare(prev.rank[2])<0)))){
@@ -1989,7 +1981,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const ownFLines=[...(r.perOrderFulfillment?.get(poId)||[])];
    const primaryInfo=info.primary;
    const primary=primaryInfo?.rec;
-   const structured=shouldShowStructured(r,poId,info,item,sortedPoIds);
+   const structured=shouldShowStructured(r,info,item,sortedPoIds);
    if(item.separate){
     if(!item.warning&&!item.transferRow&&r.planKind==='一致'){
      groupedLines.push(...ownLines);
@@ -2010,37 +2002,24 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     r.perOrder.set(poId,[note]);
     groupedLines.push(note);
     updatedAny=true;
-   }else if(primary&&primary!==r&&item.rem===item.newQty){
-    // 同单有其他物料变更时，本物料无需跟调。补号、核销等独立提示仍由各自的规则生成。
-    const notes=r.difference===0?ownLines.filter(line=>!line.endsWith('不处理')):ownLines;
-    r.perOrder.set(poId,notes);
-    groupedLines.push(...notes);
-    updatedAny=true;
-   }else if(primary&&primary!==r){
+   }else if(primary&&primary!==r&&item.changeText){
     // 汇总只展示一次整单方案，两张明细中的关联物料也要能直接定位本行。
     const primaryCode=primaryInfo.code;
     const mergeHint=primaryCode&&primaryCode!==(item.code||r.code)?`【${poId}】与物料${primaryCode}合并调整`:`【${poId}】已在同单其他行合并调整`;
-    const note=item.changeText?mergeHint+'，'+item.changeText:mergeHint;
+    const note=mergeHint+'，'+item.changeText;
     r.perOrder.set(poId,[note]);
     groupedLines.push(note);
     updatedAny=true;
-   }else if(structured&&!(info.mode==='blank-only'&&sortedPoIds.length>1)){
-    const block=[`【${poId}】整单方案：${info.planText}`];
-    const selfLine=formatPoLine(item,true);
-    if(selfLine)block.push(selfLine);
-    else block.push(...ownLines.map(l=>'  · '+l));
-    // 替换变更明细的来源行号时，保留同单无需调量或需核实的说明。
-    item.unchangedNotes=[];
+   }else if(structured){
+    const block=[`【${poId}】整单方案：${info.planText}`,formatPoLine(item,true)];
+    // 汇总替换为逐行调整方案时，仍保留待核实的异常。
+    item.reviewNotes=[];
     for(const other of info.items){
      if(other.code===item.code)continue;
-     // 履约单号需要纠正时，金蝶栏只列实际操作和未决异常。
-     if((r.hasWrongPo||r.missingItemIds.length)&&!other.blocked&&!other.changeText)continue;
-     // 仅需终止时，已足额入库并业务关闭的空余量行不再逐一附列。
-     if(info.planText==='行终止'&&other.isBlankOnly&&!other.blocked&&[...other.rows].every(x=>x.bizClosed==='业务关闭'&&fullyReceived(x)))continue;
      const line=formatPoLine(other,false);
      if(!line)continue;
      block.push(line);
-     if(!other.changes)item.unchangedNotes.push(line);
+     if(other.blocked)item.reviewNotes.push(line);
     }
     r.perOrder.set(poId,unique(block));
     groupedLines.push(...unique(block));
@@ -2263,11 +2242,6 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    }
   }
   const fulfillmentAction=numberActionItems(finalFulfillmentLines.join('\n'));
-  // 汇总不重复列出无需操作的单号说明。不能按差额整格清空，补 OA、关单等仍须显示。
-  if(hasValidBothQty&&finalDifference===0){
-   actionLines=actionLines.split(/\n(?!\s*·)/).filter(block=>
-    !block.split('\n').every(line=>line.includes('剩余入库')&&line.endsWith('，不处理'))).join('\n');
-  }
   const action=numberActionItems(actionLines);
   const visiblePrs=allPrs.filter(x=>!isClosedRow(x)||x.issues?.length);
   const locationText=formatLocations(allFrs,visiblePrs);

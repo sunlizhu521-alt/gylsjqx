@@ -316,7 +316,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.deepEqual(byCode('M2').map(r=>r[15]),[4,-4]);
   assert.match(byCode('M3').find(r=>r[5]==='MDST-OA4')[16],/原采购订单数量由3调整到4/);
   assert.match(byCode('M3').find(r=>r[5]==='MDST-OA5')[16],/原采购数量7改为5/);
-  assert.match(byCode('M4')[0][16],/剩余入库空，不处理/);
+  assert.equal(byCode('M4')[0][16]??'','');
   assert.match(byCode('M5')[0][16],/供应商名称差异/);
   for(const name of ['汇总','差异明细','金蝶订单明细']){
    const text=rows(name).flat().join(' ');
