@@ -792,6 +792,26 @@ test('CGDD012208 汇总按金蝶原行列出运营和调整前的三项数量，
  assert.equal(result.detail[0].at(-3).match(/Sheet1 第\d+行/g).length,3);
 });
 
+test('同单交错的物料先归在一起，再按行终止、调减、调增排列，同样的调整数值相邻',()=>{
+ const p=[],f=[];
+ for(const [code,q,need] of [
+  ['A',15,20],['B',20,0],['A',15,5],['C',10,5],['B',25,0],
+  ['A',10,0],['B',20,0],['A',20,5],['A',15,5],['B',50,30]
+ ]){
+  const oa='MDST-WCBH20261227'+String(p.length+1).padStart(3,'0');
+  p.push(po('CGDD1',q,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',q,0,oa));
+  f.push(fu('CGDD1',need,'甲',code,'国内事业部','国内事业部','运营甲',0,oa));
+ }
+ const out=build(p,f),notes=out.summary.map(r=>r[16]).filter(Boolean);
+ assert.equal(notes.length,1);
+ const lines=notes[0].split('\n').slice(1);
+ assert.deepEqual(lines.map(line=>line.match(/· (\w+)｜/)[1]+line.match(/调整(\d+→\d+)/)[1]),[
+  'B20→0','B20→0','B25→0','B50→30','A10→0','A15→5','A15→5','A20→5','A15→20','C10→5'
+ ]);
+ assert.equal(C.summaryAction(out.summaryLayout.findLast(Boolean).parts,new Set()),notes[0]);
+ assert.equal(new Set(lines.map(s=>s.split('｜')[1])).size,p.length);
+});
+
 test('CGDD013508 汇总仅一格列出同单各 OA 的逐行变更，明细表仍能逐条核实',()=>{
  const id='CGDD013508';
  const line=(code,oa,qty,received=0)=>po(id,qty-received,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',qty,received,oa);

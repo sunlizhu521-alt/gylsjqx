@@ -48,7 +48,7 @@ function stripActionNumbers(text){
  if(!text)return '';
  return String(text).split('\n').map(line=>line.replace(/^\d+\.\s+/,'')).join('\n');
 }
-function numberActionItems(text){
+function numberActionItems(text,keepItemOrder=false){
  if(!text)return '';
  let supplements=[];
  const actions=[];
@@ -58,11 +58,11 @@ function numberActionItems(text){
   if(line.startsWith(KINGDEE_SUPPLEMENT))supplements.push(line);
   else if(/^\s+·\s*/.test(line)&&actions.length){
    const group=actions[actions.length-1];
-   (isStop(line)?group.stops:group.items).push(line);
+   (!keepItemOrder&&isStop(line)?group.stops:group.items).push(line);
   }else actions.push({title:line,stops:[],items:[]});
  }
  // 整单方案连同物料一起排序，避免行终止挂到另一张采购单下。
- const hasStop=group=>group.stops.length>0||isStop(group.title);
+ const hasStop=group=>group.stops.length>0||isStop(group.title)||(keepItemOrder&&group.items.some(isStop));
  actions.sort((a,b)=>Number(hasStop(b))-Number(hasStop(a)));
  if(supplements.length>1&&actions.some(hasStop)){
   const notes=unique(supplements.map(line=>line.slice(KINGDEE_SUPPLEMENT.length)));
@@ -663,7 +663,13 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    continue;
   }
   if(order.positions.size<2&&!order.hasLineDetails)continue;
-  const changes=[...order.changes.values()].sort((a,b)=>Number(b.next===0)-Number(a.next===0)||a.row.row-b.row.row);
+  // 只对展示结果排序。先列有终止行的物料，同一物料、同一种变更连排，保留每条原行。
+  const materialRank=new Map();
+  for(const {code} of [...stops,...open])if(!materialRank.has(code))materialRank.set(code,materialRank.size);
+  const actionRank=c=>c.next===0?0:c.delta<0?1:c.delta>0?2:3;
+  const changes=[...order.changes.values()].sort((a,b)=>
+   materialRank.get(a.row.code)-materialRank.get(b.row.code)||
+   actionRank(a)-actionRank(b)||a.row.orderQty-b.row.orderQty||a.next-b.next||a.row.row-b.row.row);
   // Excel 单行最高 409 磅。长单在同一格内并排列出两条，保留每条原行及变更数。
   const compact=changes.length>22;
   const lines=[],byMaterial=new Map();
@@ -701,7 +707,7 @@ function summaryAction(parts,shown){
   if(shown.has(id))return false;
   shown.add(id);
   return true;
- }).map(p=>p.text).join('\n'));
+ }).map(p=>p.text).join('\n'),true);
 }
 // 只认同一供应商下唯一的双向互换。单向笔误、重复认领和数量差异仍走原核对规则。
 function findCrossedOrders(work,claims){
