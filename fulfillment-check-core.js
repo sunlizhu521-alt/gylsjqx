@@ -48,7 +48,7 @@ function stripActionNumbers(text){
  if(!text)return '';
  return String(text).split('\n').map(line=>line.replace(/^\d+\.\s+/,'')).join('\n');
 }
-function numberActionItems(text,keepItemOrder=false){
+function numberActionItems(text){
  if(!text)return '';
  let supplements=[];
  const actions=[];
@@ -58,20 +58,23 @@ function numberActionItems(text,keepItemOrder=false){
   if(line.startsWith(KINGDEE_SUPPLEMENT))supplements.push(line);
   else if(/^\s+·\s*/.test(line)&&actions.length){
    const group=actions[actions.length-1];
-   (!keepItemOrder&&isStop(line)?group.stops:group.items).push(line);
+   (isStop(line)?group.stops:group.items).push(line);
   }else actions.push({title:line,stops:[],items:[]});
  }
  // 整单方案连同物料一起排序，避免行终止挂到另一张采购单下。
- const hasStop=group=>group.stops.length>0||isStop(group.title)||(keepItemOrder&&group.items.some(isStop));
+ const hasStop=group=>group.stops.length>0||isStop(group.title);
  actions.sort((a,b)=>Number(hasStop(b))-Number(hasStop(a)));
  if(supplements.length>1&&actions.some(hasStop)){
   const notes=unique(supplements.map(line=>line.slice(KINGDEE_SUPPLEMENT.length)));
   supplements=[KINGDEE_SUPPLEMENT+notes.join('；')];
  }
  let idx=0;
- // 同单的物料子项可能按编码传入，行终止按原单位置逐行提示。
+ // 每张单先终止再变更，两组分别按各自的行号排列。无变更行号的说明保留在后面。
  const stopLine=line=>Number(line.match(/采购订单内第(\d+)行/)?.[1]||0);
- const lines=actions.flatMap(group=>[group.title,...group.stops.sort((a,b)=>stopLine(a)-stopLine(b)),...group.items]);
+ const changeLine=line=>Number(line.match(/变更单第(\d+)行/)?.[1]??Number.MAX_SAFE_INTEGER);
+ const lines=actions.flatMap(group=>[group.title,
+  ...group.stops.sort((a,b)=>stopLine(a)-stopLine(b)),
+  ...group.items.sort((a,b)=>changeLine(a)-changeLine(b))]);
  return [...supplements,...lines].map(line=>{
   if(/^\s+·\s*/.test(line))return '   · '+line.replace(/^\s+·\s*/,'');
   return `${++idx}. ${line}`;
@@ -687,15 +690,7 @@ function summaryOrderLayout(records,plans,additions,rowsByOrder){
    continue;
   }
   if(order.positions.size<2&&!order.hasLineDetails)continue;
-  // 终止时按完整采购单的行序操作，其他变更仍按物料、动作和调整数量排列。
-  const materialRank=new Map();
-  for(const {code} of [...stops,...open])if(!materialRank.has(code))materialRank.set(code,materialRank.size);
-  const actionRank=c=>c.delta<0?1:c.delta>0?2:3;
-  const changes=[...order.changes.values()].sort((a,b)=>
-   Number(b.stop)-Number(a.stop)||
-   (a.stop&&a.row.orderLine-b.row.orderLine)||
-   materialRank.get(a.row.code)-materialRank.get(b.row.code)||
-   actionRank(a)-actionRank(b)||a.row.orderQty-b.row.orderQty||a.next-b.next||a.row.row-b.row.row);
+  const changes=[...order.changes.values()];
   // 长单只精简字段，行终止和变更均在同一格内逐条换行。
   const compact=changes.length>22;
   const lines=[],byMaterial=new Map();
@@ -730,7 +725,7 @@ function summaryAction(parts,shown){
   if(shown.has(id))return false;
   shown.add(id);
   return true;
- }).map(p=>p.text).join('\n'),true);
+ }).map(p=>p.text).join('\n'));
 }
 // 只认同一供应商下唯一的双向互换。单向笔误、重复认领和数量差异仍走原核对规则。
 function findCrossedOrders(work,claims){

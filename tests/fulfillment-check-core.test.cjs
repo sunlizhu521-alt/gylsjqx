@@ -891,7 +891,7 @@ test('1002010117 采购50已入库35，另有未变更的在途物料时只终�
  }
 });
 
-test('同单终止按完整原单行序排列，其他变更仍按物料、调减和调增排列',()=>{
+test('同单先按原单行号列出终止，再按变更单行号排列，不按物料或调增调减分组',()=>{
  const p=[],f=[];
  for(const [code,q,need] of [
   ['A',15,20],['B',20,0],['A',15,5],['C',10,5],['B',25,0],
@@ -905,11 +905,26 @@ test('同单终止按完整原单行序排列，其他变更仍按物料、调�
  assert.equal(notes.length,1);
  const lines=notes[0].split('\n').slice(1);
  assert.deepEqual(lines.map(line=>line.match(/· (?:变更单|采购订单内)第\d+行｜(\w+)｜/)[1]+line.match(/(?:调整|剩余)(\d+→\d+)/)[1]),[
-  'B20→0','B25→0','A10→0','B20→0','B50→30','A15→5','A15→5','A20→5','A15→20','C10→5'
+  'B20→0','B25→0','A10→0','B20→0','A15→20','A15→5','C10→5','A20→5','A15→5','B50→30'
  ]);
  assert.equal(C.summaryAction(out.summaryLayout.findLast(Boolean).parts,new Set()),notes[0]);
- assert.deepEqual(lines.map(s=>Number(s.match(/(?:变更单|采购订单内)第(\d+)行/)[1])),[2,5,6,7,6,2,5,4,1,3]);
+ assert.deepEqual(lines.map(s=>Number(s.match(/(?:变更单|采购订单内)第(\d+)行/)[1])),[2,5,6,7,1,2,3,4,5,6]);
  assert.equal(new Set(lines.map(s=>s.split('｜')[2])).size,p.length);
+});
+
+test('同单建议中的变更行按数字升序，未调整的在途行保留行号，三张表一致',()=>{
+ const id='CGDD013707',p=[],f=[];
+ for(let i=1;i<=13;i++){
+  const code=String(1007010600-i);
+  p.push(po(id,20,'甲有限公司',code,'未关闭','正常','国内事业部','运营甲',20,0));
+  if(i!==3)f.push(fu(id,[1,7,11,13].includes(i)?10:20,'甲',code));
+ }
+ const result=build(p,f);
+ for(const rows of [result.summary,result.detail,result.orderDetail]){
+  const text=rows.find(row=>row.at(-3).includes('整单方案')).at(-3);
+  assert.deepEqual([...text.matchAll(/(采购订单内|变更单)第\d+行/g)].map(m=>m[0]),
+   ['采购订单内第3行','变更单第1行','变更单第6行','变更单第10行','变更单第12行']);
+ }
 });
 
 test('同一金蝶订单的多种核对结果相邻，物料顺序、整单建议和检索信息同步',()=>{
