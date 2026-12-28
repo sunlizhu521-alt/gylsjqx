@@ -450,6 +450,50 @@ test('跨单追加严格区分销售分渠道，不用其他渠道的在途数�
  assert.doesNotMatch(actions(other),/由30调整到35/);
 });
 
+function transitOptions({owner1='运营甲',owner2='运营甲',first,second,date1904=false,reverse=false}){
+ const p=[
+  [...purchaseLine(20).with(3,owner1),first,'2026/12/31'],
+  [...purchaseLine(15,oaB).with(0,'CGDD2').with(3,owner2),second,'2026/01/01'],
+  po('CGDD3',5,'甲有限公司','009')
+ ];
+ const purchase=makeBook([...ph,'采购日期','创建时间'],reverse?p.reverse():p,'采购订单.xlsx');
+ purchase.book.Workbook={WBProps:{date1904}};
+ const f=[fulfillmentLine(20).with(2,owner1),fulfillmentLine(15,oaB,'CGDD2').with(2,owner2),fulfillmentLine(8,'MDST-WCBH20260101003','CGDD3')];
+ return build([],f,{purchase});
+}
+
+test('多单优先选履约运营相同的金蝶行，即使另一张采购日期更新也不改投',()=>{
+ for(const reverse of [false,true]){
+  const out=transitOptions({owner2:'运营乙',first:'2026/2/26',second:'2026/3/17',reverse});
+  const need=out.detail.find(r=>r[DIFF.履约未交付数量]===8);
+  assert.equal(need[DIFF.金蝶订单号],'CGDD1');
+  assert.match(need.at(-3),/CGDD1.*由20调整到28/);
+  assert.match(need.at(-3),/OA校准/);
+  assert.doesNotMatch(need.at(-3),/运营不一致|选一张|新建采购订单/);
+  assert.deepEqual(out.orderDetail.filter(r=>r[ORDER.物料编码]==='001'&&r[ORDER.需调整差额]).map(r=>r[ORDER.单据编号]),['CGDD1']);
+ }
+});
+
+test('运营相同时按实际采购日期选最新单，兼容文本和两种 Excel 日期系统，不取创建时间',()=>{
+ const oct=(Date.UTC(2026,9,1)-Date.UTC(1899,11,30))/86400000;
+ for(const [second,date1904] of [['2026年10月1日',false],['2026/10/1',false],[oct,false],[oct-1462,true]]){
+  const out=transitOptions({first:'2026/9/30',second,date1904});
+  const need=out.summary.find(row=>row[SUM.履约未交付数量]===8);
+  assert.equal(need[SUM.金蝶订单号],'CGDD2');
+  assert.match(need.at(-3),/变更单第1行.*15→23/);
+  assert.doesNotMatch(actions(out),/选一张|新建采购订单/);
+ }
+});
+
+test('采购日期同日、缺少或异常且运营相同时保留手选，不按单号或行序指定',()=>{
+ for(const second of ['2026-03-17 15:13:14','2026/02/30','2026年12月','',0,'/']){
+  const out=transitOptions({first:'2026/3/17',second});
+  const need=out.detail.find(row=>row[DIFF.履约未交付数量]===8);
+  assert.match(need.at(-3),/选一张调增8件.*CGDD1.*CGDD2/);
+  assert.ok(out.orderDetail.filter(r=>r[ORDER.物料编码]==='001').every(r=>!r[ORDER.需调整差额]));
+ }
+});
+
 test('多张同等匹配的在途单只提示选择一张，不自动分摊或新建',()=>{
  const p=[purchaseLine(20),purchaseLine(15,oaB).with(0,'CGDD2'),po('CGDD3',5,'甲有限公司','009')];
  const f=[fulfillmentLine(20),fulfillmentLine(15,oaB,'CGDD2'),fulfillmentLine(8,'MDST-WCBH20260101003','CGDD3')];

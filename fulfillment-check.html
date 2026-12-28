@@ -90,7 +90,7 @@ td.creation-col::after{content:'\200b'}
 <li>原单已关闭但仍有未交付数量时，先按供应商、物料编码、事业部、销售分渠道和备货 OA 查找其他未关闭订单。先核对单个 OA 的余量，再核对同一订单内多个对应 OA 的合计。唯一等量时提示核实履约表是否应改为该订单号，不自动换单。</li>
 <li>其余对应 OA 的余量单独核对。数量不同或归属不明时，列出双方数量，暂不建议重启旧单或调减候选单。未找到候选时，只有未入完且未业务终止的原单才建议重启。采购数量或累计入库数量缺失时，参考金蝶原表剩余入库数量，仍无法判断则提示核实。</li>
 <li><strong>在途追加必须同销售分渠道。</strong>原备货 OA 已入库但履约仍有未交付数量时，优先向原单同渠道同物料的最后一条可变更在途行追加，逐个注明 OA 号及数量。原已入库行保持不变，渠道不明时先核实。</li>
-<li>跨单调增时，优先选择已关联同一履约 OA 的订单，其次核对金蝶 OA。仍有多张候选时，列出订单和行号，只选一张调增。明确调增的行会标明原采购数量、调整后数量和追加来源。OA 号、运营或已知采购主体不一致时，列出双方信息供核实。</li>
+<li>跨单调增时，优先选择已关联同一履约 OA 的订单，其次核对金蝶 OA。仍有多张候选时，先选金蝶运营与履约运营一致的订单，再选采购日期最新的一张。最新日期相同或日期不全时，列出候选订单和行号，供选择一张调增。OA 号、运营或已知采购主体不一致时，保留双方信息供核实。</li>
 <li>只有其他渠道的在途行时，该笔需求按履约未交付数量新建，计入对应渠道的新单一次。比较拆单方案时，这种必须新建的需求不计入原单能节省的行数。若原拟承接追加的行也转到新单，原单只终止其剩余入库数量，新单按各笔履约需求分别列明。</li>
 <li>原单已全部入库但履约仍有未交付数量时，按供应商、物料编码、事业部、销售分渠道查找剩余数量相等的其他未关闭采购单。备货 OA 号无冲突、余额未被其他需求占用且双方能唯一对应时，先核实单号，暂停新建和调减建议。金蝶缺少备货 OA 号时提示确认后补填，原始编号和数量保持不变。</li>
 <li>多单入库完结与 OA 号双校准：① 拆分合并单元格内的多个采购订单号，逐单标明「已入库完毕（已关闭）」「已入库完毕（未关闭待关单，剩余=0）」「在途未完（剩余数量）」；② 同一供应商、采购订单号和物料下，优先匹配单独标注的备货 OA 号。金蝶同格列出多个 OA 时，若履约只填其中一个且归属明确，结果只显示匹配的 OA。原表保留全部编号。即使数量一致，存在单号或 OA 待校准项也会纳入差异明细。</li>
@@ -123,5 +123,5 @@ td.creation-col::after{content:'\200b'}
 <div class="filter-bar"><div class="filter-bar-left"><label class="filter-toggle"><input id="filterNonZeroPo" type="checkbox"> 只要金蝶剩余入库非0且非空</label><label class="filter-toggle"><input id="filterOnlyDiff" type="checkbox"> 只看需处理（含履约数量不一致）</label><label class="filter-toggle"><input id="filterShowAdjusted" type="checkbox"> <span id="filterShowAdjustedLabel">显示已调整（0）</span></label><button id="filterReset" class="secondary" type="button">清空筛选</button></div><p id="filterSummary" class="filter-summary"></p></div>
 <div class="preview" id="preview"></div></section>
 </main>
-<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=po-transit-20261228"></script><script src="fulfillment-check-export.js?v=po-creation-20261228"></script><script src="fulfillment-check-tool.js?v=po-creator-filter-20261228"></script>
+<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=po-transit-rank-20261228"></script><script src="fulfillment-check-export.js?v=po-creation-20261228"></script><script src="fulfillment-check-tool.js?v=po-creator-filter-20261228"></script>
 </body></html>

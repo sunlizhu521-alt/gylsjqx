@@ -315,6 +315,7 @@ const aliases={
  order:['采购订单号','单据编号'],
  documentStatus:['单据状态'],
  purchaseOrg:['采购组织','采购主体'],
+ purchaseDate:['采购日期'],
  creator:['创建人','金蝶创建人'],
  createdAt:['创建时间','金蝶创建时间'],
  oa:['OA备货流程号','QA备货流程号','OA备货号'],
@@ -338,6 +339,13 @@ function creationTime(value,date1904){
  if(typeof value!=='number')return String(value??'').trim();
  if(!Number.isFinite(value)||value<(date1904?0:1)||!X.SSF.parse_date_code(value,{date1904}))return '';
  return X.SSF.format(Number.isInteger(value)?'yyyy-mm-dd':'yyyy-mm-dd hh:mm:ss',value,{date1904});
+}
+// 采购日期只用于在途单排序。排除只有年月、月份交货说明等非具体日期，不以创建时间代替。
+function purchaseDay(value,date1904){
+ if(value instanceof Date)value=`${value.getFullYear()}/${value.getMonth()+1}/${value.getDate()}`;
+ if(typeof value!=='number'&&!/^\d{4}[年/.-]\d{1,2}[月/.-]\d{1,2}/.test(String(value).trim()))return null;
+ const day=F.dateCell({v:value},!!date1904,0);
+ return day.t==='n'?day.v:null;
 }
 function parse(input,kind){
  if(!input?.book)throw Error('请上传'+(kind==='po'?'采购订单':'订单履约表'));
@@ -441,6 +449,7 @@ function parse(input,kind){
     id:kind+':'+name+':'+(r+1),kind,sheet:name,row:r+1,
     rawSupplier,supplier:norm(rawSupplier),code,rawCode,
     purchaseOrg:kind==='po'?String(get('purchaseOrg',false)??'').trim():'',
+    purchaseDay:kind==='po'?purchaseDay(get('purchaseDate',false),book.Workbook?.WBProps?.date1904):null,
     creator:kind==='po'?String(get('creator',false)??'').trim():'',
     createdAt:kind==='po'?creationTime(get('createdAt',false),book.Workbook?.WBProps?.date1904):'',
     rawOrder,ids:parsedOrder.ids,rawOa,oaIds:parsedOa.ids,oaNote:parsedOa.note,orderAdjustment,
@@ -730,7 +739,7 @@ function preferTransitIncrease(records,plans,additions,claims,purchaseSubject){
   const demand=r.fulfillment.filter(f=>f.qty>0);
   const source=demand.map(f=>f.sheet+'第'+f.row+'行').join('、');
   const ids=unique(demand.flatMap(f=>f.ids)),original=ids.join('、');
-  // 同一履约 OA 已经指向的订单优先于金蝶 OA。禁止仅因运营相同改投其他单。
+  // 先保留已关联同一履约 OA 的订单，其次核对金蝶 OA，再比较仍有多张的候选。
   const orders=new Map();
   for(const c of candidates){
    const score=c.matched.some(oa=>r.fOaIds.includes(oa))?2:c.oaIds.some(oa=>r.fOaIds.includes(oa))?1:0;
@@ -738,10 +747,20 @@ function preferTransitIncrease(records,plans,additions,claims,purchaseSubject){
    if(!prev||score>prev.score||score===prev.score&&c.row.orderLine>prev.row.orderLine)orders.set(c.poId,{...c,score});
   }
   const ranked=[...orders.values()].sort((a,b)=>b.score-a.score);
-  const choices=ranked.filter(c=>c.score===ranked[0].score);
+  let choices=ranked.filter(c=>c.score===ranked[0].score);
+  if(choices.length>1){
+   const owner=cleanCode(formatOwners(demand.map(f=>f.owner)));
+   const sameOwner=choices.filter(c=>owner&&cleanCode(formatOwners([c.row.owner]))===owner);
+   if(sameOwner.length)choices=sameOwner;
+   if(choices.length>1&&choices.every(c=>c.row.purchaseDay!==null)){
+    const latest=Math.max(...choices.map(c=>c.row.purchaseDay));
+    choices=choices.filter(c=>c.row.purchaseDay===latest);
+   }
+  }
   if(choices.length>1){
    const refs=choices.map(c=>c.poId+' '+changePosition(c.row)).join('、');
-   holdForOrderReview(r,`物料${r.code}缺${r.fqty}件，请从以下在途单中选一张调增${r.fqty}件（只调一次）：${refs}。`,
+   const reason=choices.some(c=>c.row.purchaseDay===null)?'采购日期缺失或无法识别':'最新采购日期相同';
+   holdForOrderReview(r,`物料${r.code}缺${r.fqty}件，${reason}，请从以下在途单中选一张调增${r.fqty}件（只调一次）：${refs}。`,
     `${source}请核实${original?'原单'+original+'及':''}调增后的采购订单号。`);
    continue;
   }
