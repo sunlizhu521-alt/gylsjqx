@@ -79,7 +79,9 @@ function resultSheet(headers,rows,styles,wrapHeaders){
  const widths=headers.map((h,c)=>{
   if(FIXED_EXPORT_WIDTHS[h])return FIXED_EXPORT_WIDTHS[h];
   const isAction=ACTION_EXPORT_HEADERS.has(h);
-  const cap=isAction?140:(notes.has(c)?46:40);
+  // 逐行归属较长，给新单汇总留出宽度，避免触及 Excel 的行高上限。
+  const longOrder=h==='建议金蝶更新动作'&&rows.some(row=>String(row[c]).includes('履约表：')&&row[c].split('\n').length>=12);
+  const cap=longOrder?200:isAction?140:(notes.has(c)?46:40);
   const minW=isAction?Math.max(width(h)+4,36):h==='创建时间'?23:width(h)+3;
   return Math.min(255,Math.max(minW,...rows.map(row=>Math.min(cap,width(row[c])+(isAction?4:2)))));
  });

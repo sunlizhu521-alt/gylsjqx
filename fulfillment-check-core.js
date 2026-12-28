@@ -15,6 +15,7 @@ const STATE_RULES={
 const isTerminatedRow=r=>r?.bizTerminated==='业务终止';
 const isClosedRow=r=>r?.closed==='已关闭'||isTerminatedRow(r);
 const isOpenRow=r=>r?.closed==='未关闭'&&!isTerminatedRow(r);
+const MISSING_ITEM_NOTE='无此物料，无需终止，未找到可反终止行，请核实原单';
 const NEW_PO_HINT='请回填新建的采购订单号';
 const KINGDEE_SUPPLEMENT='金蝶补充信息：';
 const OVERLAP_NOTE='关联金蝶订单与其他履约记录重叠，请明确数量归属，未分摊采购数量';
@@ -691,10 +692,14 @@ function planPurchaseRows(rows,delta,additions){
  return {changes};
 }
 // 原表有明确渠道时保留历史归属，空白才使用维度表唯一匹配的渠道。
-function demandChannel(row){
+function demandDimensions(row){
  const raw=D.resolveOwner({division:row.rawDivision,channel:row.rawChannel});
  const division=sourceDivision(row)||row.division;
  const channel=norm(raw.channel||(division===row.division?row.channel:''));
+ return {division,channel};
+}
+function demandChannel(row){
+ const {division,channel}=demandDimensions(row);
  if(!division||!channel||channel==='大合同'||(channel.includes('*')&&channel.split('*')[0]!==division))return null;
  return {division,channel};
 }
@@ -703,7 +708,12 @@ function newOrderSource(rows){
  const demand=rows.filter(f=>f.qty>0);
  const ids=unique(demand.flatMap(f=>f.oaIds)).sort();
  const oa=ids.join('＋')||(demand.some(f=>f.oaNote&&!f.orderAdjustment)?'待核实':'未填写');
- const detail='履约表：'+demand.map(f=>`${f.sheet}第${f.row}行未交付${f.qty}件`).join('、');
+ const detail='履约表：'+demand.map(f=>{
+  const {division,channel}=demandDimensions(f);
+  const salesChannel=isDmeBu(channel)?GLOBAL_INVEST_DIV:channel;
+  const owner=cleanCode(f.owner)?f.owner.replace(/[\r\n]+/g,'、'):'待核实';
+  return `${f.sheet}第${f.row}行未交付${f.qty}件（事业部：${division||'待核实'}｜销售分渠道：${salesChannel||'待核实'}｜运营：${owner}）`;
+ }).join('、');
  return {detail,text:`OA备货流程号：${oa}｜${detail}`};
 }
 // 只拆分能逐项对应到一张原单的需求。一个履约物料及 OA 组合即使对应多条采购行，也只新建一次。
@@ -804,7 +814,7 @@ function planChannelSplits(records,plansByRecord,additions,purchaseSubject){
   for(const entry of fresh){
    const {r,channel,line}=entry;
    delete r.inTransitTarget;
-   entry.note=`${r.code}｜${r.owner.replaceAll('\n','、')}｜原行已入库，不跨渠道追加，${channel}新单第${line}行 ${r.fqty}件｜${newOrderSource(r.fulfillment).text}`;
+   entry.note=`${r.code}｜${r.owner.replaceAll('\n','、')}｜${r.reversal||'原行已入库，不跨渠道追加'}，${channel}新单第${line}行 ${r.fqty}件｜${newOrderSource(r.fulfillment).text}`;
    const action=`【${poId}】${entry.note}｜${subject}`;
    entry.action=action;
    const hint=`${channel}未交付${r.fqty}件，${NEW_PO_HINT}（原单：${poId}）`;
@@ -834,6 +844,28 @@ function describePurchaseChange({row,received,next,remaining,oaNote,stop,transfe
  if(next>row.orderQty)return location+`剩余入库${row.qty} → 原采购订单变更（原采购订单数量由${row.orderQty}调整到${next}）`;
  return prefix+`原采购数量${row.orderQty}改为${next}，剩余入库数量为${remaining}`+(onlyPurchase?'（履约无对应数量）':'');
 }
+// 反终止仅提示核实，不把已终止的数量计入在途，也不借用其他单的行号。
+function reversalHint(r,claims){
+ if(!['已关闭补单','已入库补单'].includes(r.planKind)||r.matchMode!=='按采购订单号'||(r.reviewOrder&&!r.channelNew))return '';
+ const rows=r.fulfillment.filter(f=>f.qty>0);
+ const first=rows[0];
+ if(!first||first.ids.length!==1||!first.oaIds.length||rows.some(f=>f.oaNote))return '';
+ const id=first.ids[0],division=sharedDivision(rows);
+ if(!division)return '';
+ const lines=r.purchase.filter(p=>{
+  if(!isTerminatedRow(p)||p.closed!=='未关闭'||p.ids[0]!==id||p.code!==r.code||p.canonical!==r.supplier)return false;
+  if(p.issues.length||claims.get(p.id)!==1||p.oaNote||!p.oaIds.some(oa=>first.oaIds.includes(oa)))return false;
+  const received=p.zeroReceipt?0:p.receivedQty;
+  if(!(p.qty>0)||received===null||received<0||sum([p.qty,received])!==p.orderQty)return false;
+  const channel=transitChannel(p);
+  return !differentDivision(p,division)&&rows.every(f=>
+   (!cleanCode(p.owner)||!cleanCode(f.owner)||norm(p.owner)===norm(f.owner))&&(!channel||channel===transitChannel(f)));
+ });
+ if(!lines.length||sum(lines.map(p=>p.qty))!==r.fqty)return '';
+ const positions=lines.map(p=>`第${p.orderLine}行（${p.qty}件）`).join('、');
+ const check=r.channelNew?'另有不同销售分渠道的在途行，切勿跨渠道反终止':'请先核实能否反终止';
+ return `${id} 采购订单内${positions}，${check}`;
+}
 // 新单按履约一侧的供应商和完整 OA 集合归集。原单动作仍按各自采购订单显示。
 function groupNewOrderNotices(records){
  const groups=new Map();
@@ -856,8 +888,9 @@ function groupNewOrderNotices(records){
   const channels=unique(items.map(o=>o.channel));
   const orgs=unique(items.map(o=>o.org));
   const subject=orgs.length===1?'采购主体：'+orgs[0]:'按采购主体分别下单，见各明细';
-  const check=items.some(o=>o.check)?'先核实标注的单号及余量，确认后':'';
-  const title=`【OA备货流程号：${oa}】${check}向${name}${channels.length>1?'按渠道分别':''}新建采购订单（${items.length}条明细，共${sum(items.map(o=>o.qty))}件）｜${subject}`;
+  const hasReversal=items.some(o=>o.reversal);
+  const check=hasReversal?'先核实反终止和可用余量，仅按缺口':items.some(o=>o.check)?'先核实标注的单号及余量，确认后':'';
+  const title=`【OA备货流程号：${oa}】${check}向${name}${channels.length>1?'按渠道分别':''}新建采购订单（${items.length}条明细，${hasReversal?'未交付':''}共${sum(items.map(o=>o.qty))}件）｜${subject}`;
   const byCode=new Map();
   const lines=items.map(o=>{
    const line=[o.code,o.qty+'件',o.channel,orgs.length>1?'采购主体：'+o.org:'',o.reason,o.source].filter(Boolean).join('｜');
@@ -1129,7 +1162,7 @@ function reviewMissingMaterials(records,purchase,claims,rowsByOrder,pending){
   const create=!other.length&&!uncertainSupplier;
   const label=r.missingItemIds.join('、');
   const missing=r.missingItemIds.some(id=>!rowsByOrder.has(id));
-  const stop=missing?`原单${label}未查全，暂不终止`:`原单${label}无此物料，无需终止`;
+  const stop=missing?`原单${label}未查全，暂不终止`:`原单${label}${create?MISSING_ITEM_NOTE:'无此物料，无需终止'}`;
   const action=create?`${stop}，${missing?'核实后':''}按${division||'履约需求'}新建采购订单数量${r.fqty}件。`:`${stop}，暂缓新建。`;
   const review=[`请核实采购订单号和物料编码${create?'，再回填新建的采购订单号':''}（原单：${label}，物料：${r.code}）`];
   if(uncertainSupplier)review.push('请先核实供应商对应关系');
@@ -1975,6 +2008,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   }
  }
  // 原单保留完整行序。先执行本次行终止，再下推变更单，未调整的在途行也占位。
+ for(const r of records)r.reversal=reversalHint(r,claims);
  const channelSplits=planChannelSplits(records,plansByRecord,inTransitAdditions,purchaseSubject);
  const stoppedRows=new Set();
  for(const plan of poPlans.values())for(const item of plan.byCode.values()){
@@ -2236,12 +2270,18 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const ids=unique(rows.flatMap(x=>x.ids));
    const source=newOrderSource(rows);
    const org=purchaseSubject(ids.length?ids:r.purchase.flatMap(x=>x.ids));
-   const text=proposal+(proposal.endsWith('。')?'':'｜')+'采购主体：'+org+'｜'+source.text;
+   const reversal=r.reversal;
+   if(reversal){
+    r.fulfillmentAction=r.fulfillmentAction.replace(NEW_PO_HINT,'反终止后保留原单号，仅在另建时'+NEW_PO_HINT);
+    r.perOrderFulfillment.clear();
+   }
+   const advice=reversal?`${reversal}。无法恢复时再按履约新建采购订单数量${originalQty}件。`:proposal;
+   const text=advice+(advice.endsWith('。')?'':'｜')+'采购主体：'+org+'｜'+source.text;
    r.action=r.action.replace(proposal,()=>text);
    if((r.status==='数量差异'||r.planKind==='供应商变更')&&r.fOaIds.length){
     const check=/核实后|建议补下金蝶采购单/.test(text);
-    const reason=check?'待核实单号及余量':r.planKind==='仅履约'&&r.missingItemIds.length?'无此物料，无需终止':text.includes('销售分渠道不同')?'销售分渠道不同':text.includes('已业务终止')?'已业务终止':'已全部入库';
-    r.newOrders.push({supplier:r.supplier,name:r.supplierName,qty:originalQty,text,check,org,source:source.detail,reason:[...unique(r.fulfillment.flatMap(x=>x.ids)),reason].join(' ')});
+    const reason=check?'待核实单号及余量':r.planKind==='仅履约'&&r.missingItemIds.length?MISSING_ITEM_NOTE:text.includes('销售分渠道不同')?'销售分渠道不同':text.includes('已业务终止')?'已业务终止':'已全部入库';
+    r.newOrders.push({supplier:r.supplier,name:r.supplierName,qty:originalQty,text,check,reversal,org,source:source.detail,reason:reversal||[...unique(r.fulfillment.flatMap(x=>x.ids)),reason].join(' ')});
    }
   }
   // 双方都缺号，或同组另有编号冲突时，仍只给有履约来源的缺号采购单提示。

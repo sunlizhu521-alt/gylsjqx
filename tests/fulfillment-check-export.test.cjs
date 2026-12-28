@@ -50,12 +50,13 @@ test('长单逐条换行后只缩小汇总建议的字号，保留单格、换�
  const plan=['1. 【CGDD013707】整单方案：15条行终止，另21条下推金蝶变更单（36条明细）',
   ...Array.from({length:15},(_,i)=>`   · 采购订单内第${i+1}行｜行终止（剩余1→0）`),
   ...Array.from({length:21},(_,i)=>`   · 变更单第${i+1}行｜35→30`)].join('\n');
- const orders=['1. 【OA备货流程号：MDST-TEST20260101001】向甲新建采购订单',...Array.from({length:25},(_,i)=>`   · 物料${i}｜5件｜履约表：李奇第${i+2}行未交付5件`)].join('\n');
+ const orders=['1. 【OA备货流程号：MDST-TEST20260101001】向甲新建采购订单',...Array.from({length:25},(_,i)=>`   · 100701000${i}｜5件｜海外事业一部*多渠道部｜CGDD010842 无此物料，无需终止｜履约表：李奇第${i+2}行未交付5件（事业部：海外事业一部｜销售分渠道：海外事业一部*多渠道部｜运营：运营甲）`)].join('\n');
  const summary=[result.summary[0].with(C.SUMMARY.indexOf('建议金蝶更新动作'),plan),result.summary[0],result.summary[0].with(C.SUMMARY.indexOf('建议金蝶更新动作'),orders)];
  const out=await E(bytes(book('采购')),bytes(book('徐英')),{...result,summary});
  const sheet=X.read(out,{type:'array',cellStyles:true}).Sheets.汇总;
  assert.equal(sheet.S2.v,plan);
  assert.equal(sheet.S4.v,orders);
+ assert.ok(sheet['!cols'][18].width>140);
  assert.equal(sheet['!autofilter'].ref,'A1:U4');
  const zip=await Z.loadAsync(out),styles=await zip.file('xl/styles.xml').async('string');
  const xml=await zip.file('xl/fulfillment-check-import/result0.xml').async('string');
