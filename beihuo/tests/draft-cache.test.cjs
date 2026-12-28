@@ -50,6 +50,104 @@ async function start(app, records, category = 'electronic') {
 }
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 
+function supplierFixtures(category) {
+  const records = fixtures(category);
+  records[0] = record('file-1', [['物料编码', '销售系列', '采购组'], ['0001', '系列一', '甲组'], ['0002', '系列二', '乙组']], '商品');
+  records[1] = record('file-2', [
+    ['备货OA物料编码', '正确物料编码', '采购下单人', '供应商', '供应商简称', '起订量', '生产周期', '采购组'],
+    ['0001', '0001', '采购甲', '甲有限公司', '甲', 0, 30, '甲组'],
+    ['0001', '0001', '采购乙', '乙有限公司', '乙', 8, 40, '乙组'],
+    ['0001', '0001', '采购乙', '乙有限公司', '乙', 8, 40, '乙组'],
+    ['0099', '0001', '采购丙', '丙有限公司', '不应混入', 5, 10, '乙组'],
+    ['0002', '0002', '采购丁', '丙有限公司、丁有限公司', '丙、丁', 1, 20, '乙组'],
+  ], '产品线明细');
+  records[3] = record(records[3].id, [['物料编码', '数量', '流程号', '采购主体'], ['0001', 6, 'OA-1', '原主体'], ['0002', 0, 'OA-2', '原主体']], '需求');
+  records.push(record('file-5', [['供应商名称', '系列'], ['甲有限公司', '系列一'], ['丁有限公司', '系列二']], '新加坡'));
+  return records;
+}
+
+test('四类备货多家供应商必须单选，按简称去重，联动分工和新加坡，正式下载与预览一致', async () => {
+  for (const category of ['regular', 'parts', 'b2b', 'electronic']) {
+    const cache = storage(), app = loadApp(cache), records = supplierFixtures(category);
+    app.context.window.JSZip = {};
+    await start(app, records, category);
+    const select = (index, name) => {
+      app.context.target = app.run(`state.demandRows[${index}]`);
+      app.context.name = name;
+      app.run('applySupplierChoice(target.rowId || getSupplierRowId(target), name)');
+    };
+    const checkButtons = pending => {
+      app.run('state.filteredRows=getFilteredDemandRows(); updateDemandMetrics()');
+      for (const id of ['#downloadDetailButton', '#downloadBuyerWorkbookButton']) assert.equal(app.elements.get(id).disabled, pending);
+      assert.equal(app.elements.get('#downloadReviewButton').disabled, !pending);
+    };
+    assert.deepEqual(plain(app.run('state.demandRows.map(r=>r.supplierOptions)')), [['甲', '乙'], ['丙', '丁']]);
+    assert.match(app.run('renderDemandTableRow(state.demandRows[0])'), /data-supplier-choice=.*请选择供应商/);
+    assert.deepEqual(plain(app.run('state.filterOptions.supplierShortName')), ['待选供应商']);
+    select(0, '无此供应商');
+    assert.equal(app.run('getReviewRows().length'), 2);
+    checkButtons(true);
+    select(0, '甲');
+    const first = () => plain(app.run('state.demandRows.map(r=>[r.supplierShortName,r.buyer,r.minimumOrderQuantity,r.productionCycle,r.minimumOrderStatus,r.singaporeOrder,r.purchaseEntity])[0]'));
+    assert.deepEqual(first(), ['甲', '采购甲', '0', '30', '满足', '是', 'VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.']);
+    checkButtons(true);
+    select(0, '乙');
+    assert.deepEqual(first(), ['乙', '采购乙', '8', '40', '不满足', '否', '原主体']);
+    select(1, '丁');
+    assert.equal(app.run('state.demandRows[1].singaporeOrder'), '是');
+    checkButtons(false);
+    assert.match(app.run('renderDemandTableRow(state.demandRows[0])'), /value="乙" selected/);
+    for (const combined of [false, true]) {
+      const { workbook } = app.run(`buildDetailWorkbook(getFilteredDemandRows(), ${combined}, usesRowEditor() ? getEditorColumns() : undefined)`);
+      const book = X.read(X.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+      const [header, ...body] = X.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1 });
+      assert.deepEqual(body.map(r => [r[header.indexOf('供应商简称')], r[header.indexOf('数量')]]), [['丁', 0], ['乙', 6]]);
+    }
+    const restored = loadApp(cache);
+    await start(restored, records, category);
+    assert.deepEqual(plain(restored.run('state.demandRows.map(r=>r.supplierShortName)')), ['乙', '丁']);
+    records[1] = { ...records[1], uploadId: 'new-division' };
+    await start(restored, records, category);
+    assert.equal(restored.run('state.demandRows.filter(supplierPending).length'), 2);
+    select(0, '');
+    checkButtons(true);
+  }
+});
+
+test('常规与配件合并行按来源保存供应商，手填交期备注保留，重传需求不沿用', async () => {
+  for (const category of ['regular', 'parts']) {
+    const cache = storage(), app = loadApp(cache), records = supplierFixtures(category);
+    records[3] = record(records[3].id, [['物料编码', '数量', '流程号'], ['0001', 6, 'OA-1'], ['0001', 2, 'OA-1']], '需求');
+    await start(app, records, category);
+    app.run('const id = getSupplierRowId(state.demandRows[0]); applySupplierEdit(id, "supplierRemarks", "保留"); applySupplierChoice(id, "乙"); applySupplierEdit(id, "supplierDeliveryDate", "2026-12-31")');
+    const restored = loadApp(cache);
+    await start(restored, records, category);
+    assert.deepEqual(plain(restored.run('state.demandRows.map(r=>[r.supplierShortName,r.quantityNumber,r.minimumOrderStatus,r.supplierRemarks,r.supplierDeliveryDate])')), [['乙', 8, '满足', '保留', '2026-12-31']]);
+    records[3] = { ...records[3], uploadId: 'new-demand' };
+    const replaced = loadApp(cache);
+    await start(replaced, records, category);
+    assert.equal(replaced.run('state.demandRows.filter(supplierPending).length'), 1);
+  }
+});
+
+test('2B和电控已有有效手填简称可保留，换编码须重新选择，切换场景草稿互不影响', async () => {
+  const app = loadApp(storage()), records = supplierFixtures('b2b');
+  records.push(supplierFixtures('electronic')[3]);
+  await start(app, records, 'b2b');
+  app.run('renderShell=()=>{}; const row=state.demandRows[0]; row.overrides.supplierShortName="甲"; refreshB2bRow(row)');
+  assert.equal(app.run('row.supplierShortName'), '甲');
+  app.run('applyB2bEdit(row.rowId,"materialCode","0002")');
+  assert.equal(app.run('supplierPending(row)'), true);
+  app.run('applySupplierChoice(row.rowId,"丙")');
+  await app.run('switchCategory("electronic")');
+  assert.equal(app.run('state.demandRows.filter(supplierPending).length'), 2);
+  app.run('applySupplierChoice(state.demandRows[0].rowId,"乙")');
+  await app.run('switchCategory("b2b")');
+  assert.equal(app.run('state.demandRows[0].supplierShortName'), '丙');
+  await app.run('switchCategory("electronic")');
+  assert.equal(app.run('state.demandRows[0].supplierShortName'), '乙');
+});
+
 test('2B和电控的新加坡主体优先于默认、手填和批量值，切换物料或移除名录时恢复草稿', async () => {
   const company = 'VOCIC INTERNATIONAL TECHNOLOGY PTE. LTD.';
   for (const category of ['b2b', 'electronic']) {

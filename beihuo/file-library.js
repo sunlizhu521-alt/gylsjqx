@@ -288,6 +288,11 @@ function bindEvents() {
     const id = DEMAND_CATEGORIES[next].id; switchCategory(id); els.categoryTabs.querySelector(`[data-category="${id}"]`).focus();
   });
   const editDetail = event => {
+    const supplier = event.target.closest("[data-supplier-choice]");
+    if (supplier) {
+      if (event.type === "change") applySupplierChoice(supplier.dataset.supplierChoice, supplier.value);
+      return;
+    }
     const channelInput = event.target.closest("[data-channel-row]");
     if (channelInput) {
       if (event.type === "change") changeLibrary(() => applyChannelChoice(channelInput.dataset.channelRow, channelInput.value));
@@ -799,6 +804,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
         buyer,
         applicant,
         supplierShortName,
+        supplierRows,
         supplierNames: supplierNamesForOrder(supplierRows),
         oaProcessNo,
         stockReason,
@@ -829,7 +835,15 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
   });
   detailRows.forEach(row => Object.assign(row, resolveSalesChannel(row.applicant, row.businessUnit, channels, edits.get(getSupplierRowId(row))?.channelChoice)));
   const allocated = mergeDemandRowsByMaterial(detailRows, categoryId);
-  allocated.forEach(row => applySingaporeOrder(row, singaporeIndex));
+  allocated.forEach(row => {
+    prepareSupplierChoice(row, row.supplierRows, row.materialCode, divisionIndex.identity);
+    if (!row.supplierContext) return applySingaporeOrder(row, singaporeIndex);
+    row.originalPurchaseEntity = row.purchaseEntity;
+    row.singaporeIndex = singaporeIndex;
+    // 合并来源的草稿必须一致，不能让第一行的选择覆盖其余需求。
+    const values = row.sourceRows.map(source => selectedSupplier(row, edits.get(getSupplierRowId(source))?.supplierChoice));
+    refreshRegularSupplier(row, values.every(value => value === values[0]) ? values[0] : "");
+  });
   allocated.quantitySources = quantitySources;
   return allocated;
 }
@@ -887,18 +901,7 @@ function buildB2bRows(categoryTables, divisionTables, rosterTables, demandTables
   for (const items of division.byMaterial.values()) for (const item of items) {
     pushMapArray(byCorrectMaterial, normalizeLookupKey(item.correctMaterialCode), item);
   }
-  const minimum = new Map();
-  for (const { rows } of divisionTables) {
-    const hi = findHeaderRowIndex(rows, TABLE_FIELD_ALIASES.divisionMaterialCode, 1);
-    if (hi < 0) continue;
-    const codeCol = findOaMaterialCodeColumn(rows[hi], TABLE_FIELD_ALIASES.divisionMaterialCode);
-    const cols = buildColumnMapByAliases(rows[hi], { moq: ["起订量", "起订数量", "最小起订量", "MOQ"] });
-    for (const row of rows.slice(hi + 1)) {
-      const key = normalizeLookupKey(getCellValue(row, codeCol)), raw = getCellValue(row, cols.moq);
-      if (key && raw) pushMapArray(minimum, key, raw);
-    }
-  }
-  const lookup = { division, byCorrectMaterial, minimum, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables), channels, singaporeIndex };
+  const lookup = { division, byCorrectMaterial, category: buildB2bProductIndex(categoryTables), roster: buildRosterIndex(rosterTables), channels, singaporeIndex };
   const result = [];
   result.skippedRows = []; result.importNotes = [];
   result.quantitySources = new Map();
@@ -1013,7 +1016,17 @@ function refreshB2bRow(row) {
   // 装箱单原码仍可查商品资料，不能据此认定已有分工或补写正确编码。
   const products = row.categoryId === "b2b" && !allOriginal.length && !directCorrect
     ? originalProducts : lookup.category.byMaterial.get(normalizeLookupKey(materialCode)) || [];
-  const moqValues = candidates.flatMap(item => (lookup.minimum.get(normalizeLookupKey(item.materialCode)) || []).map(value => ({ value })));
+  const supplierRows = !directCorrect && materialCode
+    ? allOriginal.filter(item => item.correctMaterialCode === materialCode) : candidates;
+  prepareSupplierChoice(row, supplierRows, materialCode, lookup.division.identity);
+  // 旧版在简称文本框里已手填的有效选项，按本次分工匹配保留。
+  if (row.supplierContext && !overrides.supplierChoice && !codeChanged && row.supplierOptions.includes(overrides.supplierShortName)) {
+    overrides.supplierChoice = { context: row.supplierContext, value: overrides.supplierShortName };
+    delete overrides.supplierShortName;
+  }
+  const selected = selectedSupplier(row, overrides.supplierChoice);
+  // 未选时不把不同供应商的分工差异误报为物料编码异常。
+  if (row.supplierContext) candidates = selected ? supplierRows.filter(item => item.supplierShortName === selected) : [];
   const dimensionOrSource = (items, field, label, fallback) => {
     const value = unique(items, field, label);
     return value === null ? "" : value || (codeChanged ? "" : fallback || "");
@@ -1035,7 +1048,7 @@ function refreshB2bRow(row) {
     supplierRemarks: source.supplierRemarks || "",
     ...(row.categoryId === "electronic" ? { specification: source.specification || "", unit: source.unit || "", purchaseOrderNo: source.purchaseOrderNo || "" } : {}),
     quantity: source.quantity || "",
-    minimumOrderQuantity: unique(moqValues, "value", "起订量") || "", productionCycle: unique(candidates, "productionCycle", "生产周期") || "",
+    minimumOrderQuantity: unique(candidates, "minimumOrderQuantity", "起订量") || "", productionCycle: unique(candidates, "productionCycle", "生产周期") || "",
   };
   Object.assign(row, automatic, overrides);
   if (Object.hasOwn(overrides, "businessUnit")) row.businessUnit = normalizeBusinessUnit(row.businessUnit);
@@ -1048,7 +1061,8 @@ function refreshB2bRow(row) {
       row.defaultFields.push(key);
     }
   }
-  row.supplierNames = supplierNamesForOrder(candidates, overrides.supplierShortName);
+  if (row.supplierContext) row.supplierShortName = selected;
+  row.supplierNames = supplierNamesForOrder(candidates, row.supplierContext ? selected : overrides.supplierShortName);
   applySingaporeOrder(row, lookup.singaporeIndex);
   if (row.channelContext && Object.hasOwn(overrides, "businessUnit")) {
     row.channelIssue = validSalesChannel(overrides.businessUnit) ? "" : "原人工填写已保留，但尚未明确销售渠道，请选择或补填。";
@@ -1058,7 +1072,7 @@ function refreshB2bRow(row) {
   const minimumNumber = getDemandRowQuantity([row.minimumOrderQuantity], { quantity: 0 });
   row.minimumOrderStatus = getMinimumOrderStatus(row.quantityNumber, minimumNumber);
   row.materialCodeIssue = issues.join("；");
-  row.materialCodeValid = !candidates.length ? "否" : issues.length ? "待核对" : "是";
+  row.materialCodeValid = supplierPending(row) ? "待核对" : !candidates.length ? "否" : issues.length ? "待核对" : "是";
   row.sourceRows = [{ sourceFile: row.sourceFile, sourceSheet: row.sourceSheet, sourceRowNumber: row.sourceRowNumber,
     sourceSlotId: row.sourceSlotId, applicant: row.applicant, oaProcessNo: row.oaProcessNo, oaMaterialCode: row.oaMaterialCode, quantityNumber: row.quantityNumber }];
   return row;
@@ -1110,6 +1124,10 @@ function supplierEditValues(key, value) {
 function supplierValidationIssues() {
   return state.demandRows.flatMap(row => {
     const issues = [];
+    if (supplierPending(row)) issues.push({
+      rowId: row.rowId || getSupplierRowId(row), field: "supplierShortName",
+      message: `${row.sourceFile} / ${row.sourceSheet} 第 ${row.sourceRowNumber} 行：物料 ${row.materialCode || row.oaMaterialCode} 对应多个供应商，请在“供应商简称”列选择一家。`,
+    });
     if (String(row.deliveryDays ?? "").trim() && !calculateSupplierDeliveryDate(row.deliveryDays)) issues.push({
       rowId: row.rowId || getSupplierRowId(row), field: "deliveryDays",
       message: `${row.sourceFile || "备货需求"} / ${row.sourceSheet || ""} 第 ${row.sourceRowNumber || ""} 行：交付天数需填写非负整数，并能计算出有效交期，或留空。`,
@@ -1128,6 +1146,51 @@ function getSupplierRowId(row) {
   return JSON.stringify((row.sourceRows?.length ? row.sourceRows : [row]).map(source =>
     [source.sourceSlotId || "", source.sourceSheet || "", source.sourceRowNumber ?? "", source.oaMaterialCode || ""]
   ).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+}
+
+function prepareSupplierChoice(row, candidates, materialCode, identity) {
+  row.supplierOptions = uniqueSortedValues(candidates.map(item => item.supplierShortName));
+  row.supplierContext = row.supplierOptions.length > 1 ? JSON.stringify([identity, materialCode, row.supplierOptions]) : "";
+}
+
+function selectedSupplier(row, choice) {
+  return choice?.context === row.supplierContext && row.supplierOptions.includes(choice.value) ? choice.value : "";
+}
+
+function supplierPending(row) { return Boolean(row.supplierContext && !row.supplierShortName); }
+
+function refreshRegularSupplier(row, value) {
+  const selected = value ? row.supplierRows.filter(item => item.supplierShortName === value) : [];
+  const minimums = uniqueSortedValues(selected.map(item => formatPlainNumber(forceDemandNumber(item.minimumOrderQuantity))));
+  row.supplierShortName = value;
+  row.supplierNames = value ? supplierNamesForOrder(selected) : [];
+  row.buyer = joinUnique(selected.map(item => item.buyer));
+  row.productionCycle = joinUnique(selected.map(item => item.productionCycle));
+  row.minimumOrderQuantity = minimums.length === 1 ? minimums[0] : "";
+  row.minimumOrderStatus = getMinimumOrderStatus(row.quantityNumber, forceDemandNumber(row.minimumOrderQuantity));
+  row.materialCodeValid = value ? "是" : "待核对";
+  row.purchaseEntity = row.originalPurchaseEntity;
+  applySingaporeOrder(row, row.singaporeIndex);
+}
+
+function applySupplierChoice(rowId, value) {
+  const row = state.demandRows.find(item => (item.rowId || getSupplierRowId(item)) === rowId);
+  if (!row?.supplierContext || (value && !row.supplierOptions.includes(value))) return;
+  const supplierChoice = { context: row.supplierContext, value };
+  if (usesRowEditor()) {
+    delete row.overrides.supplierShortName;
+    row.overrides.supplierChoice = supplierChoice;
+    refreshB2bRow(row);
+  } else {
+    row.supplierSourceOverrides ||= {};
+    for (const source of row.sourceRows) {
+      const id = getSupplierRowId(source);
+      row.supplierSourceOverrides[id] = { ...(row.supplierSourceOverrides[id] || row.supplierOverrides), supplierChoice };
+    }
+    refreshRegularSupplier(row, value);
+  }
+  saveCurrentDraft();
+  rebuildFilterOptions(); pruneFilterSelections(); renderDemandDashboard();
 }
 
 function applySupplierEdit(rowId, key, value, render = true) {
@@ -1214,6 +1277,7 @@ function mergeDemandRowsByMaterial(rows, categoryId = "regular") {
     const minimum = merged.minimumOrderQuantity === "" ? NaN : Number(merged.minimumOrderQuantity);
     merged.minimumOrderStatus = getMinimumOrderStatus(merged.quantityNumber, minimum);
     merged.supplierNames = uniqueSortedValues(items.flatMap(row => row.supplierNames || []));
+    merged.supplierRows = items.flatMap(row => row.supplierRows || []);
     merged.sourceRows = items.map((row) => ({
       sourceFile: row.sourceFile,
       sourceSheet: row.sourceSheet,
@@ -1259,6 +1323,7 @@ async function readTableRows(record, preferredSheetName = "", onlyExactSheet = f
     source: {
       fileName: record.name,
       slotId: record.id,
+      uploadId: record.uploadId || record.savedAt,
       sheetName,
     },
   })).filter((table) => table.rows.length);
@@ -1383,7 +1448,11 @@ function buildPurchaseDivisionIndex(tables) {
       purchaseGroup: TABLE_FIELD_ALIASES.divisionPurchaseGroup,
       buyer: TABLE_FIELD_ALIASES.divisionBuyer,
       supplierShortName: TABLE_FIELD_ALIASES.divisionSupplier,
+      minimumOrderQuantity: ["起订量", "起订数量", "最小起订量", "最低起订量", "起订单量", "MOQ"],
     });
+    const shortNameColumn = findExactHeaderColumnIndex(rows[headerIndex], "供应商简称")
+      ?? findExactHeaderColumnIndex(rows[headerIndex], "供应商短名称");
+    columnMap.supplierShortName = shortNameColumn ?? columnMap.supplierShortName;
     columnMap.materialCode = findOaMaterialCodeColumn(rows[headerIndex], TABLE_FIELD_ALIASES.divisionMaterialCode);
     const correctCodeColumn = findExactHeaderColumnIndex(rows[headerIndex], "正确物料编码");
     columnMap.productionCycle = findExactHeaderColumnIndex(rows[headerIndex], "生产周期");
@@ -1408,14 +1477,21 @@ function buildPurchaseDivisionIndex(tables) {
         buyer: getCellValue(row, columnMap.buyer),
         supplierShortName: getCellValue(row, columnMap.supplierShortName),
         supplierName: getCellValue(row, columnMap.supplierName),
+        minimumOrderQuantity: getCellValue(row, columnMap.minimumOrderQuantity),
         productionCycle: getCellValue(row, columnMap.productionCycle),
       };
       materialCodes.add(materialKey);
-      pushMapArray(byMaterial, materialKey, item);
-      pushMapArray(byGroupMaterial, makeGroupMaterialKey(item.purchaseGroup, materialCode), item);
+      const names = shortNameColumn === undefined ? [] : splitMultiValue(item.supplierShortName.replace(/[／|｜\r\n]/g, "、"));
+      const fullNames = names.length > 1 ? splitMultiValue(item.supplierName.replace(/[／|｜\r\n]/g, "、")) : [];
+      (names.length ? names : [item.supplierShortName]).forEach((name, i) => {
+        const candidate = { ...item, supplierShortName: name,
+          supplierName: names.length <= 1 ? item.supplierName : fullNames.length === names.length ? fullNames[i] : "" };
+        pushMapArray(byMaterial, materialKey, candidate);
+        pushMapArray(byGroupMaterial, makeGroupMaterialKey(item.purchaseGroup, materialCode), candidate);
+      });
     });
   });
-  return { byMaterial, byGroupMaterial, materialCodes, usesCorrectedCodes };
+  return { byMaterial, byGroupMaterial, materialCodes, usesCorrectedCodes, identity: tables[0]?.source?.uploadId || "" };
 }
 
 function buildSingaporeIndex(tables) {
@@ -2043,6 +2119,7 @@ function getFilterButtonLabel(filter, selected) {
 }
 
 function getRowFilterValues(row, key) {
+  if (key === "supplierShortName" && supplierPending(row)) return ["待选供应商"];
   return splitMultiValue(row[key]);
 }
 
@@ -2145,10 +2222,18 @@ function renderPagination() {
 
 function getPreviewColumns() { return usesRowEditor() ? getEditorColumns() : DETAIL_COLUMNS.filter(column => column.key !== "stockReason"); }
 
+function renderSupplierChoice(row) {
+  const id = escapeHtml(row.rowId || getSupplierRowId(row));
+  const options = row.supplierOptions.map(name =>
+    `<option value="${escapeHtml(name)}"${row.supplierShortName === name ? " selected" : ""}>${escapeHtml(name)}</option>`).join("");
+  return `<td><select class="b2b-cell-input" data-supplier-choice="${id}" aria-label="${escapeHtml(row.materialCode || row.oaMaterialCode)} 供应商简称" aria-invalid="${supplierPending(row)}"><option value="">请选择供应商</option>${options}</select></td>`;
+}
+
 function renderDemandTableRow(row) {
   if (usesRowEditor()) {
     const invalid = new Set(b2bValidationIssues().filter(issue => issue.rowId === row.rowId).map(issue => issue.field));
     return `<tr>${getEditorColumns().map(column => {
+      if (column.key === "supplierShortName" && row.supplierContext) return renderSupplierChoice(row);
       if (column.key === "businessUnit" && row.channelContext) return renderChannelCell(row);
       const value = escapeHtml(row[column.key] ?? "");
       if (isLockedPurchaseEntity(row, column.key)) return `<td title="新加坡公司下单，采购主体已锁定">${value}</td>`;
@@ -2162,7 +2247,8 @@ function renderDemandTableRow(row) {
   }
   return `
     <tr>
-      ${DETAIL_COLUMNS.filter(column => column.key !== "stockReason").map((column) => column.key === "businessUnit" && row.channelContext ? renderChannelCell(row) : ["deliveryDays", "supplierDeliveryDate", "supplierRemarks"].includes(column.key)
+      ${DETAIL_COLUMNS.filter(column => column.key !== "stockReason").map((column) => column.key === "supplierShortName" && row.supplierContext ? renderSupplierChoice(row)
+        : column.key === "businessUnit" && row.channelContext ? renderChannelCell(row) : ["deliveryDays", "supplierDeliveryDate", "supplierRemarks"].includes(column.key)
         ? renderSupplierCell(row, column)
         : `<td>${escapeHtml(row[column.key] ?? "")}</td>`).join("")}
     </tr>
