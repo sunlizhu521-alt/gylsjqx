@@ -734,6 +734,7 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
       supplierDeliveryDate: ["供应商反馈交期"], supplierRemarks: ["供应商备注"],
     });
     columnMap.purchaseEntity = findExactHeaderColumnIndex(rows[headerIndex], "采购主体") ?? columnMap.purchaseEntity;
+    columnMap.businessUnit = findExactHeaderColumnIndex(rows[headerIndex], "事业部");
     columnMap.supplierDeliveryDate = findExactHeaderColumnIndex(rows[headerIndex], "供应商反馈交期");
     columnMap.supplierRemarks = findExactHeaderColumnIndex(rows[headerIndex], "供应商备注");
     columnMap.sourceMaterialName = rows[headerIndex].findIndex(value => ["品名", "物料名称", "产品名称", "商品名称", "名称"].includes(normalizeDemandHeader(value)));
@@ -790,7 +791,8 @@ async function buildDemandAllocationRows(records, categoryId = "regular", edits 
       const supplierShortName = joinUnique(supplierRows.map((item) => item.supplierShortName));
 
       return {
-        businessUnit: rosterIndex.byName.get(normalizeLookupKey(applicant)) || "",
+        businessUnit: rosterIndex.byName.get(normalizeLookupKey(applicant)) ||
+          normalizeBusinessUnit(getCellValue(row, columnMap.businessUnit), ""),
         productLine: category.productLine || "",
         salesSeries: category.salesSeries || "",
         purchaseGroup,
@@ -1036,6 +1038,7 @@ function refreshB2bRow(row) {
     minimumOrderQuantity: unique(moqValues, "value", "起订量") || "", productionCycle: unique(candidates, "productionCycle", "生产周期") || "",
   };
   Object.assign(row, automatic, overrides);
+  if (Object.hasOwn(overrides, "businessUnit")) row.businessUnit = normalizeBusinessUnit(row.businessUnit);
   if (row.categoryId === "electronic") {
     // 默认值不写入源数据或手填草稿，后续仍可批量更新或逐行清空。
     row.defaultFields = [];
@@ -1512,6 +1515,11 @@ function buildRosterIndex(tables) {
   return { byName };
 }
 
+// 常规备货和配件未匹配花名册时，仅认需求表中的全球招商事业部及其别名。
+function normalizeBusinessUnit(value, fallback = value) {
+  return ["dmebu", "全球招商事业部"].includes(normalizeLookupKey(value)) ? "全球招商事业部" : fallback;
+}
+
 function validSalesChannel(value) {
   const text = String(value ?? "").trim();
   return Boolean(text) && !/^[#\/／\-—]/.test(text) && !["海外事业一部", "无", "待确认", "待核对", "未匹配"].includes(text);
@@ -1545,13 +1553,15 @@ function buildSalesChannelIndex(tables, record = {}) {
 }
 
 function resolveSalesChannel(applicant, department, channels, choice) {
-  const result = { businessUnit: department, channelCandidates: [], channelIssue: "", channelContext: "" };
+  const result = { businessUnit: normalizeBusinessUnit(department), channelCandidates: [], channelIssue: "", channelContext: "" };
   if (!channels || department !== "海外事业一部") return result;
   const match = channels.byName.get(normalizeLookupKey(applicant));
-  const candidates = match?.values || [];
+  // 仅展示和分组使用统一名称，草稿仍用原表候选值识别，保留之前的人工选择。
+  const raw = match?.values || [];
+  const candidates = uniqueSortedValues(raw.map(value => normalizeBusinessUnit(value)));
   result.channelCandidates = candidates;
-  result.channelContext = JSON.stringify([normalizeLookupKey(applicant), department, channels.identity, candidates, Boolean(match?.incomplete)]);
-  if (choice?.context === result.channelContext && validSalesChannel(choice.value)) result.businessUnit = choice.value.trim();
+  result.channelContext = JSON.stringify([normalizeLookupKey(applicant), department, channels.identity, raw, Boolean(match?.incomplete)]);
+  if (choice?.context === result.channelContext && validSalesChannel(choice.value)) result.businessUnit = normalizeBusinessUnit(choice.value.trim());
   else if (candidates.length === 1 && !match.incomplete) result.businessUnit = candidates[0];
   else result.channelIssue = `${candidates.length ? "销售渠道不唯一或存在空白／占位记录，请逐笔确认" : "未匹配到明确销售渠道，请补填"}；当前保留海外事业一部。${match?.sources.join("；") || "请检查渠道表运营姓名是否与申请人一致。"}`;
   return result;

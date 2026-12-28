@@ -65,6 +65,42 @@ async function start(a, records, category = 'regular') {
 const plain = value => JSON.parse(JSON.stringify(value));
 const quantities = a => a.run('demandQuantitySummary(state.demandRows,state.filteredRows)');
 
+test('四类备货在分组和筛选前将 DME BU 归到全球招商事业部，保留其他部门和数量', async () => {
+  for (const category of ['regular', 'parts', 'b2b', 'electronic']) {
+    const a = app(), records = fixtures([file('需求.xlsx', [
+      [...demandHeaders, '事业部'],
+      ['运营甲', '0001', 2, 'OA-1', '', '源表部门'],
+      ['运营乙', '0001', 3, 'OA-1'],
+      ['运营丙', '0001', 4, 'OA-1', '', 'DME BU'],
+      ['无花名册', '0001', 1, 'OA-1', '', 'DME BU'],
+    ])], category);
+    records[2] = record('file-3', file('花名册.xlsx', [
+      ['姓名', '一级部门'], ['运营甲', ' dme　bu '], ['运营乙', '全球招商事业部'], ['运营丙', '国内事业部'],
+    ]));
+    await start(a, records, category);
+    const editable = ['b2b', 'electronic'].includes(category);
+    const global = '全球招商事业部';
+    assert.deepEqual(plain(a.run('state.demandRows.map(r=>[r.businessUnit,r.quantityNumber])')), editable
+      ? [[global,2],[global,3],['国内事业部',4],[global,1]] : [[global,6],['国内事业部',4]], category);
+    a.run('state.filters.get("businessUnit").add("全球招商事业部")');
+    assert.equal(a.run('getFilteredDemandRows().reduce((n,r)=>n+r.quantityNumber,0)'),6);
+    assert.equal(quantities(a).total.allocated,10);
+    if (editable) {
+      a.run('applyB2bEdit(state.demandRows[0].rowId,"businessUnit","DME BU")');
+      assert.equal(a.run('state.demandRows[0].businessUnit'),global);
+      a.run('applyB2bEdit(state.demandRows[1].rowId,"businessUnit","");applyB2bBulk({businessUnit:"DME BU"})');
+      assert.equal(a.run('state.demandRows[1].businessUnit'),global);
+      assert.equal(a.run('state.demandRows[2].businessUnit'),'国内事业部');
+    }
+    const { workbook } = a.run('buildDetailWorkbook(state.demandRows,true)');
+    for (const name of workbook.SheetNames) {
+      const [head,...rows] = X.utils.sheet_to_json(workbook.Sheets[name],{ header:1 });
+      assert.deepEqual(rows.map(row=>row[head.indexOf('事业部')]).sort(),editable
+        ? [global,global,global,'国内事业部'].sort() : [global,'国内事业部'].sort());
+    }
+  }
+});
+
 test('常规备货全部文件参与分配，同OA按原规则合计，不同OA/事业部及零值保留，下载与预览一致', async () => {
   const a = app(), records = fixtures([
     demand('第一批.xlsx', [['运营甲', '0001', 2, 'OA-1', '主体甲'], ['运营甲', '0001', 3, 'OA-2', '主体甲']]),

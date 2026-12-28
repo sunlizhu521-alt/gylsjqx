@@ -142,6 +142,24 @@ test('常规和配件按确认后的渠道合计，重新上传渠道表后恢�
   }
 });
 
+test('DME BU 与全球招商事业部视为同一渠道，原渠道表的人工选择仍可恢复', () => {
+  const app = loadApp(storage());
+  app.context.tables = [{ rows: [['事业部','销售分渠道','运营'],
+    ['海外事业一部','DME BU','甲'],['海外事业一部','全球招商事业部','甲'],
+    ['海外事业一部','DME BU','乙'],['海外事业一部','欧盟组','乙']] }];
+  app.run('channels=buildSalesChannelIndex(tables,{uploadId:"原文件"})');
+  const auto = app.run('resolveSalesChannel("甲","海外事业一部",channels)');
+  assert.deepEqual(plain(auto.channelCandidates), ['全球招商事业部']);
+  assert.equal(auto.businessUnit, '全球招商事业部');
+  app.context.choice = { context: app.run('JSON.stringify(["乙","海外事业一部","原文件",uniqueSortedValues(["DME BU","欧盟组"]),false])'), value:'欧盟组' };
+  const selected = () => app.run('resolveSalesChannel("乙","海外事业一部",channels,choice)');
+  assert.equal(selected().businessUnit, '欧盟组');
+  app.context.choice.value = 'DME BU';
+  assert.equal(selected().businessUnit, '全球招商事业部');
+  app.run('channels.identity="替换文件"');
+  assert.ok(selected().channelIssue);
+});
+
 test('渠道表校验表头，重复同值去重，空白及错误值不得作为唯一渠道', () => {
   const app = loadApp(storage());
   assert.throws(()=>app.run('buildSalesChannelIndex([{rows:[["姓名","部门"]]}])'), /找不到表头/);
