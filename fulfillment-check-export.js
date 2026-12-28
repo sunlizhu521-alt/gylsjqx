@@ -90,8 +90,8 @@ function resultSheet(headers,rows,styles,wrapHeaders){
   return `<row r="${r+1}" ht="${Math.min(409,Math.max(28,lines*17+8))}" customHeight="1">`+headers.map((_,c)=>{
    const v=row[c],a=X.utils.encode_cell({r,c});
    let s=r===0?styles.header:typeof v==='number'?styles.numbers.get('0'):notes.has(c)?styles.wrap:styles.text;
-   // Excel 单行最高 409 磅。仅长整单建议按行数适配字号，保留每条操作的换行。
-   if(headers[c]==='建议金蝶更新动作'&&lineCounts[c]>23&&String(v).includes('整单方案')){
+   // Excel 单行最高 409 磅。仅长整单和新建订单建议按行数适配字号，保留每条操作的换行。
+   if(headers[c]==='建议金蝶更新动作'&&lineCounts[c]>23&&/整单方案|新建采购订单/.test(v)){
     const size=PLAN_FONT_SIZES.find(pt=>lineCounts[c]*pt*1.4+8<=409)??7;
     s=styles.planStyles.get(size);
    }

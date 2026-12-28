@@ -698,6 +698,14 @@ function demandChannel(row){
  if(!division||!channel||channel==='大合同'||(channel.includes('*')&&channel.split('*')[0]!==division))return null;
  return {division,channel};
 }
+// 新单来源只取本次实际下单的履约行。多 OA 共用一行时，数量只列一次。
+function newOrderSource(rows){
+ const demand=rows.filter(f=>f.qty>0);
+ const ids=unique(demand.flatMap(f=>f.oaIds)).sort();
+ const oa=ids.join('＋')||(demand.some(f=>f.oaNote&&!f.orderAdjustment)?'待核实':'未填写');
+ const detail='履约表：'+demand.map(f=>`${f.sheet}第${f.row}行未交付${f.qty}件`).join('、');
+ return {detail,text:`OA备货流程号：${oa}｜${detail}`};
+}
 // 只拆分能逐项对应到一张原单的需求。一个履约物料及 OA 组合即使对应多条采购行，也只新建一次。
 function planChannelSplits(records,plansByRecord,additions,purchaseSubject){
  const orders=new Map(),splits=new Map();
@@ -777,14 +785,14 @@ function planChannelSplits(records,plansByRecord,additions,purchaseSubject){
    if(before!==r.action&&group===keep)r.channelReview=`【${poId}】${retain}`;
   }
   for(const {item,changes,first,channel,line} of moves){
-   const r=item.recs[0];
+   const r=item.recs[0],source=newOrderSource(r.fulfillment);
    if(item.target){
     additions.delete(item.target);
     delete item.target;
    }
    for(const change of changes.values()){
     change.transferSubject=subject;
-    change.transfer=change.row===first?`${channel}新单第${line}行 ${r.fqty}件`:`并入${channel}新单第${line}行，不重复下单`;
+    change.transfer=change.row===first?`${channel}新单第${line}行 ${r.fqty}件｜${source.text}`:`并入${channel}新单第${line}行，不重复下单`;
    }
    Object.assign(item,{changes,transferRow:first,newQty:0,separate:true,reduced:true});
    r.orderTargets.set(poId,0);
@@ -796,7 +804,7 @@ function planChannelSplits(records,plansByRecord,additions,purchaseSubject){
   for(const entry of fresh){
    const {r,channel,line}=entry;
    delete r.inTransitTarget;
-   entry.note=`${r.code}｜${r.fOaIds.join('＋')}｜${r.owner.replaceAll('\n','、')}｜原行已入库，不跨渠道追加，${channel}新单第${line}行 ${r.fqty}件`;
+   entry.note=`${r.code}｜${r.owner.replaceAll('\n','、')}｜原行已入库，不跨渠道追加，${channel}新单第${line}行 ${r.fqty}件｜${newOrderSource(r.fulfillment).text}`;
    const action=`【${poId}】${entry.note}｜${subject}`;
    entry.action=action;
    const hint=`${channel}未交付${r.fqty}件，${NEW_PO_HINT}（原单：${poId}）`;
@@ -849,10 +857,10 @@ function groupNewOrderNotices(records){
   const orgs=unique(items.map(o=>o.org));
   const subject=orgs.length===1?'采购主体：'+orgs[0]:'按采购主体分别下单，见各明细';
   const check=items.some(o=>o.check)?'先核实标注的单号及余量，确认后':'';
-  const title=`【${oa}】${check}向${name}${channels.length>1?'按渠道分别':''}新建采购订单（${items.length}条明细，共${sum(items.map(o=>o.qty))}件）｜${subject}`;
+  const title=`【OA备货流程号：${oa}】${check}向${name}${channels.length>1?'按渠道分别':''}新建采购订单（${items.length}条明细，共${sum(items.map(o=>o.qty))}件）｜${subject}`;
   const byCode=new Map();
   const lines=items.map(o=>{
-   const line=[o.code,o.qty+'件',o.channel,orgs.length>1?'采购主体：'+o.org:'',o.reason].filter(Boolean).join('｜');
+   const line=[o.code,o.qty+'件',o.channel,orgs.length>1?'采购主体：'+o.org:'',o.reason,o.source].filter(Boolean).join('｜');
    if(!byCode.has(o.code))byCode.set(o.code,[]);
    byCode.get(o.code).push(line);
    return line;
@@ -2208,8 +2216,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
     const name=display(supplier,rows[0].rawSupplier),qty=sum(rows.map(x=>x.qty));
     const ids=unique(rows.flatMap(x=>x.ids));
     const org=purchaseSubject(ids.length?ids:r.purchase.flatMap(x=>x.ids));
-    const text=`供应商名称差异（金蝶：${suppliers.get(r.supplier)||r.supplierName}；履约：${rows[0].rawSupplier}），向${name}新建采购订单，${channel?channel+'，':''}物料${r.code}按履约未交付数量${qty}件。采购主体：${org}`;
-    r.newOrders.push({supplier,name,qty,text,channel,org,reason:`供应商名称差异（原供应商${r.supplierName}${ids.length?'，'+ids.join('、'):''}）`});
+    const source=newOrderSource(rows);
+    const text=`供应商名称差异（金蝶：${suppliers.get(r.supplier)||r.supplierName}；履约：${rows[0].rawSupplier}），向${name}新建采购订单，${channel?channel+'，':''}物料${r.code}按履约未交付数量${qty}件。采购主体：${org}｜${source.text}`;
+    r.newOrders.push({supplier,name,qty,text,channel,org,source:source.detail,reason:`供应商名称差异（原供应商${r.supplierName}${ids.length?'，'+ids.join('、'):''}）`});
    }
    r.supplierWarnings=r.newOrders.map(o=>o.text);
    originalQty=sum(r.fulfillment.filter(x=>!x.supplierWarning).map(x=>x.qty));
@@ -2223,14 +2232,16 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   }
   const proposal=originalQty>0&&r.action.split('\n').find(line=>/新建采购订单|建议补下金蝶采购单/.test(line));
   if(proposal){
-   const ids=unique(r.fulfillment.filter(row=>row.qty>0&&!row.supplierWarning).flatMap(x=>x.ids));
+   const rows=r.fulfillment.filter(row=>row.qty>0&&!row.supplierWarning);
+   const ids=unique(rows.flatMap(x=>x.ids));
+   const source=newOrderSource(rows);
    const org=purchaseSubject(ids.length?ids:r.purchase.flatMap(x=>x.ids));
-   const text=proposal+(proposal.endsWith('。')?'':'｜')+'采购主体：'+org;
+   const text=proposal+(proposal.endsWith('。')?'':'｜')+'采购主体：'+org+'｜'+source.text;
    r.action=r.action.replace(proposal,()=>text);
    if((r.status==='数量差异'||r.planKind==='供应商变更')&&r.fOaIds.length){
     const check=/核实后|建议补下金蝶采购单/.test(text);
     const reason=check?'待核实单号及余量':r.planKind==='仅履约'&&r.missingItemIds.length?'无此物料，无需终止':text.includes('销售分渠道不同')?'销售分渠道不同':text.includes('已业务终止')?'已业务终止':'已全部入库';
-    r.newOrders.push({supplier:r.supplier,name:r.supplierName,qty:originalQty,text,check,org,reason:[...unique(r.fulfillment.flatMap(x=>x.ids)),reason].join(' ')});
+    r.newOrders.push({supplier:r.supplier,name:r.supplierName,qty:originalQty,text,check,org,source:source.detail,reason:[...unique(r.fulfillment.flatMap(x=>x.ids)),reason].join(' ')});
    }
   }
   // 双方都缺号，或同组另有编号冲突时，仍只给有履约来源的缺号采购单提示。

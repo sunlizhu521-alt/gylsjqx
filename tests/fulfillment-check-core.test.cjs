@@ -372,6 +372,35 @@ test('CGDD010842 缺少 1007010012，排除异部和已足额对应订单，按�
  }
 });
 
+test('CGDD010842 新建建议按履约 OA 列出李奇每行未交付数量，跳过零需求并保留原行号',()=>{
+ const id='CGDD010842',code='1007010012',a='MDST-WCBH20260109014',b='MDST-WCBH20251113009';
+ const demand=(q,oa)=>fu(id,q,'甲',code,divisionOne,americas,'李佳艳',0,oa);
+ const fulfillment=source([],'f');
+ X.utils.sheet_add_aoa(fulfillment.book.Sheets.李奇,[demand(50,a),demand(30,a),demand(6,b),demand(0,a)],{origin:'A214'});
+ const out=build([po(id,8,'甲有限公司','009')],[],{fulfillment});
+ for(const [sheet,idx] of [[out.summary,SUM],[out.detail,DIFF]]){
+  const items=sheet.filter(x=>x[idx.物料编码]===code);
+  assert.equal(items.length,2);
+  const large=items.find(x=>x[idx.履约未交付数量]===80).at(-3),small=items.find(x=>x[idx.履约未交付数量]===6).at(-3);
+  assert.ok(large.includes('OA备货流程号：'+a+'｜履约表：李奇第214行未交付50件、李奇第215行未交付30件'),large);
+  assert.ok(small.includes('OA备货流程号：'+b+'｜履约表：李奇第216行未交付6件'),small);
+  assert.doesNotMatch(large,/216行|217行|李佳艳/);
+  assert.doesNotMatch(small,/214行|215行|217行/);
+ }
+});
+
+test('多 OA、跨跟单员同额需求保留每个来源，不把金蝶 OA 用作新单来源',()=>{
+ const a=oaA+'+'+oaB,other='MDST-WCBH20260101099';
+ const fulfillment=source([fulfillmentLine(5,a)],'f');
+ X.utils.sheet_add_aoa(fulfillment.book.Sheets.李奇,[fulfillmentLine(5,a)],{origin:'A2'});
+ const r=build([purchaseLine(0,other,20)],[],{fulfillment});
+ for(const sheet of [r.summary,r.detail,r.orderDetail]){
+  const note=sheet[0].at(-3);
+  assert.ok(note.includes('OA备货流程号：'+oaA+'＋'+oaB+'｜履约表：徐英第2行未交付5件、李奇第2行未交付5件'),note);
+  assert.equal(note.match(/未交付5件/g).length,2);
+ }
+});
+
 test('同单缺物料时空白或异常余量不作零处理，确切零值可以提示新建，零需求仍结案',()=>{
  const old=po('CGDD1',5,'甲有限公司','009');
  for(const qty of ['',-3,'异常',0]){
@@ -705,6 +734,11 @@ test('同渠道承接行转到新单时，其原有需求和追加 OA 各算一�
  assert.match(note,/销售分渠道设为海外事业一部\*多渠道部.*美洲部新建采购订单（2行，共11件）/);
  assert.match(note,/采购订单内第2行.*行终止（剩余3→0）.*新单第1行 3件/);
  assert.match(note,/新单第2行 8件/);
+ for(const sheet of [out.summary,out.detail,out.orderDetail]){
+  const all=sheet.map(row=>row.at(-3)).join('\n');
+  assert.ok(all.includes('新单第1行 3件｜OA备货流程号：'+oaB+'｜履约表：徐英第3行未交付3件'),all);
+  assert.ok(all.includes('新单第2行 8件｜OA备货流程号：'+oaA+'｜履约表：徐英第2行未交付8件'),all);
+ }
  assert.doesNotMatch(actions(out),/在途数量备注|调整到13|变更单第/);
  assert.deepEqual(out.orderDetail.filter(r=>r[ORDER.需调整差额]).map(r=>r[ORDER.需调整差额]),[-3]);
 });
@@ -868,7 +902,7 @@ test('双号均为订单调整时单列数量差异并建议新建，不占用�
  assert.equal(r.summaryRecords.length,2);
  assert.equal(r.summaryRecords.find(x=>x.status==='一致').pqty,10);
  assert.deepEqual([adjustment.pqty,adjustment.fqty,adjustment.poIds],[null,10,[]]);
- assert.equal(adjustment.action,'1. 新建采购订单｜采购主体：待核实');
+ assert.equal(adjustment.action,'1. 新建采购订单｜采购主体：待核实｜OA备货流程号：未填写｜履约表：徐英第2行未交付10件');
  assert.match(adjustment.fulfillmentAction,updateNewOrder);
  const detail=r.detail.find(row=>row[0]==='数量差异');
  assert.equal(detail[C.DETAIL.indexOf('调整金蝶建议')],adjustment.action);
@@ -881,7 +915,7 @@ test('履约采购订单号注明差异需要新增采购订单时，不用相�
   assert.equal(r.stats.errorCount,0);
   const row=r.records.find(x=>x.fulfillment.length);
   assert.equal(row.status,'数量差异');
-  assert.equal(row.action,'1. 新建采购订单｜采购主体：待核实');
+  assert.equal(row.action,'1. 新建采购订单｜采购主体：待核实｜OA备货流程号：未填写｜履约表：徐英第2行未交付'+qty+'件');
   assert.match(row.fulfillmentAction,updateNewOrder);
   assert.equal(row.fqty,qty);
   assert.equal(row.purchase.length,0);
@@ -1677,7 +1711,7 @@ test('同一物料多个订单的终止方案排在普通变更前，物料不�
 });
 
 test('已关闭原单全部入库后按履约未交付数量新建，先列金蝶补填 OA 提示',()=>{
- const expected='1. 金蝶补充信息：金蝶缺OA号（采购订单号：CGDD010182，履约运营OA：MDST-WCBH20251103001，建议金蝶补填）\n2. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭且已全部入库，建议按履约新建采购订单数量5）｜采购主体：待核实';
+ const expected='1. 金蝶补充信息：金蝶缺OA号（采购订单号：CGDD010182，履约运营OA：MDST-WCBH20251103001，建议金蝶补填）\n2. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭且已全部入库，建议按履约新建采购订单数量5）｜采购主体：待核实｜OA备货流程号：MDST-WCBH20251103001｜履约表：徐英第2行未交付5件';
  for(const state of ['正常','业务关闭']){
   const original=po('CGDD010182','','甲有限公司','1010010018','已关闭',state,'国内事业部','运营甲',5,5,'');
   const demand=fu('CGDD010182',5,'甲','1010010018','国内事业部','国内事业部','运营甲',5,'MDST-WCBH20251103001');
@@ -1839,6 +1873,12 @@ test('同物料同时有新旧供应商需求，原行已全部入库后各按�
    [fu('CGDD1',6,'乙'),fu('CGDD1',3,'甲')]);
   assert.match(r.summary[0].at(-3),/向乙新建采购订单.*6件/);
   assert.match(r.summary[0].at(-3),/甲有限公司.*新建采购订单.*3/);
+  for(const row of [r.summary[0],r.detail[0]]){
+   const lines=row.at(-3).split('\n');
+   assert.match(lines.find(x=>x.includes('向乙新建')),/履约表：徐英第2行未交付6件$/);
+   assert.match(lines.find(x=>x.includes('原供应商甲有限公司')),/履约表：徐英第3行未交付3件$/);
+   assert.equal(row.at(-3).match(/徐英第/g).length,2);
+  }
   assert.doesNotMatch(actions(r),/行终止|没有足够|变更单/);
  }
 });
@@ -1866,7 +1906,14 @@ test('汇总按履约供应商和完整备货OA组合只提示一行，原单分
  assert.equal(r.detail.filter(x=>x.at(-3).includes('新建采购订单')).length,5);
  assert.ok(r.summary.every(x=>updateNewOrder.test(x.at(-2))));
  const i=r.summary.findIndex(x=>['001','002'].includes(x[SUM.物料编码])&&x!==group);
- assert.match(C.summaryAction(r.summaryLayout[i].parts,new Set()),/共11件/);
+ const filtered=C.summaryAction(r.summaryLayout[i].parts,new Set());
+ for(const note of [group.at(-3),filtered]){
+  assert.match(note,/共11件/);
+  assert.ok(note.includes('OA备货流程号：'+oaA));
+  assert.match(note,/001｜5件.*履约表：徐英第2行未交付5件/);
+  assert.match(note,/002｜6件.*履约表：徐英第3行未交付6件/);
+  assert.doesNotMatch(note,/徐英第[456]行/);
+ }
 });
 
 test('已终止原单按金蝶采购组织提示新单主体，汇总只写一次，筛选后仍显示',()=>{
