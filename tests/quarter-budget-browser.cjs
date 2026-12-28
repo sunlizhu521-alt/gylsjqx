@@ -236,17 +236,30 @@ async function restoreLegacyDuplicateChoice(page) {
  const origin=await merged.textContent();assert.match(origin,/budget.xlsx/);assert.match(origin,/manualBudget.xlsx/);
  await merged.locator('summary').click();assert(await merged.evaluate(el=>el.open));await merged.locator('summary').click();
 }
+async function restorePriorManualNote(page) {
+ // The current matcher already pairs this payment. Simulate an earlier manual review
+ // to exercise legacy duplicate recovery and ensure an explicit note is never discarded.
+ await page.evaluate(async()=>{
+  const saved=await QuarterBudgetCache.load(),file=saved.files.manualBudget;
+  const manual=QuarterBudgetImport.parse({book:XLSX.read(file.bytes,{type:'array'}),filename:file.filename,fingerprint:file.fingerprint},'manualBudget',{budgetStartMonth:saved.settings.budgetStartMonth});
+  const record=manual.records.find(r=>r.supplier==='供应商丙');
+  await QuarterBudgetCache.updateChoices(saved.settings,{decisions:{[record.id]:{excluded:'',reason:'人工备注，需独立核对'}}});
+ });
+ await page.reload();await waitForTool(page);
+}
 async function legacyDuplicateChoices(page) {
  const rows=await duplicateDetails(page);
  await legacyCacheChoose(page,'separate');await ready(page);assert((await duplicateDetails(page)).every(row=>row.excluded==='否'));
  for(const row of rows)assert((await page.locator('#preview tr[data-record-id="'+row.id+'"] [data-action=reason]').inputValue()).trim());
  await combinedDetails(page,[200014500,200013500,1000]);
- await legacyCacheChoose(page,'');assert(await page.locator('#download').isDisabled());
+ await legacyCacheChoose(page,'');await ready(page);assert.equal((await duplicateDetails(page)).length,1);
+ await restorePriorManualNote(page);assert(await page.locator('#download').isDisabled());
  const manual=rows.find(row=>row.source.includes('manualBudget.xlsx'));assert(manual);
  await legacyCacheChoose(page,'keep:'+manual.id);await ready(page);
  assert.equal((await duplicateDetails(page)).length,1);for(const row of await duplicateDetails(page,true))assert.equal(row.excluded,row.id===manual.id?'否':'是');
  await combinedDetails(page,[200013500,200013500,0]);
- await legacyCacheChoose(page,'');assert(await page.locator('#download').isDisabled());
+ await legacyCacheChoose(page,'');await ready(page);assert.equal((await duplicateDetails(page)).length,1);
+ await restorePriorManualNote(page);assert(await page.locator('#download').isDisabled());
 }
 async function reviewScreenshots(page) {
  const scroll=page.locator('#preview'),rows=await duplicateDetails(page),row=page.locator('#preview tr[data-record-id="'+rows[0].id+'"]'),select=row.locator('[data-action=decision]');
@@ -301,7 +314,10 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   await page.locator('#reset-filters').click();assert.equal(await page.locator('#visible-count').innerText(),'5');
   await upload(page,'manualBudget');await page.locator('#comparison-panel:not([hidden])').waitFor();
   assert.equal(await page.locator('#budgetStartMonth').inputValue(),'2026-12','手工文件唯一月份自动成为预算起月');
-  assert.equal(await page.locator('#record-count').innerText(),'7','手工普通付款仅对比，两个明确预估加入预算');
+  assert.equal(await page.locator('#record-count').innerText(),'6','唯一匹配的预估只计一次，无对应来源的手工预估仍加入预算');
+  await ready(page);await combinedDetails(page,[200013500,200013500,0]);
+  await restorePriorManualNote(page);
+  assert.equal(await page.locator('#record-count').innerText(),'7','保留独立核对过的手工记录');
   assert(await page.locator('#download').isDisabled());assert.match(await page.locator('#preview').innerText(),/供应商丙/);
   await page.locator('#filter-month').selectOption('2027-01');await page.locator('#filter-result').selectOption('待确认');assert.equal(await page.locator('#visible-count').innerText(),'0');assert(await page.locator('#download').isDisabled());assert(await page.locator('#download-monthly').isEnabled(),'按月明细无需先处理差异');await page.locator('#reset-filters').click();
   assert.match(await page.locator('#preview').innerText(),/多家供应商/);assert.doesNotMatch(await page.locator('#preview').innerText(),/普通手工付款仅对比/);
@@ -354,7 +370,7 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
 
   await page.locator('#budgetStartMonth').fill('');await page.locator('#budgetStartMonth').dispatchEvent('change');
   assert.equal(await page.locator('#budgetStartMonth').inputValue(),'');assert(await page.locator('#download').isDisabled());assert(await page.locator('#result').isHidden());assert.match(await page.locator('#status').innerText(),/请选择有效的预算起月/);
-  await page.locator('#budgetStartMonth').fill('2026-12');await page.locator('#budgetStartMonth').dispatchEvent('change');assert(await page.locator('#download').isDisabled(),'重新填月份后不沿用旧重复确认');await restoreLegacyDuplicateChoice(page);
+  await page.locator('#budgetStartMonth').fill('2026-12');await page.locator('#budgetStartMonth').dispatchEvent('change');await ready(page);assert.equal(await legacyCacheChoice(page),'','重新填月份后不沿用旧重复确认');await restorePriorManualNote(page);await restoreLegacyDuplicateChoice(page);
   await page.locator('#budgetStartMonth').fill('2030-12');await page.locator('#budgetStartMonth').dispatchEvent('change');
   await ready(page);assert.equal(await legacyCacheChoice(page),'','修改起月清除重复确认，但非对比月份不新增确认门槛');assert.equal((await detailRecords(page,'供应商丁'))[0].month,'2027年1月','更改预算起月不改变来源的完整日期月份');
   await page.waitForFunction(async()=>Object.keys((await QuarterBudgetCache.load()).settings.decisions).length===0);
@@ -764,11 +780,11 @@ async function opened(ctx) { const page=await ctx.newPage();await page.goto(appU
   const inheritedPending=pendingSubject.locator('#preview tr[data-manual-record-id]');assert.equal(await inheritedPending.count(),1);assert.equal(await inheritedPending.locator('[data-action=decision]').count(),0,'对应系统记录已明确剔除，手工基准不要求第二次确认');assert.match(await inheritedPending.locator('.confirmed-choice').innerText(),/无需再次确认/);assert.deepEqual((await inheritedPending.locator('td').allTextContents()).slice(9,13),['0.00','311,234.00','-311,234.00','仅手工有']);
   const inheritedDownload=await download(pendingSubject);assert.deepEqual(X.utils.sheet_to_json(inheritedDownload.book.Sheets.下月预算对比,{header:1,defval:''}).filter(row=>row[1]===pendingSupplier).map(row=>row.slice(4,8)),[[0,311234,-311234,'仅手工有']]);
   await legacyCacheClearDecision(pendingSubject,pendingId);await ready(pendingSubject);assert.equal(await inheritedPending.count(),0,'撤销剔除后恢复一致，自动通过');
-  await upload(pendingSubject,'manualBudget',pendingManual('26'),'pending-subject-different-date.xlsx');assert(await pendingSubject.locator('#download').isDisabled(),'日期不匹配的两条差异需明确确认');
-  const separatePending=await combinedDetails(pendingSubject,[31123400,31123400,0]);assert.equal(separatePending.length,2,'具体付款日不同仍分开列出，不因同月同额而匹配');
-  const systemPending=separatePending.find(row=>row[12]==='仅系统有'),manualPending=separatePending.find(row=>row[12]==='仅手工有');assert(systemPending&&manualPending);
-  assert.equal(systemPending[8],'2026年12月25日');assert.equal(manualPending[8],'2026年12月26日');assert.deepEqual(systemPending.slice(9,12),['311,234.00','0.00','311,234.00']);assert.deepEqual(manualPending.slice(9,12),['0.00','311,234.00','-311,234.00']);
-  assert.equal(await pendingSubject.locator('#record-count').innerText(),'1');assert.equal(await pendingSubject.locator('#preview tr[data-manual-record-id]').count(),1);
+  await upload(pendingSubject,'manualBudget',pendingManual('26'),'pending-subject-different-date.xlsx');await ready(pendingSubject);
+  const differentDay=await combinedDetails(pendingSubject,[31123400,31123400,0]);
+  assert.equal(differentDay.length,1,'同月同供应商同额唯一对应，付款日不同仍按系统日期核对');
+  assert.equal(differentDay[0][8],'2026年12月25日');assert.equal(differentDay[0][12],'一致');
+  assert.equal(await pendingSubject.locator('#preview tr[data-manual-record-id]').count(),0);
   await pendingSubjectContext.close();assert.deepEqual(errors,[]);
 
   const crossContext=await context(browser),crossA=await opened(crossContext);crossA.on('pageerror',error=>errors.push(error.message));

@@ -48,7 +48,6 @@
   }
   function duplicateReviewGroups(result) {
     const records=new Map((result?.records || []).map(r=>[r.id,r])),groups=[];
-    const known=value=>!!norm(value)&&!['待核对','待确认','未知','未匹配','无法区分','未提交OA','不支付','多家供应商','多个供应商','/','-','无'].includes(norm(value));
     const validMonth=value=>/^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(value || '');
     const sourceMonth=r=>r.originalMonthKey ?? r.monthKey ?? '';
     for(const issue of result?.issues || []){
@@ -154,25 +153,63 @@
       const totals=finish(t,false);delete totals.monthKey;return totals;
     })};
   }
+  const known=value=>!!norm(value)&&!['待核对','待确认','未知','未匹配','无法区分','未提交OA','不支付','多家供应商','多个供应商','/','-','无'].includes(norm(value));
+  const identifier=value=>known(value)?norm(value).toUpperCase():'';
+  // Compare payments only. Neither the ledger's settled status nor its payment evidence follows this key.
+  function uniquePayments(system,manual) {
+    const groups=new Map(),pairs=new Map();
+    for(const [side,rows] of [['system',system],['manual',manual]])for(const r of rows){
+      if(!known(r.supplier)||!Number.isSafeInteger(r.cents))continue;
+      const key=JSON.stringify([norm(r.supplier),currency(r),r.cents]);
+      if(!groups.has(key))groups.set(key,{system:[],manual:[]});
+      groups.get(key)[side].push(r);
+    }
+    for(const group of groups.values()){
+      const used=new Set();
+      function assign(eligible){
+        const candidates=[],counts=new Map();
+        for(const s of group.system){
+          if(pairs.has(s.id))continue;
+          const options=group.manual.filter(m=>{
+            if(used.has(m.id)||!m.monthKey||!eligible(s,m))return false;
+            if(s.monthKey)return s.monthKey===m.monthKey;
+            // Another installment in a different month makes an undated candidate ambiguous.
+            return !group.system.some(other=>other!==s&&other.monthKey&&other.monthKey!==m.monthKey&&eligible(other,m));
+          });
+          for(const m of options)counts.set(m.id,(counts.get(m.id)||0)+1);
+          if(options.length===1)candidates.push([s,options[0]]);
+        }
+        for(const [s,m] of candidates)if(counts.get(m.id)===1){
+          pairs.set(s.id,m);used.add(m.id);
+        }
+      }
+      // Reserve exact OA pairs before an unnumbered row can consume either side.
+      assign((s,m)=>identifier(s.oa)&&identifier(s.oa)===identifier(m.oa));
+      // Keep unresolved exact candidates in the count: a blank OA cannot steal an ambiguous match.
+      assign((s,m)=>!identifier(s.oa)||!identifier(m.oa)||identifier(s.oa)===identifier(m.oa));
+    }
+    return pairs;
+  }
   function pairBudgetRecords(system, manual, confirmed=new Map()) {
     const paired=new Map(),usedManual=new Set();
+    function pair(r,m){paired.set(r.id,m);usedManual.add(m.id);}
     function pairUnique(predicate){
-      const candidates=new Map(system.filter(r=>!paired.has(r.id)).map(r=>[r.id,manual.filter(m=>!usedManual.has(m.id)&&predicate(r,m))]));
-      for(const [id,list] of candidates){
-        if(list.length!==1||[...candidates.values()].filter(rows=>rows.some(m=>m.id===list[0].id)).length!==1)continue;
-        paired.set(id,list[0]);usedManual.add(list[0].id);
+      const candidates=new Map(system.filter(r=>!paired.has(r.id)).map(r=>[r,manual.filter(m=>!usedManual.has(m.id)&&predicate(r,m))]));
+      for(const [r,list] of candidates){
+        if(list.length===1&&[...candidates.values()].filter(rows=>rows.includes(list[0])).length===1)pair(r,list[0]);
       }
     }
-    const known=value=>!!norm(value)&&!['待核对','待确认','未知','未匹配','无法区分','未提交OA','不支付','多家供应商','多个供应商','/','-','无'].includes(norm(value));
-    const identifier=value=>norm(value)==='未提交OA'?'':norm(value).toUpperCase();
-    const compatible=(a,b)=>known(a.supplier)&&known(a.subject)&&comparisonKey(a)===comparisonKey(b)&&(!identifier(a.oa)||!identifier(b.oa)||identifier(a.oa)===identifier(b.oa))&&(!norm(a.summary)||!norm(b.summary)||norm(a.summary)===norm(b.summary));
     pairUnique((a,b)=>confirmed.get(a.id)?.id===b.id);
     pairUnique((a,b)=>a.manualForecastId===b.id);
     pairUnique((a,b)=>a.id===b.id);
-    pairUnique((a,b)=>a.cents!=null&&a.cents===b.cents&&compatible(a,b));
-    // Identical pending-subject entries may share a comparison row without resolving their subject.
-    pairUnique((a,b)=>norm(a.subject)==='待核对'&&norm(b.subject)==='待核对'&&known(a.supplier)&&known(a.category)&&comparisonKey(a)===comparisonKey(b)&&a.cents!=null&&a.cents===b.cents&&isAccuratePaymentDate(a.paymentTime)&&a.paymentTime.slice(0,7)===a.monthKey&&a.paymentTime===b.paymentTime&&identifier(a.oa)===identifier(b.oa)&&norm(a.summary)===norm(b.summary));
-    pairUnique((a,b)=>compatible(a,b)&&(oaKey(a.oa)&&oaKey(a.oa)===oaKey(b.oa)||known(a.summary)&&norm(a.summary)===norm(b.summary)));
+    const remaining=system.filter(r=>!paired.has(r.id));
+    const exact=uniquePayments(remaining,manual.filter(m=>!usedManual.has(m.id)));
+    for(const r of remaining)if(exact.has(r.id))pair(r,exact.get(r.id));
+    // Repeated installments with the same OA (or both blank) may have distinct summaries.
+    const compatible=(a,b)=>known(a.supplier)&&known(a.subject)&&comparisonKey(a)===comparisonKey(b)&&identifier(a.oa)===identifier(b.oa);
+    pairUnique((a,b)=>a.cents!=null&&a.cents===b.cents&&compatible(a,b)&&known(a.summary)&&norm(a.summary)===norm(b.summary));
+    // Keep the previous amount-difference diagnostic; it cannot establish an exact match.
+    pairUnique((a,b)=>a.cents!==b.cents&&compatible(a,b)&&(!norm(a.summary)||!norm(b.summary)||norm(a.summary)===norm(b.summary))&&(oaKey(a.oa)&&oaKey(a.oa)===oaKey(b.oa)||known(a.summary)&&norm(a.summary)===norm(b.summary)));
     return paired;
   }
   function compareBudget(records, manualRecords, monthKey, issues=[], decisions={}, reviewRecords=records) {
@@ -210,7 +247,10 @@
       const status=differenceCents==null?'金额待核对':!s?'仅手工有':!m?'仅系统有':differenceCents?'金额差异':'一致';
       const excludedRecord=!s&&reviewRecords.find(r=>r.id===excludedPairs.get(manualRecordId));
       const shiftedRecord=!s&&records.find(r=>r.id===manualRecordId&&r.excluded!=='是'&&r.monthKey!==monthKey);
-      const comparisonNote=s&&m&&confirmed.get(s.id)?.id===m.id?(s.monthKey?'按已确认合并关系逐笔对比；':'按已确认合并的手工预算月份（'+monthLabel({monthKey})+'）对比；原记录付款月份、付款日期仍待核对；')+'手工基准来源：'+sourceLabel(m.source):shiftedRecord?'预计付款日期为'+shiftedRecord.paymentTime+'，系统预算已移至'+monthLabel(shiftedRecord)+'；本期系统金额为0，手工原金额仍保留在'+monthLabel({monthKey})+'。':excludedRecord?'已按对应付款行的剔除选择完成确认：'+sourceLabel(excludedRecord.source)+'；手工基准保留，系统预算不含该付款行。':'';
+      let comparisonNote=s&&m&&confirmed.get(s.id)?.id===m.id?(s.monthKey?'按已确认合并关系逐笔对比；':'按已确认合并的手工预算月份（'+monthLabel({monthKey})+'）对比；原记录付款月份、付款日期仍待核对；')+'手工基准来源：'+sourceLabel(m.source):shiftedRecord?'预计付款日期为'+shiftedRecord.paymentTime+'，系统预算已移至'+monthLabel(shiftedRecord)+'；本期系统金额为0，手工原金额仍保留在'+monthLabel({monthKey})+'。':excludedRecord?'已按对应付款行的剔除选择完成确认：'+sourceLabel(excludedRecord.source)+'；手工基准保留，系统预算不含该付款行。':'';
+      if(s&&m&&status==='一致'&&m.category&&norm(s.category)!==norm(m.category)){
+        comparisonNote=[comparisonNote,'系统分类为“'+s.category+'”，手工分类为“'+m.category+'”，按系统分类核对。'].filter(Boolean).join('\n');
+      }
       const reviewRecordIds=[...new Set([systemRecordId,manualRecordId,!s&&excludedPairs.get(manualRecordId)].filter(Boolean))];
       const reviewed=status==='一致'||reviewRecordIds.some(id=>['是','否'].includes(decisions[id]?.excluded));
       return {id:JSON.stringify([systemRecordId,manualRecordId]),systemRecordId,manualRecordId,reviewRecordIds,reviewed,monthKey,currency:currency(r),supplier:r.supplier,subject:entity(r.subject),category:r.category,summary:r.summary,owner:r.owner,oa:r.oa,notes:r.notes||'',paymentTime:r.paymentTime||'',originalPaymentTime:r.originalPaymentTime??r.paymentTime??'',originalMonthKey:r.originalMonthKey??r.monthKey??'',requiresEstimatedPaymentDate:r.requiresEstimatedPaymentDate??!isAccuratePaymentDate(r.paymentTime),estimatedPaymentDate:r.estimatedPaymentDate||'',comparisonNote,cents:r.cents??null,amount:r.amount??null,systemCents,manualCents,differenceCents,status,systemSources:s?[{...s.source}]:[],manualSources:m?[{...m.source}]:[]};
@@ -233,40 +273,19 @@
       importErrors.push(...(parsed[role].errors || []));
     }
     if(parsed.manualBudget){
-      const known=value=>!!norm(value)&&!['待核对','待确认','未知','未匹配','无法区分','未提交OA','不支付','多家供应商','多个供应商','/','-','无'].includes(norm(value));
-      const complete=r=>known(r.supplier)&&known(r.subject)&&known(r.summary)&&Number.isSafeInteger(r.cents)&&/^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(r.monthKey || '');
-      const identifier=value=>norm(value)==='未提交OA'?'':norm(value).toUpperCase();
-      const manual=parsed.manualBudget.records.filter(r=>['正常付款-正常对账表','正常付款-谈判付款表','谈判付款-谈判付款表'].includes(norm(r.originalCategory))&&complete(r));
-      const ledger=parsed.ledger.records.filter(r=>r.excluded!=='是'&&decisions[r.id]?.excluded!=='是'&&complete(r));
-      const candidates=new Map(manual.map(r=>[r.id,ledger.filter(l=>norm(r.supplier)===norm(l.supplier)&&entity(r.subject)===entity(l.subject)&&r.monthKey===l.monthKey&&r.cents===l.cents&&currency(r)===currency(l)&&norm(r.summary)===norm(l.summary)&&norm(r.originalCategory)===norm(l.category)&&(!identifier(r.oa)||!identifier(l.oa)||identifier(r.oa)===identifier(l.oa)))]));
-      for(const r of manual){
-        if(!r.isForecast||!r.forecastFromNotes||r.excluded==='是')continue;
-        const selected=decisions[r.id],list=candidates.get(r.id);
-        if(['是','否'].includes(selected?.excluded)||text(selected?.reason)||matches[r.id]||list.length!==1)continue;
-        // Ordinary manual rows and existing choices also occupy their matching ledger row.
-        if([...candidates.values()].filter(rows=>rows.some(l=>l.id===list[0].id)).length!==1)continue;
-        r.category=r.originalCategory;r.isForecast=false;
-      }
-      // A month-only forecast copied into the manual budget is one payment, not a second system expense.
-      const forecasts=new Map();
-      for(const r of [...parsed.budget.records,...parsed.manualBudget.records]){
-        if(r.category!=='正常付款-预估付款'||!complete(r)||r.excluded==='是')continue;
-        const key=JSON.stringify([comparisonKey(r),r.cents,norm(r.summary)]);
-        if(!forecasts.has(key))forecasts.set(key,[]);
-        forecasts.get(key).push(r);
-      }
-      for(const entries of forecasts.values()){
-        if(entries.length!==2)continue;
-        const [b,m]=entries;
-        if(b.source.role!=='budget'||m.source.role!=='manualBudget'||!m.isForecast||isAccuratePaymentDate(b.paymentTime))continue;
-        if(identifier(b.oa)!==identifier(m.oa)||matches[m.id]||decisions[m.id]?.excluded||text(decisions[m.id]?.reason)||text(decisions[m.id]?.estimatedPaymentDate))continue;
-        b.manualForecastId=m.id;
+      // A matching manual forecast is a comparison baseline, not a second system payment.
+      const system=[...parsed.negotiated.records,...parsed.ledger.records,...parsed.budget.records].filter(r=>r.excluded!=='是');
+      const pairs=uniquePayments(system,parsed.manualBudget.records);
+      for(const r of system){
+        const m=pairs.get(r.id);
+        if(!m?.isForecast||m.excluded==='是'||matches[m.id]||decisions[m.id]?.excluded||text(decisions[m.id]?.reason)||text(decisions[m.id]?.estimatedPaymentDate))continue;
+        if(r.source.role==='ledger'&&decisions[r.id]?.excluded==='是')continue;
+        r.manualForecastId=m.id;
         m.isForecast=false;
-        append(b,'同笔手工预估仅作对比：'+sourceLabel(m.source));
-        if(m.notes)append(b,'手工备注：'+m.notes);
-        if(isAccuratePaymentDate(m.paymentTime)&&!text(decisions[b.id]?.estimatedPaymentDate)){
-          b.paymentTime=m.paymentTime;
-          append(b,'付款日期取自同笔手工预估：'+m.paymentTime);
+        // Only the existing month-only forecast rule can supply a full day.
+        if(r.source.role==='budget'&&r.monthKey&&comparisonKey(r)===comparisonKey(m)&&known(r.subject)&&known(r.summary)&&norm(r.summary)===norm(m.summary)&&identifier(r.oa)===identifier(m.oa)&&!isAccuratePaymentDate(r.paymentTime)&&isAccuratePaymentDate(m.paymentTime)&&!text(decisions[r.id]?.estimatedPaymentDate)){
+          r.paymentTime=m.paymentTime;
+          append(r,'付款日期取自同笔手工预估：'+m.paymentTime);
         }
       }
     }
@@ -333,7 +352,6 @@
         append(r,'人工填写预计付款日期：'+r.paymentTime+'；预估付款月份同步为'+monthLabel(r)+'；原付款时间：'+(r.originalPaymentTime||'空白')+'；原付款月份：'+monthLabel({monthKey:r.originalMonthKey}));
       }
       if(r.excluded!=='是'&&!isAccuratePaymentDate(r.paymentTime))issues.push({id:'payment-date:'+r.id,type:'paymentDate',message:sourceLabel(r.source)+'：缺少准确付款日期，请在下载完整整理结果前补填预计付款日期。',recordIds:[r.id],blocking:true,resolved:false});
-      if(!r.monthKey)warnings.push(sourceLabel(r.source)+'：付款年月未确定，计入“月份待核对”');
       if(r.cents==null){
         const resolved=r.excluded==='是'&&!!text(decisions[r.id]?.reason);
         issues.push({id:'amount:'+r.id,type:'amount',message:sourceLabel(r.source)+'：金额为空或无法识别，不能按零统计。请补正来源，或明确剔除并填写原因。',recordIds:[r.id],blocking:true,resolved});
@@ -440,6 +458,27 @@
         }
       }
     }
+    // Manual notes must not participate in payment-evidence lookup.
+    if(parsed.manualBudget){
+      const forecasts=new Map(parsed.manualBudget.records.map(m=>[m.id,m]));
+      for(const r of records)if(r.manualForecastId){
+        const m=forecasts.get(r.manualForecastId);
+        append(r,'同笔手工预估仅作对比：'+sourceLabel(m.source));
+        if(m.notes)append(r,'手工备注：'+m.notes);
+      }
+    }
+    // Resolve the budget month after payment evidence. Never fabricate a payment date.
+    if(parsed.manualBudget&&active.some(r=>!r.monthKey)){
+      const pairs=uniquePayments(active,parsed.manualBudget.records);
+      for(const r of active){
+        const m=pairs.get(r.id);
+        if(r.monthKey||!m||r.source.role==='manualBudget'||m.excluded==='是'||decisions[m.id]?.excluded==='是')continue;
+        r.monthKey=m.monthKey;
+        r.month=monthLabel(r);
+        append(r,'系统付款月份未确定，按手工预算归入'+r.month+'（'+sourceLabel(m.source)+'）。');
+      }
+    }
+    for(const r of records)if(!r.monthKey)warnings.push(sourceLabel(r.source)+'：付款年月未确定，计入“月份待核对”');
     let summary,comparison=null;
     try{summary=summarize(records);}catch(e){errors.push(e.message);summary={classified:[],monthly:[],totals:{totalCents:null,paidCents:null,remainingCents:null}};}
     if(parsed.manualBudget){
