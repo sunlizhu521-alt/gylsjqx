@@ -82,7 +82,7 @@ test('缺少渠道时明确提示来源，补齐后只在每笔需求首个在�
  assert.equal(lines[0].at(-3),'');
 });
 
-test('同组无交集的 OA 校准在三张表各自引用首个物料，首个物料的多张采购单不自引',()=>{
+test('同组多张采购单逐单列出双方 OA，金蝶订单明细只显示本单',()=>{
  const a='MDST-WCBH20260306001',b='MDST-WCBH20260312003',ids=['CGDD010810','CGDD014505'];
  const codes=['1002030084','1002030096','1002030113','1002040038'],p=[],f=[];
  for(const code of codes.slice().reverse()){
@@ -97,13 +97,18 @@ test('同组无交集的 OA 校准在三张表各自引用首个物料，首个�
   assert.equal(rows[0][col],codes[0]);
   for(const row of rows){
    assert.equal(row[0],'OA号不一致');
-   assert.equal(row.at(-3),row[col]===codes[0]?'1. OA校准：OA号不一致：履约多出['+a+'、'+b+']；金蝶多出['+oaA+']（请校准运营备货OA）':'1. OA校准：与物料编码1002030084一致');
+   const affected=sheet==='orderDetail'?[row[ORDER.单据编号]]:row[col]===codes[2]?ids.slice(0,1):ids;
+   for(const action of row.slice(-3,-1)){
+    assert.equal(action.split('采购订单号：').length-1,affected.length);
+    for(const id of affected)assert.ok(action.includes('采购订单号：'+id+'，金蝶OA号：'+oaA+'，履约表OA号：'+a+'、'+b),action);
+    assert.doesNotMatch(action,/多出|与物料编码/);
+   }
    assert.ok(row.at(-2).includes(row[col]));
   }
  }
 });
 
-test('仅相同供应商和双方 OA 组合的提示能简写，保留各物料数量调整并跳过结案行',()=>{
+test('不同采购单即使 OA 组合相同也要明确各自单号，保留各物料数量调整并跳过结案行',()=>{
  const p=[],f=[];
  for(const [code,qty,supplier,oa] of [['001',0,'甲',oaA],['002',9,'甲',oaA],['003',9,'甲',oaA],['004',9,'乙',oaA],['005',9,'甲','MDST-WCBH20260101003']]){
   const id='CGDD'+code;
@@ -115,10 +120,40 @@ test('仅相同供应商和双方 OA 组合的提示能简写，保留各物料�
   assert.equal(out[sheet].length,4);
   for(const row of out[sheet]){
    assert.equal(row[0],'数量差异');
-   assert.match(row.at(-3),row[col]==='003'?/OA校准：与物料编码002一致/:/OA校准：OA号不一致：履约多出/);
-   assert.ok(row.at(-3).includes('CGDD'+row[col]));
+   assert.ok(row.at(-3).includes('采购订单号：CGDD'+row[col]+'，金蝶OA号：'+(row[col]==='005'?'MDST-WCBH20260101003':oaA)+'，履约表OA号：'+oaB));
+   assert.doesNotMatch(row.at(-3),/多出|与物料编码/);
   }
  }
+});
+
+test('同一履约 OA 关联三张单，仅列出两张冲突单各自的 OA，正确单和两张明细不串号',()=>{
+ const third='MDST-WCBH20260101003',p=[purchaseLine(5,oaA+'+MDST-WCBH20260101004'),purchaseLine(3,oaB),purchaseLine(2,third)];
+ p[1][0]='CGDD2';p[2][0]='CGDD3';
+ const out=build(p,[fulfillmentLine(10,oaA,'CGDD1+CGDD2+CGDD3')]);
+ const pairs=['','采购订单号：CGDD2，金蝶OA号：'+oaB+'，履约表OA号：'+oaA,'采购订单号：CGDD3，金蝶OA号：'+third+'，履约表OA号：'+oaA];
+ for(const row of [out.summary[0],out.detail[0]])for(const action of row.slice(-3,-1)){
+  assert.ok(action.includes(pairs[1])&&action.includes(pairs[2]),action);
+  assert.doesNotMatch(action,/CGDD1|多出/);
+ }
+ assert.equal(out.orderDetail.length,3);
+ for(const row of out.orderDetail){
+  const idx=+row[ORDER.单据编号].slice(-1)-1;
+  for(const action of row.slice(-3,-1)){
+   if(!idx)assert.equal(action,'');
+   else{assert.ok(action.includes(pairs[idx]),action);assert.ok(!action.includes(pairs[3-idx]));}
+  }
+ }
+});
+
+test('汇总中 CGDD014216 只改数量，OA 校准明确指向 CGDD013037',()=>{
+ const oa='MDST-GYLTB20261117258',old='MDST-WCBH20260415005';
+ const p=[purchaseLine(30,oa),purchaseLine(11,old)];p[0][0]='CGDD014216';p[1][0]='CGDD013037';
+ const out=build(p,[fulfillmentLine(4,oa,p[0][0]),fulfillmentLine(11,oa,p[1][0])]);
+ assert.equal(out.summary.length,1);
+ const note=out.summary[0].at(-3);
+ assert.match(note,/CGDD014216[\s\S]*30改为4/);
+ assert.ok(note.includes('采购订单号：CGDD013037，金蝶OA号：'+old+'，履约表OA号：'+oa),note);
+ assert.doesNotMatch(note,/多出|采购订单号：CGDD014216/);
 });
 
 test('伊康 CGDD011762 同单同 OA 只完整提醒一次，其他物料引用首个编码，已填号的关联单不提示',()=>{
@@ -175,7 +210,7 @@ test('金蝶缺 OA 只列实际匹配的单号，履约表多填的未找到单�
  assert.match(out.summary[0].at(-3),/金蝶未查到采购订单号：CGDD404/);
 });
 
-test('瑞朗德：原金蝶单存在但物料缺失，列明其他单余量，无可用余量才建议新建并清空单号',()=>{
+test('瑞朗德：原单缺物料，履约栏核对可用候选，无可用余量才建议新建并清空单号',()=>{
  const order=(id,code,q,closed='未关闭')=>po(id,q,'瑞朗德有限公司',code,closed,'正常','国内事业部','王志豪',q,0,oaA);
  const p=[order('CGDD014497','1007010350',120),order('CGDD013508','1007010341',300)];
  const f=[];
@@ -191,18 +226,17 @@ test('瑞朗德：原金蝶单存在但物料缺失，列明其他单余量，�
   assert.equal(items.length,6);
   for(const r of items){
    const note=r.at(-3);
-   assert.match(note,/核实采购订单号和物料编码/);
+   assert.match(r.at(-2),/核实采购订单号和物料编码/);
    assert.doesNotMatch(note,/无金蝶单号|建议补下/);
    if(r[c].startsWith('10070103')){
-    assert.match(note,/CGDD014497.*未找到物料/);
-    assert.match(note,/CGDD009507.*剩余入库数量150/);
-    assert.doesNotMatch(note,/新建|终止/);
+    assert.match(note,/CGDD014497.*无需终止.*暂缓新建/);
+    assert.match(r.at(-2),/CGDD009507.*剩余入库数量150/);
    }else{
     assert.equal(r[id],'');
-    if(r[c]==='1007010621')assert.match(note,/CGDD010961.*剩余入库数量为0/);
+    assert.doesNotMatch(note,/CGDD010961/);
     assert.ok(note.includes('新建采购订单数量'+(r[c]==='1007010622'?400:600)));
     assert.match(r.at(-2),updateNewOrder);
-    assert.match(note,/CGDD013508中未找到物料/);
+    assert.match(note,/CGDD013508.*无需终止/);
     assert.match(r.at(-2),/CGDD013508/);
    }
   }
@@ -217,7 +251,7 @@ test('瑞朗德：原金蝶单存在但物料缺失，列明其他单余量，�
  assert.equal(out.fulfillmentRows.filter(r=>r.rawOrder==='CGDD013508').length,3);
 });
 
-test('CGDD014497 缺物料按履约原事业部新建，原单号和终止行只作提示，花名册不能覆盖',()=>{
+test('CGDD014497 缺物料按履约原事业部新建，无需再终止原单，花名册不能覆盖',()=>{
  const id='CGDD014497',code='1007010332';
  const roster=makeBook(['姓名','一级部门'],[['王志豪','国内事业部']]);
  const rows=Array.from({length:26},(_,i)=>[
@@ -231,9 +265,8 @@ test('CGDD014497 缺物料按履约原事业部新建，原单号和终止行只
    assert.equal(row[division],'海外事业一部');
    assert.notEqual(row[division+1],'国内事业部');
    assert.equal(row[order],'');
-   assert.match(row.at(-3),/CGDD014497中未找到物料编码1007010332/);
-   assert.match(row.at(-3),/国内事业部.*海外事业一部/);
-   assert.match(row.at(-3),/整单已关闭.*1、8、15–26/);
+   assert.match(row.at(-3),/CGDD014497.*无需终止/);
+   assert.doesNotMatch(row.at(-3),/国内事业部|事业部不同|不抵扣|1、8、15–26/);
    assert.match(row.at(-3),/海外事业一部新建采购订单数量141件/);
    assert.match(row.at(-2),/回填新建的采购订单号.*CGDD014497/);
    assert.doesNotMatch(row.at(-3),/建议订单重启|下推金蝶变更单/);
@@ -253,7 +286,7 @@ test('缺物料时即使同 OA、同供应商、等量也不能借用其他事�
   const r=build(p,f,{roster}),need=r.summary.find(row=>row[SUM.履约未交付数量]===141);
   assert.equal(need[SUM.事业部],'海外事业一部');
   assert.equal(need[SUM.金蝶剩余入库数量],null);
-  assert.match(need.at(-3),/CGDD2.*国内事业部.*141.*不抵扣/);
+  assert.doesNotMatch(need.slice(-3,-1).join(),/CGDD2|国内事业部|不抵扣|事业部不同/);
   assert.match(need.at(-3),/新建采购订单数量141件/);
   assert.doesNotMatch(need.at(-2),/修正为|改为CGDD2/);
   const mixed=build([...p,order(same,'001','海外事业一部',141)],f,{roster});
@@ -288,7 +321,7 @@ test('另找采购单用原表事业部，同部未结余量可核实，异部�
  assert.match(actions(check),/核实金蝶采购单号CGDD2/);
  assert.doesNotMatch(actions(check),/重启|终止|新建采购订单|整单关闭/);
  const create=build([old],[f],{roster});
- assert.match(actions(create),/CGDD1.*事业部不同.*国内事业部.*新建采购订单数量6件/);
+ assert.match(actions(create),/CGDD1.*无需终止.*国内事业部.*新建采购订单数量6件/);
  assert.doesNotMatch(actions(create),/建议订单重启/);
  old[9]='未关闭';
  const direct=build([old],[f],{roster});
@@ -296,18 +329,47 @@ test('另找采购单用原表事业部，同部未结余量可核实，异部�
  assert.doesNotMatch(actions(direct),/新建采购订单/);
 });
 
-test('缺物料候选按同供应商和单号汇总，已关联余量只提示，排除异供应商及已关闭数量',()=>{
+test('缺物料候选按同供应商和单号汇总，过滤已分配、异供应商及已关闭数量',()=>{
  const other=(id,q,s='甲有限公司',closed='未关闭')=>po(id,q,s,'001',closed,'正常','国内事业部','运营甲',q,0,oaB);
  const out=build([po('CGDD1',5,'甲有限公司','009'),other('CGDD2',3),other('CGDD2',7),other('CGDD3',6),
   other('CGDD2',50,'甲有限公司','已关闭'),other('CGDD4',10,'乙有限公司')],
   [fulfillmentLine(10,'','CGDD1'),fulfillmentLine(6,oaB,'CGDD3')]);
  const r=out.detail.find(r=>r[1]==='仅履约');
- assert.match(r.at(-3),/CGDD2.*剩余入库数量10/);
- assert.match(r.at(-3),/CGDD3.*剩余入库数量6.*已关联/);
- assert.doesNotMatch(r.at(-3),/CGDD4|新建|剩余入库数量60/);
+ assert.match(r.at(-2),/CGDD2.*剩余入库数量10/);
+ assert.match(r.at(-3),/暂缓新建/);
+ assert.doesNotMatch(r.slice(-3,-1).join(),/CGDD3|CGDD4|新建采购订单|剩余入库数量60/);
  assert.equal(r[DIFF.金蝶剩余入库数量],null);
  assert.equal(out.records.find(r=>r.poIds.includes('CGDD3')).status,'一致');
  assert.equal(out.records.find(r=>r.poIds.includes('CGDD4')).planKind,'仅采购');
+});
+
+test('CGDD010842 缺少 1007010012，排除异部和已足额对应订单，按两个 OA 新建 80 件及 6 件，无需终止其他物料',()=>{
+ const old='CGDD010842',code='1007010012',other='CGDD012969',a='MDST-WCBH20260109014',b='MDST-WCBH20251113009';
+ const demand=(id,n,oa,material=code)=>fu(id,n,'甲',material,divisionOne,divisionOne,'运营甲',0,oa);
+ const order=(id,n,d=divisionOne,material=code)=>[...po(id,n,'甲有限公司',material,'未关闭','正常',d,'运营甲',n,0,oaA),'国源'];
+ const orders=[order(old,8,divisionOne,'009'),order(other,150),order('CGDD013619',20,'海外事业二部')];
+ const fulfillment=[demand(old,8,oaA,'009'),demand(old,50,a),demand(old,30,a),demand(old,6,b),demand(other,150,oaA)];
+ const out=build([],fulfillment,{purchase:makeBook([...ph,'采购组织'],orders)});
+ for(const [sheet,idx] of [[out.summary,SUM],[out.detail,DIFF]]){
+  const needs=sheet.filter(row=>row[idx.物料编码]===code&&[80,6].includes(row[idx.履约未交付数量]));
+  assert.equal(needs.length,2);
+  for(const row of needs){
+   assert.equal(row[idx.金蝶订单号],'');
+   assert.match(row.at(-3),/CGDD010842.*无需终止.*海外事业一部新建采购订单数量.*采购主体：国源/);
+   assert.ok(row.at(-3).includes('数量'+row[idx.履约未交付数量]+'件'));
+   assert.match(row.at(-2),updateNewOrder);
+   assert.doesNotMatch(row.slice(-3,-1).join(),/CGDD013619|CGDD012969|已关联|不抵扣|事业部不同|整单关闭/);
+  }
+ }
+ assert.equal(out.orderDetail.find(r=>r[ORDER.单据编号]===old).at(-3),'');
+ assert.equal(out.orderDetail.find(r=>r[ORDER.单据编号]===other).at(-3),'');
+ // 原单缺物料且同部门有尚未核清的余量，不能直接新建。
+ for(const [n,oa] of [[100,oaA],[null,oaA],[150,oaB]]){
+  const partial=build(orders.slice(0,2),[...fulfillment.slice(0,2),demand(other,n,oa)]);
+  const need=partial.detail.find(r=>r[DIFF.履约未交付数量]===50);
+  assert.match(need.at(-3),/暂缓新建/);
+  assert.doesNotMatch(need.at(-3),/新建采购订单|整单关闭/);
+ }
 });
 
 test('同单缺物料时空白或异常余量不作零处理，确切零值可以提示新建，零需求仍结案',()=>{
@@ -317,8 +379,9 @@ test('同单缺物料时空白或异常余量不作零处理，确切零值可�
   const target=out.detail.find(r=>r[1]==='仅履约');
   if(qty===0)assert.match(target.at(-2),updateNewOrder);
   else{
-   assert.match(target.at(-3),/CGDD2.*待核实/);
-   assert.doesNotMatch(target.at(-3)+target.at(-2),/新建/);
+   assert.match(target.at(-2),/CGDD2.*待核实/);
+   assert.match(target.at(-3),/暂缓新建/);
+   assert.doesNotMatch(target.at(-3)+target.at(-2),/新建采购订单/);
   }
  }
  const done=build([old],[fulfillmentLine(0,'')]);
@@ -329,9 +392,9 @@ test('同单缺物料与仅采购同维度数量抵消后仍保留核实提示�
  const out=build([po('CGDD1',5,'甲有限公司','009'),po('CGDD2',10,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',10,0,'')],[fulfillmentLine(10,'')]);
  const row=out.summary.find(r=>r[SUM.物料编码]==='001');
  assert.deepEqual(row.slice(SUM.金蝶剩余入库数量,SUM.差额+1),[10,10,0]);
- assert.match(row.at(-3),/核实采购订单号和物料编码/);
- assert.match(row.at(-3),/CGDD2.*剩余入库数量10/);
- assert.doesNotMatch(row.at(-3),/行终止|新建/);
+ assert.match(row.at(-2),/核实采购订单号和物料编码/);
+ assert.match(row.at(-2),/CGDD2.*剩余入库数量10/);
+ assert.doesNotMatch(row.at(-3),/行终止|新建采购订单/);
 });
 
 test('CGDD010816 按 OA 找到正确单号后，金蝶只列变更，履约只提示更正单号',()=>{
@@ -2457,7 +2520,7 @@ test('OA号校准：精准识别OA号一致、金蝶缺OA号、履约缺OA号与
  assert.equal(byCode('001').status,'一致');assert.equal(byCode('001').oaCal.category,'OA号一致');assert.equal(byCode('001').needsCalibration,false);
  assert.equal(byCode('002').status,'OA号不一致');assert.equal(byCode('002').oaCal.category,'金蝶缺OA号');assert.match(byCode('002').oaCal.text,/MDST-WCBH20260101002/);assert.match(byCode('002').action,/金蝶补充信息：金蝶缺OA号（采购订单号：CGDD2，履约运营OA：MDST-WCBH20260101002，建议金蝶补填）/);
  assert.equal(byCode('003').status,'OA号不一致');assert.equal(byCode('003').oaCal.category,'履约缺OA号');assert.match(byCode('003').oaCal.text,/MDST-WCBH20260101003/);
- assert.equal(byCode('004').status,'OA号不一致');assert.equal(byCode('004').oaCal.category,'OA号不一致');assert.match(byCode('004').oaCal.text,/履约多出\[MDST-WCBH20260101004\]/);assert.match(byCode('004').oaCal.text,/金蝶多出\[MDST-WCBH20260101099\]/);
+ assert.equal(byCode('004').status,'OA号不一致');assert.equal(byCode('004').oaCal.category,'OA号不一致');assert.match(byCode('004').oaCal.text,/采购订单号：CGDD4，金蝶OA号：MDST-WCBH20260101099，履约表OA号：MDST-WCBH20260101004/);
  assert.equal(r.stats.oaCalibrationCount,3);
  assert.equal(r.stats.oaMismatchCount,3);
  assert.equal(r.stats.diffCount,0,'数量一致的 OA 不一致记录不归入数量差异');

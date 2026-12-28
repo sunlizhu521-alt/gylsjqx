@@ -258,6 +258,11 @@ function missingOaText(ids,oaIds,multiOrder=ids.length>1){
  const hint=oaIds.length>1?(multiOrder?'请逐单核实对应关系后补填':'请核实对应的备货OA号后补填'):'建议金蝶补填';
  return `金蝶缺OA号（采购订单号：${ids.join('、')||'待核实'}，履约运营OA：${oaIds.join('＋')}，${hint}）`;
 }
+function oaComparison(row,fOa){
+ const order=row.ids.join('、')||row.rawOrder||'待核实';
+ return `采购订单号：${order}，金蝶OA号：${row.oaIds.join('、')}，履约表OA号：${fOa.join('、')}`;
+}
+const fulfillmentOaCorrection=(code,comparison)=>`${code||'无编码'}-校准OA号（${comparison}）`;
 function calibrateOa(prs,frs,allowSharedOa=false,matchedOrderTotal=false){
  const pOa=unique(prs.flatMap(r=>r.oaIds)).sort();
  const fOa=unique(frs.flatMap(r=>r.oaIds)).sort();
@@ -277,25 +282,14 @@ function calibrateOa(prs,frs,allowSharedOa=false,matchedOrderTotal=false){
  if(allowSharedOa&&fOa.length===1&&pOa.length>1&&prs.every(p=>p.oaIds.includes(fOa[0]))){
   return {category:'OA号一致',text:'OA号一致',needsCheck:false,pOa:fOa,fOa,sharedOa:true};
  }
- const pSet=new Set(pOa),fSet=new Set(fOa);
- // 履约同格多号是可选编号，逐张核对金蝶单。保留两侧原编号用于展示和调单分组。
- if(fOa.length>1&&pOa.some(id=>fSet.has(id))){
-  const conflicts=prs.filter(r=>r.oaIds.length&&!r.oaIds.some(id=>fSet.has(id)));
-  if(conflicts.length){
-   const conflictOrders=unique(conflicts.flatMap(r=>r.ids)).sort();
-   const conflictOas=unique(conflicts.flatMap(r=>r.oaIds)).sort();
-   const text=`OA号不一致：采购订单号${conflictOrders.join('、')}的金蝶OA号[${conflictOas.join('、')}]未匹配履约备货OA号[${fOa.join('、')}]`;
-   return {category:'OA号不一致',text,needsCheck:true,pOa,fOa,conflictOrders,conflictOas};
-  }
-  if(missingOrders.length)return missing();
-  return {category:'OA号一致',text:'OA号一致',needsCheck:false,pOa,fOa};
- }
- const onlyInP=pOa.filter(x=>!fSet.has(x)),onlyInF=fOa.filter(x=>!pSet.has(x));
- if(!onlyInP.length&&!onlyInF.length)return missingOrders.length?missing():{category:'OA号一致',text:'OA号一致',needsCheck:false,pOa,fOa};
- const diffs=[];
- if(onlyInF.length)diffs.push(`履约多出[${onlyInF.join('、')}]`);
- if(onlyInP.length)diffs.push(`金蝶多出[${onlyInP.join('、')}]`);
- return {category:'OA号不一致',text:`OA号不一致：${diffs.join('；')}（请校准运营备货OA）`,needsCheck:true,pOa,fOa};
+ // 多个履约 OA 命中任一即可。保留每条采购明细的单号与 OA 对应关系，避免多单汇总后串号。
+ const fSet=new Set(fOa);
+ let mismatched=prs.filter(r=>r.oaIds.length&&!r.oaIds.some(id=>fSet.has(id)));
+ // 单个履约 OA 与金蝶多号有交集，但不能按共享 OA 认定时，仍需核实多号行。
+ if(!mismatched.length&&fOa.length===1&&pOa.length>1)mismatched=prs.filter(r=>r.oaIds.length>1);
+ const conflicts=unique(mismatched.map(r=>oaComparison(r,fOa)));
+ if(!conflicts.length)return missingOrders.length?missing():{category:'OA号一致',text:'OA号一致',needsCheck:false,pOa,fOa};
+ return {category:'OA号不一致',text:conflicts.join('；'),needsCheck:true,pOa,fOa,conflicts};
 }
 const orderOas=(record,row)=>record.oaCal.sharedOa?record.poOaIds:row.oaIds;
 const STAGE_FIELDS=['已下单未备料未生产','已备料未生产','生产中产品','完工未发产品'];
@@ -554,8 +548,9 @@ function formatPoOaLine(oaCal,row){
   return KINGDEE_SUPPLEMENT+oaCal.text;
  }
  if(oaCal?.category==='OA号不一致'){
-  if(row&&(!row.oaIds.length||(oaCal.conflictOrders&&!oaCal.conflictOrders.includes(row.ids[0]))))return '';
-  return `OA校准：${oaCal.text}`;
+  if(!row)return 'OA校准：'+oaCal.text;
+  const comparison=oaComparison(row,oaCal.fOa);
+  return oaCal.conflicts.includes(comparison)?'OA校准：'+comparison:'';
  }
  return '';
 }
@@ -593,26 +588,11 @@ function groupByOrder(rows,idsOf=r=>r.displayPoIds){
  }
  return [...groups.values()].flat();
 }
-// 每张表按实际输出顺序确定首个物料。相同物料拆成多张采购单时不引用自身。
+// 仅缺号补填可引用同单首个物料。编号不一致时每次都列出双方 OA。
 function createOaReminderFormatter(){
- const firstCodes=new Map(),firstMissingCodes=new Map();
- return (r,action=r.action)=>{
-  if(!r.supplier||!r.code)return action;
-  if(action.includes('金蝶缺OA号（采购订单号：')&&action.includes('，履约运营OA：')){
-   action=shortenMissingOaReminders(r,action,firstMissingCodes);
-  }
-  if(!action.includes('OA校准：'))return action;
-  for(const cal of r.oaMismatches||[r.oaCal]){
-   if(cal.category!=='OA号不一致')continue;
-   const note=formatPoOaLine(cal);
-   if(!action.includes(note))continue;
-   const group=key(r.supplier,r.division,r.channel,cal.pOa,cal.fOa,cal.conflictOrders);
-   const first=firstCodes.get(group);
-   if(!first)firstCodes.set(group,r.code);
-   else if(first!==r.code)action=action.replaceAll(note,`OA校准：与物料编码${first}一致`);
-  }
-  return action;
- };
+ const firstMissingCodes=new Map();
+ return (r,action=r.action)=>r.supplier&&r.code&&action.includes('金蝶缺OA号（采购订单号：')
+  ?shortenMissingOaReminders(r,action,firstMissingCodes):action;
 }
 function changePosition(row,stop=false){
  if(stop)return `采购订单内第${row.orderLine}行`+(row.bizClosed==='业务关闭'?'（请先取消业务关闭）':'');
@@ -1102,20 +1082,16 @@ function orderBalance(lines){
  if(lines.some(p=>p.issues.length||(p.blankQty&&!fullyReceived(p))))return null;
  return sum(lines.map(p=>p.effectiveQty));
 }
-function terminatedPositions(rows){
- const ranges=[];
- for(const [i,row] of rows.entries()){
-  if(!isTerminatedRow(row))continue;
-  const last=ranges.at(-1);
-  if(last&&last[1]===i)last[1]=i+1;
-  else ranges.push([i+1,i+1]);
- }
- return ranges.map(([a,b])=>a===b?a:a+'–'+b).join('、');
-}
-// 其他订单的余量只供核实，不改原匹配或分摊数量。
+// 原单没有该物料时，不终止其他物料。仅把同部、尚未分配完的候选留给履约表核实。
 function reviewMissingMaterials(records,purchase,claims,rowsByOrder,pending){
  const needs=records.filter(r=>r.missingItemIds.length&&r.planKind==='仅履约');
  if(!needs.length&&!pending.size)return;
+ // claims 也包含重叠、数量差异和异常记录，不能仅凭被引用判定余量已经用完。
+ const allocated=new Set();
+ if(needs.length)for(const r of records){
+  if(r.reviewOrder||r.status!=='一致'||r.planKind!=='一致'||!(r.fqty>0)||r.pqty!==r.fqty)continue;
+  for(const row of r.quantityPrs)if(claims.get(row.id)===1&&row.effectiveQty>0)allocated.add(row.id);
+ }
  const byItem=new Map(needs.map(r=>[key(r.supplier,r.code),new Map()]));
  for(const p of purchase){
   const orders=byItem.get(key(p.canonical,p.code));
@@ -1125,26 +1101,16 @@ function reviewMissingMaterials(records,purchase,claims,rowsByOrder,pending){
   orders.get(id).push(p);
  }
  for(const r of needs){
-  const other=[],depleted=[],excluded=[],original=r.fulfillment[0].ids;
+  const other=[],original=r.fulfillment[0].ids;
   const division=useDemandDivision(r);
   for(const [id,rows] of byItem.get(key(r.supplier,r.code))){
    if(original.includes(id))continue;
-   const open=rows.filter(p=>!isClosedRow(p));
-   if(!open.length){
-    if(rows.every(fullyReceived))depleted.push(id);
-    continue;
-   }
-   const lines=[],foreign=[];
-   for(const p of open)(differentDivision(p,division)?foreign:lines).push(p);
-   if(foreign.length){
-    const qty=orderBalance(foreign);
-    if(qty!==0)excluded.push(`${id}（${unique(foreign.map(sourceDivision)).join('、')}）剩余入库数量${qty??'待核实'}`);
-   }
+   const lines=rows.filter(p=>!isClosedRow(p)&&!differentDivision(p,division)&&!allocated.has(p.id));
    if(!lines.length)continue;
    const qty=orderBalance(lines);
-   if(qty===0){depleted.push(id);continue;}
-   const used=lines.some(p=>claims.has(p.id)&&p.effectiveQty>0);
-   other.push(`${id} 剩余入库数量${qty??'待核实'}${used?'（已关联其他履约记录）':''}`);
+   if(qty===0)continue;
+   const uncertain=lines.some(p=>claims.has(p.id)&&p.effectiveQty>0);
+   other.push(uncertain?`${id} 余量归属待核实`:`${id} 剩余入库数量${qty??'待核实'}`);
    for(const p of lines){
     if(!(p.effectiveQty>0)||claims.has(p.id))continue;
     if(!pending.has(p))pending.set(p,new Set());
@@ -1154,30 +1120,14 @@ function reviewMissingMaterials(records,purchase,claims,rowsByOrder,pending){
   const uncertainSupplier=r.fulfillment.some(f=>f.supplierUnresolved||f.supplierWarning);
   const create=!other.length&&!uncertainSupplier;
   const label=r.missingItemIds.join('、');
-  const notes=[`履约原单${label}${r.missingItemIds.some(id=>!rowsByOrder.has(id))?'在金蝶导出中未找到':'中未找到物料编码'+r.code}，请核实采购订单号和物料编码。`];
-  for(const id of r.missingItemIds){
-   const rows=rowsByOrder.get(id);
-   if(!rows)continue;
-   const originalDivision=sharedDivision(rows);
-   if(division&&originalDivision&&originalDivision!==division){
-    notes.push(`事业部不同，金蝶${id}为${originalDivision}，履约原表为${division}。`);
-   }
-   if(rows.every(p=>p.closed==='已关闭')){
-    const positions=terminatedPositions(rows);
-    notes.push(`${id}整单已关闭${positions?'，已业务终止的原单行号为'+positions:''}，无需再次终止。`);
-   }
-  }
-  if(excluded.length)notes.push(excluded.join('；')+`，事业部不同，不抵扣${division}的需求。`);
-  if(other.length)notes.push('同供应商其他订单：'+other.join('；')+'。');
-  else if(depleted.length)notes.push(`${depleted.join('、')} 剩余入库数量为0。`);
-  if(uncertainSupplier)notes.push('请先核实供应商对应关系。');
-  if(create){
-   notes.push(`未找到其他可用余量，核实后建议${division?'按'+division:'金蝶'}新建采购订单数量${r.fqty}件。`);
-   r.displayPoIds=[];
-  }
-  r.action=notes.join('\n');
-  r.fulfillmentAction=create?`${NEW_PO_HINT}（原单：${label}）。`:'请核实采购订单号和物料编码，有误再修正履约表。';
-  r.reviewOrder=true;
+  const missing=r.missingItemIds.some(id=>!rowsByOrder.has(id));
+  const stop=missing?`原单${label}未查全，暂不终止`:`原单${label}无此物料，无需终止`;
+  const action=create?`${stop}，${missing?'核实后':''}按${division||'履约需求'}新建采购订单数量${r.fqty}件。`:`${stop}，暂缓新建。`;
+  const review=[`请核实采购订单号和物料编码${create?'，再回填新建的采购订单号':''}（原单：${label}，物料：${r.code}）`];
+  if(uncertainSupplier)review.push('请先核实供应商对应关系');
+  if(other.length)review.push('请核实'+other.join('；'));
+  if(create)r.displayPoIds=[];
+  holdForOrderReview(r,action,review.join('。')+'。');
  }
  // 候选单在核实前不能同时建议终止。已匹配其他有效需求的行按原规则核对。
  for(const r of records){
@@ -1234,8 +1184,7 @@ function buildPerOrderPlan({planKind,matchMode,code,fqty,pqty,diff,purchase,fulf
   else for(const missing of missingPoIds)addFulfillmentLine(missing,`${missing}-${itemCode}-删除`);
   if(oaCal?.category==='履约缺OA号')addFulfillmentLine(oaCal.slashOrder||id,`${oaCal.slashOrder||poLabel}-${itemCode}-补充OA号：${oaCal.pOa.join('＋')}`);
   else if(oaCal?.category==='OA号不一致'){
-   const label=oaCal.conflictOrders?.join('＋')||poLabel;
-   addFulfillmentLine(id,`${label}-${itemCode}-校准OA号（金蝶：${(oaCal.conflictOas||oaCal.pOa).join('＋')}；履约：${oaCal.fOa.join('＋')}）`);
+   for(const comparison of oaCal.conflicts)addFulfillmentLine(id,fulfillmentOaCorrection(itemCode,comparison));
   }
   if(newOrder)return;
   if(crossedWith){
@@ -1962,7 +1911,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   const division=sharedDivision(r.fulfillment.filter(f=>f.qty>0));
   if(!division||!department||department===division||r.purchase.some(p=>!p.ids.includes(old)))continue;
   useDemandDivision(r);
-  holdForOrderReview(r,`原单${old}与履约原表事业部不同（金蝶为${department}），核实后建议按${division}新建采购订单数量${r.fqty}件。`,
+  holdForOrderReview(r,`原单${old}无需终止，核实后按${division}新建采购订单数量${r.fqty}件。`,
    `${NEW_PO_HINT}（原单：${old}）。`);
   r.displayPoIds=[];
  }
@@ -2280,7 +2229,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    r.action=r.action.replace(proposal,()=>text);
    if((r.status==='数量差异'||r.planKind==='供应商变更')&&r.fOaIds.length){
     const check=/核实后|建议补下金蝶采购单/.test(text);
-    const reason=check?'待核实单号及余量':text.includes('销售分渠道不同')?'销售分渠道不同':text.includes('已业务终止')?'已业务终止':'已全部入库';
+    const reason=check?'待核实单号及余量':r.planKind==='仅履约'&&r.missingItemIds.length?'无此物料，无需终止':text.includes('销售分渠道不同')?'销售分渠道不同':text.includes('已业务终止')?'已业务终止':'已全部入库';
     r.newOrders.push({supplier:r.supplier,name:r.supplierName,qty:originalQty,text,check,org,reason:[...unique(r.fulfillment.flatMap(x=>x.ids)),reason].join(' ')});
    }
   }
@@ -2441,7 +2390,6 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    poCalSummary:poCalTexts.length?poCalTexts.join('｜'):poCalCategories.join('；'),
    oaIds:unique(recs.flatMap(r=>r.oaIds)),
    oaCalSummary:oaCalTexts.length?oaCalTexts.join('｜'):oaCalCategories.join('；'),
-   oaMismatches:recs.map(r=>r.oaCal).filter(cal=>cal.category==='OA号不一致'),
    rawFulfillmentOrders:unique(allFrs.map(x=>x.rawOrder)),
    searchExtra:unique([g.supplier,g.supplierName,...allPrs.map(x=>x.rawSupplier),...allPrs.map(x=>x.supplier),...allFrs.map(x=>x.rawSupplier),...allFrs.map(x=>x.supplier),...allPrs.flatMap(x=>x.ids),...allFrs.flatMap(x=>x.ids),...recs.flatMap(r=>r.oaIds)]).join(' '),
    newOrders:hasSplitCancelOut?[]:recs.filter(r=>r.fOaIds.length).flatMap(r=>r.newOrders),
@@ -2509,9 +2457,9 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    const rowAction=numberActionItems(unique([...baseActionLines.filter(line=>line!==groupOaLine&&line!==r.extraOaNote),oaLine,extraOaNote,...r.supplierWarnings]).join('\n'));
    const ownFulfillment=r.perOrderFulfillment?.get(poId)||[];
    const rowFulfillmentLines=ownFulfillment.length?[...ownFulfillment,...r.stageWarnings]:stripActionNumbers(r.fulfillmentAction).split('\n');
-   const skipOaCorrection=r.oaCal.category==='OA号不一致'&&!oaLine;
+   const ownCorrection=oaLine&&r.oaCal.category==='OA号不一致'?fulfillmentOaCorrection(r.code,oaComparison(x,r.oaCal.fOa)):'';
    const rowFulfillmentAction=numberActionItems(unique(rowFulfillmentLines.filter(line=>
-    (!skipOaCorrection||!line.includes('-校准OA号'))&&(item?.transferRow===x||line!==item?.transferHint))).join('\n'));
+    (!line.includes('-校准OA号')||line===ownCorrection)&&(item?.transferRow===x||line!==item?.transferHint))).join('\n'));
    orderDetail.push([
     r.status,r.matchMode,r.merchandiser,x.creator,x.createdAt,x.rawOrder,x.receiptStatus,
     orderOas(r,x).join('\n')||x.rawOa,r.fOaIds.join('\n'),
