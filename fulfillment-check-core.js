@@ -668,6 +668,14 @@ function collectInTransitAdditions(records,byOrderCode){
  }
  return additions;
 }
+// 跨单追加属于另一笔履约需求，运营和来源行要跟随各自的数量展示。
+function crossOrderNote(row,r){
+ const owner=value=>formatOwners([value]).replaceAll('\n','、')||'未填写';
+ const demand=r.fulfillment.filter(f=>f.qty>0);
+ const detail=demand.map(f=>`追加需求运营：${owner(f.owner)}，履约表：${f.sheet}第${f.row}行`+
+  (demand.length>1?`${f.qty}件`:'')).join('、');
+ return `跨订单追加${r.fqty}件（原单运营：${owner(row.owner)}，${detail}，履约OA：${r.fOaIds.join('＋')||'未填写'}）`;
+}
 // 调减先处理未入库行，同类按原位置倒序。每一行先计算其自身 OA 的变更，再一次性叠加其他 OA 的增量。
 function planPurchaseRows(rows,delta,additions){
  const changes=new Map();
@@ -694,7 +702,7 @@ function planPurchaseRows(rows,delta,additions){
     const original=row.oaIds.join('＋')||'原行OA待补填';
     const base=sum([qty,ownChange]);
     entry.oaNote=[needs.some(r=>r.crossOrder)?`原有需求${base}件`:`${original}（${base}件）`,...needs.map(r=>
-     r.crossOrder?`追加${r.fqty}件（履约OA：${r.fOaIds.join('＋')||'未填写'}，${r.crossOrder.source}）`:`${r.fOaIds.join('＋')}（${r.fqty}件）`)].join('、');
+     r.crossOrder?crossOrderNote(row,r):`${r.fOaIds.join('＋')}（${r.fqty}件）`)].join('、');
    }
    changes.set(row,entry);
   }
@@ -779,10 +787,8 @@ function preferTransitIncrease(records,plans,additions,claims,purchaseSubject){
    r.inTransitTarget=row;
    r.transitSource=true;
    r.displayPoIds=[poId];
-   const owner=formatOwners(r.fulfillment.filter(f=>f.qty>0).map(f=>f.owner)).replaceAll('\n','、');
    const oa=calibrateOa([row],r.fulfillment.filter(f=>f.qty>0),true),targetSubject=purchaseSubject([poId]);
-   r.crossOrder.reminders=[formatPoOaLine(oa),norm(owner)!==norm(row.owner)?
-    `运营不一致（采购订单号：${poId}，金蝶：${row.owner||'未填写'}，履约表：${owner||'未填写'}）`:''].filter(Boolean);
+   r.crossOrder.reminders=[formatPoOaLine(oa)].filter(Boolean);
    if(subject!=='待核实'&&targetSubject!=='待核实'&&subject!==targetSubject){
     r.crossOrder.reminders.push(`调增前请核实采购主体（原单${original}：${subject}，${poId}：${targetSubject}）`);
    }

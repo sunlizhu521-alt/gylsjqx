@@ -390,7 +390,7 @@ test('原单缺物料时，等量占用的采购行即使 OA 不一致也不能�
  assert.doesNotMatch(pending.at(-2),/CGDD2/);
 });
 
-test('CGDD010839 按已匹配的履约 OA 选中第3行，保留70件，另调增69件并列明OA和运营差异',()=>{
+test('CGDD010839 按已匹配的履约 OA 选中第3行，列明跨订单追加69件的双方运营和来源',()=>{
  const code='1007010114',oa='MDST-WCBH20251017001',id='CGDD010839';
  const old=['CGDD009937','CGDD009958'].map(no=>po(no,0,'甲有限公司','1007010113','已关闭','正常',americas,'运营甲',10,10,oa));
  const order=po(id,70,'甲有限公司',code,'未关闭','正常',americas,'赵恬幸',70,'',oaA+'+'+oaB);
@@ -412,8 +412,9 @@ test('CGDD010839 按已匹配的履约 OA 选中第3行，保留70件，另调�
  assert.match(row.at(-3),/变更单第3行.*1007010114.*70→139/);
  assert.equal(row.at(-3).match(/70→139/g).length,1);
  assert.equal(row.at(-3).match(/OA校准/g).length,1);
- assert.match(row.at(-3),/运营不一致.*赵恬幸.*李佳艳/);
- assert.doesNotMatch(actions(out),/暂缓新建|新建采购订单|余量归属待核实|行终止|整单关闭/);
+ const note=/跨订单追加69件（原单运营：赵恬幸，追加需求运营：李佳艳，履约表：李奇第228行，履约OA：MDST-WCBH20251017001）/;
+ assert.match(row.at(-3),note);
+ assert.doesNotMatch(actions(out),/运营不一致|暂缓新建|新建采购订单|余量归属待核实|行终止|整单关闭/);
  const need=out.detail.find(r=>r[DIFF.履约未交付数量]===69);
  assert.equal(need[DIFF.金蝶订单号],id);
  assert.match(need.at(-2),/李奇第228行.*CGDD009937.*CGDD009958.*CGDD010839/);
@@ -421,10 +422,37 @@ test('CGDD010839 按已匹配的履约 OA 选中第3行，保留70件，另调�
  assert.deepEqual(changed.map(r=>[r[ORDER.单据编号],r[ORDER.需调整差额]]),[[id,69]]);
  for(const result of [changed[0],need]){
   assert.match(result.at(-3),/变更单第3行.*由70调整到139/);
-  assert.match(result.at(-3),/运营不一致.*赵恬幸.*李佳艳/);
+  assert.match(result.at(-3),note);
   assert.match(result.at(-3),/金蝶OA号.*履约表OA号.*MDST-WCBH20251017001/);
  }
  assert.equal(fulfillment.book.Sheets.李奇.G228.v,'CGDD009958+CGDD009937');
+});
+
+test('CGDD016585 原有820件运营相同，跨订单追加12件只列出李奇第220行及双方运营',()=>{
+ const id='CGDD016585',old='CGDD010842',code='1007010075',oa='MDST-WCBH20260514010',extra='MDST-WCBH20250911009';
+ const purchase=[po(id,820,'甲有限公司',code,'未关闭','正常',americas,'赵恬幸',820,0,oa),po(old,5,'甲有限公司','009')];
+ const fulfillment=source([],'f');
+ const sheet=fulfillment.book.Sheets.李奇;
+ X.utils.sheet_add_aoa(sheet,[fu(old,12,'甲',code,divisionOne,americas,'薛文乐',0,extra)],{origin:'A220'});
+ X.utils.sheet_add_aoa(sheet,[fu(id,820,'甲',code,divisionOne,americas,'赵恬幸',0,oa)],{origin:'A403'});
+ const out=build(purchase,[],{fulfillment});
+ assert.doesNotMatch(actions(out),/运营不一致/);
+ for(const rows of [out.summary,out.detail,out.orderDetail]){
+  const notes=rows.filter(r=>r.includes(code)).map(r=>r.at(-3)).join('\n');
+  assert.match(notes,/原有需求820件、跨订单追加12件（原单运营：赵恬幸，追加需求运营：薛文乐，履约表：李奇第220行，履约OA：MDST-WCBH20250911009）/);
+  assert.doesNotMatch(notes,/李奇第403行|跨订单追加820件/);
+  assert.match(notes,/820(?:→|调整到)832/);
+ }
+ assert.equal(sheet.G220.v,old);
+});
+
+test('同一笔跨订单追加来自多名运营时，按来源行列出各自数量，忽略零需求',()=>{
+ const p=[purchaseLine(30),po('CGDD2',5,'甲有限公司','009')];
+ const add=(q,owner)=>fulfillmentLine(q,oaB,'CGDD2').with(2,owner);
+ const out=build(p,[fulfillmentLine(30),add(5,'运营乙'),add(7,'运营丙'),add(0,'运营丁')]);
+ const note=out.orderDetail.find(r=>r[ORDER.物料编码]==='001').at(-3);
+ assert.match(note,/跨订单追加12件（原单运营：运营甲，追加需求运营：运营乙，履约表：徐英第3行5件、追加需求运营：运营丙，履约表：徐英第4行7件/);
+ assert.doesNotMatch(note,/运营不一致|运营丁|徐英第5行/);
 });
 
 test('多笔缺口合并到同组最后一条在途行，保留已入库数量，每笔追加只计一次',()=>{
@@ -434,6 +462,7 @@ test('多笔缺口合并到同组最后一条在途行，保留已入库数量�
  const rows=out.orderDetail.filter(r=>r[ORDER.物料编码]==='001');
  assert.deepEqual(rows.map(r=>r[ORDER.需调整差额]),[null,12]);
  assert.match(rows[1].at(-3),/变更单第2行.*由45调整到57，剩余入库数量为52.*原有需求40件.*追加5件.*追加7件/);
+ assert.match(rows[1].at(-3),/跨订单追加5件（原单运营：运营甲，追加需求运营：运营甲，履约表：徐英第3行.*跨订单追加7件.*履约表：徐英第4行/);
  assert.equal(out.summary.map(r=>r.at(-3)).join().match(/45→57/g).length,1);
  assert.doesNotMatch(actions(out),/新建采购订单|同单仍有在途/);
 });
