@@ -9,7 +9,15 @@
   const isAccuratePaymentDate = value => typeof value === 'string' && /^(?:19\d{2}|[2-9]\d{3})-\d{2}-\d{2}$/.test(value) && new Date(value+'T00:00:00Z').toJSON()?.slice(0,10) === value;
   const norm = v => text(v).normalize('NFKC').replace(/\s+/g, '');
   const entity = v => ({'浙江迈德斯特医疗器械科技有限公司':'迈德斯特','杭州国源养老科技有限公司':'国源'}[norm(v)] || norm(v));
-  const comparisonKey = r => JSON.stringify([r.monthKey || '',norm(r.supplier),entity(r.subject),norm(r.category)]);
+  const currency = r => r.currency==='USD'?'USD':'CNY';
+  const currencyTotals = result => result.usdTotals ? [result.totals,result.usdTotals] : [result.totals];
+  function finishTotals(units,finish) {
+    const totals = units.has('CNY') || !units.has('USD') ? finish(units.get('CNY')) : null;
+    if (!units.has('USD')) return {totals};
+    const usdTotals = {...finish(units.get('USD')),currency:'USD'};
+    return totals ? {totals,usdTotals} : {totals:usdTotals};
+  }
+  const comparisonKey = r => JSON.stringify([r.monthKey || '',norm(r.supplier),entity(r.subject),norm(r.category),currency(r)]);
   const usable = v => v && !['待核对','未提交OA','不支付'].includes(norm(v));
   function oaKey(value) {
     const key = text(value).normalize('NFKC').toUpperCase();
@@ -17,7 +25,7 @@
   }
   const sourceLabel = s => `${s?.file || '来源'} / ${s?.sheet || '工作表'} 第${s?.row || '?'}行${s?.part ? ' 第'+s.part+'期' : ''}`;
   const append = (record, note) => { if (note && !String(record.notes || '').includes(note)) record.notes = [record.notes, note].filter(Boolean).join('\n'); };
-  const formatMoney = cents => cents == null ? '' : (cents / 100).toLocaleString('zh-CN', {minimumFractionDigits:2,maximumFractionDigits:2});
+  const formatMoney = (cents,unit) => cents == null ? '' : (unit==='USD'?'$':'') + (cents / 100).toLocaleString('zh-CN', {minimumFractionDigits:2,maximumFractionDigits:2});
   const monthLabel = record => /^\d{4}-\d{2}$/.test(record.monthKey || '') ? `${record.monthKey.slice(0,4)}年${Number(record.monthKey.slice(5))}月` : '月份待核对';
   const toRow = r => [r.month ?? null,r.supplier,r.subject,r.oa,r.summary,r.amount ?? null,r.status,r.notes,r.category,r.owner,r.excluded];
   const message = w => typeof w === 'string' ? w : w?.message || String(w);
@@ -50,10 +58,10 @@
         let monthKey=sourceMonth(r);
         // Only the review grouping borrows a unique matching month; source records stay unchanged.
         if(!monthKey&&known(r.supplier)&&known(r.subject)&&Number.isSafeInteger(r.cents)&&norm(r.summary)){
-          const months=new Set(related.filter(other=>other.source?.role!==r.source?.role&&norm(other.supplier)===norm(r.supplier)&&entity(other.subject)===entity(r.subject)&&other.cents===r.cents&&norm(other.summary)===norm(r.summary)&&validMonth(sourceMonth(other))).map(sourceMonth));
+          const months=new Set(related.filter(other=>other.source?.role!==r.source?.role&&norm(other.supplier)===norm(r.supplier)&&entity(other.subject)===entity(r.subject)&&other.cents===r.cents&&currency(other)===currency(r)&&norm(other.summary)===norm(r.summary)&&validMonth(sourceMonth(other))).map(sourceMonth));
           if(months.size===1)monthKey=[...months][0];
         }
-        const key=JSON.stringify([norm(r.supplier),entity(r.subject),monthKey,r.cents ?? null]);
+        const key=JSON.stringify([norm(r.supplier),entity(r.subject),monthKey,r.cents ?? null,currency(r)]);
         if(!buckets.has(key))buckets.set(key,{records:[],monthKey,monthInferred:false});
         const bucket=buckets.get(key);bucket.records.push(r);bucket.monthInferred ||= monthKey!==sourceMonth(r);
       }
@@ -104,6 +112,7 @@
     return group.records.every(r=>decisions[r.id]?.excluded===(r.id===record.id?'否':'是')&&text(decisions[r.id]?.reason).split(/\r?\n/).includes(note))?record:null;
   }
   function sameParty(a,b) {
+    if (currency(a)!==currency(b)) return false;
     if (usable(a.supplier) && usable(b.supplier) && norm(a.supplier) !== norm(b.supplier)) return false;
     if (usable(a.subject) && usable(b.subject) && entity(a.subject) !== entity(b.subject)) return false;
     return true;
@@ -120,25 +129,30 @@
   }
   const evidenceOrder = e => [e.monthKey || '9999-99',String(e.source?.row || 0).padStart(8,'0'),String(e.order ?? e.part ?? e.source?.part ?? 0).padStart(8,'0'),e.id].join(':');
   function summarize(records) {
-    const groups=new Map(), months=new Map();
+    const groups=new Map(), months=new Map(), all=new Map();
     function add(map,key,r) {
-      if (!map.has(key)) map.set(key,{monthKey:r.monthKey || '',category:r.category,total:0n,paid:0n,incomplete:false});
+      if (!map.has(key)) map.set(key,{currency:currency(r),monthKey:r.monthKey || '',category:r.category,total:0n,paid:0n,incomplete:false});
       if (r.cents===null || r.cents===undefined) { map.get(key).incomplete=true; return; }
       if (!Number.isSafeInteger(r.cents)) throw Error(sourceLabel(r.source)+'：金额超过可安全统计范围');
       const t=map.get(key);t.total+=BigInt(r.cents);if(r.status==='已支付')t.paid+=BigInt(r.cents);
     }
-    for (const r of records.filter(r=>r.excluded!=='是')) { add(groups,JSON.stringify([r.monthKey || '',r.category]),r);add(months,r.monthKey || '',r); }
+    for (const r of records.filter(r=>r.excluded!=='是')) {
+      const key=JSON.stringify([r.monthKey || '',currency(r)]);
+      add(groups,JSON.stringify([key,r.category]),r);
+      add(months,key,r);
+      add(all,currency(r),r);
+    }
     function finish(t,category=true) {
       const total=safeCents(t.total),paid=safeCents(t.paid),remaining=safeCents(t.total-t.paid);
-      return {monthKey:t.monthKey,...(category?{category:t.category}:{}),totalCents:t.incomplete?null:total,paidCents:t.incomplete?null:paid,remainingCents:t.incomplete?null:remaining};
+      return {...(t.currency==='USD'?{currency:'USD'}:{}),monthKey:t.monthKey,...(category?{category:t.category}:{}),totalCents:t.incomplete?null:total,paidCents:t.incomplete?null:paid,remainingCents:t.incomplete?null:remaining};
     }
     const order=['谈判付款-谈判付款表','正常付款-谈判付款表','正常付款-正常对账表','正常付款-预估付款','暂停付款'];
     const byMonth=(a,b)=>(a.monthKey || '9999-99').localeCompare(b.monthKey || '9999-99');
     const classified=[...groups.values()].map(t=>finish(t)).sort((a,b)=>byMonth(a,b)||(order.includes(a.category)?order.indexOf(a.category):99)-(order.includes(b.category)?order.indexOf(b.category):99)||a.category.localeCompare(b.category,'zh-CN'));
     const monthly=[...months.values()].map(t=>finish(t,false)).sort(byMonth);
-    const all={total:0n,paid:0n,incomplete:false};for(const t of months.values()){all.total+=t.total;all.paid+=t.paid;all.incomplete ||= t.incomplete;}
-    const totals=finish(all,false);delete totals.monthKey;
-    return {classified,monthly,totals};
+    return {classified,monthly,...finishTotals(all,(t={total:0n,paid:0n})=>{
+      const totals=finish(t,false);delete totals.monthKey;return totals;
+    })};
   }
   function pairBudgetRecords(system, manual, confirmed=new Map()) {
     const paired=new Map(),usedManual=new Set();
@@ -153,6 +167,7 @@
     const identifier=value=>norm(value)==='未提交OA'?'':norm(value).toUpperCase();
     const compatible=(a,b)=>known(a.supplier)&&known(a.subject)&&comparisonKey(a)===comparisonKey(b)&&(!identifier(a.oa)||!identifier(b.oa)||identifier(a.oa)===identifier(b.oa))&&(!norm(a.summary)||!norm(b.summary)||norm(a.summary)===norm(b.summary));
     pairUnique((a,b)=>confirmed.get(a.id)?.id===b.id);
+    pairUnique((a,b)=>a.manualForecastId===b.id);
     pairUnique((a,b)=>a.id===b.id);
     pairUnique((a,b)=>a.cents!=null&&a.cents===b.cents&&compatible(a,b));
     // Identical pending-subject entries may share a comparison row without resolving their subject.
@@ -166,17 +181,19 @@
       const record=confirmedDuplicateRecord(group,decisions);
       if(!record)continue;
       const manual=group.records.filter(r=>r.source.role==='manualBudget').map(r=>manualById.get(r.id)).filter(Boolean);
-      if(manual.length!==1||manual[0].monthKey!==monthKey||record.monthKey&&record.monthKey!==monthKey||record.cents!==manual[0].cents)continue;
+      if(manual.length!==1||manual[0].monthKey!==monthKey||record.monthKey&&record.monthKey!==monthKey||record.cents!==manual[0].cents||currency(record)!==currency(manual[0]))continue;
       confirmedCandidates.push({record,manual:manual[0]});
     }
     const confirmed=new Map(confirmedCandidates.filter(pair=>confirmedCandidates.filter(other=>other.record.id===pair.record.id).length===1&&confirmedCandidates.filter(other=>other.manual.id===pair.manual.id).length===1).map(pair=>[pair.record.id,pair.manual]));
-    const system=[],manual=[],warnings=[],totals={system:0n,manual:0n,systemIncomplete:false,manualIncomplete:false};
+    const system=[],manual=[],warnings=[],units=new Map();
     for(const [side,rows] of [['system',records.filter(r=>r.excluded!=='是')],['manual',manualRecords]])for(const r of rows){
       if(r.monthKey!==monthKey&&!(side==='system'&&!r.monthKey&&confirmed.has(r.id))){
         if(side==='manual')warnings.push(sourceLabel(r.source)+'：'+(r.monthKey?'付款月份为'+monthLabel(r):'付款月份未确定')+'，未计入'+monthLabel({monthKey})+'对比');
         continue;
       }
       (side==='system'?system:manual).push(r);
+      if(!units.has(currency(r))) units.set(currency(r),{system:0n,manual:0n});
+      const totals=units.get(currency(r));
       if(r.cents==null)totals[side+'Incomplete']=true;
       else if(!Number.isSafeInteger(r.cents))throw Error(sourceLabel(r.source)+'：金额超过可安全统计范围');
       else totals[side]+=BigInt(r.cents);
@@ -196,10 +213,14 @@
       const comparisonNote=s&&m&&confirmed.get(s.id)?.id===m.id?(s.monthKey?'按已确认合并关系逐笔对比；':'按已确认合并的手工预算月份（'+monthLabel({monthKey})+'）对比；原记录付款月份、付款日期仍待核对；')+'手工基准来源：'+sourceLabel(m.source):shiftedRecord?'预计付款日期为'+shiftedRecord.paymentTime+'，系统预算已移至'+monthLabel(shiftedRecord)+'；本期系统金额为0，手工原金额仍保留在'+monthLabel({monthKey})+'。':excludedRecord?'已按对应付款行的剔除选择完成确认：'+sourceLabel(excludedRecord.source)+'；手工基准保留，系统预算不含该付款行。':'';
       const reviewRecordIds=[...new Set([systemRecordId,manualRecordId,!s&&excludedPairs.get(manualRecordId)].filter(Boolean))];
       const reviewed=status==='一致'||reviewRecordIds.some(id=>['是','否'].includes(decisions[id]?.excluded));
-      return {id:JSON.stringify([systemRecordId,manualRecordId]),systemRecordId,manualRecordId,reviewRecordIds,reviewed,monthKey,supplier:r.supplier,subject:entity(r.subject),category:r.category,summary:r.summary,owner:r.owner,oa:r.oa,notes:r.notes||'',paymentTime:r.paymentTime||'',originalPaymentTime:r.originalPaymentTime??r.paymentTime??'',originalMonthKey:r.originalMonthKey??r.monthKey??'',requiresEstimatedPaymentDate:r.requiresEstimatedPaymentDate??!isAccuratePaymentDate(r.paymentTime),estimatedPaymentDate:r.estimatedPaymentDate||'',comparisonNote,cents:r.cents??null,amount:r.amount??null,systemCents,manualCents,differenceCents,status,systemSources:s?[{...s.source}]:[],manualSources:m?[{...m.source}]:[]};
+      return {id:JSON.stringify([systemRecordId,manualRecordId]),systemRecordId,manualRecordId,reviewRecordIds,reviewed,monthKey,currency:currency(r),supplier:r.supplier,subject:entity(r.subject),category:r.category,summary:r.summary,owner:r.owner,oa:r.oa,notes:r.notes||'',paymentTime:r.paymentTime||'',originalPaymentTime:r.originalPaymentTime??r.paymentTime??'',originalMonthKey:r.originalMonthKey??r.monthKey??'',requiresEstimatedPaymentDate:r.requiresEstimatedPaymentDate??!isAccuratePaymentDate(r.paymentTime),estimatedPaymentDate:r.estimatedPaymentDate||'',comparisonNote,cents:r.cents??null,amount:r.amount??null,systemCents,manualCents,differenceCents,status,systemSources:s?[{...s.source}]:[],manualSources:m?[{...m.source}]:[]};
     });
     rows.sort((a,b)=>(a.status==='一致')-(b.status==='一致')||a.supplier.localeCompare(b.supplier,'zh-CN')||a.subject.localeCompare(b.subject,'zh-CN')||a.category.localeCompare(b.category,'zh-CN'));
-    return {monthKey,rows,pendingCount:rows.filter(r=>!r.reviewed).length,totals:{systemCents:totals.systemIncomplete?null:safeCents(totals.system),manualCents:totals.manualIncomplete?null:safeCents(totals.manual),differenceCents:totals.systemIncomplete||totals.manualIncomplete?null:safeCents(totals.system-totals.manual)},warnings};
+    const finish = ({system,manual,systemIncomplete,manualIncomplete}={system:0n,manual:0n}) => ({
+      systemCents:systemIncomplete?null:safeCents(system),manualCents:manualIncomplete?null:safeCents(manual),
+      differenceCents:systemIncomplete||manualIncomplete?null:safeCents(system-manual)
+    });
+    return {monthKey,rows,pendingCount:rows.filter(r=>!r.reviewed).length,...finishTotals(units,finish),warnings};
   }
   function build(inputs, options={}) {
     const decisions=options.decisions || {}, matches=options.matches || {};
@@ -217,7 +238,7 @@
       const identifier=value=>norm(value)==='未提交OA'?'':norm(value).toUpperCase();
       const manual=parsed.manualBudget.records.filter(r=>['正常付款-正常对账表','正常付款-谈判付款表','谈判付款-谈判付款表'].includes(norm(r.originalCategory))&&complete(r));
       const ledger=parsed.ledger.records.filter(r=>r.excluded!=='是'&&decisions[r.id]?.excluded!=='是'&&complete(r));
-      const candidates=new Map(manual.map(r=>[r.id,ledger.filter(l=>norm(r.supplier)===norm(l.supplier)&&entity(r.subject)===entity(l.subject)&&r.monthKey===l.monthKey&&r.cents===l.cents&&norm(r.summary)===norm(l.summary)&&norm(r.originalCategory)===norm(l.category)&&(!identifier(r.oa)||!identifier(l.oa)||identifier(r.oa)===identifier(l.oa)))]));
+      const candidates=new Map(manual.map(r=>[r.id,ledger.filter(l=>norm(r.supplier)===norm(l.supplier)&&entity(r.subject)===entity(l.subject)&&r.monthKey===l.monthKey&&r.cents===l.cents&&currency(r)===currency(l)&&norm(r.summary)===norm(l.summary)&&norm(r.originalCategory)===norm(l.category)&&(!identifier(r.oa)||!identifier(l.oa)||identifier(r.oa)===identifier(l.oa)))]));
       for(const r of manual){
         if(!r.isForecast||!r.forecastFromNotes||r.excluded==='是')continue;
         const selected=decisions[r.id],list=candidates.get(r.id);
@@ -225,6 +246,28 @@
         // Ordinary manual rows and existing choices also occupy their matching ledger row.
         if([...candidates.values()].filter(rows=>rows.some(l=>l.id===list[0].id)).length!==1)continue;
         r.category=r.originalCategory;r.isForecast=false;
+      }
+      // A month-only forecast copied into the manual budget is one payment, not a second system expense.
+      const forecasts=new Map();
+      for(const r of [...parsed.budget.records,...parsed.manualBudget.records]){
+        if(r.category!=='正常付款-预估付款'||!complete(r)||r.excluded==='是')continue;
+        const key=JSON.stringify([comparisonKey(r),r.cents,norm(r.summary)]);
+        if(!forecasts.has(key))forecasts.set(key,[]);
+        forecasts.get(key).push(r);
+      }
+      for(const entries of forecasts.values()){
+        if(entries.length!==2)continue;
+        const [b,m]=entries;
+        if(b.source.role!=='budget'||m.source.role!=='manualBudget'||!m.isForecast||isAccuratePaymentDate(b.paymentTime))continue;
+        if(identifier(b.oa)!==identifier(m.oa)||matches[m.id]||decisions[m.id]?.excluded||text(decisions[m.id]?.reason)||text(decisions[m.id]?.estimatedPaymentDate))continue;
+        b.manualForecastId=m.id;
+        m.isForecast=false;
+        append(b,'同笔手工预估仅作对比：'+sourceLabel(m.source));
+        if(m.notes)append(b,'手工备注：'+m.notes);
+        if(isAccuratePaymentDate(m.paymentTime)&&!text(decisions[b.id]?.estimatedPaymentDate)){
+          b.paymentTime=m.paymentTime;
+          append(b,'付款日期取自同笔手工预估：'+m.paymentTime);
+        }
       }
     }
     let records=[...['negotiated','ledger','budget'].flatMap(role=>parsed[role].records),...(parsed.manualBudget?.records || []).filter(r=>r.isForecast||['是','否'].includes(decisions[r.id]?.excluded))].map((r,index)=>({...r,source:{...r.source},originalPaymentTime:r.paymentTime || '',originalMonth:r.month,originalMonthKey:r.monthKey || '',requiresEstimatedPaymentDate:!isAccuratePaymentDate(r.paymentTime),estimatedPaymentDate:typeof decisions[r.id]?.estimatedPaymentDate==='string'?decisions[r.id].estimatedPaymentDate.trim():'',notes:r.notes || '',status:r.source.role==='manualBudget'&&!r.isForecast?'待核对':r.status || '待核对',excluded:r.excluded==='是'?'是':'否',index,related:false}));
@@ -235,7 +278,7 @@
       for(const r of records){
         if(r.source.role==='manualBudget'&&!r.isForecast)continue; // Preserve an explicit manual inclusion/exclusion for review.
         const oa=oaKey(r.oa);if(!oa||r.cents==null||!usable(r.supplier)||!usable(r.subject)||!r.monthKey)continue;
-        const key=JSON.stringify([oa,norm(r.supplier),entity(r.subject),r.monthKey,r.cents]);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);
+        const key=JSON.stringify([oa,norm(r.supplier),entity(r.subject),r.monthKey,r.cents,currency(r)]);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);
       }
       const remove=new Set();
       for(const group of groups.values()){
@@ -289,7 +332,7 @@
         r.month=!r.monthDate1904&&serial<61?serial-1:serial;
         append(r,'人工填写预计付款日期：'+r.paymentTime+'；预估付款月份同步为'+monthLabel(r)+'；原付款时间：'+(r.originalPaymentTime||'空白')+'；原付款月份：'+monthLabel({monthKey:r.originalMonthKey}));
       }
-      if(r.excluded!=='是'&&!isAccuratePaymentDate(r.paymentTime))issues.push({id:'payment-date:'+r.id,type:'paymentDate',message:sourceLabel(r.source)+'：缺少准确付款日期，请在核对处理中填写明确的预计付款日期后下载。',recordIds:[r.id],blocking:true,resolved:false});
+      if(r.excluded!=='是'&&!isAccuratePaymentDate(r.paymentTime))issues.push({id:'payment-date:'+r.id,type:'paymentDate',message:sourceLabel(r.source)+'：缺少准确付款日期，请在下载完整整理结果前补填预计付款日期。',recordIds:[r.id],blocking:true,resolved:false});
       if(!r.monthKey)warnings.push(sourceLabel(r.source)+'：付款年月未确定，计入“月份待核对”');
       if(r.cents==null){
         const resolved=r.excluded==='是'&&!!text(decisions[r.id]?.reason);
@@ -308,7 +351,11 @@
         }
         continue;
       }
-      errors.push((error.source?sourceLabel(error.source)+(error.cell?' / '+error.cell:'')+'：':'')+message(error));
+      const detail=(error.source?sourceLabel(error.source)+(error.cell?' / '+error.cell:'')+'：':'')+message(error);
+      if(amountError&&error.source?.role==='manualBudget'&&parsed.manualBudget.records.some(r=>r.id===error.recordId)){
+        issues.push({id:'amount:'+error.recordId,type:'amount',message:detail,recordIds:[error.recordId],blocking:true,resolved:false});
+        warnings.push(detail);
+      }else errors.push(detail);
     }
     const evidenceSources=[parsed.negotiated,parsed.ledger];
     let evidence=[...new Map(evidenceSources.flatMap(p=>p.evidence || []).filter(e=>e.id&&Number.isSafeInteger(e.cents)).map(e=>[e.id,e])).values()];
@@ -375,7 +422,7 @@
         issues.push({id:'proof-conflict:'+r.id,type:'evidence',message:'同月台账状态与分期付款依据冲突，请核对。',recordIds:[r.id]});
       }else if(conflicted.has(r.id)){
         r.status='待核对';append(r,'付款状态待核对：同一付款依据对应多笔记录，或分期对应关系存在冲突，未重复分配已付款。');
-        issues.push({id:'evidence:'+r.id,type:'evidence',message:'付款依据需要确认：'+sourceLabel(r.source),recordIds:[r.id],candidates:(candidates.get(r.id)||[]).map(e=>({id:e.id,label:`${sourceLabel(e.source)}｜${monthLabel(e)}｜${e.summary || ''}｜${formatMoney(e.cents)}｜${e.status}`}))});
+        issues.push({id:'evidence:'+r.id,type:'evidence',message:'付款依据需要确认：'+sourceLabel(r.source),recordIds:[r.id],candidates:(candidates.get(r.id)||[]).map(e=>({id:e.id,label:`${sourceLabel(e.source)}｜${monthLabel(e)}｜${e.summary || ''}｜${formatMoney(e.cents,e.currency)}｜${e.status}`}))});
       }else if(e){
         if(r.status==='已支付'&&e.status==='未支付'){
           r.status='待核对';append(r,'付款状态待核对：原记录为已支付，对应来源金额仍标未支付（'+sourceLabel(e.source)+'）。');
@@ -399,11 +446,15 @@
       try{
         comparison=compareBudget(records,parsed.manualBudget.records,budgetStartMonth,issues,decisions,reviewRecords);warnings.push(...comparison.warnings);
         for(const row of comparison.rows.filter(r=>r.status!=='一致'))issues.push({id:'comparison:'+row.id,type:'comparison',comparisonId:row.id,message:row.supplier+'：'+row.status+'，请确认保留或剔除；已确认的本行无需重复核对。',recordIds:row.reviewRecordIds,blocking:true,resolved:row.reviewed});
-        if(comparison.rows.some(r=>r.systemCents==null||r.manualCents==null))errors.push('下月对比含金额不可用的记录，请补正来源；手工对比基准不能按空金额或部分小计通过核对。');
+        if(comparison.rows.some(r=>r.systemCents==null||r.manualCents==null)){
+          const message='下月对比含金额不可用的记录，请补正来源。手工对比基准不能按空金额或部分小计通过核对。';
+          issues.push({id:'comparison-amount',type:'amount',message,recordIds:[],blocking:true,resolved:false});
+          warnings.push(message);
+        }
       }catch(e){errors.push(e.message);}
     }
     issues.push(...errors.map((message,i)=>({id:'error:'+i,type:'error',message,recordIds:[],blocking:true,resolved:false})));
     return {records,manualRecords:parsed.manualBudget?.records || [],deleted,issues,warnings:[...new Set([...warnings,...errors])],summary,budgetStartMonth,comparison,pendingComparisonCount:comparison?.pendingCount || 0,sources:Object.fromEntries(Object.entries(parsed).map(([role,p])=>[role,{filename:inputs[role].filename,sheets:p.sheets}])),canExport:errors.length===0&&!issues.some(i=>i.blocking&&!i.resolved)};
   }
-  return {HEADERS,build,summarize,toRow,monthLabel,formatMoney,oaKey,isAccuratePaymentDate,resolveBudgetStartMonth,comparisonKey,duplicateReviewGroups,applyDuplicateReviewDecision,confirmedDuplicateRecord};
+  return {HEADERS,build,summarize,toRow,monthLabel,formatMoney,currencyTotals,oaKey,isAccuratePaymentDate,resolveBudgetStartMonth,comparisonKey,duplicateReviewGroups,applyDuplicateReviewDecision,confirmedDuplicateRecord};
 });

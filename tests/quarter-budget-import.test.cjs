@@ -69,6 +69,37 @@ test('invalid, unsafe, error and uncached formula amounts are errors, never zero
   }
   assert.equal(one(['11月', '甲', '', '', '', { f: '1+1', v: 2, t: 'n' }]).records[0].cents, 200);
 });
+test('美元金额识别文本、数值格式及显示值，地区标签和人民币格式不当美元', () => {
+  for (const [value,cents] of [['$107,748.07',10774807],['USD 0',0],['-US$ 1.005',-101],['(＄10.05)',-1005],['13.25美元',1325],
+    [{v:100,t:'n',z:'[$$-409]#,##0.00'},10000],[{v:7,t:'n',z:'\\$#,##0.00'},700],[{v:9,t:'n',z:'"$"0.00',f:'3*3'},900],
+    [{v:1.23,t:'n',w:'$1.23'},123]]) {
+    const parsed=one(['2027年1月','甲','','','',value,'已支付'],'ledger');
+    assert.equal(parsed.records[0].currency,'USD',JSON.stringify(value));assert.equal(parsed.records[0].cents,cents);
+    assert.equal(parsed.evidence[0].currency,'USD');assert.equal(parsed.evidence[0].cents,cents);
+  }
+  for (const z of ['[$-409]0.00','[$¥-804]0.00','[$￥-804]0.00','0.00']) {
+    assert.notEqual(one(['2027年1月','甲','','','',{v:1,t:'n',z}]).records[0].currency,'USD');
+  }
+  for (const value of ['$1,23.00','$$1','￥$20','$','12USD元']) assert.equal(one(['1月','甲','','','',value]).records[0].cents,null);
+});
+test('金额币种冲突不能通过已付金额结清，未标币种的已付金额沿用申请币种',()=>{
+  const h=['供应商','申请付款金额','已付款金额','是否结清'];
+  const a=Import.parse(source({正常付款:sheet([h,['甲','$100','￥100','是'],['乙',100,'$100','是'],['丙','$100',100,'是']])}),'ledger');
+  assert.deepEqual(a.records.map(r=>r.status),['待核对','待核对','已支付']);
+  assert.deepEqual(a.evidence.map(e=>[e.supplier,e.currency]),[['丙','USD']]);
+  assert.equal(a.warnings.filter(w=>w.code==='CURRENCY_CONFLICT').length,2);
+});
+test('谈判分期的币种取自明细、申请金额或排期，冲突的标红排期不作为已付凭据',()=>{
+  const s=sheet([[...negotiationHeaders,'申请付款金额'],
+    ['甲','供应甲','主体甲','OA1','','11月2日-$1,000.25\n11月25日-1万美元',red(1000.25),10000],
+    ['甲','供应乙','主体甲','OA2','','11月2日-20',{...red(20),z:'"$"0.00'}],
+    ['甲','供应丙','主体甲','OA3','','11月2日-30',red(30),null,null,'USD 30'],
+    ['甲','供应丁','主体甲','OA4','','11月2日-USD 40',{...red(40),z:'"￥"0.00'}]]);
+  const a=Import.parse(source({谈判:s}),'negotiated');
+  assert.deepEqual(a.records.map(r=>r.cents),[100025,1000000,2000,3000,4000]);
+  assert.ok(a.records.every(r=>r.currency==='USD'));assert.ok(a.evidence.every(e=>e.currency==='USD'));
+  assert.equal(a.evidence.length,4);assert.equal(a.records[4].status,'待核对');assert.ok(a.warnings.some(w=>w.code==='CURRENCY_CONFLICT'));
+});
 test('empty rows and trailing notes are excluded; personal budget sheets retain names', () => {
   const h = ['预估付款月份', '供应商名称', '付款主体', '摘要', '申请付款金额', '账期', '备注', '备注'];
   const input = source({ 张甲: sheet([h, [46327, '供应甲', '主体甲', '货款', 0, '票到30天', '原备注', '补充备注'], [], [undefined, undefined, undefined, undefined, undefined, undefined, '残留文字']]), 李乙: sheet([h]), '张甲-原始表': sheet([h, [46327, '供应甲', '主体甲', '货款', 0]]) });
@@ -333,6 +364,18 @@ test('manual budget retains comparison rows, identifies only explicit forecasts 
   assert.deepEqual(a.records.map(r=>r.category),['正常付款-预估付款','正常付款-预估付款','谈判付款-谈判付款表','非预估付款']);
   assert.match(a.records[0].notes,/原分类：正常付款-正常对账表/);assert.match(a.records[0].notes,/此款为预估/);assert.equal(a.evidence.length,0);
   assert.equal(JSON.stringify(input),before);assert.equal(Import.inferManualMonth(input),'2026-12');
+});
+test('手工表付款时间空白时按预估付款月份归月，不能把月初当成付款日期', () => {
+  const make = dates => source({Sheet1:sheet([['预估付款月份',...manualHeaders],
+    ...dates.map(d => [46388,'正常付款-谈判付款表','甲','供应甲','主体','OA001','货款',100,d])])});
+  const input = make([undefined,'','  ']);
+  assert.equal(Import.inferManualMonth(input),'2027-01');
+  for (const r of Import.parse(input,'manualBudget').records) {
+    assert.equal(r.monthKey,'2027-01');assert.equal(r.month,46388);assert.equal(r.paymentTime,'');
+  }
+  const mixed=make(['2026-12-31','', {t:'e',v:42}, {t:'z',f:'B2'},'无效日期']);
+  assert.equal(Import.inferManualMonth(mixed),'');
+  assert.deepEqual(Import.parse(mixed,'manualBudget').records.map(r=>r.monthKey),['2026-12','2027-01','','','']);
 });
 test('manual month inference handles numeric dates and requires one valid month and one eligible source', () => {
   const make=(dates,extra={})=>source({Sheet1:sheet([manualHeaders,...dates.map(d=>['正常付款-正常对账表','','甲','','','',1,d])])},extra);

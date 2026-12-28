@@ -51,10 +51,23 @@
     if (/^(否|未支付|未付款|未付|不支付)$/.test(v)) return '未支付';
     return '待核对';
   }
+  function currency(cell) {
+    if (!nonempty(cell?.v) || unavailable(cell)) return '';
+    // [$-409] specifies a locale. Only the first $ in [$$-409] is the tag delimiter.
+    const format = text(cell.z).replace(/\[\$([^\]]*)\]/g, (_, tag) => tag.split('-')[0]);
+    for (const marker of [typeof cell.v === 'string' ? cell.v : cell.w, format]) {
+      if (/[$＄]|USD|美元/i.test(text(marker))) return 'USD';
+      if (/[¥￥]|CNY|RMB|人民币/i.test(text(marker))) return 'CNY';
+    }
+    return '';
+  }
   function decimal(value) {
     if (typeof value !== 'number' && typeof value !== 'string') return null;
     if (typeof value === 'number' && !Number.isFinite(value)) return null;
-    let str = String(value).trim().replace(/^[￥¥]\s*/, '').replace(/\s*元$/, '');
+    let str = String(value).trim();
+    if (/[$＄]|USD|美元/i.test(str)) {
+      str = str.replace(/^\((.*)\)$/, '-$1').replace(/^([+-]?)\s*(?:US\$|[$＄]|USD|美元)\s*|\s*(?:美元|USD|\$)$/i, '$1');
+    } else str = str.replace(/^[￥¥]\s*/, '').replace(/\s*元$/, '');
     if (str.includes(',') && !/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(str)) return null;
     str = str.replace(/,/g, '');
     const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(str);
@@ -116,14 +129,13 @@
     return /^(?:FF)?(?:FF0000|CC0000|C00000|9C0006)$/i.test(color.rgb || '');
   }
   function installments(value) {
-    const parts = [], re = /(?:(\d{4})年)?(\d{1,2})月(?:\d{1,2}日)?\s*[－—–:：-]\s*([￥¥]?\s*\d[\d,]*(?:\.\d+)?)(万)?(?:元)?/g;
+    const parts = [], re = /(?:(\d{4})年)?(\d{1,2})月(?:\d{1,2}日)?\s*[－—–:：-]\s*((?:US\$|USD|美元|[￥¥$＄])?)\s*(\d[\d,]*(?:\.\d+)?)(万)?\s*(美元|USD|\$|元)?/gi;
     let match;
     while ((match = re.exec(text(value)))) {
       const month = Number(match[2]);
       if (month < 1 || month > 12) continue;
-      const value = match[3].replace(/[￥¥,\s]/g, '');
-      const amount = Number(value) * (match[4] ? 10000 : 1);
-      parts.push({ month: match[1] ? `${match[1]}年${month}月` : `${month}月`, monthNumber: month, amount, fragment: match[0] });
+      const amount = Number(match[4].replace(/,/g, '')) * (match[5] ? 10000 : 1);
+      parts.push({ month: match[1] ? `${match[1]}年${month}月` : `${month}月`, monthNumber: month, amount, currency: currency({v:match[0]}), fragment: match[0] });
     }
     return parts;
   }
@@ -151,6 +163,12 @@
     return { rows, orderedRows, fields: {}, headerRow: null };
   }
 
+  function manualMonthField(fields, dateCell) {
+    if (fields.paymentDate == null) return 'month';
+    // A blank payment date can still have a budget month. Never mask a date error.
+    return fields.month != null && !unavailable(dateCell) && !norm(raw(dateCell)) ? 'month' : 'paymentDate';
+  }
+
   function inferManualMonth(source) {
     if (!source?.book?.Sheets) return '';
     const book = source.book, date1904 = !!book.Workbook?.WBProps?.date1904;
@@ -161,7 +179,9 @@
     for (const row of selected.orderedRows.filter(row => row > selected.headerRow)) {
       const supplier = raw(book.Sheets[selected.name][address(row, selected.fields.supplier)]);
       if (!nonempty(supplier) || /^(合计|总计|小计|备注|说明)[:：]?$/.test(norm(supplier))) continue;
-      const cell = book.Sheets[selected.name][address(row, selected.fields.paymentDate ?? selected.fields.month)], d = unavailable(cell) ? null : dated(raw(cell), date1904);
+      const sheet = book.Sheets[selected.name], fields = selected.fields;
+      const field = manualMonthField(fields, fields.paymentDate == null ? null : sheet[address(row, fields.paymentDate)]);
+      const cell = sheet[address(row, fields[field])], d = unavailable(cell) ? null : dated(raw(cell), date1904);
       if (d) months.add(`${d.year}-${String(d.month).padStart(2, '0')}`);
     }
     return months.size === 1 ? [...months][0] : '';
@@ -193,14 +213,14 @@
       const d = decimal(amount);
       if (!d) issue('errors', 'INVALID_AMOUNT', '金额无效或超出安全整数分范围，保留原值', sheet, row, coordinate);
       else if (d.precision) issue('warnings', 'AMOUNT_PRECISION', '原金额超过两位小数，原值保留，统计按分四舍五入', sheet, row, coordinate);
-      return { amount, cents: d ? d.cents : null, invalidAmount: !d };
+      return { amount, cents: d ? d.cents : null, invalidAmount: !d, currency: currency(cell) };
     }
     function addEvidence(record, sheet, row, cell, cents, state, monthKey, part, kind) {
       if (cents == null || !['已支付', '未支付'].includes(state)) return null;
       const id = `${sourceId(source)}:${encodeURIComponent(sheet)}:${cell}`;
       if (!evidenceIds.has(id)) {
         evidenceIds.add(id);
-        result.evidence.push({ id, oa: record.oa, supplier: record.supplier, subject: record.subject, summary: record.summary,
+        result.evidence.push({ id, oa: record.oa, supplier: record.supplier, subject: record.subject, summary: record.summary, currency: record.currency,
           cents, monthKey: monthKey || '', status: state, source: { ...location(sheet, row, part), cell }, part: part || 1, kind, strength: 'explicit' });
       }
       return id;
@@ -278,7 +298,9 @@
       }
       function base(row, part) {
         const originalNotes = noteColumns.filter(([col]) => nonempty(raw(sheet[address(row, col)]))).map(([col, entry]) => `${norm(raw(entry.cell)) === '备注' ? '' : text(raw(entry.cell)) + '：'}${text(raw(sheet[address(row, col)]))}`);
-        let monthField = fields.paymentDate != null && (role === 'negotiated' || role === 'manualBudget') ? 'paymentDate' : 'month';
+        let monthField = fields.paymentDate != null && role === 'negotiated' ? 'paymentDate' : 'month';
+        if (role === 'manualBudget') monthField = manualMonthField(fields, getCell(row, 'paymentDate'));
+        const monthOnly = role === 'manualBudget' && fields.paymentDate != null && monthField === 'month';
         if (role === 'ledger' && (isRawLedger || fields.due != null)) {
           const due = getCell(row, 'due');
           const blankDue = !due || !due.f && due.t !== 'e' && !norm(raw(due));
@@ -297,7 +319,8 @@
         }
         const person = people.find(person => sheetName === person || sheetName.endsWith('-' + person));
         const rec = { id: `${role}:${sourceId(source)}:${encodeURIComponent(sheetName)}:${row}:${part || 1}`, source: location(sheetName, row, part),
-          month: monthValue, monthKey: unavailable(monthCell) ? '' : keyFor(monthValue, options, date1904), monthDate1904: date1904, paymentTime: unavailable(monthCell) ? text(monthValue) : paymentTime(monthValue, date1904), supplier: text(get(row, 'supplier')),
+          month: monthValue, monthKey: unavailable(monthCell) ? '' : keyFor(monthValue, options, date1904), monthDate1904: date1904,
+          paymentTime: monthOnly ? '' : unavailable(monthCell) ? text(monthValue) : paymentTime(monthValue, date1904), supplier: text(get(row, 'supplier')),
           subject: text(get(row, 'subject')), oa: text(get(row, 'oa')), summary: text(get(row, 'summary')),
           amount: null, cents: null, status: unavailable(getCell(row, 'status')) ? '待核对' : status(get(row, 'status')), notes: originalNotes.join('\n'),
           category, originalCategory, forecastFromNotes: role === 'manualBudget' && forecastNote && !explicitForecast,
@@ -335,7 +358,12 @@
             const bareNotes = noteColumns.map(([col]) => text(raw(sheet[address(row, col)])).trim());
             if (bareNotes.some(n => /^(已付|已付款|已支付)[。！!]?$/u.test(n) || /^(本笔|本期)(款项)?已(支付|付款|付清)[。！!]?$/u.test(n) || /^(?:\d{4}[年/.-]\d{1,2}[月/.-]\d{1,2}[日号]?\s*[，,、和及]?\s*)+已(?:支付|付款|付)[。！!]?$/u.test(n))) rec.status = '已支付';
             const paid = decimal(get(row, 'paid'));
-            if (rec.cents > 0 && paid && paid.cents === rec.cents && norm(get(row, 'settled')) === '是') rec.status = '已支付';
+            if (rec.cents > 0 && paid && paid.cents === rec.cents && norm(get(row, 'settled')) === '是') {
+              const unit = currency(getCell(row, 'paid'));
+              if (unit && unit !== (rec.currency || 'CNY')) {
+                issue('warnings', 'CURRENCY_CONFLICT', '已付金额与申请金额币种不同，不能按同额结清', sheetName, row, address(row, fields.paid));
+              } else rec.status = '已支付';
+            }
           }
           if (text(get(row, 'status')).includes('部分')) {
             rec.notes += `${rec.notes ? '\n' : ''}原付款状态：${get(row, 'status')}；已付组成及剩余金额待核对。`;
@@ -347,6 +375,7 @@
           continue;
         }
         const recBase = base(row), merge = mergeByRow.get(row);
+        recBase.currency = currency(getCell(row, 'amount'));
         const originalDetail = merge ? raw(sheet[address(merge.start, fields.detail)]) : get(row, 'detail');
         let parts = merge ? merge.parts : installments(originalDetail), ambiguousMerge = false;
         if (merge) {
@@ -391,6 +420,12 @@
             const sameAmount = schedule.filter(s => !s.used && s.cents === rec.cents);
             if (sameAmount.length === 1) matched = sameAmount[0];
           }
+          rec.currency = part.currency || recBase.currency || matched?.currency || '';
+          const conflict = [recBase.currency, matched?.currency].some(unit => unit && unit !== rec.currency);
+          if (conflict) {
+            rec.notes += '\n谈判明细、申请金额或排期的币种不一致，付款状态待核对。';
+            issue('warnings', 'CURRENCY_CONFLICT', '谈判明细、申请金额或排期的币种不一致，未沿用排期付款状态', sheetName, row, matched?.coordinate);
+          }
           rec.monthKey = keyFor(rec.month, {}, date1904);
           rec.notes += `${rec.notes ? '\n' : ''}谈判明细：${originalDetail}`;
           const knownYears = yearsByPaymentMonth.get(part.monthNumber);
@@ -409,7 +444,7 @@
             }
             if (matched.month !== part.monthNumber) issue('warnings', 'SCHEDULE_MONTH_CONFLICT', '付款月份与申请排期表头月份不同，年份不从冲突表头推定', sheetName, row, matched.coordinate);
             if (matched.month === part.monthNumber && matched.monthKey && rec.monthKey && matched.monthKey !== rec.monthKey) issue('warnings', 'SCHEDULE_YEAR_CONFLICT', '谈判明细年份与排期表头年份不一致，保留谈判年份且不向其他分期传递冲突年份', sheetName, row, matched.coordinate);
-            if (matched.cents != null) rec.status = isRed(matched.cell) ? '已支付' : '未支付';
+            if (!conflict && matched.cents != null) rec.status = isRed(matched.cell) ? '已支付' : '未支付';
             const ev = addEvidence(rec, sheetName, row, matched.coordinate, matched.cents, rec.status, rec.monthKey, ordinal, 'schedule');
             if (ev) rec.evidenceIds.push(ev);
           } else {
@@ -431,7 +466,7 @@
           result.records.push(rec);
         }
         for (const item of schedule.filter(s => !s.used)) {
-          addEvidence(recBase, sheetName, row, item.coordinate, item.cents, isRed(item.cell) ? '已支付' : '未支付', item.monthKey, schedule.indexOf(item) + 1, 'schedule');
+          addEvidence({...recBase, currency: item.currency || recBase.currency}, sheetName, row, item.coordinate, item.cents, isRed(item.cell) ? '已支付' : '未支付', item.monthKey, schedule.indexOf(item) + 1, 'schedule');
           issue('warnings', 'UNASSIGNED_SCHEDULE', '排期金额未唯一对应到谈判分期，证据独立保留', sheetName, row, item.coordinate);
         }
       }

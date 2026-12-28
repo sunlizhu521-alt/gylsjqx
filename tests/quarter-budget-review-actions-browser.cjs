@@ -20,6 +20,11 @@ async function sources(page,ledgerRows,budgetRows=[]){await upload(page,'negotia
 const ready=page=>page.locator('#download:not([disabled])').waitFor();
 const supplierRow=(page,name)=>page.locator('#preview tbody tr').filter({has:page.locator('td:nth-child(4)').filter({hasText:new RegExp('^'+name+'$')})});
 const recordRow=(page,id)=>page.locator('#preview tr[data-record-id="'+id+'"]');
+async function reloadReviewedPage(page){
+ await page.reload();await page.waitForFunction(()=>window.QuarterBudgetToolReady);
+ if(await page.locator('#reuse-dialog').isVisible())await page.locator('#reuse-accept').click();
+ await ready(page);await actions(page);
+}
 async function actions(page){
  assert.equal(await page.locator('#preview [data-action=merge-group]').count(),0,'不显示是否重复判断');assert.equal(await page.locator('#preview select[aria-label$="：是否合并"]').count(),0);
  for(const record of await page.locator('#preview tbody tr').all()){
@@ -56,7 +61,7 @@ async function assertBudget(page,total,count){const exported=await download(page
   const normal=await assertBudget(page,400,2);assert.equal(normal.records.length,5,'删除保留完整核对痕迹');assert.equal(normal.records[0][8],'备注与处理依据');assert.equal(normal.records[0][12],'备注');assert.equal(normal.records.find(row=>row[1]==='一致删除')[11],'是');assert.equal(normal.records.find(row=>row[1]==='手工独有删除')[11],'是');assert.equal(normal.records.find(row=>row[1]==='缺日期保留')[12],'手动明确次月付款');
   await page.locator('#download-monthly').click();await page.locator('#month-download-all').click();const monthly=await download(page,'#month-download-confirm');for(const name of monthly.SheetNames){const records=X.utils.sheet_to_json(monthly.Sheets[name],{header:1,defval:''});assert.equal(records[0][15],'备注与处理依据');assert.equal(records[0][17],'备注');}assert.equal(X.utils.sheet_to_json(monthly.Sheets['2027年1月'],{header:1,defval:''}).find(row=>row[3]==='缺日期保留')[17],'手动明确次月付款');
   await page.waitForFunction(async id=>{const choice=(await QuarterBudgetCache.load()).settings.decisions[id];return choice?.estimatedPaymentDate==='2027-01-15'&&choice.reason==='手动明确次月付款'&&choice.excluded==='否';},missingId);
-  await page.reload();await page.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(page);await actions(page);assert.equal(await recordRow(page,missingId).locator('[data-action=estimated-payment-date]').inputValue(),'2027-01-15');assert.equal(await recordRow(page,missingId).locator('[data-action=reason]').inputValue(),'手动明确次月付款');
+  await reloadReviewedPage(page);assert.equal(await recordRow(page,missingId).locator('[data-action=estimated-payment-date]').inputValue(),'2027-01-15');assert.equal(await recordRow(page,missingId).locator('[data-action=reason]').inputValue(),'手动明确次月付款');
   await recordRow(page,missingId).locator('[data-action=decision]').selectOption('是');await ready(page);await recordRow(page,missingId).locator('[data-action=decision]').selectOption('否');await ready(page);assert.equal(await recordRow(page,missingId).locator('[data-action=estimated-payment-date]').inputValue(),'2027-01-15','删除后再保留继续使用原人工日期');await assertBudget(page,400,2);await ctx.close();
 
   const oldContext=await context(browser),old=await opened(oldContext,errors),supplier='旧三来源同款';
@@ -70,14 +75,14 @@ async function assertBudget(page,total,count){const exported=await download(page
    const decisions=QuarterBudgetCore.applyDuplicateReviewDecision(result,{},group.id,'keep:'+ids.ledger);decisions[ids.ledger]={...decisions[ids.ledger],estimatedPaymentDate:'2026-12-15',reason:decisions[ids.ledger].reason+'\n旧人工备注'};
    await QuarterBudgetCache.saveState({...saved.settings,decisions,matches:{}});return ids;
   },supplier);
-  await old.reload();await old.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(old);await actions(old);
+  await reloadReviewedPage(old);
   assert.equal(await old.locator('#preview tr[data-record-id]').count(),1,'旧合并缓存仍折叠原删除来源');assert.equal(await recordRow(old,ids.ledger).count(),1);assert.equal(await recordRow(old,ids.ledger).locator('details.merged-sources [data-source-record-id]').count(),3);await assertBudget(old,100,1);
   if(process.env.QA_REVIEW_SCREENSHOT){await old.setViewportSize({width:1440,height:1000});await old.locator('#preview').evaluate(el=>{el.scrollLeft=el.scrollWidth;el.scrollTop=0;});await old.locator('#detail-panel').screenshot({path:process.env.QA_REVIEW_SCREENSHOT});}
   await old.locator('#filter-excluded').selectOption('是');assert.equal(await old.locator('#preview tr[data-record-id]').count(),2);await actions(old);await old.locator('#reset-filters').click();
   await recordRow(old,ids.ledger).locator('[data-action=decision]').selectOption('是');await ready(old);await actions(old);const removed=await assertBudget(old,0,0);assert.equal(removed.records.length,4);assert(removed.records.slice(1).every(row=>row[11]==='是'),'删除旧保留行不能自动恢复其他来源');
   await old.locator('#filter-excluded').selectOption('是');await actions(old);await recordRow(old,ids.budget).locator('[data-action=decision]').selectOption('否');await old.locator('#reset-filters').click();await ready(old);await actions(old);const restored=await assertBudget(old,100,1);assert.match(active(restored.records)[0][8],/review-actions-budget\.xlsx/,'仅恢复本次指定的预算来源');
   assert.equal(await recordRow(old,ids.ledger).getAttribute('data-excluded'),'是');const choices=await old.evaluate(async()=> (await QuarterBudgetCache.load()).settings.decisions);assert.equal(choices[ids.ledger].excluded,'是');assert.equal(choices[ids.manualBudget].excluded,'是');assert.equal(choices[ids.budget].excluded,'否');assert.equal(choices[ids.ledger].estimatedPaymentDate,'2026-12-15');assert.match(choices[ids.ledger].reason,/旧人工备注/);
-  await old.reload();await old.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(old);await actions(old);await assertBudget(old,100,1);await oldContext.close();assert.deepEqual(errors,[]);
+  await reloadReviewedPage(old);await assertBudget(old,100,1);await oldContext.close();assert.deepEqual(errors,[]);
   console.log(JSON.stringify({status:'PASS',base:appURL,twoActions:true,noDuplicateControl:true,deleteKeepsAudit:true,legacyMergeReadOnly:true,legacyDeleteDoesNotRevive:true,restoreOnlySelectedSource:true,dateGate:true,dateAndReasonPersistence:true,errors}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

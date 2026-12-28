@@ -164,6 +164,38 @@ test('空金额、错误缓存不按0统计，可明确剔除并说明原因；�
   result=build(i,{decisions:{[r.id]:{excluded:'是',reason:'源金额待补，本次暂不纳入'}}});assert.equal(result.canExport,true);assert.equal(result.summary.totals.totalCents,0);
  }
 });
+test('同月同笔手工付款时间留空、跟单员不同也能与付款节奏唯一配对',()=>{
+ const payment={month:serial('2027-01-25'),amount:716337,category:'正常付款-谈判付款表'};
+ const i=inputs([row(payment)],[],[],[]);
+ i.manualBudget.book.Sheets.Sheet1=X.utils.aoa_to_sheet([[...H,'付款时间'],[...row({...payment,owner:'另一人',month:serial('2027-01-01')}),'']]);
+ const data=build(i,{budgetStartMonth:'2027-01'}),c=data.comparison;
+ assert.equal(c.rows.length,1);assert.equal(c.rows[0].status,'一致');assert.equal(c.rows[0].paymentTime,'2027-01-25');
+ assert.equal(data.manualRecords[0].paymentTime,'');assert.deepEqual(c.totals,{systemCents:71633700,manualCents:71633700,differenceCents:0});
+});
+test('预估表只写月份，唯一同笔手工预估保留对比来源和日期，不重复加到系统',()=>{
+ const common={category:'正常付款-预估付款',amount:52500,summary:'70%尾款',oa:''};
+ const b=row({...common,month:'12月'}),m=row({...common,month:'2026-12-25',notes:'手工补充'});
+ const i=inputs([],[],[b],[m]),r=build(i),c=r.comparison.rows;
+ assert.equal(c.length,1);assert.equal(c[0].status,'一致');assert.equal(c[0].systemSources[0].role,'budget');
+ assert.equal(c[0].manualSources[0].role,'manualBudget');assert.equal(r.summary.totals.totalCents,5250000);
+ assert.equal(c[0].paymentTime,'2026-12-25');assert.match(r.records[0].notes,/手工补充/);
+ const id=r.records[0].id,edited=build(i,{decisions:{[id]:{estimatedPaymentDate:'2026-12-20'}}});
+ assert.equal(edited.records[0].paymentTime,'2026-12-20');assert.equal(edited.records.length,1);
+ const deleted=build(i,{decisions:{[id]:{excluded:'是',reason:'本期不计'}}});
+ assert.equal(deleted.summary.totals.totalCents,0);assert.equal(deleted.comparison.totals.manualCents,5250000);
+ for(const patch of [{amount:52501},{amount:'$52500.00'},{subject:'主体二'},{summary:'30%预付'},{oa:'OA2'},{month:'2027-01-01'}]){
+  const different=build(inputs([],[],[b],[row({...common,...patch})]));
+  assert.equal(different.records.length,2,JSON.stringify(patch));
+ }
+ for(const [budget,manual] of [[[b,b],[m]],[[b],[m,m]]])assert.equal(build(inputs([],[],budget,manual)).records.length,3);
+});
+test('同 OA 同额跨币种不去重、不借用已付依据，合计分币种计算',()=>{
+ const r=build(inputs([row({amount:'$100',status:'已支付'})],[row({amount:100})]));
+ assert.equal(r.records.length,2);assert.equal(r.deleted.length,0);
+ assert.equal(r.records[1].status,'待核对');assert.equal(C.duplicateReviewGroups(r).length,0);
+ assert.equal(r.summary.totals.totalCents,10000);assert.equal(r.summary.totals.paidCents,0);
+ assert.equal(r.summary.usdTotals.paidCents,10000);assert.equal(r.summary.monthly.length,2);
+});
 test('手工对比基准缺金额保持null且阻止下载，系统侧剔除不能修改手工基准',()=>{
  const i=inputs([],[],[],[row({amount:null,category:'正常付款-预估付款'})]);let result=build(i),r=result.records[0];
  assert.equal(result.comparison.totals.manualCents,null);assert.equal(result.comparison.rows[0].differenceCents,null);assert.equal(result.comparison.rows[0].status,'金额待核对');assert.equal(result.canExport,false);

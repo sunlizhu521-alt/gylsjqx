@@ -46,7 +46,6 @@ async function upload(page,role,name=role+'-pagination.xlsx') {
  await page.waitForFunction(({role,name})=>document.getElementById('reference-'+role).textContent.startsWith('已读取：'+name),{role,name});
 }
 const ready = page=>page.locator('#download:not([disabled])').waitFor();
-const column = (page,index)=>page.locator('[data-column-filter="'+index+'"]');
 const rows = page=>page.locator('#preview tbody tr');
 async function pagination(page,current,total,count) {
  const pages = Math.max(1,Math.ceil(total/20));
@@ -99,7 +98,7 @@ async function layout(page,frame,label,measurements) {
   await page.locator('#page-next').click();await pagination(page,3,45,5);
   await page.locator('#page-prev').click();assert.equal(await page.locator('tr[data-record-id="'+memoId+'"] [data-action=reason]').inputValue(),'第二页人工备注','返回原页保留人工填写');
   await page.locator('#page-select').selectOption('3');await pagination(page,3,45,5);
-  await column(page,3).selectOption({label:supplier(1)});await pagination(page,1,1,1);assert.match(await rows(page).innerText(),/分页供应商001/,'表头候选来自全部记录，可查找当前页之外的供应商');
+  await page.locator('#filter-month').selectOption('2026-12');await pagination(page,1,40,20);assert.match(await rows(page).first().innerText(),/分页供应商001/,'月份筛选覆盖全部页并自动回到第一页');
   await page.locator('#reset-filters').click();await pagination(page,1,45,20);
   await page.locator('#page-select').selectOption('3');await page.locator('#filter-month').selectOption('2027-01');await pagination(page,1,5,5);assert.equal(await rows(page).first().locator('td').nth(8).innerText(),'2027年01月10日');
   await page.locator('#reset-filters').click();await page.locator('#page-select').selectOption('3');

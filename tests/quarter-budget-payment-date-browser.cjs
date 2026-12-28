@@ -45,14 +45,20 @@ async function upload(page,role,bytes) {
 }
 async function sources(page,rows) {await upload(page,'negotiated',negotiated);await upload(page,'ledger',ledger(rows));await upload(page,'budget',budget);}
 const ready = page=>page.locator('#download:not([disabled])').waitFor();
-const column = (page,index)=>page.locator('[data-column-filter="'+index+'"]');
 const row = (page,name)=>page.locator('#preview tbody tr').filter({has:page.locator('td:nth-child(4)').filter({hasText:new RegExp('^'+name+'$')})});
 const dateInput = record=>record.locator('[data-action=estimated-payment-date]');
-async function showRow(page,name) {await page.locator('#reset-filters').click();await column(page,3).selectOption({label:name});const record=row(page,name);assert.equal(await record.count(),1);return record;}
+async function showRow(page,name) {
+ await page.locator('#reset-filters').click();
+ const record=row(page,name),next=page.locator('#page-next');
+ while(!await record.count() && await next.isEnabled())await next.click();
+ assert.equal(await record.count(),1);return record;
+}
 async function fillDate(record,value) {const input=dateInput(record);assert.equal(await input.getAttribute('type'),'date');await input.fill(value);}
 async function pending(page,count) {
  await page.locator('#reset-filters').click();
- for(const filter of [page.locator('#filter-result'),column(page,12)]){await filter.selectOption('待确认');assert.equal(await page.locator('#visible-count').innerText(),String(count));await page.locator('#reset-filters').click();}
+ await page.locator('#filter-result').selectOption('待确认');
+ assert.equal(await page.locator('#visible-count').innerText(),String(count));
+ await page.locator('#reset-filters').click();
 }
 async function download(page,selector='#download') {
  const event=page.waitForEvent('download');await page.locator(selector).click();const file=await event,chunks=[],stream=await file.createReadStream();
@@ -66,7 +72,15 @@ async function downloadMonth(page,key) {await page.locator('#download-monthly').
   const accurate=Array.from({length:20},(_,i)=>ledgerRow('准确日期'+String(i+1).padStart(2,'0'),100+i,date('2026-12-10'),'DATE'+(i+1)));
   await sources(page,[...accurate,ledgerRow('空白日期',121,''),ledgerRow('仅月份日期',122,'2026年12月'),ledgerRow('异常日期',123,'2026-02-30'),ledgerRow('免填剔除',124,'')]);
   assert.equal(await page.locator('#record-count').innerText(),'24');assert.equal(await page.locator('#preview tbody tr').count(),20);assert.equal(await page.locator('#preview [data-action=estimated-payment-date]').count(),0,'准确来源日期不显示补录输入');
-  assert(await page.locator('#download').isDisabled(),'其他分页缺日期也阻止完整下载');assert(await page.locator('#download-monthly').isDisabled(),'其他分页缺日期也阻止按月下载');
+  assert(await page.locator('#download').isDisabled(),'其他分页缺日期也阻止完整下载');assert(await page.locator('#download-monthly').isEnabled(),'有日期未补填仍可按月下载');
+  const undated=await downloadMonth(page,'@undated');
+  assert.deepEqual(undated.SheetNames,['月份待核对']);
+  const undatedSheet=undated.Sheets['月份待核对'],undatedRows=X.utils.sheet_to_json(undatedSheet,{header:1,defval:''});
+  const blankIndexDraft=undatedRows.findIndex(r=>r[3]==='空白日期');
+  assert(blankIndexDraft>0);assert.equal(undatedRows[blankIndexDraft][8],'','不补造空白日期');
+  assert.match(undatedRows[blankIndexDraft][16],/预计付款日期待补填/);
+  assert.equal(undatedSheet['H'+(blankIndexDraft+1)].v,121);assert.equal(undatedSheet['H'+(blankIndexDraft+1)].z,'0.00');
+  assert(await page.locator('#download').isDisabled(),'导出待补日期的记录不解除完整下载校验');
   await page.locator('#page-select').selectOption('2');assert.equal(await page.locator('#preview [data-action=estimated-payment-date]').count(),4);await pending(page,4);
   await page.locator('#filter-result').selectOption('待确认');await row(page,'免填剔除').locator('[data-action=decision]').selectOption('是');assert.equal(await page.locator('#visible-count').innerText(),'3','剔除记录免填日期');
   const excluded=await showRow(page,'免填剔除');assert.equal(await dateInput(excluded).count(),0);
@@ -76,11 +90,13 @@ async function downloadMonth(page,key) {await page.locator('#download-monthly').
   await fillDate(row(page,'仅月份日期'),'2026-12-31');assert.equal(await page.locator('#visible-count').innerText(),'1');
   await fillDate(row(page,'异常日期'),'2026-12-18');await ready(page);assert.equal(await page.locator('#visible-count').innerText(),'0');
   let blank=await showRow(page,'空白日期');assert.equal(await blank.locator('td').nth(0).innerText(),'2027年1月');assert.equal(await blank.locator('td').nth(8).innerText(),'2027年01月05日');
-  await fillDate(blank,'');assert(await page.locator('#download').isDisabled(),'清空人工日期重新阻止下载');await pending(page,1);blank=await showRow(page,'空白日期');await fillDate(blank,'2027-01-05');await ready(page);
+  await fillDate(blank,'');assert(await page.locator('#download').isDisabled(),'清空人工日期重新阻止完整下载');await pending(page,1);blank=await showRow(page,'空白日期');await fillDate(blank,'2027-01-05');await ready(page);
   await blank.locator('[data-action=reason]').fill('日期已与供应商核实');await blank.locator('[data-action=reason]').dispatchEvent('change');await blank.locator('[data-action=decision]').selectOption('否');
   assert.equal(await dateInput(blank).inputValue(),'2027-01-05','保留选择和备注不抹掉人工日期');const blankId=await blank.getAttribute('data-record-id');
   await page.waitForFunction(async id=>{const d=(await QuarterBudgetCache.load()).settings.decisions[id];return d?.estimatedPaymentDate==='2027-01-05'&&d.reason==='日期已与供应商核实'&&d.excluded==='否';},blankId);
-  await page.reload();await page.waitForFunction(()=>window.QuarterBudgetToolReady);await ready(page);blank=await showRow(page,'空白日期');assert.equal(await dateInput(blank).inputValue(),'2027-01-05');assert.equal(await blank.locator('[data-action=reason]').inputValue(),'日期已与供应商核实');
+  await page.reload();await page.waitForFunction(()=>window.QuarterBudgetToolReady);
+  if(await page.locator('#reuse-dialog').isVisible())await page.locator('#reuse-accept').click();
+  await ready(page);blank=await showRow(page,'空白日期');assert.equal(await dateInput(blank).inputValue(),'2027-01-05');assert.equal(await blank.locator('[data-action=reason]').inputValue(),'日期已与供应商核实');
   const full=await download(page),details=X.utils.sheet_to_json(full.Sheets.付款汇总明细,{header:1,defval:''}),blankIndex=details.findIndex(record=>record[1]==='空白日期');
   assert.equal(details[0].length,13);assert.equal(details[0][6],'付款时间');assert.equal(details[0][12],'备注');assert.equal(full.Sheets.付款汇总明细['G'+(blankIndex+1)].t,'n');assert.equal(full.Sheets.付款汇总明细['G'+(blankIndex+1)].w,'2027年01月05日');assert.equal(details[blankIndex][12],'日期已与供应商核实');
   const january=await downloadMonth(page,'2027-01');assert.deepEqual(january.SheetNames,['2027年1月']);const januaryRows=X.utils.sheet_to_json(january.Sheets['2027年1月'],{header:1,defval:''});assert.equal(januaryRows.length,2);assert.equal(januaryRows[1][3],'空白日期');assert.equal(januaryRows[0].length,18);assert.equal(january.Sheets['2027年1月'].I2.w,'2027年01月05日');
@@ -105,6 +121,6 @@ async function downloadMonth(page,key) {await page.locator('#download-monthly').
   await forecast.locator('#filter-result').selectOption('待确认');assert.equal(await forecast.locator('#visible-count').innerText(),'1');await forecastBasis.locator('[data-action=decision]').selectOption('否');await ready(forecast);assert.equal(await forecast.locator('#visible-count').innerText(),'0');
   const forecastDownload=await download(forecast),forecastDetails=X.utils.sheet_to_json(forecastDownload.Sheets.付款汇总明细,{header:1,defval:''});assert.equal(forecastDetails.length,2,'手工预估跨月确认后系统仍只有一笔');assert.equal(forecastDetails[1][5],500);assert.equal(forecastDownload.Sheets.付款汇总明细.G2.w,'2027年01月15日');
   await forecastContext.close();assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({status:'PASS',base:appURL,missingDateGate:true,accurateSourcePreserved:true,excludedExempt:true,allPagesGate:true,pendingFilters:true,manualDate:true,amountConfirmationSeparate:true,cacheRestore:true,clearRestoresGate:true,monthAlignedExport:true,manualForecastMonthReview:true,fullDateColumn:true,errors}));
+  console.log(JSON.stringify({status:'PASS',base:appURL,missingDateGate:true,unconfirmedMonthlyDownload:true,accurateSourcePreserved:true,excludedExempt:true,allPagesGate:true,pendingFilters:true,manualDate:true,amountConfirmationSeparate:true,cacheRestore:true,clearRestoresGate:true,monthAlignedExport:true,manualForecastMonthReview:true,fullDateColumn:true,errors}));
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
