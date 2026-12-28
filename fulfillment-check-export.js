@@ -2,9 +2,9 @@
 'use strict';
 const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main',R='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const RESULT_SHEETS=[
- {name:'汇总',headers:C.SUMMARY,key:'summary',wrapHeaders:new Set(['运营','金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置'])},
- {name:'差异明细',headers:C.DETAIL,key:'detail',wrapHeaders:new Set(['运营','金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'])},
- {name:'金蝶订单明细',headers:C.ORDER_DETAIL,key:'orderDetail',wrapHeaders:new Set(['运营','单据入库状态','金蝶OA备货号','履约OA备货号','调整金蝶建议','建议履约表动作','来源位置'])}
+ {name:'汇总',headers:C.SUMMARY,key:'summary',wrapHeaders:new Set(['运营','金蝶创建人','创建时间','金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置'])},
+ {name:'差异明细',headers:C.DETAIL,key:'detail',wrapHeaders:new Set(['运营','金蝶创建人','创建时间','金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'])},
+ {name:'金蝶订单明细',headers:C.ORDER_DETAIL,key:'orderDetail',wrapHeaders:new Set(['运营','金蝶创建人','创建时间','单据入库状态','金蝶OA备货号','履约OA备货号','调整金蝶建议','建议履约表动作','来源位置'])}
 ];
 const RESULT_NAMES=RESULT_SHEETS.map(s=>s.name);
 const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
@@ -80,7 +80,7 @@ function resultSheet(headers,rows,styles,wrapHeaders){
   if(FIXED_EXPORT_WIDTHS[h])return FIXED_EXPORT_WIDTHS[h];
   const isAction=ACTION_EXPORT_HEADERS.has(h);
   const cap=isAction?140:(notes.has(c)?46:40);
-  const minW=isAction?Math.max(width(h)+4,36):width(h)+3;
+  const minW=isAction?Math.max(width(h)+4,36):h==='创建时间'?23:width(h)+3;
   return Math.min(255,Math.max(minW,...rows.map(row=>Math.min(cap,width(row[c])+(isAction?4:2)))));
  });
  const cellText=v=>esc(String(v).replace(/_x[0-9a-f]{4}_/gi,m=>'_x005F_'+m.slice(1)).replace(/[\u0000-\u0008\u000B-\u001F]/g,''));
@@ -95,7 +95,7 @@ function resultSheet(headers,rows,styles,wrapHeaders){
     const size=PLAN_FONT_SIZES.find(pt=>lineCounts[c]*pt*1.4+8<=409)??7;
     s=styles.planStyles.get(size);
    }
-   if(v===null||v===undefined||(v===''&&headers[c]==='建议金蝶更新动作'))return `<c r="${a}" s="${s}"/>`;
+   if(v===null||v===undefined||(v===''&&['建议金蝶更新动作','金蝶创建人','创建时间'].includes(headers[c])))return `<c r="${a}" s="${s}"/>`;
    if(typeof v==='number'){if(!Number.isFinite(v))throw Error('核对数量超出有效范围');return `<c r="${a}" s="${s}"><v>${v}</v></c>`;}
    if(String(v).length>32767)throw Error('核对说明超过 Excel 单元格上限，请缩小文件范围后重试');
    return `<c r="${a}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${cellText(v)}</t></is></c>`;
