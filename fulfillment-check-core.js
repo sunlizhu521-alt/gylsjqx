@@ -1128,10 +1128,18 @@ function reviewMissingMaterials(records,purchase,claims,rowsByOrder,pending){
  const needs=records.filter(r=>r.missingItemIds.length&&r.planKind==='仅履约');
  if(!needs.length&&!pending.size)return;
  // claims 也包含重叠、数量差异和异常记录，不能仅凭被引用判定余量已经用完。
- const allocated=new Set();
+ const allocated=new Set(),matchedOaGroups=new Set();
+ const demandKey=r=>key(r.division,r.channel,r.fOaIds,r.supplier,r.code);
  if(needs.length)for(const r of records){
-  if(r.reviewOrder||r.status!=='一致'||r.planKind!=='一致'||!(r.fqty>0)||r.pqty!==r.fqty)continue;
-  for(const row of r.quantityPrs)if(claims.get(row.id)===1&&row.effectiveQty>0)allocated.add(row.id);
+  if(r.reviewOrder||r.planKind!=='一致'||!(r.fqty>0)||r.pqty!==r.fqty)continue;
+  // 按原订单唯一匹配且数量已用完时，OA 仍需校准，但不能把同一批余量再给另一笔需求。
+  const oaConflict=r.status==='OA号不一致'&&r.matchMode==='按采购订单号';
+  if(r.status!=='一致'&&!oaConflict)continue;
+  for(const row of r.quantityPrs){
+   if(claims.get(row.id)!==1||!(row.effectiveQty>0))continue;
+   allocated.add(row.id);
+   if(oaConflict&&r.fOaIds.length)matchedOaGroups.add(demandKey(r));
+  }
  }
  const byItem=new Map(needs.map(r=>[key(r.supplier,r.code),new Map()]));
  for(const p of purchase){
@@ -1167,7 +1175,11 @@ function reviewMissingMaterials(records,purchase,claims,rowsByOrder,pending){
   const review=[`请核实采购订单号和物料编码${create?'，再回填新建的采购订单号':''}（原单：${label}，物料：${r.code}）`];
   if(uncertainSupplier)review.push('请先核实供应商对应关系');
   if(other.length)review.push('请核实'+other.join('；'));
-  if(create)r.displayPoIds=[];
+  if(create){
+   r.displayPoIds=[];
+   // 补单明细留空待回填，汇总仍与已占用的同组需求一起显示实际差额。
+   r.supplementMatchedDemand=matchedOaGroups.has(demandKey(r));
+  }
   holdForOrderReview(r,action,review.join('。')+'。');
  }
  // 候选单在核实前不能同时建议终止。已匹配其他有效需求的行按原规则核对。
@@ -2311,7 +2323,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    (r.planKind==='零需求引用'&&r.purchase.every(pr=>claims.has(pr.id)))))continue;
   const oaKey=r.fOaIds.join('＋')||r.poOaIds.join('＋')||'';
   // 留空待回填的需求不能因花名册重映射，又与异部采购行在汇总中相抵。
-  const newOrder=r.reviewOrder&&!r.displayPoIds.length?r.rawFulfillmentOrders:null;
+  const newOrder=r.reviewOrder&&!r.displayPoIds.length&&!r.supplementMatchedDemand?r.rawFulfillmentOrders:null;
   const dk=r.supplier&&r.code?key(r.division,r.channel,oaKey,r.supplier,r.code,Boolean(r.fulfillment[0]?.orderAdjustment),newOrder):'rec:'+dimGroups.size;
   if(!dimGroups.has(dk))dimGroups.set(dk,{division:r.division,channel:r.channel,oaKey,supplier:r.supplier,supplierName:r.supplierName,code:r.code,recs:[]});
   dimGroups.get(dk).recs.push(r);
