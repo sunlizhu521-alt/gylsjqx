@@ -37,6 +37,39 @@ const X=require('../vendor/xlsx.full.min.js'),{fixtures}=require('./funds-fixtur
   await ready();assert.match(await frame.locator('#normalPreview').innerText(),/最新文件节点/);
   let saved=await downloaded();assert(X.utils.sheet_to_json(saved.Sheets.正常付款).every(row=>row['当前节点']==='最新文件节点'),'导出读取同名文件的新内容');
 
+  // Simulate both browser behaviors after an external save without changing file identity or size.
+  const simulateSave=(kind,unreadable=false)=>frame.locator('#'+kind+'File').evaluate((input,unreadable)=>{
+   const file=input.files[0],read=file.arrayBuffer.bind(file);
+   file.arrayBuffer=async()=>{
+    if(unreadable)throw new DOMException('File changed','NotReadableError');
+    const bytes=await read();new Uint8Array(bytes)[bytes.byteLength-1]^=1;return bytes;
+   };
+  },unreadable);
+  const expectStale=async(kind,action,reason)=>{
+   const version=await frame.locator('#filenameHint').innerText();
+   await frame.locator('#'+action).click();
+   await frame.locator('#'+kind+'Info.file-error').filter({hasText:reason}).waitFor();
+   assert.match(await frame.locator('#status').innerText(),/请重新选择最新文件/);
+   assert.equal(await frame.locator('#'+kind+'File').evaluate(input=>input.files.length),0);
+   assert(await frame.locator('#results').isHidden());assert(await frame.locator('#download').isDisabled());
+   assert(await frame.locator('#analyze').isDisabled());
+   assert.equal(await frame.locator('#filenameHint').innerText(),version);
+  };
+  assert.match(initialInfo.applications,/文件修改时间：.*\n未找到“是否已付款”列/);
+  await simulateSave('applications');
+  await expectStale('applications','analyze','applications.xlsx」内容已变化');
+  const updated=X.read(data.applications);
+  X.utils.sheet_add_aoa(updated.Sheets.付款申请汇总,[['是否已付款'],['已付款'],[46384],['否']],{origin:'K1'});
+  await upload('applications',Buffer.from(X.write(updated,{type:'buffer',bookType:'xlsx'})));
+  await frame.locator('#applicationsInfo').filter({hasText:'已填付款日期或已付款标记 2 条，空白 4 条'}).waitFor();
+  await ready();
+  await simulateSave('oa',true);
+  const blockedDownloads=[];const recordDownload=d=>blockedDownloads.push(d);
+  page.on('download',recordDownload);
+  await expectStale('oa','download','oa.xlsx」无法重新读取');
+  assert.equal(blockedDownloads.length,0);page.off('download',recordDownload);
+  await upload('applications');await upload('oa');await ready();
+
   await frame.locator('body').evaluate(()=>{
    const original=File.prototype.arrayBuffer;window.__releaseOldRead=null;window.__delayNextRead=true;
    File.prototype.arrayBuffer=function(){const p=original.call(this);if(window.__delayNextRead){window.__delayNextRead=false;return new Promise(resolve=>{window.__releaseOldRead=()=>p.then(resolve);});}return p;};
@@ -120,6 +153,7 @@ const X=require('../vendor/xlsx.full.min.js'),{fixtures}=require('./funds-fixtur
   await reloadFunds();
   await supplierInfo().filter({hasText:'已从浏览器缓存恢复'}).waitFor();
   assert.match(await supplierInfo().textContent(),/供应商名录一\.xlsx/);
+  if(await frame.locator('#supplierDirectoryFile').evaluate(input=>input.files.length))await simulateSave('supplierDirectory',true);
   for(const kind of ['ledger','applications','oa','negotiated']){
    assert.equal(await frame.locator('#'+kind+'File').evaluate(input=>input.files.length),0);
    await upload(kind);
@@ -131,6 +165,8 @@ const X=require('../vendor/xlsx.full.min.js'),{fixtures}=require('./funds-fixtur
 
   await upload('supplierDirectory',supplierBook(['供应商全称','账期'],['正常供应商1',60],'biff8'),nextName);
   await supplierInfo().filter({hasText:'已自动缓存'}).waitFor();
+  await simulateSave('supplierDirectory');
+  await expectStale('supplierDirectory','analyze','供应商名录二.xls」内容已变化');
   await reloadFunds();
   await supplierInfo().filter({hasText:'已从浏览器缓存恢复'}).waitFor();
   assert.match(await supplierInfo().textContent(),/供应商名录二\.xls/,'有效替换写入最新缓存');

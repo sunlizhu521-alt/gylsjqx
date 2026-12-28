@@ -12,7 +12,7 @@ const SHEET = '10月谈判付款批次';
 const batchNote = '批次（付款节奏跟进）：共2批，第1批\n申请日期（付款节奏跟进）：2026年10月27日\nOA备注时间（付款节奏跟进）：未记录\n付款时间（付款节奏跟进）：未记录';
 const uncertainBatchNote = batchNote.replace('2026年10月27日','2026年10月27日（批次归属待核对）');
 const ledgerHeaders = ['登记月份', '供应商名称', '付款主体', '对公付款0A流程号', '开票时间', '开票金额', '摘要', '申请付款金额', '应付款时间', '单据号【财务应付单】', 'OA合同编号', '合同总金额', '已付金额', '是否结清', '剩余金额', '是否谈判付款', '是否提交付款申请单'];
-const negotiatedHeaders = ['供应商名称', '付款主体', '对公付款0A流程号', '申请付款金额', '已付金额', '剩余付款金额', '是否结清', '应付款时间', '单据号【财务应付单】', '备注', '谈判明细', '分批总金额', '核对', '与张培培沟通记录', '申请人', '当前节点', '未操作者', '流程状态', '流程编号', '是否提交付款申请单', 46321, 46328];
+const negotiatedHeaders = ['供应商名称', '付款主体', '对公付款0A流程号', '申请付款金额', '已付金额', '剩余付款金额', '是否结清', '应付款时间', '单据号【财务应付单】', '备注', '谈判明细', '分批总金额', '核对', '与张培培沟通记录', '申请人', '当前节点', '未操作者', '流程状态', '流程编号', '是否提交付款申请单', 46321, 46328, '是否谈判分批'];
 const records = [
   { supplier: '唯一分批合成供应商', id: 'MDST-DGFK20261027001', amount: 100, paid: 10, type: '谈判付款', plan: [40, 60] },
   { supplier: '同额分批合成供应商', id: 'MDST-DGFK20261027002', amount: 80, paid: 0, type: '谈判付款', plan: [40, 40] },
@@ -32,7 +32,7 @@ function fixture({ removeFirstApplication = false } = {}) {
     for (let row = 2; row <= rows.length; row++) for (const col of ['A', 'E', 'I']) sheet[col + row].z = 'yyyy"年"m"月"d"日"';
     X.utils.book_append_sheet(ledger, sheet, '对账明细-' + person);
   }
-  const negotiated = sheetBook(SHEET, [negotiatedHeaders, ...records.slice(0, 2).map((r, i) => [r.supplier, '迈德斯特', r.id, r.amount, r.paid, r.amount - r.paid, '否', 46328, 'AP2026102700' + i, '保留人工备注', '1、10月26日-' + r.plan[0] + '\n2、11月2日-' + r.plan[1], r.amount, '一致', '保留沟通记录', '李奇', '财务审核', '合成审核人', '未归档', r.id, '未提交', ...r.plan])]);
+  const negotiated = sheetBook(SHEET, [negotiatedHeaders, ...records.slice(0, 2).map((r, i) => [r.supplier, '迈德斯特', r.id, r.amount, r.paid, r.amount - r.paid, '否', 46328, 'AP2026102700' + i, '保留人工备注', '1、10月26日-' + r.plan[0] + '\n2、11月2日-' + r.plan[1], r.amount, '一致', '保留沟通记录', '李奇', '财务审核', '合成审核人', '未归档', r.id, '未提交', ...r.plan, '是'])]);
   const plan = negotiated.Sheets[SHEET];
   for (const col of ['U', 'V']) plan[col + '1'].z = 'yyyy"年"m"月"d"日"';
   for (const row of [2, 3]) {
@@ -117,7 +117,7 @@ function fixture({ removeFirstApplication = false } = {}) {
         const check = () => window.__releaseHighlightExport ? resolve() : attempts++ > 1500 ? reject(Error(document.getElementById('status').textContent)) : setTimeout(check, 10); check();
       }));
       assert.equal(await frame.locator('#pendingCount').innerText(), '0', '同额批次按日期分配，不产生待核对事项');
-      assert.deepEqual(await frame.locator('body').evaluate(() => window.__highlightResult), { negotiatedCells: highlighted ? ['U2', 'U3'] : ['U3'], negotiatedPaidCells: [], normalRows: [2] });
+      assert.deepEqual(await frame.locator('body').evaluate(() => window.__highlightResult), { negotiatedCells: highlighted ? ['U2', 'U3'] : ['X3'], negotiatedPaidCells: [], normalRows: [2] });
       const initial = await snapshot(); checkPreview(initial, highlighted);
       await frame.locator('body').evaluate(() => { const release = window.__releaseHighlightExport; delete window.__releaseHighlightExport; release(); });
       await frame.locator('#download:not([disabled])').waitFor();
@@ -135,19 +135,19 @@ function fixture({ removeFirstApplication = false } = {}) {
       const book = X.read(bytes, { type: 'buffer', cellNF: true, cellStyles: true });
       assert.deepEqual(book.SheetNames, ['谈判付款', '谈判付款付款表付款节奏', '正常付款', '付款申请核对', '付款进度整理']);
       const n = book.Sheets.谈判付款, normal = book.Sheets.正常付款;
-      assert.equal(n.U2.c?.[0]?.t,batchNote);assert.equal(n.U3.c[0].t,uncertainBatchNote);assert.equal(n.V2.c,undefined);
+      assert.equal(n.X2.c?.[0]?.t,batchNote);assert.equal(n.X3.c[0].t,uncertainBatchNote);assert.equal(n.Y2.c,undefined);
       const actualDate=normal[X.utils.encode_cell({r:1,c:C.NORMAL_HEADERS.indexOf('申请日期')})];assert.equal(actualDate.t,'n');assert(X.SSF.is_date(actualDate.z));assert.equal(X.utils.format_cell(actualDate),'2026年10月27日');
       for (const row of [2, 3]) {
         const r = records[row - 2];
-        assert.deepEqual([n['U' + row].v, n['V' + row].v], r.plan, '原分批金额不变');
-        assert.deepEqual([n['D' + row].v, n['E' + row].v, n['F' + row].v], [r.amount, r.paid, r.amount - r.paid]);
-        assert.equal(n['F' + row].f, 'D' + row + '-E' + row); assert.equal(n['L' + row].f, 'SUM(U' + row + ':V' + row + ')');
-        assert.equal(n['L' + row].v, r.amount); assert.equal(n['G' + row].v, '否');
+        assert.deepEqual([n['X' + row].v, n['Y' + row].v], r.plan, '原分批金额不变');
+        assert.deepEqual([n['E' + row].v, n['I' + row].v, n['J' + row].v], [r.amount, r.paid, r.amount - r.paid]);
+        assert.equal(n['J' + row].f, 'E' + row + '-I' + row); assert.equal(n['O' + row].f, 'SUM(X' + row + ':Y' + row + ')');
+        assert.equal(n['O' + row].v, r.amount); assert.equal(n['K' + row].v, '否');
       }
-      assert.deepEqual([normal.G2.v, normal.M2.v, normal.O2.v, normal.G3.v, normal.M3.v, normal.O3.v], [123.45, 23.45, 100, 123.45, 0, 123.45]);
-      assert.deepEqual([normal.E2.v,normal.E3.v],[records[2].id,records[3].id]);assert.deepEqual([normal.Q2.v,normal.Q3.v],['已提交','未申请']);
-      assert.deepEqual([normal.X2.v,normal.X3.v],[records[2].id,records[3].id]);assert.deepEqual([normal.T2.v,normal.T3.v],['财务审核','复核']);assert.deepEqual([normal.W2.v,normal.W3.v],['李奇','徐英']);
-      assert.equal(normal.O2.f, undefined, '李奇余额保留源数值'); assert.equal(normal.O3.f, undefined, '李奇余额保留源数值');
+      assert.deepEqual([normal.E2.v, normal.O2.v, normal.Q2.v, normal.E3.v, normal.O3.v, normal.Q3.v], [123.45, 23.45, 100, 123.45, 0, 123.45]);
+      assert.deepEqual([normal.D2.v,normal.D3.v],[records[2].id,records[3].id]);assert.deepEqual([normal.S2.v,normal.S3.v],['已提交','未申请']);
+      assert.deepEqual([normal.Z2.v,normal.Z3.v],[records[2].id,records[3].id]);assert.deepEqual([normal.V2.v,normal.V3.v],['财务审核','复核']);assert.deepEqual([normal.Y2.v,normal.Y3.v],['李奇','徐英']);
+      assert.equal(normal.Q2.f, undefined, '李奇余额保留源数值'); assert.equal(normal.Q3.f, undefined, '李奇余额保留源数值');
       for (const header of C.NORMAL_HIDDEN_HEADERS) assert.equal(normal['!cols'][C.NORMAL_HEADERS.indexOf(header)].hidden, true);
       const metadata = await frame.locator('body').evaluate(async (_, { bytes, marker }) => {
         const zip = await JSZip.loadAsync(Uint8Array.from(bytes)), parse = text => new DOMParser().parseFromString(text, 'application/xml'), all = (doc, name) => [...doc.getElementsByTagNameNS('*', name)];
@@ -173,7 +173,7 @@ function fixture({ removeFirstApplication = false } = {}) {
         return result;
       }, { bytes: [...bytes], marker: MARKER });
       assert.deepEqual(metadata.谈判付款.cells, [], '未确认已付款的申请不标红');
-      assert.deepEqual(metadata.谈判付款.yellowCells, highlighted ? ['U2', 'U3'] : ['U3']);
+      assert.deepEqual(metadata.谈判付款.yellowCells, highlighted ? ['X2', 'X3'] : ['X3']);
       assert.deepEqual(metadata.正常付款.cells, C.NORMAL_HEADERS.map((_, c) => X.utils.encode_cell({ r: 1, c })).sort());
       assert.deepEqual(metadata.正常付款.rules, [], '正常付款不能用固定行号条件格式，以免排序后颜色错位');
       assert.deepEqual(metadata.谈判付款.rules, [], '谈判付款底色也可手动修改，不添加覆盖底色的条件格式');
@@ -201,7 +201,7 @@ function fixture({ removeFirstApplication = false } = {}) {
     }
 
     // Feed the previous export back as the latest negotiated table, then remove one application.
-    // Remove the withdrawn U2 highlight while retaining the earliest equal-amount batch at U3.
+    // Remove the withdrawn X2 highlight while retaining the earliest equal-amount batch at X3.
     await upload('negotiated', first);
     await upload('applications', fixture({ removeFirstApplication: true }).applications);
     await analyze(false);
@@ -211,17 +211,17 @@ function fixture({ removeFirstApplication = false } = {}) {
     ledger.I4={t:'s',v:'2027-01-04'};ledger.I5={t:'s',v:'2026-11-02'};
     await upload('ledger',write(dated));await frame.locator('#analyze:not([disabled])').click();await frame.locator('#download:not([disabled])').waitFor();
     const sortedPreview=(await snapshot()).normalPreview,at=key=>C.NORMAL_HEADERS.indexOf(key);
-    assert.deepEqual(sortedPreview.rows.map(row=>row[at('供应商名称')].text),[records[3].supplier,records[2].supplier]);
-    assert.deepEqual(sortedPreview.rows.map(row=>row[at('对公付款0A流程号')].text),[records[3].id,records[2].id]);
+    assert.deepEqual(sortedPreview.rows.map(row=>row[at('供应商全称')].text),[records[3].supplier,records[2].supplier]);
+    assert.deepEqual(sortedPreview.rows.map(row=>row[at('合同编号')].text),[records[3].id,records[2].id]);
     assert.deepEqual(sortedPreview.rows.map(row=>row[at('申请付款的日期')].text),['2026/10/26周','2026/12/28周']);
     assert(sortedPreview.rows[0].every(c=>!c.applied));assert(sortedPreview.rows[1].every(c=>c.applied));
     const sortedBytes=await download(3),sortedBook=X.read(sortedBytes,{cellNF:true,cellStyles:true}),sorted=sortedBook.Sheets.正常付款;
-    const output=X.utils.sheet_to_json(sorted);assert.deepEqual(output.map(row=>row['供应商名称']),[records[3].supplier,records[2].supplier]);
+    const output=X.utils.sheet_to_json(sorted);assert.deepEqual(output.map(row=>row['供应商全称']),[records[3].supplier,records[2].supplier]);
     const sortedWeeks=output.map((_,r)=>sorted[X.utils.encode_cell({r:r+1,c:at('申请付款的日期')})]);assert(sortedWeeks.every(cell=>cell.t==='n'&&X.SSF.is_date(cell.z)));assert.deepEqual(sortedWeeks.map(cell=>X.utils.format_cell(cell)),['2026/10/26周','2026/12/28周']);
-    assert.equal(sorted.O2.f,undefined);assert.equal(sorted.O2.v,123.45);assert.equal(sorted.O3.f,undefined);assert.equal(sorted.O3.v,100);
+    assert.equal(sorted.Q2.f,undefined);assert.equal(sorted.Q2.v,123.45);assert.equal(sorted.Q3.f,undefined);assert.equal(sorted.Q3.v,100);
     for(const r of [2,3])for(let c=0;c<C.NORMAL_HEADERS.length;c++)assert.equal(/^(?:FF)?FF0000$/i.test(sorted[X.utils.encode_cell({r:r-1,c})].s?.fgColor?.rgb||''),r===3,'排序后整行标红必须随记录移动，包括隐藏列');
     assert.equal(sorted[X.utils.encode_cell({r:1,c:at('申请日期')})].v??'','');const sortedApplicationDate=sorted[X.utils.encode_cell({r:2,c:at('申请日期')})];assert.equal(sortedApplicationDate.t,'n');assert(X.SSF.is_date(sortedApplicationDate.z));assert.equal(X.utils.format_cell(sortedApplicationDate),'2026年10月27日');
-    assert.equal(sortedBook.Sheets.谈判付款.U3.c[0].t,uncertainBatchNote);
+    assert.equal(sortedBook.Sheets.谈判付款.X3.c[0].t,uncertainBatchNote);
     if(process.env.QA_OUT){await fs.writeFile(process.env.QA_OUT+'/sorted-dates.xlsx',sortedBytes);await frame.locator('#normalPreview tbody tr').first().locator('td').nth(at('申请付款的日期')).scrollIntoViewIfNeeded();await frame.locator('#normalPreview').screenshot({path:process.env.QA_OUT+'/sorted-dates.png'});}
     // Replacing the application OA must move dates and red fill to that OA only, even at the same amount.
     const switched=X.read(fixture({removeFirstApplication:true}).applications);switched.Sheets.付款申请汇总.D3.v=records[3].id;
@@ -229,8 +229,8 @@ function fixture({ removeFirstApplication = false } = {}) {
     const switchedPreview=(await snapshot()).normalPreview;assert.deepEqual(switchedPreview.rows.map(r=>r[at('是否提交付款申请单')].text),['已提交','未申请']);
     assert(switchedPreview.rows[0].every(c=>c.applied));assert(switchedPreview.rows[1].every(c=>!c.applied));
     const switchedBook=X.read(await download(4),{cellNF:true,cellStyles:true}),switchedNormal=switchedBook.Sheets.正常付款;
-    assert.deepEqual([switchedNormal.E2.v,switchedNormal.E3.v],[records[3].id,records[2].id]);assert.deepEqual([switchedNormal.Q2.v,switchedNormal.Q3.v],['已提交','未申请']);
-    const switchedDate=switchedNormal[X.utils.encode_cell({r:1,c:at('申请日期')})];assert.equal(switchedDate.t,'n');assert(X.SSF.is_date(switchedDate.z));assert.equal(X.utils.format_cell(switchedDate),'2026年10月27日');assert.equal(switchedNormal[X.utils.encode_cell({r:2,c:at('申请日期')})].v??'','');assert.equal(switchedNormal.S1.v,'提交时间汇总');assert.match(switchedNormal.S2.v,/2026-10-27-123.45/);assert.equal(switchedNormal.S3.v??'','');
+    assert.deepEqual([switchedNormal.D2.v,switchedNormal.D3.v],[records[3].id,records[2].id]);assert.deepEqual([switchedNormal.S2.v,switchedNormal.S3.v],['已提交','未申请']);
+    const switchedDate=switchedNormal[X.utils.encode_cell({r:1,c:at('申请日期')})];assert.equal(switchedDate.t,'n');assert(X.SSF.is_date(switchedDate.z));assert.equal(X.utils.format_cell(switchedDate),'2026年10月27日');assert.equal(switchedNormal[X.utils.encode_cell({r:2,c:at('申请日期')})].v??'','');assert.equal(switchedNormal.U1.v,'提交时间汇总');assert.match(switchedNormal.U2.v,/2026-10-27-123.45/);assert.equal(switchedNormal.U3.v??'','');
     for(const r of [2,3])for(let c=0;c<C.NORMAL_HEADERS.length;c++)assert.equal(/^(?:FF)?FF0000$/i.test(switchedNormal[X.utils.encode_cell({r:r-1,c})].s?.fgColor?.rgb||''),r===2);
     assert.deepEqual(errors, []);
     console.log('PASS: ascending application payment dates with matching formulas and highlights; native application-date notes and normal date column; homepage upload, first/re-read preview, earliest equal-amount installment and full normal-row red fill, no unnecessary review, original formulas, hidden columns, fresh-input CF replacement');

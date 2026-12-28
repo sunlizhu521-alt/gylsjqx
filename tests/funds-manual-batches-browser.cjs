@@ -49,10 +49,10 @@ const ambiguous=/同额批次缺少唯一付款归属|同额分批已全部对�
   }
   async function preview(color){
    const cells=await frame.locator('#negotiatedPreview tbody tr').first().evaluate(row=>[...row.cells].map(cell=>({text:cell.textContent,title:cell.title,color:getComputedStyle(cell).backgroundColor})));
-   assert.equal(cells[13].title,manualNote,'人工批注在预览逐字保留');
-   assert.equal(cells[13].color,color==='00FF00'?'rgb(0, 255, 0)':'rgb(255, 0, 0)','人工底色在预览保留');
-   assert.equal(cells[12].color,'rgb(255, 0, 0)','其他格继续按最新申请状态标红');
-   assert.match(cells[12].title,/付款时间（付款节奏跟进）：2026年11月27日/);
+   assert.equal(cells[16].title,manualNote,'人工批注在预览逐字保留');
+   assert.equal(cells[16].color,color==='00FF00'?'rgb(0, 255, 0)':'rgb(255, 0, 0)','人工底色在预览保留');
+   assert.equal(cells[15].color,'rgb(255, 0, 0)','其他格继续按最新申请状态标红');
+   assert.match(cells[15].title,/付款时间（付款节奏跟进）：2026年11月27日/);
    const progress=await frame.locator('#progressPreview tbody tr').evaluateAll(rows=>rows.map(row=>[...row.cells].map(cell=>cell.textContent)));
    assert.equal(progress.length,2);assert.deepEqual(progress.map(row=>row[C.PROGRESS_HEADERS.indexOf('是否已付款')]),['已付款','未付款']);
    assert.deepEqual(progress.map(row=>row[C.PROGRESS_HEADERS.indexOf('申请付款金额')]),['40.00','40.00']);
@@ -61,12 +61,12 @@ const ambiguous=/同额批次缺少唯一付款归属|同额分批已全部对�
   function verify(bytes,color){
    const output=read(bytes),sheet=output.Sheets.谈判付款;
    assert.deepEqual(output.SheetNames,C.OUTPUT_SHEETS);
-   assert.equal(sheet.N2.c.map(comment=>comment.t).join('\n'),manualNote,'导出批注逐字保留，包括旧后缀和人工附注');
-   assert.equal(fill(sheet.N2),color,'导出保留手工底色，不恢复原工具色或重新标色');
-   assert.equal(fill(sheet.M2),'FF0000');assert.match(sheet.M2.c[0].t,/付款时间（付款节奏跟进）：2026年11月27日/);
-   assert.notEqual(fill(sheet.P2),'FF0000');assert.notEqual(fill(sheet.P2),'FFFF00');
-   assert.deepEqual([sheet.M2.v,sheet.N2.v,sheet.P2.v],[40,40,20]);assert.equal(sheet.D2.v,100);assert.equal(sheet.F2.v,100);assert.equal(sheet.F2.f,'D2-E2');assert.equal(sheet.K2.f,'SUM(M2:N2,P2)');assert.equal(sheet.K2.v,100);
-   assert.equal(sheet.I2.c[0].t,'保留原批注');
+   assert.equal(sheet.Q2.c.map(comment=>comment.t).join('\n'),manualNote,'导出批注逐字保留，包括旧后缀和人工附注');
+   assert.equal(fill(sheet.Q2),color,'导出保留手工底色，不恢复原工具色或重新标色');
+   assert.equal(fill(sheet.P2),'FF0000');assert.match(sheet.P2.c[0].t,/付款时间（付款节奏跟进）：2026年11月27日/);
+   assert.notEqual(fill(sheet.S2),'FF0000');assert.notEqual(fill(sheet.S2),'FFFF00');
+   assert.deepEqual([sheet.P2.v,sheet.Q2.v,sheet.S2.v],[40,40,20]);assert.equal(sheet.E2.v,100);assert.equal(sheet.J2.v,100);assert.equal(sheet.J2.f,'E2-I2');assert.equal(sheet.N2.f,'SUM(P2:Q2,S2)');assert.equal(sheet.N2.v,100);
+   assert.equal(sheet.L2.c[0].t,'保留原批注');
    const progress=X.utils.sheet_to_json(output.Sheets.付款进度整理,{defval:''});
    assert.equal(progress.length,2);assert.deepEqual(progress.map(row=>row.申请付款金额),[40,40]);assert.deepEqual(progress.map(row=>row.是否已付款),['已付款','未付款'],'人工付款批注和红底均不能改写申请汇总的付款状态');
    assert.deepEqual(progress.map(row=>row.付款来源),['谈判付款表-谈判付款','谈判付款表-谈判付款']);
@@ -74,8 +74,8 @@ const ambiguous=/同额批次缺少唯一付款归属|同额分批已全部对�
    assert.equal(fill(output.Sheets.付款进度整理.M2),'FF0000');assert.notEqual(fill(output.Sheets.付款进度整理.M3),'FF0000');
    assert.doesNotMatch(JSON.stringify(X.utils.sheet_to_json(output.Sheets.付款申请核对,{defval:''})),ambiguous);
   }
-  async function manuallyEdit(bytes,color,{address='N2',note=manualNote,marker='FFFF0000'}={}){
-   return Buffer.from(await page.evaluate(async({bytes,color,note,address,marker})=>{
+  async function manuallyEdit(bytes,color,{address='Q2',note=manualNote,marker='FFFF0000'}={}){
+   return Buffer.from(await frame.locator('body').evaluate(async(_,{bytes,color,note,address,marker})=>{
     const zip=await JSZip.loadAsync(new Uint8Array(bytes)),parser=new DOMParser(),serializer=new XMLSerializer();
     const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',relNs='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     const parse=text=>parser.parseFromString(text,'application/xml'),all=(doc,name)=>[...doc.getElementsByTagNameNS('*',name)];
@@ -104,18 +104,18 @@ const ambiguous=/同额批次缺少唯一付款归属|同额分批已全部对�
 
   for(const role of ['ledger','applications','oa','negotiated'])await upload(role);await analyze();
   const first=await download('initial-tool-styles'),firstBook=read(first);
-  assert.equal(fill(firstBook.Sheets.谈判付款.M2),'FFFF00');assert.equal(fill(firstBook.Sheets.谈判付款.N2),'FF0000');
+  assert.equal(fill(firstBook.Sheets.谈判付款.P2),'FFFF00');assert.equal(fill(firstBook.Sheets.谈判付款.Q2),'FF0000');
   input.applications.book=makeApplications('2026-11-27','否');await upload('applications');
   for(const color of ['00FF00','FF0000']){
    const edited=await manuallyEdit(first,color);await fs.writeFile(path.join(outDir,'manual-'+color+'.xlsx'),edited);
-   const editedCell=read(edited).Sheets.谈判付款.N2;assert.equal(fill(editedCell),color);assert.equal(editedCell.c[0].t,manualNote);
+   const editedCell=read(edited).Sheets.谈判付款.Q2;assert.equal(fill(editedCell),color);assert.equal(editedCell.c[0].t,manualNote);
    await upload('negotiated',edited,'人工批注-'+color+'.xlsx');await analyze();await preview(color);
    const exported=await download('preserved-'+color);verify(exported,color);await preview(color);
    await upload('negotiated',exported,'再次上传-'+color+'.xlsx');await analyze();await preview(color);
    const repeated=await download('repeated-'+color);verify(repeated,color);await preview(color);
   }
   const dateOnly='申请日期（付款节奏跟进）：2026年11月1日（批次归属待核对）\n付款时间（付款节奏跟进）：2026年11月26日';
-  let redOnly=await manuallyEdit(first,'FF0000',{address:'M2',note:dateOnly,marker:'FFFFFF00'});
+  let redOnly=await manuallyEdit(first,'FF0000',{address:'P2',note:dateOnly,marker:'FFFFFF00'});
   redOnly=await manuallyEdit(redOnly,'FF0000',{note:'申请日期（付款节奏跟进）：2026年11月3日（批次归属待核对）'});
   input.applications.book=book('付款申请汇总',[[...AH,'是否已付款'],['2026-11-01','合成供应商1','迈德斯特',ID(1),40,'谈判付款-谈判付款表','2026-11-26']]);
   await upload('applications');
@@ -123,13 +123,40 @@ const ambiguous=/同额批次缺少唯一付款归属|同额分批已全部对�
    await upload('negotiated',redOnly,'仅手动标红.xlsx');await analyze();
    assert.match(await frame.locator('#reviewPreview').innerText(),/同额批次缺少唯一付款归属/,'人工红色不能消除批次归属核对');
    const cells=frame.locator('#negotiatedPreview tbody tr').first().locator('td');
-   assert.equal(await cells.nth(12).evaluate(cell=>getComputedStyle(cell).backgroundColor),'rgb(255, 0, 0)','只改底色时预览也保留红色');
+   assert.equal(await cells.nth(15).evaluate(cell=>getComputedStyle(cell).backgroundColor),'rgb(255, 0, 0)','只改底色时预览也保留红色');
    redOnly=await download('manual-red-only-'+round);
-   const output=read(redOnly);assert.equal(fill(output.Sheets.谈判付款.M2),'FF0000');assert.equal(output.Sheets.谈判付款.M2.v,40);
+   const output=read(redOnly);assert.equal(fill(output.Sheets.谈判付款.P2),'FF0000');assert.equal(output.Sheets.谈判付款.P2.v,40);
    assert.deepEqual(X.utils.sheet_to_json(output.Sheets.付款进度整理).map(row=>row.是否已付款),['已付款']);
   }
   await frame.locator('#negotiatedPreviewSection').scrollIntoViewIfNeeded();await frame.locator('#negotiatedPreview').evaluate(el=>{el.scrollLeft=el.scrollWidth;});
   await frame.locator('#negotiatedPreviewSection').screenshot({path:path.join(outDir,'manual-batch-preview.png')});
+  // The two equal plans are in December and January. Both applications are made in the preceding month.
+  delete source.M2.c;delete source.N2.c;
+  source.M1={t:'s',v:'2026-11-30'};source.N1={t:'s',v:'2026-12-28'};
+  source.J2.v='11月26日－20\n12月10日－40\n2027年1月7日－40';
+  const sameName=path.join(await fs.mkdtemp(path.join(outDir,'source-')),'付款单申请汇总.xlsx');
+  const savePayment=async paid=>fs.writeFile(sameName,write(book('付款申请汇总',[
+   [...AH,'是否已付款','应付时间'],
+   ['2026-11-30','合成供应商1','迈德斯特',ID(1),40,'谈判付款-谈判付款表',paid,'2026-12-10']
+  ])));
+  await upload('negotiated');
+  const inputFile=frame.locator('#applicationsFile');
+  await savePayment('');await inputFile.setInputFiles(sameName);
+  await frame.locator('#applicationsInfo').filter({hasText:'空白 1 条'}).waitFor();
+  await savePayment('2026-12-21');
+  await frame.locator('#analyze:not([disabled])').click();
+  await frame.locator('#applicationsInfo.file-error').filter({hasText:'请重新选择最新文件'}).waitFor({timeout:5000});
+  assert(await frame.locator('#download').isDisabled());
+  await inputFile.setInputFiles(sameName);await analyze();
+  const cells=frame.locator('#negotiatedPreview tbody tr').first().locator('td');
+  assert.equal(await cells.nth(15).evaluate(c=>getComputedStyle(c).backgroundColor),'rgb(255, 0, 0)');
+  assert.match(await cells.nth(15).getAttribute('title'),/2026年12月21日/);
+  const result=read(await download('paid-month')),s=result.Sheets.谈判付款;
+  assert.equal(fill(s.P2),'FF0000');assert.notEqual(fill(s.Q2),'FF0000');
+  assert.match(s.P2.c[0].t,/付款时间（付款节奏跟进）：2026年12月21日/);
+  assert.equal(result.Sheets.付款进度整理.M2.v,'已付款');
+  assert.deepEqual(X.utils.sheet_to_json(result.Sheets.谈判付款付款表付款节奏).map(row=>row.是否已付款),['待核对','是','待核对']);
+  assert.doesNotMatch(await frame.locator('#reviewPreview').innerText(),ambiguous);
   assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',base,outDir,manualNotesPreserved:true,nativeToolStylesExercised:true,greenAndRedPreserved:true,oldAmbiguousSuffixResolved:true,otherCellsStillUpdated:true,applicationPaymentStateAuthoritative:true,reuploadPreserved:true,errors}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

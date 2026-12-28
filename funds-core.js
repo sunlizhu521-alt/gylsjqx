@@ -178,7 +178,7 @@ function applicationEvent(record,header){
   const stamp=str(source.v).match(/\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if(stamp){if(+stamp[1]>23||+stamp[2]>59||+(stamp[3]||0)>59)return {state:'invalid',text:'待核对：'+raw};time=' '+stamp.slice(1).filter(v=>v!==undefined).map(n=>n.padStart(2,'0')).join(':');}
  }
- return {state:'done',text:X.SSF.format(DATE_FORMAT,parsed.v)+time,sort:parsed.v+time};
+ return {state:'done',text:X.SSF.format(DATE_FORMAT,parsed.v)+time,sort:parsed.v+time,month:X.SSF.format('yyyy-mm',parsed.v)};
 }
 function submissionSummary(matched){
  return cell(matched.map((r,i)=>{
@@ -302,6 +302,13 @@ function oneTable(input,required,optionalHeaders=[]){
  return found[0];
 }
 function supplierDirectoryTable(input){return oneTable(input,['供应商名称','账期']);}
+function applicationTable(input){return oneTable(input,['供应商名称','申请付款金额'],['是否OA备注','是否已付款']);}
+function applicationPaymentStats(input){
+ const {map,records}=applicationTable(input);
+ if(map['是否已付款']===undefined)return null;
+ const states=records.map(r=>applicationEvent(r,'是否已付款').state);
+ return {total:states.length,paid:states.filter(s=>s==='done').length,blank:states.filter(s=>s==='unknown').length};
+}
 function unmergeLedgerClassification(parsed){
  const column=parsed.map['是否谈判付款'];if(column===undefined)return parsed;
  const merges=parsed.sheet['!merges']||[],selected=merges.filter(m=>m.e.r>parsed.headerRow&&m.s.c<=column&&m.e.c>=column);
@@ -394,7 +401,7 @@ function build(inputs,decisions={}){
  const candidates=negotiatedSheets(inputs.negotiated.book),selected=inputs.negotiated.sheetName||(candidates.length===1?candidates[0]:'');
  if(!selected||!candidates.includes(selected))throw Error(candidates.length?'请选择包含“谈判付款”的工作表':'未找到名称包含“谈判付款”的工作表');
  const negotiated=table(inputs.negotiated,selected,['供应商名称','申请付款金额'],['提交付款申请单日期','提交时间汇总','付款自然周'],[],true,true);
- const applications=oneTable(inputs.applications,['供应商名称','申请付款金额'],['是否OA备注','是否已付款']);
+ const applications=applicationTable(inputs.applications);
  const flow=oneTable(inputs.oa,['流程编号']);
  const supplierDirectory=inputs.supplierDirectory?.book?supplierDirectoryTable(inputs.supplierDirectory):null;
  const ledgerTables=PEOPLE.map(person=>{
@@ -1018,6 +1025,46 @@ function build(inputs,decisions={}){
   const answer=issue('submission-status:'+target.record.id,'submission-status',message+' 原提交状态：'+(original||'空白')+'。请确认提交进度。',target.record,choices)[0];
   set(target,'是否提交付款申请单',cell(answer||''));
  }
+ const summaryInvalid=c=>c?.t==='e'||c?.f&&(c.t==='z'||c.v==null||c.v==='');
+ const summaryTargets=negotiatedObjects.filter(target=>!explicitNonpayment(target.sourceOA));
+ const summaryYears=new Map();
+ for(let c=0;c<negotiated.headers.length;c++){
+  const header=negotiated.sheet[X.utils.encode_cell({r:negotiated.headerRow,c})],parts=FundsTotalValidation.monthHeader(header)||FundsTotalValidation.headerDate(header,negotiated.date1904);
+  if(parts){if(!summaryYears.has(parts.month))summaryYears.set(parts.month,new Set());summaryYears.get(parts.month).add(parts.year);}
+ }
+ const plannedMonths=new Map();
+ const paymentsByTarget=new Map(summaryTargets.map(target=>[target,summaryPayments(target)]));
+ // Resolve otherwise indistinguishable installments before de-duplicating submissions.
+ // A plan column is an application date, so only use the payment month linked by the detail summary.
+ function matchPaidMonths(target,matched){
+  const batches=batchPlansByRow.get(target.record.r)||[];
+  const groups=new Map();
+  for(const r of matched){
+   if(isReapplication(r)||originalBatchMatches.has(r)||relocatedBatchMatches.has(r)||applicationBatchNumber(r))continue;
+   const ids=applicationIds(r),info=classification(r);
+   if(ids.length!==1||!oas(target.record).includes(ids[0])||!info.key||info.cents<=0n||
+      info.name!==classification(target.record).name||!compatible(r,target.record,'付款主体')||!sameCurrency(r,target.record))continue;
+   const key=submissionKey(r);
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(r);
+  }
+  for(const group of groups.values()){
+   const amount=classification(group[0]).cents,exact=batches.filter(b=>b.amount===amount);
+   if(exact.length<2||exact.some(b=>!plannedMonths.has(b.address)))continue;
+   const assignments=group.map(r=>{
+    const month=applicationEvent(r,'是否已付款').month;
+    // Include details without an assigned plan column when checking uniqueness.
+    if(!month||paymentsByTarget.get(target)?.filter(g=>g.cents===amount&&g.stamp.slice(0,7)===month).length!==1)return null;
+    const candidates=exact.filter(b=>plannedMonths.get(b.address)===month);
+    if(candidates.length!==1)return null;
+    const b=candidates[0],note=batchCommentPayment(negotiated.sheet[b.address],b.amount);
+    if(note.applicationDates.length||note.manualConfirmed||note.conflict||note.paid)return null;
+    if(matched.some(other=>originalBatchMatches.get(other)===b.address||Number(applicationBatchNumber(other))===b.ordinal))return null;
+    return b.address;
+   });
+   if(assignments.every(Boolean))group.forEach((r,i)=>originalBatchMatches.set(r,assignments[i]));
+  }
+ }
  const submissions=new Map(negotiatedObjects.map(t=>[t,{rows:[],ambiguous:[],reasons:[]}]));
  const references=new Map(negotiatedObjects.map(t=>[t,oas(t.record)]));
  const batchRelocationReviews=[];
@@ -1078,6 +1125,7 @@ function build(inputs,decisions={}){
   }
   const originalOA=str(value(target.record,'对公付款0A流程号'));
   if(/^(?:未提交|未交|未申请)OA$/i.test(norm(originalOA)))reviewApplication(target,'已提交付款申请单，但谈判付款的对公付款0A流程号仍为“'+originalOA+'”，请核对并补充 OA 流程号。',matched);
+  matchPaidMonths(target,matched);
   const uniqueMatched=uniqueSubmissions(matched),amounts=uniqueMatched.map(r=>money(r.values['申请付款金额']).cents);
   if(info.cents===undefined||amounts.some(n=>n===undefined||n<0n)){
    confirmSubmissionStatus(target,'已匹配申请，但金额为空或异常，无法计算提交进度。');
@@ -1331,14 +1379,7 @@ function build(inputs,decisions={}){
  // Summary-only fields stay outside the managed source columns.
  const summaryColumns=names=>negotiated.headers.flatMap((h,c)=>names.includes(norm(h))?[c]:[]);
  const classificationColumns=summaryColumns(['是否谈判分批']),ownerColumn=negotiated.map[negotiatedOwnerKey];
- const summaryInvalid=c=>c?.t==='e'||c?.f&&(c.t==='z'||c.v==null||c.v==='');
- const summaryTargets=negotiatedObjects.filter(target=>!explicitNonpayment(target.sourceOA));
  if(summaryTargets.length&&classificationColumns.length!==1)issue('summary-classification-header:'+selected,'missing-header',(classificationColumns.length?'存在多个':'缺少')+'“是否谈判分批”列，新汇总表分类留空；请核实来源分类后重新上传，或确认保留空白。',headerRecord(negotiated),[{value:'keep',label:'新汇总表分类留空，保留全部记录'}]);
- const summaryYears=new Map();
- for(let c=0;c<negotiated.headers.length;c++){
-  const header=negotiated.sheet[X.utils.encode_cell({r:negotiated.headerRow,c})],parts=FundsTotalValidation.monthHeader(header)||FundsTotalValidation.headerDate(header,negotiated.date1904);
-  if(parts){if(!summaryYears.has(parts.month))summaryYears.set(parts.month,new Set());summaryYears.get(parts.month).add(parts.year);}
- }
  const dateListCell=dates=>dates.length===1?{...date(cell(dates[0]),false),z:'yyyy-mm-dd'}:{...cell(dates.join('\n')),z:'@'};
  function summaryPayments(target){
   const notes=[],r=target.record.r,detailColumn=negotiated.map['谈判明细'];let entries=[],complete=false;
@@ -1382,6 +1423,12 @@ function build(inputs,decisions={}){
   const remaining=eligible.filter(g=>!g.batches.length),unassigned=plans.filter(p=>!used.has(p.address));
   if(remaining.length===1&&complete&&groups.every(g=>g.stamp&&g.amountValid)&&!invalidPlan&&unassigned.length&&unassigned.reduce((sum,p)=>sum+p.amount,0n)===remaining[0].cents)remaining[0].batches=unassigned;
   if(notes.length)issue('summary-dates:'+target.record.id,'summary-date','新汇总表按日期拆分，以下来源需核实；未知金额或日期保留空白：\n'+[...new Set(notes)].join('\n'),target.record,[{value:'keep',label:'保留已识别内容，异常明细保留待核对行'}]);
+  if(complete&&!invalidPlan&&eligible.length===groups.length){
+   for(const group of groups){
+    const [batch]=group.batches;
+    if(group.batches.length===1&&batch.amount===group.cents)plannedMonths.set(batch.address,group.stamp.slice(0,7));
+   }
+  }
   return groups;
  }
  function summaryBatchStates(batch){
@@ -1404,12 +1451,12 @@ function build(inputs,decisions={}){
    return {t:'s',v:String(original?.v??''),z:'@'};
   });
   const prefix=[cell(kind==='是'?'谈判付款-谈判付款表':kind==='否'?'正常付款-谈判付款表':''),...values];
-  return summaryPayments(target).map(group=>{
+  return paymentsByTarget.get(target).map(group=>{
    const states=group.batches.map(summaryBatchStates),status=index=>states.length&&states.every(s=>s[index]==='是')?'是':states.length&&states.every(s=>s[index]==='否')?'否':'待核对';
    return [...prefix,group.amountValid?amountCell(group.cents,target.record.currency):empty(),dateListCell(group.stamp?[group.stamp]:[]),dateListCell([...new Set(group.batches.map(b=>b.stamp))]),cell(status(0)),cell(status(1))];
   });
  });
  return {negotiatedSummaryHeaders:[...NEGOTIATED_SUMMARY_HEADERS],negotiatedSummaryRows,totalValidation:FundsTotalValidation.build(negotiated,money),progressHeaders:[...PROGRESS_HEADERS],progressRows,progressEvidence,normalHeaders:[...NORMAL_HEADERS],normalRows,reviewHeaders:[...REVIEW_HEADERS],reviewRows,applicationComments,batchComments,applicationBatchMatches,manualBatchCells:[...manualBatchCells],highlights:{negotiatedCells:[...highlightedNegotiated],negotiatedPaidCells:[...highlightedPaid],normalRows:[...highlightedNormal]},negotiated:{sheetName:selected,headerRow:negotiated.headerRow,headerTopRow:negotiated.headerTopRow,headerBands,sourceRange:negotiated.range,batchLayout,batchPlans,batchYearAdjustments,headers:negHeaders,rows,updates,columnOrder,leadingColumns,managedColumns},issues,stats:{usdNormalRows:normal.filter(usd).length,usdNegotiatedRows:summaryTargets.filter(t=>usd(t.record)).length,normalRows:normalRows.length,negotiatedRows:negotiated.records.length,ledgerRows:ledger.length,negotiatedLedgerRows,excludedNormalRows,unclassifiedLedgerRows:ledger.length-negotiatedLedgerRows-normalRows.length-excludedNormalRows,applications:applications.records.length,oaFlows:flows.size,oaConsistent,oaMatched,pending:issues.filter(i=>!i.resolved).length}};
 }
-return {USD_FORMAT,PEOPLE,PROGRESS_HEADERS,NEGOTIATED_SUMMARY_HEADERS,OUTPUT_SHEETS,TOTAL_VALIDATION_HEADERS,outputSheetPlan,PAYMENT_HEADERS,NORMAL_HEADERS,NORMAL_HIDDEN_HEADERS,ADDED_HEADERS,FLOW_FIELDS,DATE_FORMAT,negotiatedSheets,supplierDirectoryTable,build,money,formatReviewText,applicationClass,parsePaymentDate};
+return {USD_FORMAT,PEOPLE,PROGRESS_HEADERS,NEGOTIATED_SUMMARY_HEADERS,OUTPUT_SHEETS,TOTAL_VALIDATION_HEADERS,outputSheetPlan,PAYMENT_HEADERS,NORMAL_HEADERS,NORMAL_HIDDEN_HEADERS,ADDED_HEADERS,FLOW_FIELDS,DATE_FORMAT,negotiatedSheets,supplierDirectoryTable,applicationPaymentStats,build,money,formatReviewText,applicationClass,parsePaymentDate};
 });

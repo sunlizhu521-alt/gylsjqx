@@ -56,6 +56,38 @@
     return !directoryBusy && inputs[directoryKind]?.file === directoryInput.files[0] &&
       requiredKinds.every(kind => inputs[kind] && inputs[kind].file === $(kind+'File').files[0]);
   }
+  function sameBytes(left, right) {
+    const a = new Uint8Array(left), b = new Uint8Array(right);
+    if (a.length !== b.length) return false;
+    for (let i=0;i<a.length;i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  async function verifySources() {
+    const revision = sourceRevision;
+    $('status').textContent = '正在核对本次选择的源文件…';
+    for (const kind of [...requiredKinds, directoryKind]) {
+      const source = inputs[kind];
+      if (!source || source.fromCache) continue;
+      let latest;
+      // Some browsers reject a read after an external save instead of returning new bytes.
+      try { latest = await source.file.arrayBuffer(); } catch (_) { latest = null; }
+      if (revision !== sourceRevision) return false;
+      if (!currentSources()) {
+        invalidate(); $('status').textContent = '来源文件已更换，请按最新上传版本重新整理。'; return false;
+      }
+      if (latest && sameBytes(source.bytes,latest)) continue;
+      const input = $(kind+'File'), info = $(kind+'Info');
+      // Allow reselecting the same path. The mismatch also blocks a stale optional directory until replaced or removed.
+      input.value = '';
+      if (kind === 'negotiated') $('negotiatedSheet').replaceChildren(new Option('请重新上传',''));
+      invalidate();
+      const reason = latest ? '内容已变化' : '无法重新读取，可能已修改、移动或删除';
+      info.classList.add('file-error');
+      info.textContent = $('status').textContent = input.labels[0].textContent+'「'+source.name+'」'+reason+'。请重新选择最新文件后再整理。';
+      return false;
+    }
+    return true;
+  }
   function controls() {
     for (const kind of requiredKinds) $(kind+'File').disabled = busy;
     directoryInput.disabled = busy || directoryBusy;
@@ -64,6 +96,7 @@
     $('negotiatedSheet').disabled = busy || !inputs.negotiated;
     $('analyze').disabled = busy || !currentSources() || !$('negotiatedSheet').value;
     $('download').disabled = busy || !result || !preparedBlob || pending() > 0;
+    $('onlyPending').disabled = busy;
     if(result)$('stats').textContent=$('stats').textContent.replace(/待处理 \d+ 项/,'待处理 '+pending()+' 项');
     document.querySelectorAll('[data-decision]').forEach(select => { select.disabled = busy; });
     $('filenameHint').textContent = nextDownload().name;
@@ -156,7 +189,7 @@
         const accept=()=>{
           if(!input.reportValidity()||!FundsCore.parsePaymentDate(input.value))return;
           if(!currentSources()){invalidate();$('status').textContent='来源文件已更换，请重新上传并整理。';return;}
-          decisions[issue.id]=[input.value];rememberDate(issue,input.value);analyze(true);
+          decisions[issue.id]=[input.value];analyze(true,{issue,date:input.value});
         };
         confirm.addEventListener('click',accept);
         const month=document.createElement('strong');
@@ -200,13 +233,16 @@
     if (!issues.length) { const p = document.createElement('p'); p.textContent = '没有待核对项，可以检查预览后下载。'; fragment.append(p); }
     list.replaceChildren(fragment); list.scrollTop = scroll;
   }
-  async function analyze(review=false) {
+  async function analyze(review=false,confirmedDate) {
+    if (busy) return;
     if (!currentSources()) { invalidate(); $('status').textContent = '来源版本不一致或文件尚未读取完成，请重新选择最新文件后整理。'; return; }
     const revision = sourceRevision;
-    preparedBlob = null;
+    preparedBlob = null; busy = true; controls();
     try {
+      if (!await verifySources()) return;
       const source = {...inputs, negotiated:{...inputs.negotiated,sheetName:$('negotiatedSheet').value}};
       result = FundsCore.build(source,decisions);
+      if (confirmedDate) rememberDate(confirmedDate.issue,confirmedDate.date);
       resultRevision = revision;
       $('results').hidden = false;
       $('sourceVersion').textContent = '本次谈判来源：'+source.negotiated.name+' / '+source.negotiated.sheetName;
@@ -232,7 +268,7 @@
       $('negotiatedPreviewSection').hidden = false; $('negotiatedSummaryPreviewSection').hidden = false; $('normalPreviewSection').hidden = false; $('reviewPreviewSection').hidden = false;
       $('status').textContent = pending() ? `已完成整理，请处理下方 ${pending()} 项核对。` : '核对已完成，正在验证导出结果…';
       if (!pending()) {
-        busy = true; controls();
+        controls();
         const blob = await FundsExport(inputs.negotiated.bytes,result);
         if (revision !== sourceRevision) return;
         if (!currentSources()) { invalidate(); $('status').textContent = '来源文件已更换，请重新选择最新文件后整理。'; return; }
@@ -294,8 +330,12 @@
     directoryInfo.classList.toggle('file-error', error);
   }
 
+  function fileReference(file, time) {
+    const modified = Number.isFinite(file.lastModified) ? formatReferenceTime(new Date(file.lastModified)) : '未知';
+    return file.name+'\n引用时间：'+formatReferenceTime(time)+'\n文件修改时间：'+modified;
+  }
   function directoryReference(entry, note, error = false) {
-    showDirectoryInfo(entry.name+'\n引用时间：'+formatReferenceTime(new Date(entry.savedAt))+'\n'+note,error);
+    showDirectoryInfo(fileReference(entry,new Date(entry.savedAt))+'\n'+note,error);
   }
 
   async function restoreDirectory() {
@@ -311,7 +351,7 @@
         files.items.add(new File([entry.bytes],entry.name,{lastModified:entry.lastModified,type:entry.type}));
         directoryInput.files = files.files;
       } catch (_) { /* The loaded workbook remains usable if the browser cannot repopulate the input. */ }
-      inputs[directoryKind] = {...source, file:directoryInput.files[0]};
+      inputs[directoryKind] = {...source, file:directoryInput.files[0],fromCache:true};
       directoryReference(entry, '已从浏览器缓存恢复');
     } catch (_) {
       showDirectoryInfo('供应商名录缓存恢复失败，可重新选择文件。',true);
@@ -384,8 +424,14 @@
         for (const name of candidates) $('negotiatedSheet').add(new Option(name,name));
         if (candidates.length === 1) $('negotiatedSheet').value = candidates[0];
       }
-      inputs[kind] = {book,name:file.name,bytes,file};
-      info.textContent = file.name+'\n引用时间：'+formatReferenceTime(new Date());
+      const source = {book,name:file.name,bytes,file};
+      let reference = fileReference(file,new Date());
+      if (kind === 'applications') {
+        const stats = FundsCore.applicationPaymentStats(source);
+        reference += stats ? '\n“是否已付款”列共 '+stats.total+' 条，已填付款日期或已付款标记 '+stats.paid+' 条，空白 '+stats.blank+' 条。' : '\n未找到“是否已付款”列。';
+      }
+      inputs[kind] = source;
+      info.textContent = reference;
       $('status').textContent = '文件已读取。上传四份必需文件并确认谈判工作表后，点击“整理并核对”；供应商名录可选，账期优先使用名录。';
     } catch (e) {
       if (revision !== revisions[kind]) return;
@@ -404,6 +450,7 @@
     busy = true; controls(); $('status').textContent = '正在生成付款节奏跟进表，请稍候…';
     let url;
     try {
+      if (!await verifySources()) return;
       const blob = preparedBlob;
       const download = nextDownload();
       url = URL.createObjectURL(blob);
