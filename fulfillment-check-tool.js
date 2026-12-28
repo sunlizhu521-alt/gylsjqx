@@ -82,7 +82,7 @@ const fmtNum=v=>v===null||v===undefined||Number.isNaN(v)?'-':String(Math.round(v
 const ACTION_HEADERS=new Set(['建议金蝶更新动作','调整金蝶建议','建议履约表动作']);
 const OA_CODE_HEADERS=new Set(['OA备货流程号','金蝶OA备货号','履约OA备货号']);
 const PO_CODE_HEADERS=new Set(['金蝶订单号']);
-const CREATION_HEADERS=new Set(['金蝶创建人','创建时间']);
+const ORDER_INFO_HEADERS=new Set(['金蝶创建人','采购日期']);
 const COMPACT_NOTE_HEADERS=new Set(['来源位置','采购来源','履约来源','单据入库状态']);
 const colIndex=(headers,name)=>{const i=headers.indexOf(name);return i>=0?i:undefined;};
 function viewConfig(view){
@@ -96,7 +96,7 @@ function viewConfig(view){
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
     series:colIndex(h,'销售系列'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
    },
-   searchCols:['核对结果','匹配基准','跟单员','金蝶创建人','创建时间','事业部','销售分渠道','运营','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['核对结果','匹配基准','跟单员','金蝶创建人','采购日期','事业部','销售分渠道','运营','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  if(view==='orderDetail'){
@@ -109,7 +109,7 @@ function viewConfig(view){
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),
     productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶状态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
    },
-   searchCols:['基准核对结果','匹配基准','跟单员','金蝶创建人','创建时间','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','业务终止','金蝶状态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+   searchCols:['基准核对结果','匹配基准','跟单员','金蝶创建人','采购日期','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','业务终止','金蝶状态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','调整金蝶建议','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
   };
  }
  const h=C.SUMMARY;
@@ -121,7 +121,7 @@ function viewConfig(view){
    division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
    series:colIndex(h,'销售系列'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'建议金蝶更新动作'),fAction:colIndex(h,'建议履约表动作')
   },
-  searchCols:['核对结果','跟单员','金蝶创建人','创建时间','事业部','销售分渠道','运营','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','建议金蝶更新动作','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
+  searchCols:['核对结果','跟单员','金蝶创建人','采购日期','事业部','销售分渠道','运营','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','建议金蝶更新动作','建议履约表动作','来源位置'].map(n=>colIndex(h,n)).filter(i=>i!==undefined)
  };
 }
 function classifyPoCal(raw){
@@ -337,7 +337,7 @@ function table(){
     else if(OA_CODE_HEADERS.has(header))td.className='oa-col';
     else if(PO_CODE_HEADERS.has(header))td.className='po-col';
     else if(header==='运营')td.className='owner-col';
-    else if(CREATION_HEADERS.has(header))td.className='creation-col';
+    else if(ORDER_INFO_HEADERS.has(header))td.className='creation-col';
     else if(COMPACT_NOTE_HEADERS.has(header))td.className='compact-note';
     else if(wrap.has(header))td.className='note';
    });

@@ -7,10 +7,10 @@ function fixture(kind){
  const b=X.utils.book_new();
  if(kind==='purchase'){
   X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([
-   ['供应商','单据编号','OA备货流程号','事业部','运营','物料编码','采购数量','累计入库数量','剩余入库数量','关闭状态','业务关闭','创建人','创建时间'],
+   ['供应商','单据编号','OA备货流程号','事业部','运营','物料编码','采购数量','累计入库数量','剩余入库数量','关闭状态','业务关闭','创建人','创建时间','采购日期'],
    ['合成甲公司','CGDD1','MDST-WCBH20260101001','旧部门','张三','001',10,10,0,'已关闭','业务关闭'],
-   ['合成甲公司','CGDD2','MDST-WCBH20260101001','旧部门','张三','001',10,3,7,'未关闭','业务关闭','创建甲','2026-11-18 13:20:06'],
-   ['合成乙公司','CGDD3','','国内事业部','李四','001',10,5,5,'已关闭','正常','创建乙','2026-11-19 09:12:32'],
+   ['合成甲公司','CGDD2','MDST-WCBH20260101001','旧部门','张三','001',10,3,7,'未关闭','业务关闭','创建甲','2026-11-18 13:20:06','2026/11/8'],
+   ['合成乙公司','CGDD3','','国内事业部','李四','001',10,5,5,'已关闭','正常','创建乙','2026-11-19 09:12:32','2026/11/9'],
    ['合成甲公司','CGDD4','MDST-WCBH20260101004','销售部-工厂','无','002',20,10,10,'未关闭','正常']
   ]),'采购');
  }else{
@@ -72,7 +72,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   const summaryHeaders=await frame.locator('#preview thead th').allInnerTexts();
   assert.equal(summaryHeaders[0],'是否调整');
   assert.equal(summaryHeaders[1],'核对结果');
-  assert.deepEqual(summaryHeaders.slice(2,5),['跟单员','金蝶创建人','创建时间']);
+  assert.deepEqual(summaryHeaders.slice(2,5),['跟单员','金蝶创建人','采购日期']);
   assert.equal(summaryHeaders[6],'销售分渠道');
   assert.equal(summaryHeaders[7],'运营');
   assert.equal(summaryHeaders[8],'OA备货流程号');
@@ -85,7 +85,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert(statusOptions.includes('数量差异'));
   assert(!statusOptions.some(t=>/待核对|已关闭异常|仅采购|仅履约|剩余入库空/.test(t)));
   const summaryText=await frame.locator('#preview').innerText();
-  assert.match(summaryText,/创建甲/);assert.match(summaryText,/2026-11-18 13:20:06/);
+  assert.match(summaryText,/创建甲/);assert.match(summaryText,/2026-11-08/);assert.doesNotMatch(summaryText,/2026-11-18 13:20:06/);
   assert.match(summaryText,/订单履约表｜徐英｜第2行/);
   assert.match(summaryText,/采购订单表｜采购｜第3行/);
   assert.doesNotMatch(summaryText,/\.xlsx/);
@@ -249,7 +249,7 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.equal(book.Sheets.差异明细.A2.v,'数量差异');
   assert.equal(book.Sheets.差异明细.C2.v,'徐英');
   assert.equal(book.Sheets.差异明细.D2.v,'创建乙');
-  assert.equal(book.Sheets.差异明细.E2.v,'2026-11-19 09:12:32');
+  assert.equal(book.Sheets.差异明细.E2.v,'2026-11-09');
   assert.equal(book.Sheets.差异明细.K2?.v??'','CGDD3');
   assert.equal(book.Sheets.差异明细.L2.v,'乙简称一');
   for(const name of ['汇总','差异明细','金蝶订单明细'])for(const cell of Object.values(book.Sheets[name]))if(cell?.t==='n'){assert.equal(cell.z,'0',name+' number format should be 0');}

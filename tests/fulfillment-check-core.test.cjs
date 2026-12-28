@@ -3469,30 +3469,34 @@ test('履约未交付数量为空或 0 且金蝶剩余入库有数量时，跟�
 });
 module.exports={source,po,fu,makeBook};
 
-test('三张核对表紧跟跟单员展示金蝶创建人和创建时间，按显示的单号逐一对应',()=>{
+test('三张核对表紧跟跟单员展示金蝶创建人和采购日期，按显示的单号逐一对应',()=>{
  const purchase=makeBook([...ph,'创建人','创建时间','采购日期'],[
-  [...po('CGDD2',3),'采购乙',45292.375,'2025/12/01'],
+  [...po('CGDD2',3),'采购乙','2025/12/01',45292.375],
   [...po('CGDD1',1),'采购甲','2024/01/01 08:20:30','2025/12/01'],
-  [...po('CGDD1',1),'采购甲','2024/01/01 08:20:30','2025/12/01']
+  [...po('CGDD1',1),'采购甲','2024/01/01 08:20:30','2025年12月1日']
  ]);
  const r=C.build({purchase,fulfillment:source([fu('CGDD1+CGDD2',6)],'f')});
  for(const [headers,rows] of [[C.SUMMARY,r.summary],[C.DETAIL,r.detail],[C.ORDER_DETAIL,r.orderDetail]]){
   const start=headers.indexOf('跟单员')+1;
-  assert.deepEqual(headers.slice(start,start+2),['金蝶创建人','创建时间']);
+  assert.deepEqual(headers.slice(start,start+2),['金蝶创建人','采购日期']);
+  assert.ok(!headers.includes('创建时间'));
   assert.equal(rows.length,headers===C.ORDER_DETAIL?3:1);
   for(const row of rows){
    assert.equal(row.length,headers.length);
    const ids=row[headers.indexOf(headers===C.ORDER_DETAIL?'单据编号':'金蝶订单号')].split('\n');
    assert.equal(row[start],ids.map(id=>id==='CGDD1'?'采购甲':'采购乙').join('\n'));
-   assert.equal(row[start+1],ids.map(id=>id==='CGDD1'?'2024/01/01 08:20:30':'2024-01-01 09:00:00').join('\n'));
+   assert.equal(row[start+1],ids.map(id=>id==='CGDD1'?'2025-12-01':'2024-01-01').join('\n'));
   }
  }
 });
 
-test('创建时间缺列、为空或没有对应采购单时保持空白，不取采购日期或履约同名字段',()=>{
+test('采购日期缺列、无效、为空或没有对应采购单时保持空白，不取创建时间或履约同名字段',()=>{
  const fulfillment=source([fu('CGDD1',4)],'f');
- X.utils.sheet_add_aoa(fulfillment.book.Sheets.徐英,[['创建人','创建时间'],['履约填表人','2026/03/04']],{origin:'J1'});
- for(const purchase of [makeBook([...ph,'采购日期','创建人'],[[...po(),'2026/04/01','采购甲']]),makeBook([...ph,'采购日期','创建人','创建时间'],[[...po(),'2026/04/01','采购甲','']])]){
+ X.utils.sheet_add_aoa(fulfillment.book.Sheets.徐英,[['创建人','采购日期'],['履约填表人','2026/03/04']],{origin:'J1'});
+ for(const purchase of [
+  makeBook([...ph,'创建时间','创建人'],[[...po(),'2026/04/01','采购甲']]),
+  ...['','2026/2/30','2026年3月',0].map(date=>makeBook([...ph,'创建时间','创建人','采购日期'],[[...po(),'2026/04/01','采购甲',date]]))
+ ]){
   const r=C.build({purchase,fulfillment});
   assert.equal(r.canExport,true);
   assert.deepEqual(r.summary[0].slice(2,4),['采购甲','']);
@@ -3504,8 +3508,8 @@ test('创建时间缺列、为空或没有对应采购单时保持空白，不�
  assert.deepEqual(missing.detail[0].slice(3,5),['','']);
 });
 
-test('同单合并创建信息只读取一次，跨单空白保留对应位置，兼容1904日期及公式缓存',()=>{
- const purchase=makeBook([...ph,'创建人','创建时间'],[
+test('同单合并订单信息只读取一次，跨单空白保留对应位置，兼容1904日期及公式缓存',()=>{
+ const purchase=makeBook([...ph,'创建人','采购日期'],[
   [...po('CGDD1',1),'甲人',''],[...po('CGDD1',2),'',''],[...po('CGDD2',3),'',43830.5]
  ]);
  purchase.book.Workbook={WBProps:{date1904:true}};
@@ -3515,7 +3519,7 @@ test('同单合并创建信息只读取一次，跨单空白保留对应位置�
  const r=C.build({purchase,fulfillment:source([fu('CGDD1+CGDD2',8)],'f')});
  assert.deepEqual(r.orderDetail.filter(row=>row[5]==='CGDD1').map(row=>row[3]),['甲人','甲人']);
  const first=r.summary[0][C.SUMMARY.indexOf('金蝶订单号')].startsWith('CGDD1');
- assert.deepEqual(r.summary[0].slice(2,4),first?['甲人\n','\n2024-01-01 12:00:00']:['\n甲人','2024-01-01 12:00:00\n']);
+ assert.deepEqual(r.summary[0].slice(2,4),first?['甲人\n','\n2024-01-01']:['\n甲人','2024-01-01\n']);
 });
 
 test('CGDD016548：原单有同物料但 OA 不符，按唯一的同 OA 等量余额核实履约单号，不误关单',()=>{
