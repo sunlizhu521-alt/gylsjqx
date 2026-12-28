@@ -183,8 +183,70 @@
     })().finally(() => { choiceSaveTask = null; });
     return choiceSaveTask;
   }
+  let report=null,quote=null,quoteRequest=null,quoteError='',quoteTime=0;
+  const beijingTime = ms => new Date(ms+8*3600000).toISOString();
+  function quoteExpired(now=Date.now()) {
+    if(!quote)return false;
+    const day=beijingTime(now).slice(0,10),last=beijingTime(quoteTime);
+    if(day!==last.slice(0,10))return true;
+    return quote.date!==day && (now-quoteTime>=15*60000 || last.slice(11,16)<'09:15' && beijingTime(now).slice(11,16)>='09:15');
+  }
+  async function fetchQuote() {
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+    try {
+      const response=await fetch('https://www.chinamoney.com.cn/ags/ms/cm-u-bk-ccpr/CcprHisNew?currency=USD/CNY&pageSize=10',{
+        credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal
+      });
+      if(!response.ok)throw Error('中间价查询失败');
+      const payload=await response.json();
+      quoteTime=Date.now();
+      quote=C.usdQuote(payload,beijingTime(quoteTime).slice(0,10));
+    } catch {
+      quoteError='未取得中国外汇交易中心美元中间价。当前按原币显示，含美元的明细暂不能下载。';
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function updateReport() {
+    report=result;
+    $('fx-panel').hidden=!C.hasUsd(result);
+    if($('fx-panel').hidden)return;
+    if(quoteExpired())quote=null;
+    if(!quote && !quoteError && !quoteRequest){
+      quoteRequest=fetchQuote().then(()=>{
+        quoteRequest=null;
+        refreshAmounts();
+      });
+    }
+    let status=quoteError || '正在查询中国外汇交易中心中间价，暂按原币显示。';
+    if(quote){
+      try {
+        report=C.rmbReport(result,quote);
+        status='金额单位为人民币元。按中国外汇交易中心 '+quote.date+' 中间价折算，1 美元 = '+quote.rate+' 元。';
+      } catch(error) { status=message(error)+'，暂按原币显示。'; }
+    }
+    $('fx-status').textContent=status;
+    $('fx-retry').hidden=!quoteError;
+  }
+  function refreshAmounts() {
+    if(!C.hasUsd(result))return;
+    // Leave review choices, open dialogs and in-progress edits alone.
+    if(hasReasonDraft()){
+      document.activeElement.addEventListener('blur',()=>queueMicrotask(refreshAmounts),{once:true});
+      return;
+    }
+    const previous=report;
+    updateReport();
+    if(previous!==report){
+      renderComparison();
+      renderPreview();
+    }
+    renderStatus();
+    controls();
+  }
   function clearResult() {
     result = null;
+    report = null;
     previewRows = [];
     $('result').hidden = true;
     $('download').disabled = true;
@@ -193,7 +255,7 @@
     $('record-count').textContent = $('visible-count').textContent = '0';
     $('comparison-panel').hidden = true;
   }
-  const canDownload = monthly => monthly ? window.QuarterBudgetExport.canDownloadMonthly(result) : result?.canExport === true;
+  const canDownload = monthly => monthly ? window.QuarterBudgetExport.canDownloadMonthly(result) : result?.canExport === true && !C.hasUsd(report);
   function controls() {
     for (const role of roles) {
       $(role + 'File').disabled = restoring || exporting;
@@ -203,6 +265,7 @@
     }
     $('budgetStartMonth').disabled = $('clear-cache').disabled = restoring || exporting;
     $('download').disabled = restoring || exporting || !canDownload(false);
+    $('fx-retry').disabled = restoring || exporting || !!quoteRequest;
     $('download-monthly').disabled = restoring || exporting || !canDownload(true);
     $('month-download-confirm').disabled = $('download-monthly').disabled || !$('month-download-options').querySelector('input:checked');
     for (const el of $('month-download-dialog').querySelectorAll('input,button:not(#month-download-confirm)')) el.disabled = restoring || exporting;
@@ -348,7 +411,7 @@
       const kept = C.confirmedDuplicateRecord(group,decisions);
       if (kept) for (const record of group.records) if (record.id !== kept.id) folded.add(record.id);
     }
-    const comparison = result.comparison, recordsById = new Map(result.records.map(r => [r.id,r]));
+    const comparison = report.comparison, recordsById = new Map(report.records.map(r => [r.id,r]));
     const shiftedManual = row => !row.systemRecordId && recordsById.get(row.manualRecordId)?.excluded === '否' && recordsById.get(row.manualRecordId).monthKey !== row.monthKey;
     const comparisons = new Map((comparison?.rows || []).filter(row => row.systemRecordId || recordsById.has(row.manualRecordId) && !shiftedManual(row)).map(row => [row.systemRecordId || row.manualRecordId,row]));
     updateFilter('filter-result',resultFilterValues,value => value);
@@ -356,14 +419,14 @@
       const selected = $('filter-month').value, group = comparisons.get(record.id);
       return !selected || (record.monthKey || '@undated') === selected || !record.monthKey && group?.comparisonNote && group.monthKey === selected;
     };
-    const rows = result.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && matchesMonth(r) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && matchesResultFilter(comparisonStatus(r,comparisons.get(r.id)),isPending(r.id,comparisons.get(r.id)),$('filter-result').value));
+    const rows = report.records.filter(r => ($('filter-excluded').value === '是' || !folded.has(r.id)) && matchesMonth(r) && (!$('filter-category').value || (r.category || '@empty') === $('filter-category').value) && (!$('filter-status').value || (r.status || '@empty') === $('filter-status').value) && (!$('filter-excluded').value || r.excluded === $('filter-excluded').value) && matchesResultFilter(comparisonStatus(r,comparisons.get(r.id)),isPending(r.id,comparisons.get(r.id)),$('filter-result').value));
     const comparisonCells = group => [...[group.systemCents,group.manualCents,group.differenceCents].map(v => v == null ? '金额待核对' : money(v,group.currency)),group.status,...[group.systemSources,group.manualSources].map(list => (list || []).map(source => sourceText({source})).join('\n'))].map((v,i) => '<td class="comparison-cell' + (i < 3 ? ' detail-money' : '') + '">' + esc(v) + '</td>').join('');
     const detailRow = (record,group) => {
       const values = [C.monthLabel(record),record.category,record.owner,record.supplier,record.subject,record.oa,record.summary,record.cents == null ? '金额待核对' : money(record.cents,record.currency),paymentDateText(record.paymentTime)];
       const style = record.excluded === '是' ? 'excluded' : record.related ? 'related' : record.status === '已支付' ? 'paid' : '';
       const systemAmount = record.excluded === '是' ? money(0,record.currency) : record.cents == null ? '金额待核对' : money(record.cents,record.currency);
       const extra = group ? comparisonCells(group) : [systemAmount,'','',comparisonStatus(record),sourceText(record),''].map((v,i) => '<td' + (i === 0 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('');
-      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-pending="' + isPending(record.id,group) + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote].filter(Boolean).join('\n')) + '</td><td class="row-action">' + reviewControl(record,duplicateGroups.get(record.id),comparisonStatus(record,group),group?.id) + '</td></tr>';
+      return '<tr class="' + style + (group && group.status !== '一致' ? ' comparison-difference' : '') + '" data-pending="' + isPending(record.id,group) + '" data-record-id="' + esc(record.id) + '" data-status="' + esc(record.status) + '" data-excluded="' + esc(record.excluded) + '"' + (group ? ' data-comparison-key="' + esc(group.id) + '"' : '') + '>' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + extra + '<td class="row-notes">' + esc([record.notes,group?.comparisonNote,group?.exchangeNote || record.exchangeNote].filter(Boolean).join('\n')) + '</td><td class="row-action">' + reviewControl(record,duplicateGroups.get(record.id),comparisonStatus(record,group),group?.id) + '</td></tr>';
     };
     const content = [], included = new Set(), visibleRecords = new Map(rows.map(r => [r.id,r]));
     for (const entry of comparison?.rows || []) {
@@ -380,7 +443,7 @@
       const values = [C.monthLabel(entry),entry.category,entry.owner,entry.supplier,entry.subject,entry.oa,entry.summary,entry.manualCents == null ? '金额待核对' : money(entry.manualCents,entry.currency),paymentDateText(entry.paymentTime)];
       const inheritedReview = entry.reviewed && !['是','否'].includes(decisions[entry.manualRecordId]?.excluded);
       const action = manual ? (shifted ? '<p class="confirmed-choice">系统预算已移至' + esc(C.monthLabel(existing)) + '；此处保留原手工预算对比。日期请在该月份付款行调整。</p>' + (entry.reviewed ? '' : decisionControl(existing,entry.status,false)) : inheritedReview ? '<p class="confirmed-choice">已沿用对应付款行的剔除确认，无需再次确认；需要修改时可调整原付款行。</p>' : decisionControl(manual)) + (shifted ? '' : '<small>手工原金额保留；选择保留后补入系统预算。</small>') + '<p class="row-source record-source">' + esc(sourceText(manual)) + '</p>' : '请重新读取手工预算后核对。';
-      content.push('<tr class="manual-only comparison-difference" data-pending="' + isPending(entry.manualRecordId,entry) + '" data-manual-record-id="' + esc(entry.manualRecordId) + '" data-comparison-key="' + esc(entry.id) + '">' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + comparisonCells(entry) + '<td class="row-notes">' + esc(entry.notes) + '</td><td class="row-action">' + action + (entry.status === '金额待核对' ? '<p>手工预算金额不可用，请修正来源文件后重新上传。</p>' : '') + '</td></tr>');
+      content.push('<tr class="manual-only comparison-difference" data-pending="' + isPending(entry.manualRecordId,entry) + '" data-manual-record-id="' + esc(entry.manualRecordId) + '" data-comparison-key="' + esc(entry.id) + '">' + values.map((v,i) => '<td' + (i === 7 ? ' class="detail-money"' : '') + '>' + esc(v) + '</td>').join('') + comparisonCells(entry) + '<td class="row-notes">' + esc([entry.notes,entry.exchangeNote].filter(Boolean).join('\n')) + '</td><td class="row-action">' + action + (entry.status === '金额待核对' ? '<p>手工预算金额不可用，请修正来源文件后重新上传。</p>' : '') + '</td></tr>');
     }
     for (const record of rows) if (!included.has(record.id)) content.push(detailRow(record));
     $('preview').innerHTML = '<table class="combined-table" aria-label="付款明细核对"><thead><tr>' + previewHeaders.map(h => '<th scope="col"><span class="column-title">' + esc(h) + '</span></th>').join('') + '</tr></thead><tbody>' + content.join('') + '</tbody></table><p id="preview-empty" class="empty" hidden>当前筛选没有记录。</p>';
@@ -388,7 +451,7 @@
     renderPage();
   }
   function renderComparison() {
-    const comparison = result.comparison;
+    const comparison = report.comparison;
     $('comparison-panel').hidden = !comparison;
     if (!comparison) return;
     $('comparison-month').textContent = '（' + month(comparison.monthKey) + '）';
@@ -400,6 +463,7 @@
     }).join('');
   }
   function render() {
+    updateReport();
     $('record-count').textContent = result.records.length;
     const filterRows = [...result.records,...(result.comparison?.rows || [])];
     updateFilter('filter-month',filterRows.map(r => r.monthKey || '@undated').sort(),key => key === '@undated' ? '月份待核对' : month(key));
@@ -419,6 +483,9 @@
     suggestReviews();
     $('result').hidden = false;
     renderPreview();
+    renderStatus();
+  }
+  function renderStatus() {
     const pending = (result.issues || []).filter(i => i.type === 'comparison' && i.blocking && !i.resolved).length;
     const pendingDates = (result.issues || []).filter(i => i.type === 'paymentDate' && i.blocking && !i.resolved).length;
     const invalidAmount = result.issues.some(i => i.type === 'amount' && i.blocking && !i.resolved);
@@ -428,6 +495,7 @@
       invalidAmount ? '存在金额异常，请核对来源。' : '',
       canDownload(true) ? '可先按月份下载明细，核对完成后可下载完整整理结果。' : '请处理金额或文件错误后下载。'
     ].filter(Boolean).join(' ') : '核对完成，可以下载：' + result.records.length + ' 条明细；一致记录自动通过。';
+    if(result.canExport && C.hasUsd(report))$('status').textContent='核对完成。完整下载需要有效的人民币折算金额。';
   }
   function refresh() {
     clearResult();
@@ -456,6 +524,8 @@
     $('status').textContent = '工具加载失败，请刷新页面后重试。';
     return;
   }
+  $('fx-retry').addEventListener('click',()=>{quoteError='';refreshAmounts();});
+  window.addEventListener('focus',()=>{if(quoteExpired()&&!exporting)refreshAmounts();});
   $('reuse-open').addEventListener('click',() => showReviews(false));
   $('reuse-accept').addEventListener('click',() => finishReviews(true));
   $('reuse-decline').addEventListener('click',() => finishReviews(false));
@@ -600,8 +670,12 @@
         $('month-download-dialog').close();
         throw new Error('付款月份或笔数已变化，请重新选择下载月份');
       }
-      const snapshot = result;
-      const bytes = monthly ? await window.QuarterBudgetExport.byMonth(snapshot,{months,decisions:structuredClone(decisions)}) : await window.QuarterBudgetExport(snapshot,{decisions:structuredClone(decisions)});
+      if(C.hasUsd(result)){
+        if(quoteExpired())refreshAmounts();
+        if(quoteRequest)await quoteRequest;
+      }
+      const snapshot = result,options={months,decisions:structuredClone(decisions),quote};
+      const bytes = monthly ? await window.QuarterBudgetExport.byMonth(snapshot,options) : await window.QuarterBudgetExport(snapshot,options);
       if (!bytes?.byteLength) throw new Error('没有生成有效的文件内容');
       const download = nextDownload();
       url = URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));

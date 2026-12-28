@@ -8,7 +8,6 @@
   const MONTHLY_HEADERS = ['付款月份','申请总金额','已付款金额','剩余付款金额','备注'];
   const COMPARISON_HEADERS = ['付款月份','供应商名称','付款主体','分类','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源'];
   const PREVIEW_HEADERS = ['预估付款月份','分类','跟单员','供应商名称','付款主体','对公付款0A流程号','摘要','申请付款金额','付款时间','系统预算金额','手工预算金额','差异金额','核对结果','系统来源','手工来源','备注与处理依据','核对处理','备注'];
-  const amountFormat = row => row?.currency === 'USD' ? '"$"0.00' : '0.00';
   const RUILANGDE_SUBJECTS = new Set(['瑞朗德','河北瑞朗德医疗器械科技有限公司','河北瑞朗德医疗器械科技集团有限公司']);
   const isRuilangde = subject => RUILANGDE_SUBJECTS.has(String(subject ?? '').normalize('NFKC').replace(/\s+/g,''));
   const width = text => [...String(text)].reduce((n, c) => n + (c.codePointAt(0) > 255 ? 2 : 1), 0);
@@ -22,9 +21,9 @@
     return {t:'s',v:String(value)};
   }
 
-  function money(cents,row) {
+  function money(cents) {
     if (!Number.isSafeInteger(cents)) throw new Error('预算汇总金额无效，请重新整理后导出。');
-    return cell(cents / 100, amountFormat(row));
+    return cell(cents / 100, '0.00');
   }
 
   function month(key) {
@@ -80,22 +79,23 @@
     }
   }
 
-  function confirmationNote(record, decisions) {
+  function confirmationNote(record, decisions, exchangeNote=record.exchangeNote) {
     const decision = decisions[record.id];
-    if (record.excluded === '是' || decision?.excluded !== '否') return '';
-    return String(decision.reason ?? '').trim();
+    const reason = record.excluded !== '是' && decision?.excluded === '否' ? String(decision.reason ?? '').trim() : '';
+    return [reason,exchangeNote].filter(Boolean).join('\n');
   }
 
   function detailSheet(name,records,decisions) {
     const rows = [DETAIL_HEADERS.map(v => cell(v)), ...records.map(r => [
-      r.monthKey ? month(r.monthKey) : {...cell(r.month == null ? '' : String(r.month)),z:'@'}, cell(r.supplier), cell(r.subject), cell(r.oa), cell(r.summary), cell(typeof r.amount === 'string' && Number.isSafeInteger(r.cents) ? r.cents / 100 : r.amount, amountFormat(r)),
+      r.monthKey ? month(r.monthKey) : {...cell(r.month == null ? '' : String(r.month)),z:'@'}, cell(r.supplier), cell(r.subject), cell(r.oa), cell(r.summary), cell(typeof r.amount === 'string' && Number.isSafeInteger(r.cents) ? r.cents / 100 : r.amount, '0.00'),
       paymentDate(r.paymentTime), cell(r.status), cell(r.notes), cell(r.category), cell(r.owner), cell(r.excluded), cell(confirmationNote(r,decisions))
     ])];
     return {name,rows,widths:[18,34,20,29,56,18,18,15,76,17,15,13,76],headers:new Set([0]),totals:new Set(),filterAll:true,records,paidColumns:[5,7]};
   }
 
-  async function exportBudget(result,{decisions={}}={}) {
+  async function exportBudget(result,{decisions={},quote}={}) {
     validate(result,decisions);
+    result=Core.rmbReport(result,quote);
     const ordinary=[],ruilangde=new Map();
     for (const record of result.records) {
       if (!isRuilangde(record.subject)) { ordinary.push(record);continue; }
@@ -103,18 +103,14 @@
       if (!ruilangde.has(key)) ruilangde.set(key,[]);
       ruilangde.get(key).push(record);
     }
-    const budgetTotals = Core.currencyTotals(result.summary);
-    const totalLabel = (r,mixed) => r.currency==='USD'?'合计（美元）':mixed?'合计（人民币）':'合计';
-    const budgetAmounts = r => [money(r.totalCents,r),money(r.paidCents,r),money(r.remainingCents,r)];
+    const budgetAmounts = r => [money(r.totalCents),money(r.paidCents),money(r.remainingCents)];
     const summaryRows = [CLASSIFIED_HEADERS.map(v => cell(v)), ...result.summary.classified.map(r => [
       month(r.monthKey), cell(r.category), ...budgetAmounts(r), cell('')
     ])];
     const totalRows = new Set();
     function addTotals(classified) {
-      for(const total of budgetTotals) {
-        totalRows.add(summaryRows.length);
-        summaryRows.push([cell(totalLabel(total,budgetTotals.length>1)),...(classified?[cell('')]:[]),...budgetAmounts(total),cell('')]);
-      }
+      totalRows.add(summaryRows.length);
+      summaryRows.push([cell('合计'),...(classified?[cell('')]:[]),...budgetAmounts(result.summary.totals),cell('')]);
     }
     addTotals(true);
     summaryRows.push([]);
@@ -130,17 +126,19 @@
     if (result.comparison) {
       const comparison = result.comparison;
       if (!Array.isArray(comparison.rows) || !comparison.totals) throw new Error('缺少下月预算对比结果，请重新整理。');
-      const comparisonAmounts = row => [money(row.systemCents,row),money(row.manualCents,row),money(row.differenceCents,row)];
+      const comparisonAmounts = row => [money(row.systemCents),money(row.manualCents),money(row.differenceCents)];
       const rows = [COMPARISON_HEADERS.map(value => cell(value)), ...comparison.rows.map(row => [
         month(row.monthKey),cell(row.supplier),cell(row.subject),cell(row.category),...comparisonAmounts(row),cell(row.status),cell(sourceList(row.systemSources)),cell(sourceList(row.manualSources))
       ])];
       const totals = new Set(), filterEnd=rows.length-1;
-      const comparisonTotals = Core.currencyTotals(comparison);
-      for(const total of comparisonTotals){
-        totals.add(rows.length);
-        rows.push([month(comparison.monthKey),cell(totalLabel(total,comparisonTotals.length>1)),cell(''),cell(''),...comparisonAmounts(total),cell('系统预算减手工预算'),cell(''),cell('')]);
+      totals.add(rows.length);
+      rows.push([month(comparison.monthKey),cell('合计'),cell(''),cell(''),...comparisonAmounts(comparison.totals),cell('系统预算减手工预算'),cell(''),cell('')]);
+      const widths=[18,34,20,30,20,20,20,25,76,76];
+      if(comparison.rows.some(row=>row.exchangeNote)){
+        widths.push(76);
+        rows.forEach((row,i)=>row.push(cell(i===0?'备注':comparison.rows[i-1]?.exchangeNote||'')));
       }
-      sheets.push({name:'下月预算对比',rows,widths:[18,34,20,30,20,20,20,25,76,76],headers:new Set([0]),totals,filterEnd});
+      sheets.push({name:'下月预算对比',rows,widths,headers:new Set([0]),totals,filterEnd});
     }
     for (const key of [...ruilangde.keys()].sort((a,b)=>(a==='@undated')-(b==='@undated')||a.localeCompare(b))) sheets.push(detailSheet(monthName(key)+'-瑞朗德',ruilangde.get(key),decisions));
     return writeSheets(sheets,result);
@@ -246,11 +244,11 @@
     return [label,d?.reason?'核对说明：'+d.reason:'',manualOnly?'手工原金额保留':r.status?'付款状态：'+r.status:'',r.source?'来源：'+sourceList([r.source]):'',kept?'合并来源：'+sourceList(group.records.map(r=>r.source)):''].filter(Boolean).join('\n');
   }
 
-  exportBudget.byMonth = async function(result,{months,decisions={}}={}) {
+  exportBudget.byMonth = async function(result,{months,decisions={},quote}={}) {
     validate(result,decisions,true);
     if (result.records.some(r=>['是','否'].includes(decisions[r.id]?.excluded)&&r.excluded!==decisions[r.id].excluded)) throw new Error('核对选择已变化，请重新整理后下载。');
     const incomplete = result.issues?.some(issue=>issue.type==='amount' && issue.blocking && !issue.resolved);
-    const detailMoney = (cents,row) => incomplete && cents === null ? cell('金额待核对') : money(cents,row);
+    const detailMoney = cents => incomplete && cents === null ? cell('金额待核对') : money(cents);
     for (const r of [...result.summary.classified,...result.summary.monthly,...Core.currencyTotals(result.summary)]) for (const field of ['totalCents','paidCents','remainingCents']) detailMoney(r[field]);
     for (const r of [...(result.comparison?.rows || []),...(result.comparison?Core.currencyTotals(result.comparison):[])]) for (const field of ['systemCents','manualCents','differenceCents']) detailMoney(r?.[field]);
     if (!Array.isArray(months) || !months.length) throw new Error('请至少选择一个要下载的月份。');
@@ -261,10 +259,10 @@
       const selected=entries.filter(e=>monthKey(e.record)===key && isRuilangde(e.manualOnly?e.comparison.subject:e.record.subject)===ruilangde);
       if (!selected.length) return [];
       const rows=[PREVIEW_HEADERS.map(v=>cell(v)),...selected.map(entry=>{
-        const r=entry.record,c=entry.comparison,display=entry.manualOnly?c:r,cents=entry.manualOnly?c.manualCents:r.cents;
+        const r=Core.rmbRow(entry.record,quote),c=Core.rmbRow(entry.comparison,quote),display=entry.manualOnly?c:r,cents=entry.manualOnly?c.manualCents:r.cents;
         const state=c?.status || (!result.comparison?'未上传手工预算':r.monthKey!==result.comparison.monthKey?'非对比月份':r.excluded==='是'?'已剔除':'未参与对比');
-        const amounts=c?[detailMoney(c.systemCents,c),detailMoney(c.manualCents,c),detailMoney(c.differenceCents,c)]:[detailMoney(r.excluded==='是'?0:r.cents,r),cell(''),cell('')];
-        return [cell(Core.monthLabel(display)),cell(display.category),cell(display.owner),cell(display.supplier),cell(display.subject),cell(display.oa),cell(display.summary),Number.isSafeInteger(cents)?money(cents,display):cell(String(display.amount ?? '')),paymentDate(display.paymentTime),...amounts,cell(state),cell(sourceList(c?c.systemSources:r.source?[r.source]:[])),cell(sourceList(c?.manualSources)),cell([display.notes,c?.comparisonNote].filter(Boolean).join('\n')),cell(reviewText(entry,decisions)),cell(confirmationNote(r,decisions))];
+        const amounts=c?[detailMoney(c.systemCents),detailMoney(c.manualCents),detailMoney(c.differenceCents)]:[detailMoney(r.excluded==='是'?0:r.cents),cell(''),cell('')];
+        return [cell(Core.monthLabel(display)),cell(display.category),cell(display.owner),cell(display.supplier),cell(display.subject),cell(display.oa),cell(display.summary),Number.isSafeInteger(cents)?money(cents):cell(String(display.amount ?? '')),paymentDate(display.paymentTime),...amounts,cell(state),cell(sourceList(c?c.systemSources:r.source?[r.source]:[])),cell(sourceList(c?.manualSources)),cell([display.notes,c?.comparisonNote].filter(Boolean).join('\n')),cell(reviewText(entry,decisions)),cell(confirmationNote(r,decisions,c?.exchangeNote || r.exchangeNote))];
       })];
       return [{name:monthName(key)+(ruilangde?'-瑞朗德':''),rows,widths:[18,28,15,34,20,29,52,18,18,20,20,20,22,62,62,76,80,76],headers:new Set([0]),totals:new Set(),filterAll:true,records:selected.map(e=>e.record),comparisons:selected.map(e=>e.comparison),paidColumns:[7,16]}];
     }));

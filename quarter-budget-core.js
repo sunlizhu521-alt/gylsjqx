@@ -46,6 +46,55 @@
     if(value>BigInt(Number.MAX_SAFE_INTEGER)||value<BigInt(Number.MIN_SAFE_INTEGER))throw Error('汇总金额超过可安全统计范围');
     return Number(value);
   }
+  const validQuote = quote => isAccuratePaymentDate(quote?.date) &&
+    /^\d{1,3}(?:\.\d{1,8})?$/.test(quote.rate) && Number(quote.rate)>0;
+  function usdQuote(payload,day) {
+    const pairs=payload?.data?.searchlist;
+    if(payload?.head?.rep_code!=='200'||!Array.isArray(pairs)||!pairs.includes('USD/CNY')||!Array.isArray(payload.records)||!isAccuratePaymentDate(day)) throw Error('中间价数据格式异常');
+    const latest=payload.records.filter(row=>isAccuratePaymentDate(row?.date)&&row.date<=day).sort((a,b)=>b.date.localeCompare(a.date))[0];
+    if(!Array.isArray(latest?.values)||latest.values.length!==pairs.length)throw Error('未取得对应币种的中间价');
+    const quote={date:latest.date,rate:String(latest.values[pairs.indexOf('USD/CNY')]??'').trim()};
+    if(!validQuote(quote)||Date.parse(day)-Date.parse(quote.date)>31*86400000) throw Error('未取得有效的美元中间价');
+    return quote;
+  }
+  const hasUsd = result => Boolean(result?.records.some(r=>currency(r)==='USD') || result?.comparison?.rows?.some(r=>currency(r)==='USD'));
+
+  // Keep matching, duplicate decisions and review history in the source currency.
+  function rmbRow(row,quote) {
+    if(!row||currency(row)!=='USD')return row;
+    if(!validQuote(quote))throw Error('美元中间价不可用，请重新获取后下载。');
+    const [whole,fraction='']=String(quote.rate).split('.');
+    const numerator=BigInt(whole+fraction),scale=10n**BigInt(fraction.length);
+    function convert(cents) {
+      if(cents==null)return null;
+      if(!Number.isSafeInteger(cents))throw Error('美元金额超出有效范围');
+      const product=BigInt(cents)*numerator;
+      return safeCents((product+(product<0n?-scale:scale)/2n)/scale);
+    }
+    const cents=convert(row.cents);
+    const note=(usd,cny)=>usd==null?'':`美元 ${formatMoney(usd,'USD')}，按 ${quote.date} 中间价 ${quote.rate} 折合人民币 ${formatMoney(cny)} 元`;
+    const converted={...row,currency:'CNY',cents,amount:cents==null?row.amount:cents/100,exchangeNote:note(row.cents,cents)};
+    if('systemCents' in row){
+      const system=convert(row.systemCents),manual=convert(row.manualCents);
+      converted.systemCents=system;
+      converted.manualCents=manual;
+      converted.differenceCents=system==null||manual==null?null:safeCents(BigInt(system)-BigInt(manual));
+      if(row.systemRecordId&&row.manualRecordId&&row.manualCents!=null&&row.manualCents!==row.systemCents){
+        converted.exchangeNote=[converted.exchangeNote,'手工预算 '+note(row.manualCents,manual)].filter(Boolean).join('\n');
+      }
+    }
+    return converted;
+  }
+  function rmbReport(result,quote) {
+    if(!hasUsd(result))return result;
+    const records=result.records.map(r=>rmbRow(r,quote)),report={...result,records,summary:summarize(records)};
+    if(result.comparison){
+      const rows=result.comparison.rows.map(r=>rmbRow(r,quote));
+      report.comparison={...result.comparison,rows,...comparisonTotals(rows)};
+      delete report.comparison.usdTotals;
+    }
+    return report;
+  }
   function duplicateReviewGroups(result) {
     const records=new Map((result?.records || []).map(r=>[r.id,r])),groups=[];
     const validMonth=value=>/^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(value || '');
@@ -222,18 +271,14 @@
       confirmedCandidates.push({record,manual:manual[0]});
     }
     const confirmed=new Map(confirmedCandidates.filter(pair=>confirmedCandidates.filter(other=>other.record.id===pair.record.id).length===1&&confirmedCandidates.filter(other=>other.manual.id===pair.manual.id).length===1).map(pair=>[pair.record.id,pair.manual]));
-    const system=[],manual=[],warnings=[],units=new Map();
+    const system=[],manual=[],warnings=[];
     for(const [side,rows] of [['system',records.filter(r=>r.excluded!=='是')],['manual',manualRecords]])for(const r of rows){
       if(r.monthKey!==monthKey&&!(side==='system'&&!r.monthKey&&confirmed.has(r.id))){
         if(side==='manual')warnings.push(sourceLabel(r.source)+'：'+(r.monthKey?'付款月份为'+monthLabel(r):'付款月份未确定')+'，未计入'+monthLabel({monthKey})+'对比');
         continue;
       }
       (side==='system'?system:manual).push(r);
-      if(!units.has(currency(r))) units.set(currency(r),{system:0n,manual:0n});
-      const totals=units.get(currency(r));
-      if(r.cents==null)totals[side+'Incomplete']=true;
-      else if(!Number.isSafeInteger(r.cents))throw Error(sourceLabel(r.source)+'：金额超过可安全统计范围');
-      else totals[side]+=BigInt(r.cents);
+      if(r.cents!=null&&!Number.isSafeInteger(r.cents))throw Error(sourceLabel(r.source)+'：金额超过可安全统计范围');
     }
     const paired=pairBudgetRecords(system,manual,confirmed),usedManual=new Set([...paired.values()].map(r=>r.id));
     // Retain only the review link after an explicitly excluded system row disappears from comparison.
@@ -256,11 +301,24 @@
       return {id:JSON.stringify([systemRecordId,manualRecordId]),systemRecordId,manualRecordId,reviewRecordIds,reviewed,monthKey,currency:currency(r),supplier:r.supplier,subject:entity(r.subject),category:r.category,summary:r.summary,owner:r.owner,oa:r.oa,notes:r.notes||'',paymentTime:r.paymentTime||'',originalPaymentTime:r.originalPaymentTime??r.paymentTime??'',originalMonthKey:r.originalMonthKey??r.monthKey??'',requiresEstimatedPaymentDate:r.requiresEstimatedPaymentDate??!isAccuratePaymentDate(r.paymentTime),estimatedPaymentDate:r.estimatedPaymentDate||'',comparisonNote,cents:r.cents??null,amount:r.amount??null,systemCents,manualCents,differenceCents,status,systemSources:s?[{...s.source}]:[],manualSources:m?[{...m.source}]:[]};
     });
     rows.sort((a,b)=>(a.status==='一致')-(b.status==='一致')||a.supplier.localeCompare(b.supplier,'zh-CN')||a.subject.localeCompare(b.subject,'zh-CN')||a.category.localeCompare(b.category,'zh-CN'));
+    return {monthKey,rows,pendingCount:rows.filter(r=>!r.reviewed).length,...comparisonTotals(rows),warnings};
+  }
+  function comparisonTotals(rows) {
+    const units=new Map();
+    for(const row of rows){
+      if(!units.has(currency(row)))units.set(currency(row),{system:0n,manual:0n});
+      const totals=units.get(currency(row));
+      for(const side of ['system','manual']){
+        const cents=row[side+'Cents'];
+        if(cents==null)totals[side+'Incomplete']=true;
+        else totals[side]+=BigInt(cents);
+      }
+    }
     const finish = ({system,manual,systemIncomplete,manualIncomplete}={system:0n,manual:0n}) => ({
       systemCents:systemIncomplete?null:safeCents(system),manualCents:manualIncomplete?null:safeCents(manual),
       differenceCents:systemIncomplete||manualIncomplete?null:safeCents(system-manual)
     });
-    return {monthKey,rows,pendingCount:rows.filter(r=>!r.reviewed).length,...finishTotals(units,finish),warnings};
+    return finishTotals(units,finish);
   }
   function build(inputs, options={}) {
     const decisions=options.decisions || {}, matches=options.matches || {};
@@ -495,5 +553,5 @@
     issues.push(...errors.map((message,i)=>({id:'error:'+i,type:'error',message,recordIds:[],blocking:true,resolved:false})));
     return {records,manualRecords:parsed.manualBudget?.records || [],deleted,issues,warnings:[...new Set([...warnings,...errors])],summary,budgetStartMonth,comparison,pendingComparisonCount:comparison?.pendingCount || 0,sources:Object.fromEntries(Object.entries(parsed).map(([role,p])=>[role,{filename:inputs[role].filename,sheets:p.sheets}])),canExport:errors.length===0&&!issues.some(i=>i.blocking&&!i.resolved)};
   }
-  return {HEADERS,build,summarize,toRow,monthLabel,formatMoney,currencyTotals,oaKey,isAccuratePaymentDate,resolveBudgetStartMonth,comparisonKey,duplicateReviewGroups,applyDuplicateReviewDecision,confirmedDuplicateRecord};
+  return {HEADERS,build,summarize,toRow,monthLabel,formatMoney,currencyTotals,usdQuote,hasUsd,rmbRow,rmbReport,oaKey,isAccuratePaymentDate,resolveBudgetStartMonth,comparisonKey,duplicateReviewGroups,applyDuplicateReviewDecision,confirmedDuplicateRecord};
 });

@@ -403,23 +403,70 @@ test('手工明确正常付款-预估付款在预算起月和下一月均保留�
  assert.deepEqual([book.Sheets['2026年12月'].K2.v,book.Sheets['2026年12月'].L2.v,book.Sheets['2026年12月'].M2.v],[300,0,'一致']);assert.equal(book.Sheets['2027年1月'].K2.v,'');assert.equal(book.Sheets['2027年1月'].M2.v,'非对比月份');assert.equal(book.Sheets['2026年12月'].J2.v+book.Sheets['2027年1月'].J2.v,750);assert.equal(JSON.stringify(data),before);assert.equal(JSON.stringify(inputs),original);
 });
 
-test('完整明细、汇总、手工对比及月度明细保留美元数值和独立合计，零值及负数同币种',async()=>{
+test('中间价按北京时间选最近已公布的 USD/CNY，拒绝错误币对、无效报价或过期数据',()=>{
+ const data={head:{rep_code:'200'},data:{searchlist:['EUR/CNY','USD/CNY']},records:[
+  {date:'2026-12-25',values:['7.1','6.7004']},{date:'2026-12-28',values:['7.2','6.7017']},{date:'2026-12-24',values:['7.1','6.7040']}
+ ]};
+ for(const day of ['2026-12-25','2026-12-26','2026-12-27'])assert.deepEqual(Core.usdQuote(data,day),{date:'2026-12-25',rate:'6.7004'});
+ for(const day of ['2026-12-28','2026-12-29'])assert.deepEqual(Core.usdQuote(data,day),{date:'2026-12-28',rate:'6.7017'});
+ for(const day of ['2026-12-23','2027-02-01','2026-02-29'])assert.throws(()=>Core.usdQuote(data,day),/中间价/);
+ for(const patch of [{head:{rep_code:'500'}},{data:{searchlist:['CNY/USD']}},{data:{searchlist:'USD/CNY'}},{records:[{date:'2026-12-28',values:'6.7017'}]},{records:[]},{}]){
+  const input={...data,...patch};
+  if(!Object.keys(patch).length)input.records=[{date:'2026-12-28',values:['7.2','0']},data.records[0]];
+  assert.throws(()=>Core.usdQuote(input,'2026-12-28'),/中间价/);
+ }
+});
+
+test('美元按分精确四舍五入，保留空金额、零、负值和原币核对结果',()=>{
+ const quote={date:'2026-12-28',rate:'7.5000'};
+ const row={currency:'USD',cents:1,systemCents:1,manualCents:2,systemRecordId:'s',manualRecordId:'m',status:'金额差异'};
+ const projected=Core.rmbRow(row,quote);
+ assert.deepEqual([projected.systemCents,projected.manualCents,projected.differenceCents,projected.status],[8,15,-7,'金额差异']);
+ assert.match(projected.exchangeNote,/手工预算.*0\.02.*0\.15/);
+ for(const [cents,value] of [[-1,-8],[0,0],[null,null]])assert.equal(Core.rmbRow({...row,cents},quote).cents,value);
+ for(const rate of ['',0,-1,'NaN','1e2','6.123456789'])assert.throws(()=>Core.rmbRow(row,{...quote,rate}),/中间价/);
+ assert.throws(()=>Core.rmbRow({...row,cents:Number.MAX_SAFE_INTEGER},quote),/安全统计范围/);
+});
+
+test('完整明细、付款汇总、手工对比和月度明细统一人民币，逐笔折算后汇总，保留人工备注与原币',async()=>{
+ const quote={date:'2026-12-28',rate:'6.7017'};
  const usd=exportRow({supplier:'外币甲',amount:'$107,748.07'}),credit=exportRow({supplier:'外币乙',amount:'-$8.07'}),cny=exportRow({supplier:'人民币甲',amount:70});
  for(const list of [[usd,credit],[usd,credit,cny]]){
-  const data=exportBuild(exportInputs(list,[],list)),book=X.read(await Export(data),{type:'array',cellNF:true});
+  const data=exportBuild(exportInputs(list,[],list)),snapshot=JSON.stringify(data);
+  const decisions={[data.records[0].id]:{excluded:'否',reason:'保留我的备注'}};
+  await assert.rejects(Export(data),/中间价/);
+  await assert.rejects(Export.byMonth(data,{months:['2026-12']}),/中间价/);
+  const {book}=await read(data,{quote,decisions});
   const detail=book.Sheets.付款汇总明细,summary=book.Sheets.付款预算汇总,compare=book.Sheets.下月预算对比;
-  assert.equal(detail.F2.t,'n');assert.equal(detail.F2.v,107748.07);assert.equal(detail.F2.z,'"$"0.00');
-  assert.equal(detail.F3.v,-8.07);assert.equal(detail.F3.z,detail.F2.z);
+  assert.equal(detail.F2.t,'n');assert.equal(detail.F2.v,722095.24);assert.equal(detail.F2.z,'0.00');
+  assert.equal(detail.F3.v,-54.08);assert.equal(detail.F3.z,detail.F2.z);
+  assert.match(detail.M2.v,/保留我的备注\n美元 \$107,748\.07.*2026-12-28.*6\.7017.*人民币 722,095\.24/);
+  assert.match(detail.I2.v,/原备注/);
   const rows=s=>X.utils.sheet_to_json(s,{header:1,defval:''});
-  const totals=rows(summary).filter(row=>row[0]==='合计（美元）');
-  assert.equal(totals.length,2);assert.equal(totals[0][2],107740);assert.equal(totals[1][1],107740);
-  assert.deepEqual(rows(compare).find(r=>r[1]==='合计（美元）').slice(4,7),[107740,107740,0]);
-  assert.equal(compare['!autofilter'].ref,'A1:J'+(list.length+1));
-  assert.equal(rows(compare).filter(r=>r[1]==='合计（人民币）').length,list.includes(cny)?1:0);
-  const month=(await readMonths(data,['2026-12'])).book.Sheets['2026年12月'];
+  const totals=rows(summary).filter(row=>row[0]==='合计'),sum=list.includes(cny)?722111.16:722041.16;
+  assert.equal(totals.length,2);assert.equal(totals[0][2],sum);assert.equal(totals[1][1],sum);
+  assert.deepEqual(rows(compare).find(r=>r[1]==='合计').slice(4,7),[sum,sum,0]);
+  assert.equal(compare['!autofilter'].ref,'A1:K'+(list.length+1));
+  assert.equal(compare.K1.v,'备注');assert.match(rows(compare).find(r=>r[1]==='外币甲')[10],/美元.*人民币/);
+  const month=X.read(await Export.byMonth(data,{months:['2026-12'],quote,decisions}),{type:'array',cellNF:true}).Sheets['2026年12月'];
   const index=rows(month).findIndex(r=>r[3]==='外币甲')+1;
-  for (const col of ['H','J','K','L'])assert.equal(month[col+index].z,detail.F2.z);
+  for(const col of ['H','J','K','L'])assert.equal(month[col+index].z,detail.F2.z);
+  assert.deepEqual(rows(month)[index-1].slice(9,13),[722095.24,722095.24,0,'一致']);
+  assert.equal(month['R'+index].v,detail.M2.v);assert.equal(JSON.stringify(data),snapshot);
  }
+});
+
+test('纯人民币月份不依赖中间价，美元月和瑞朗德分表折算已支付与剩余金额',async()=>{
+ const data=result([record({currency:'USD',subject:'瑞朗德',status:'已支付',amount:0.01,cents:1}),
+  record({id:'r2',currency:'USD',amount:0.01,cents:1}),record({id:'r3',monthKey:'2026-12',paymentTime:'2026-12-01'})]);
+ data.canExport=true;
+ const quote={date:'2026-12-28',rate:'7.5'};
+ const report=Core.rmbReport(data,quote);
+ assert.deepEqual(report.summary.totals,{totalCents:10016,paidCents:8,remainingCents:10008});
+ assert.equal((await readMonths(data,['2026-12'])).book.Sheets['2026年12月'].H2.v,100);
+ const {book}=await read(data,{quote});
+ assert.equal(book.Sheets['2026年11月-瑞朗德'].F2.v,0.08);
+ assert.match(book.Sheets['2026年11月-瑞朗德'].M2.v,/美元.*0\.01.*人民币.*0\.08/);
 });
 test('按月明细允许未确认差异和待补日期，保留手工基准、零金额和当前选择，完整下载仍拦截',async()=>{
  const inputs=exportInputs(
