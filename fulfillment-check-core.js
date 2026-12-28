@@ -4,7 +4,7 @@ const PEOPLE=['徐英','操思敏','邢芳芳','李奇'];
 const SUMMARY=['核对结果','跟单员','事业部','销售分渠道','运营','OA备货流程号','金蝶订单号','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶剩余入库数量','履约未交付数量','差额','建议金蝶更新动作','建议履约表动作','来源位置'];
 const DETAIL=['核对结果','匹配基准','跟单员','事业部','销售分渠道','运营','金蝶OA备货号','履约OA备货号','金蝶订单号','供应商','履约供应商','销售产品线','销售系列','物料编码','SKU','物料名称','金蝶采购订单组成','金蝶剩余入库数量','履约未交付数量','差额','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置'];
 const ORDER_DETAIL=['基准核对结果','匹配基准','跟单员','单据编号','单据入库状态','金蝶OA备货号','履约OA备货号','关闭状态','业务关闭','业务终止','金蝶状态','事业部','销售分渠道','运营','供应商','销售产品线','销售系列','物料编码','SKU','物料名称','采购数量','累计入库数量','剩余入库数量','有效未交付数量','基准履约未交付','需调整差额','调整金蝶建议','建议履约表动作','来源位置'];
-const STATUS_ORDER={'信息异常':0,'数量差异':1,'单号有误':2,'OA号不一致':3,'委外订单':4,'策备订单':5,'一致':6};
+const STATUS_ORDER={'信息异常':0,'数量差异':1,'单号有误':2,'OA号不一致':3,'委外订单':4,'策备订单':5,'电控生产部配件':6,'一致':7};
 const STATE_RULES={
  '未关闭+正常':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量（业务终止=正常）',
  '未关闭+业务关闭':'采购数量=订单数量，累计入库数量=交付数量，剩余入库数量=未交付数量（业务终止=正常）',
@@ -2301,7 +2301,8 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const orderReminder=createOaReminderFormatter();
  // 多单记录先展开，再按各条采购明细的单据编号排列。
  const orderRows=visibleRecords.flatMap(r=>r.purchase.filter(x=>!isClosedRow(x)&&!isSettledZero(r,x.qty)).map(x=>({r,x})));
- for(const {r,x} of groupByOrder(orderRows,entry=>entry.x.ids)){
+ const orderedRows=groupByOrder(orderRows,entry=>entry.x.ids);
+ for(const {r,x} of orderedRows){
    const poId=x.ids[0]||x.rawOrder||'无单号';
    const hasExplicitOwn=Boolean(r.perOrder?.has(poId)||r.oaCal.slashOrder);
    const ownLines=r.perOrder?.get(poId)||[];
@@ -2347,12 +2348,25 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
  const matchCounts={'按采购订单号':0,'按OA备货号':0,'按核心维度':0,'仅采购':0,'仅履约':0,'策备订单':0,'信息异常':0};
  for(const r of visibleRecords)if(r.matchMode in matchCounts)matchCounts[r.matchMode]++;
  const dimensionWarnings=problems.concat([...dimNoteCounts.entries()].map(([msg,count])=>`${msg}（共 ${count} 行）`));
+ // 结案、差额、调整动作和明细范围均按原核对状态计算。供应商分类只改变结果展示和统计。
+ for(const r of [...records,...summaryRecords]){
+  if(norm(r.supplierName)==='电控生产部')r.status='电控生产部配件';
+ }
+ const originalStatusByRow=new Map();
+ const applyStatus=(row,record)=>{
+  if(row[0]===record.status)return;
+  originalStatusByRow.set(row,row[0]);
+  row[0]=record.status;
+ };
+ summary.forEach((row,i)=>applyStatus(row,summaryRecords[i]));
+ detail.forEach((row,i)=>applyStatus(row,detailRecords[i]));
+ orderDetail.forEach((row,i)=>applyStatus(row,orderedRows[i].r));
  const statusCounts=Object.fromEntries(Object.keys(STATUS_ORDER).map(s=>[s,0]));
  for(const r of visibleRecords)statusCounts[r.status]=(statusCounts[r.status]||0)+1;
  const coveredFulfillmentIds=new Set([...settledIds,...records.flatMap(r=>r.fulfillment.map(x=>x.id))]);
  const coveredOpenPurchaseIds=new Set(records.flatMap(r=>r.purchase.filter(isOpenRow).map(x=>x.id)));
  return {
-  summary,detail,orderDetail,summarySearch,detailSearch,orderDetailSearch,records,summaryRecords,summaryLayout,choices,
+  summary,detail,orderDetail,originalStatusByRow,summarySearch,detailSearch,orderDetailSearch,records,summaryRecords,summaryLayout,choices,
   directoryWarnings:catalog.warnings,dimensionWarnings,
   purchaseRows:p,fulfillmentRows:f,
   stats:{
@@ -2375,6 +2389,7 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
    oaMismatchCount:statusCounts['OA号不一致'],
    outsourceOrderCount:statusCounts['委外订单'],
    reserveOrderCount:statusCounts['策备订单'],
+   electricPartsCount:statusCounts['电控生产部配件'],
    errorCount:statusCounts['信息异常'],
    closedAnomalyCount:0,
    onlyPurchaseCount:records.filter(r=>r.planKind==='仅采购').length,
@@ -2386,5 +2401,5 @@ function build({purchase,fulfillment,directory=null,product=null,roster=null,cha
   canExport:true
  };
 }
-return {build,parse,supplierDirectory,poStateInfo,singleOrderReceiptStatus,calibratePoOrders,calibrateOa,orders,oaNumbers,number,norm,summaryAction,SUMMARY,DETAIL,ORDER_DETAIL,STATE_RULES};
+return {build,parse,supplierDirectory,poStateInfo,singleOrderReceiptStatus,calibratePoOrders,calibrateOa,orders,oaNumbers,number,norm,summaryAction,SUMMARY,DETAIL,ORDER_DETAIL,STATE_RULES,STATUS_ORDER};
 });

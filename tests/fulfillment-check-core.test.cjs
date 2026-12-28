@@ -2439,6 +2439,45 @@ test('商品维度表、花名册与分渠道表映射两边归属与产品线�
  assert(overlap.summaryRecords.every(x=>['一致','数量差异','信息异常'].includes(x.status)));
 });
 
+test('电控生产部按供应商精确归类，三表统一显示且不影响原核对数量、需处理范围和操作',()=>{
+ const label='电控生产部配件',name='电控生产部';
+ const orders=[po('CGDD1',5,name),po('CGDD2',5,name,'002'),po('CGDD3',5,name+'外协厂','003'),po('CGDD4',5,name,'004')];
+ const demand=[fu('CGDD1',3,name),fu('CGDD2',5,name,'002'),fu('CGDD3',3,name+'外协厂','003'),fu('',0,name,'005')];
+ const r=build(orders,demand);
+ for(const rows of [r.summary,r.detail,r.orderDetail]){
+  const changed=rows.find(row=>row.includes('001'));
+  assert.equal(changed[0],label);
+  assert.match(changed.at(-3),/原采购数量10改为8/);
+  assert.equal(rows.find(row=>row.includes('003'))[0],'数量差异');
+  assert.equal(rows.find(row=>row.includes('004'))[0],label);
+  assert.ok(!rows.some(row=>row.includes('005')));
+ }
+ assert.deepEqual(r.summary.find(row=>row[10]==='001').slice(13,16),[5,3,-2]);
+ assert.ok(!r.detail.some(row=>row[13]==='002'));
+ for(const rows of [r.summary,r.orderDetail]){
+  const equal=rows.find(row=>row.includes('002'));
+  assert.equal(equal[0],label);
+  assert.equal(r.originalStatusByRow.get(equal),'一致');
+  assert.equal(equal.at(-3),'');
+ }
+ assert.equal(r.stats.electricPartsCount,3);
+ assert.equal(r.stats.diffCount,1);
+ assert.equal(r.stats.matched,0);
+ assert.equal(r.stats.totalGroups,4);
+});
+
+test('电控生产部按名录简称归类，缺少有效数量时仍提示核对',()=>{
+ const directory=makeBook(['供应商名称','供应商简称'],[['甲有限公司','电控生产部']]);
+ const r=build([po('CGDD1')],[fu('CGDD1','','电控生产部')],{directory});
+ for(const rows of [r.summary,r.detail,r.orderDetail]){
+  assert.equal(rows[0][0],'电控生产部配件');
+  assert.equal(r.originalStatusByRow.get(rows[0]),'信息异常');
+ }
+ assert.equal(r.summary[0][15],null);
+ assert.match(r.summary[0].at(-2),/补充未交付数量/);
+ assert.equal(r.stats.electricPartsCount,1);
+});
+
 test('公式重算不改原表缓存，仅脏数据入信息异常，未填单号／OA归数量差异，绝不出现待核对',()=>{
  const p=source([po('CGDD1',12,'甲有限公司','001','未关闭','正常','国内事业部','甲',12,0,'MDST-OA1')],'po');
  const f=source([fu('CGDD1',0,'甲','001','国内事业部','国内事业部','甲',0,'MDST-OA1')],'f'),s=f.book.Sheets.徐英;
@@ -2511,7 +2550,7 @@ test('公式重算不改原表缓存，仅脏数据入信息异常，未填单�
  assert.equal(internalSup.choices.length,0);
  const dkRec=internalSup.summaryRecords.find(x=>x.supplierName==='电控生产部');
  assert(dkRec,'核对结果应保留订单履约表中的电控生产部');
- assert.equal(dkRec.status,'数量差异');
+ assert.equal(dkRec.status,'电控生产部配件');
  assert.equal(dkRec.fqty,12);
  assert.doesNotMatch(dkRec.action,/供应商对应关系待确认/);
  // 运营多人带 + 号自动省略加号并按一人一行展示

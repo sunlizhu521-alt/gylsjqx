@@ -145,7 +145,8 @@ function rowValuesForKey(row,cfg,key){
  return [raw||EMPTY_TOKEN];
 }
 function rowNeedsAttention(row,cfg){
- if(String(row[cfg.cols.status]??'')!=='一致')return true;
+ const status=result.originalStatusByRow.get(row)??row[cfg.cols.status];
+ if(status!=='一致')return true;
  if(cfg.cols.action!==undefined&&String(row[cfg.cols.action]??'').trim()!=='')return true;
  if(cfg.cols.fAction!==undefined&&String(row[cfg.cols.fAction]??'').trim()!=='')return true;
  return false;
@@ -200,7 +201,7 @@ function syncMenuOptions(id,items,values,allLabel){
  });
 }
 function syncFilterOptions(cfg,rowKeys){
- const statusOrder={'信息异常':0,'数量差异':1,'单号有误':2,'OA号不一致':3,'委外订单':4,'策备订单':5,'一致':6};
+ const statusOrder=C.STATUS_ORDER;
  const modeOrder={'按采购订单号':0,'按OA备货号':1,'按核心维度':2,'仅采购':3,'仅履约':4,'策备订单':5,'信息异常':6};
  for(const {key,id,label,wrap} of FILTER_KEYS){
   const available=cfg.cols[key]!==undefined;
@@ -380,8 +381,8 @@ function calculate(){
   const s=result.stats,sc=s.stateCounts||{},mc=s.matchCounts||{};
   const stateSummary=`状态：未关闭+正常 ${sc['未关闭+正常']||0}，未关闭+业务关闭 ${sc['未关闭+业务关闭']||0}，已关闭+正常 ${sc['已关闭+正常']||0}，已关闭+业务关闭 ${sc['已关闭+业务关闭']||0}，业务终止 ${sc['业务终止']||0}`;
   const matchSummary=`匹配基准：按采购订单号 ${mc['按采购订单号']||0}，按OA备货号 ${mc['按OA备货号']||0}；单号待校准 ${s.poCalibrationCount||0}，OA待校准 ${s.oaCalibrationCount||0}`;
-  $('counts').textContent=`采购 ${s.purchase} 条（在途未关闭 ${s.open}，已关闭/终止 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；${matchSummary}；共 ${s.totalGroups} 组（一致 ${s.matched}，数量差异 ${s.diffCount}，单号有误 ${s.wrongPoCount||0}，OA号不一致 ${s.oaMismatchCount||0}，委外订单 ${s.outsourceOrderCount||0}，策备订单 ${s.reserveOrderCount||0}，信息异常 ${s.errorCount||0}，涉及未关闭未终止金蝶订单明细 ${s.orderDetailCount} 条）。`;
-  $('result').hidden=false;choices();table();$('status').textContent='核对完成，可直接在线筛选按单调整金蝶或下载结果（核对结果分为一致、数量差异、单号有误、OA号不一致、委外订单、策备订单、信息异常七类）。';
+  $('counts').textContent=`采购 ${s.purchase} 条（在途未关闭 ${s.open}，已关闭/终止 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；${matchSummary}；共 ${s.totalGroups} 组（一致 ${s.matched}，数量差异 ${s.diffCount}，单号有误 ${s.wrongPoCount||0}，OA号不一致 ${s.oaMismatchCount||0}，委外订单 ${s.outsourceOrderCount||0}，策备订单 ${s.reserveOrderCount||0}，电控生产部配件 ${s.electricPartsCount}，信息异常 ${s.errorCount||0}，涉及未关闭未终止金蝶订单明细 ${s.orderDetailCount} 条）。`;
+  $('result').hidden=false;choices();table();$('status').textContent='核对完成，可直接在线筛选按单调整金蝶或下载结果（核对结果分为一致、数量差异、单号有误、OA号不一致、委外订单、策备订单、电控生产部配件、信息异常八类）。';
  }catch(e){clearResult();$('status').textContent='核对失败：'+e.message;}
  controls();
 }
