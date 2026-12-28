@@ -140,6 +140,21 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
    await page.keyboard.press('Escape');
    assert.equal(await frame.locator('#'+id).getAttribute('open'),null);
   };
+  await selectValues('filterCreator','创建甲','创建乙');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条/);
+  assert.equal(await option('filterMerchandiser','邢芳芳').count(),0);
+  await frame.locator('#view').selectOption('detail');
+  assert.equal(await frame.locator('#filterCreatorOptions input:checked').count(),2);
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 2 \/ 3 条/);
+  await frame.locator('#view').selectOption('orderDetail');
+  assert.deepEqual(await frame.locator('#preview tbody tr td:nth-child(7)').allInnerTexts(),['CGDD2']);
+  await frame.locator('#filterReset').click();
+  await frame.locator('#view').selectOption('summary');
+  await selectValues('filterCreator','__EMPTY__');
+  assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);
+  assert.match(await frame.locator('#preview').innerText(),/CGDD4/);
+  await frame.locator('#filterReset').click();
+
   await frame.locator('#filterMerchandiserSummary').click();
   await option('filterMerchandiser','邢芳芳').check();
   assert.match(await frame.locator('#filterSummary').innerText(),/当前显示 1 \/ 3 条/);

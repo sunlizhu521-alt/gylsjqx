@@ -18,6 +18,7 @@ const EMPTY_TOKEN='__EMPTY__';
 const FILTER_KEYS=[
  {key:'status',id:'filterStatus',label:'全部核对结果',title:'核对结果（可多选）'},
  {key:'merchandiser',id:'filterMerchandiser',label:'全部跟单员',title:'跟单员（履约Sheet）'},
+ {key:'creator',id:'filterCreator',label:'全部金蝶创建人',title:'金蝶创建人（可多选）'},
  {key:'matchMode',id:'filterMatchMode',label:'全部匹配基准',wrap:'filterMatchModeWrap'},
  {key:'poCal',id:'filterPoCal',label:'全部单据入库状态',wrap:'filterPoCalWrap'},
  {key:'division',id:'filterDivision',label:'全部事业部'},
@@ -91,7 +92,7 @@ function viewConfig(view){
    rows:result.detail,searchExtras:result.detailSearch||[],headers:h,
    wrap:new Set(['金蝶订单号','金蝶OA备货号','履约OA备货号','金蝶采购订单组成','采购来源','履约来源','匹配及维度依据','调整金蝶建议','建议履约表动作','来源位置']),
    cols:{
-    status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),
+    status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),creator:colIndex(h,'金蝶创建人'),matchMode:colIndex(h,'匹配基准'),
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
     series:colIndex(h,'销售系列'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
    },
@@ -104,7 +105,7 @@ function viewConfig(view){
    rows:result.orderDetail,searchExtras:result.orderDetailSearch||[],headers:h,
    wrap:new Set(['单据入库状态','金蝶OA备货号','履约OA备货号','调整金蝶建议','建议履约表动作','来源位置']),
    cols:{
-    status:colIndex(h,'基准核对结果'),merchandiser:colIndex(h,'跟单员'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),
+    status:colIndex(h,'基准核对结果'),merchandiser:colIndex(h,'跟单员'),creator:colIndex(h,'金蝶创建人'),matchMode:colIndex(h,'匹配基准'),poCal:colIndex(h,'单据入库状态'),
     division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),
     productLine:colIndex(h,'销售产品线'),series:colIndex(h,'销售系列'),state:colIndex(h,'金蝶状态'),pqty:colIndex(h,'有效未交付数量'),fqty:colIndex(h,'基准履约未交付'),diff:colIndex(h,'需调整差额'),action:colIndex(h,'调整金蝶建议'),fAction:colIndex(h,'建议履约表动作')
    },
@@ -116,7 +117,7 @@ function viewConfig(view){
   rows:result.summary,searchExtras:result.summarySearch||[],headers:h,layout:result.summaryLayout,
   wrap:new Set(['金蝶订单号','OA备货流程号','建议金蝶更新动作','建议履约表动作','来源位置']),
   cols:{
-   status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),
+   status:colIndex(h,'核对结果'),merchandiser:colIndex(h,'跟单员'),creator:colIndex(h,'金蝶创建人'),
    division:colIndex(h,'事业部'),channel:colIndex(h,'销售分渠道'),owner:colIndex(h,'运营'),supplier:colIndex(h,'供应商'),productLine:colIndex(h,'销售产品线'),
    series:colIndex(h,'销售系列'),pqty:colIndex(h,'金蝶剩余入库数量'),fqty:colIndex(h,'履约未交付数量'),diff:colIndex(h,'差额'),action:colIndex(h,'建议金蝶更新动作'),fAction:colIndex(h,'建议履约表动作')
   },
@@ -137,7 +138,7 @@ function rowValuesForKey(row,cfg,key){
  if(col===undefined)return [];
  const raw=String(row[col]??'').trim();
  if(key==='poCal')return classifyPoCal(raw);
- if(key==='merchandiser'||key==='owner'){
+ if(key==='merchandiser'||key==='creator'||key==='owner'){
   if(!raw)return [EMPTY_TOKEN];
   const parts=raw.split(/[\n、+＋]+/).map(s=>s.trim()).filter(Boolean);
   return parts.length?parts:[EMPTY_TOKEN];
