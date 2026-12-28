@@ -3178,3 +3178,64 @@ test('同单合并创建信息只读取一次，跨单空白保留对应位置�
  const first=r.summary[0][C.SUMMARY.indexOf('金蝶订单号')].startsWith('CGDD1');
  assert.deepEqual(r.summary[0].slice(2,4),first?['甲人\n','\n2024-01-01 12:00:00']:['\n甲人','2024-01-01 12:00:00\n']);
 });
+
+test('CGDD016548：原单有同物料但 OA 不符，按唯一的同 OA 等量余额核实履约单号，不误关单',()=>{
+ const old='CGDD014216',actual='CGDD016548',code='1015010132';
+ const a='MDST-WCBH20260515003',b='MDST-GYLTB20261117258';
+ const supply=(id,qty,oa,state='未关闭')=>po(id,qty,'嘉兴迈锐医疗器械有限公司',code,state,'正常','全球招商事业部','汪雨琪',qty,0,oa);
+ const demand=(id,qty,oa)=>fu(id,qty,'迈锐',code,'全球招商事业部','全球招商事业部','汪雨琪',0,oa);
+ const p=[supply(old,30,b),supply(actual,26,a),supply('CGDD013038',26,a,'已关闭')];
+ const f=[demand(old,26,a),demand(old,4,b),demand(actual,0,a)];
+ for(const rows of [f,[...f].reverse()]){
+  const out=build(p,rows);
+  for(const [sheet,col] of [['summary',SUM.金蝶订单号],['detail',DIFF.金蝶订单号],['orderDetail',ORDER.单据编号]]){
+   const hits=out[sheet].filter(row=>row[col]===actual);
+   assert.equal(hits.length,1);
+   assert.equal(hits[0][0],'单号有误');
+   assert.equal(hits[0].at(-3),'');
+   assert.match(hits[0].at(-2),/核实履约表采购订单号是否要从CGDD014216改为CGDD016548/);
+   assert.match(hits[0].at(-2),/1015010132.*26件/);
+  }
+  const live=out.summary.find(r=>r[SUM.金蝶订单号]===actual);
+  assert.deepEqual(live.slice(SUM.金蝶剩余入库数量,SUM.差额+1),[26,26,0]);
+  assert.deepEqual(out.summary.find(r=>r[SUM.金蝶订单号]===old).slice(SUM.金蝶剩余入库数量,SUM.差额+1),[30,4,-26]);
+  assert.doesNotMatch(actions(out),/整单关闭|终止|重叠|OA校准/);
+  assert.equal(out.fulfillmentRows.find(row=>row.qty===26).rawOrder,old);
+  assert.equal(out.stats.coveredOpenPurchaseRows,2);
+ }
+ const fixed=build(p,[demand(actual,26,a),...f.slice(1)]);
+ assert.equal(fixed.summary.find(row=>row[SUM.金蝶订单号]===actual)[0],'一致');
+ assert.equal(fixed.detail.length,1);
+});
+
+test('同 OA 等量换号按单汇总，原单余量未确认时不建议终止，未交付零行不占用',()=>{
+ const p=[purchaseLine(9,oaB),...([3,5].map(q=>po('CGDD2',q,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',q,0,oaA)))];
+ const out=build(p,[fulfillmentLine(3),fulfillmentLine(5),fulfillmentLine(0,oaA,'CGDD2')]);
+ const r=out.summary.find(row=>row[SUM.金蝶订单号]==='CGDD2');
+ assert.deepEqual(r.slice(SUM.金蝶剩余入库数量,SUM.差额+1),[8,8,0]);
+ assert.match(r.at(-2),/从CGDD1改为CGDD2/);
+ assert.doesNotMatch(actions(out),/行终止|整单关闭|变更单/);
+ assert.equal(out.orderDetail.reduce((n,row)=>n+row[ORDER.有效未交付数量],0),17);
+});
+
+test('不挪用已认领、异常、跨供应商或不同事业部的数量，多个候选或多笔争用时不指定换单',()=>{
+ const old=purchaseLine(9,oaB),need=fulfillmentLine(8);
+ const alt=po('CGDD2',8,'甲有限公司','001','未关闭','正常','国内事业部','运营甲',8,0,oaA);
+ const changed=(r,i,v)=>r.map((x,j)=>j===i?v:x);
+ const noMove=result=>assert.ok(result.records.every(r=>!r.fulfillmentAction.includes('是否要从')));
+ for(const [idx,value] of [[4,'乙有限公司'],[2,'海外事业二部'],[1,oaA+'9'],[5,'002'],[8,7],[8,''],[8,'异常'],[9,'已关闭']]){
+  noMove(build([old,changed(alt,idx,value)],[need]));
+ }
+ for(const qty of [8,null,-1])noMove(build([old,alt],[need,fulfillmentLine(qty,oaA,'CGDD2')]));
+ for(const qty of [0,null,-1])noMove(build([old,alt],[fulfillmentLine(qty)]));
+ noMove(build([purchaseLine(9,oaA),alt],[need]));
+ const terminated=makeBook([...ph,'业务终止'],[[...old,'正常'],[...alt,'业务终止']]);
+ noMove(build([],[need],{purchase:terminated}));
+ for(const out of [
+  build([old,alt,changed(alt,0,'CGDD3')],[need]),
+  build([old,alt,changed(old,0,'CGDD3')],[need,fulfillmentLine(8,oaA,'CGDD3')])
+ ]){
+  noMove(out);
+  assert.doesNotMatch(actions(out),/整单关闭|行终止/);
+ }
+});
