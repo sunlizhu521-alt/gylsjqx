@@ -588,9 +588,11 @@ test('CGDD012968 跨渠道的四笔需求不能追加，最少新建行数按可
   add(code,original,multi);
  }
  for(const code of ['001','002','003'])add(code,5,americas);
- const result=build(p,f),notes=result.summary.map(r=>r.at(-3)).filter(Boolean);
+ const purchase=makeBook([...ph,'采购组织'],p.map(row=>[...row,'原单公司']));
+ const result=build([],f,{purchase}),notes=result.summary.map(r=>r.at(-3)).filter(Boolean);
  assert.equal(notes.length,1);
- assert.match(notes[0],/销售分渠道设为海外事业一部\*多渠道部.*美洲部新建采购订单（7行，共515件）/);
+ assert.match(notes[0],/销售分渠道设为海外事业一部\*多渠道部.*美洲部新建采购订单（7行，共515件）.*采购主体：原单公司/);
+ for(const k of ['detail','orderDetail'])assert.equal(result[k].filter(row=>row.at(-3).includes('采购主体：原单公司')).length,7);
  assert.deepEqual([...notes[0].matchAll(/采购订单内第(\d+)行/g)].map(m=>+m[1]),[9,10,11]);
  assert.doesNotMatch(actions(result),/在途数量备注|下推金蝶变更单|调整到195|75→195/);
  for(const [sheet,col] of [['summary',SUM.OA备货流程号],['detail',DIFF.履约OA备货号],['orderDetail',ORDER.履约OA备货号]]){
@@ -803,7 +805,7 @@ test('双号均为订单调整时单列数量差异并建议新建，不占用�
  assert.equal(r.summaryRecords.length,2);
  assert.equal(r.summaryRecords.find(x=>x.status==='一致').pqty,10);
  assert.deepEqual([adjustment.pqty,adjustment.fqty,adjustment.poIds],[null,10,[]]);
- assert.equal(adjustment.action,'1. 新建采购订单');
+ assert.equal(adjustment.action,'1. 新建采购订单｜采购主体：待核实');
  assert.match(adjustment.fulfillmentAction,updateNewOrder);
  const detail=r.detail.find(row=>row[0]==='数量差异');
  assert.equal(detail[C.DETAIL.indexOf('调整金蝶建议')],adjustment.action);
@@ -816,7 +818,7 @@ test('履约采购订单号注明差异需要新增采购订单时，不用相�
   assert.equal(r.stats.errorCount,0);
   const row=r.records.find(x=>x.fulfillment.length);
   assert.equal(row.status,'数量差异');
-  assert.equal(row.action,'1. 新建采购订单');
+  assert.equal(row.action,'1. 新建采购订单｜采购主体：待核实');
   assert.match(row.fulfillmentAction,updateNewOrder);
   assert.equal(row.fqty,qty);
   assert.equal(row.purchase.length,0);
@@ -1612,7 +1614,7 @@ test('同一物料多个订单的终止方案排在普通变更前，物料不�
 });
 
 test('已关闭原单全部入库后按履约未交付数量新建，先列金蝶补填 OA 提示',()=>{
- const expected='1. 金蝶补充信息：金蝶缺OA号（采购订单号：CGDD010182，履约运营OA：MDST-WCBH20251103001，建议金蝶补填）\n2. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭且已全部入库，建议按履约新建采购订单数量5）';
+ const expected='1. 金蝶补充信息：金蝶缺OA号（采购订单号：CGDD010182，履约运营OA：MDST-WCBH20251103001，建议金蝶补填）\n2. 无未关闭金蝶单-1010010018-添加5（原单CGDD010182已关闭且已全部入库，建议按履约新建采购订单数量5）｜采购主体：待核实';
  for(const state of ['正常','业务关闭']){
   const original=po('CGDD010182','','甲有限公司','1010010018','已关闭',state,'国内事业部','运营甲',5,5,'');
   const demand=fu('CGDD010182',5,'甲','1010010018','国内事业部','国内事业部','运营甲',5,'MDST-WCBH20251103001');
@@ -1802,6 +1804,44 @@ test('汇总按履约供应商和完整备货OA组合只提示一行，原单分
  assert.ok(r.summary.every(x=>updateNewOrder.test(x.at(-2))));
  const i=r.summary.findIndex(x=>['001','002'].includes(x[SUM.物料编码])&&x!==group);
  assert.match(C.summaryAction(r.summaryLayout[i].parts,new Set()),/共11件/);
+});
+
+test('已终止原单按金蝶采购组织提示新单主体，汇总只写一次，筛选后仍显示',()=>{
+ const id='CGDD012001',oa='MDST-WCBH20260414007',org='浙江迈德斯特医疗器械科技有限公司';
+ const codes=['1007010504','1007010505','1007010506','1007010519','1007010578','1007010579'],qty=[135,380,250,120,135,135];
+ const purchase=makeBook(['采购组织',...ph,'业务终止'],codes.map((c,i)=>[i?'':org,...po(id,qty[i],'钰民有限公司',c,'未关闭','正常','海外事业一部','运营甲',qty[i],0,oa),'业务终止']));
+ const f=codes.map((c,i)=>fu(id,qty[i],'钰民',c,'海外事业一部','海外事业一部*美洲部','运营甲',0,oa));
+ const r=build([],f,{purchase});
+ const notes=r.summary.map(row=>row.at(-3)).filter(x=>x.includes('新建采购订单'));
+ assert.equal(notes.length,1);
+ assert.match(notes[0],/6条明细，共1155件/);
+ assert.ok(notes[0].split('\n')[0].includes('采购主体：'+org));
+ assert.equal(notes[0].split(org).length,2);
+ assert.equal(r.detail.filter(row=>row.at(-3).includes('采购主体：'+org)).length,6);
+ assert.ok(C.summaryAction(r.summaryLayout[4].parts,new Set()).includes('采购主体：'+org));
+});
+
+test('同一OA同一供应商不同采购主体逐项标明，不使用别的订单主体补空',()=>{
+ const p=['甲公司','乙公司','/'].map((name,i)=>[...po('CGDD1'+i,0,'甲有限公司','00'+i,'未关闭','正常','国内事业部','运营甲',10,10),name]);
+ const f=p.map((v,i)=>fu(v[0],i+1,'甲',v[5]));
+ const r=build([],f,{purchase:makeBook([...ph,'采购主体'],p)});
+ const notes=r.summary.map(row=>row.at(-3)).filter(x=>x.includes('新建采购订单'));
+ assert.equal(notes.length,1);
+ assert.match(notes[0],/共6件/);
+ for(const [i,org] of ['甲公司','乙公司','待核实'].entries()){
+  assert.ok(notes[0].split('\n').find(l=>l.includes('00'+i+'｜')).includes('采购主体：'+org));
+  assert.ok(r.orderDetail.find(row=>row[ORDER.物料编码]==='00'+i).at(-3).includes('采购主体：'+org));
+ }
+});
+
+test('供应商变更沿用金蝶原单采购组织，原单主体冲突时提示核实',()=>{
+ const p=po('CGDD1',5);
+ const run=rows=>build([],[fu('CGDD1',6,'新供应商')],{purchase:makeBook([...ph,'采购组织'],rows)});
+ const r=run([[...p,'宁波公司']]);
+ for(const k of ['summary','detail','orderDetail'])assert.match(r[k][0].at(-3),/向新供应商新建采购订单.*采购主体：宁波公司/);
+ const conflict=run([[...p,'宁波公司'],[...p,'浙江公司']]);
+ assert.match(conflict.summary[0].at(-3),/采购主体：待核实/);
+ assert.doesNotMatch(actions(conflict),/采购主体：[宁浙]/);
 });
 
 test('原物料已入完或已终止的数量差异按OA和供应商集中提示，空OA不合并',()=>{

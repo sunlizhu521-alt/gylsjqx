@@ -58,7 +58,7 @@ td.creation-col::after{content:'\200b'}
 <li>每行最多调减该行的剩余入库数量，下推变更单时，新采购数量必须大于本行累计入库数量。调减前还要核实金蝶该行的关联数量，若超过拟调数量，先核对下游单据，暂不变更。审核中的入库单可能尚未计入累计入库数量。例如采购 50 件，已入库 35 件，剩余 15 件全部取消时，执行行终止，保留已入库 35 件，无需下推变更单。待核实的行不填写调减值。累计入库为空且采购数量等于剩余数量时，按未入库核算。数量缺失、异常或相互矛盾时，先提示核实，不给出该组的变更数值。</li>
 <li>同单同物料有多组有效履约需求时，按备货 OA 号分开计算，差异不互相抵消。未交付数量空白或异常时，先核实数量，暂不调整该物料。</li>
 <li><strong>供应商变更时，按履约未交付数量向新供应商下单。</strong>原供应商仍需交付的数量保留，转出的剩余量按原行终止。拟终止量覆盖整单余量时，汇总提示整单关闭。新建后请在履约表回填新单号。</li>
-<li><strong>同一备货 OA、同一履约供应商的新建采购订单建议集中在汇总表一行。</strong>列出各物料数量和总数，筛选后显示在首条可见记录上。多个 OA 号须全部相同，缺号时单独提示。不同销售分渠道仍分别下单，差异明细和金蝶订单明细保留逐行说明。</li>
+<li><strong>同一备货 OA、同一履约供应商的新建采购订单建议集中在汇总表一行。</strong>列出各物料数量和总数，筛选后显示在首条可见记录上。采购主体取金蝶原单的“采购组织”（兼容“采购主体”）。同组有多个主体时逐项列出，分主体下单。原单缺失或主体无法确定时提示待核实。多个 OA 号须全部相同，缺号时单独提示。不同销售分渠道仍分别下单，差异明细和金蝶订单明细保留逐行说明。</li>
 <li>金蝶采购订单中，单据状态为「暂存」且单据编号为空的记录不参与比对和统计，下载文件仍保留采购原表。</li>
 <li>履约表中两个编号都填「订单调整」，或采购订单号填写「差异，需要新增采购订单」且没有 OA 备货号时，单独列为「数量差异」。未交付数量大于 0 时建议「新建采购订单」。缺少供应商、物料编码或数量异常时仍需先核实原表。</li>
 <li>调单匹配基准：同供应商与物料编码下，优先按「采购订单号」匹配（多单号合并单元格自动拆号核查，未查到的老单不阻塞有效单比对）；无采购订单号时自动改按「OA备货流程号」（兼容邢芳芳的 QA备货流程号）匹配；若按履约采购订单号未匹配到物料，则按同一 OA 号、供应商和物料编码查找未被占用的金蝶明细。</li>
@@ -119,5 +119,5 @@ td.creation-col::after{content:'\200b'}
 <div class="filter-bar"><div class="filter-bar-left"><label class="filter-toggle"><input id="filterNonZeroPo" type="checkbox"> 只要金蝶剩余入库非0且非空</label><label class="filter-toggle"><input id="filterOnlyDiff" type="checkbox"> 只看需处理（含履约数量不一致）</label><label class="filter-toggle"><input id="filterShowAdjusted" type="checkbox"> <span id="filterShowAdjustedLabel">显示已调整（0）</span></label><button id="filterReset" class="secondary" type="button">清空筛选</button></div><p id="filterSummary" class="filter-summary"></p></div>
 <div class="preview" id="preview"></div></section>
 </main>
-<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=po-creation-20261228"></script><script src="fulfillment-check-export.js?v=po-creation-20261228"></script><script src="fulfillment-check-tool.js?v=po-creator-filter-20261228"></script>
+<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=po-subject-20261228"></script><script src="fulfillment-check-export.js?v=po-creation-20261228"></script><script src="fulfillment-check-tool.js?v=po-creator-filter-20261228"></script>
 </body></html>
