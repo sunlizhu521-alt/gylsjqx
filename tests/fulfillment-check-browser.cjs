@@ -308,7 +308,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(preview,/原采购订单数量由3调整到4/);
   assert.match(preview,/原采购数量7改为5/);
   assert.doesNotMatch(preview,/原采购数量10改为9|合并调整/);
-  assert.doesNotMatch(preview,/行终止|新建采购订单/);
+  assert.match(preview,/CGDD5】建议整单关闭/);
+  assert.match(preview,/向异名乙公司新建采购订单.*5件/);
   const second=X.read(await download(page,frame,2),{type:'buffer',cellNF:true});
   const rows=name=>X.utils.sheet_to_json(second.Sheets[name],{header:1,defval:null}).slice(1);
   const byCode=code=>rows('汇总').filter(r=>r[10]===code);
@@ -320,7 +321,8 @@ async function download(page,scope,version){const wait=page.waitForEvent('downlo
   assert.match(byCode('M5')[0][16],/供应商名称差异/);
   for(const name of ['汇总','差异明细','金蝶订单明细']){
    const text=rows(name).flat().join(' ');
-   assert.doesNotMatch(text,/行终止|新建采购订单/);
+   assert.match(text,name==='汇总'?/建议整单关闭/:/行终止（剩余5→0）/);
+   assert.match(text,/向异名乙公司新建采购订单.*5件/);
    assert.match(text,/供应商名称差异/);
   }
   assert.deepEqual(errors,[]);

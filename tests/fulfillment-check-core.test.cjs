@@ -540,7 +540,7 @@ test('金蝶补好OA且履约改好单号后，已结案的零需求行不再向
  assert.equal(out.stats.coveredOpenPurchaseRows,2);
 });
 
-test('CGDD010786 已入完的物料分别新建并提示回填，不能并入同一 OA 的调减行',()=>{
+test('CGDD010786 已入完的物料汇总一次新建并分别提示回填，不能并入同一 OA 的调减行',()=>{
  const id='CGDD010786',oa='MDST-WCBH20260311008';
  const line=(code,q,received)=>po(id,received?'':q,'甲有限公司',code,'未关闭',received?'业务关闭':'正常','国内事业部','运营甲',q,received,oa);
  const demand=(code,q)=>fu(id,q,'甲',code,'国内事业部','国内事业部','运营甲',0,oa);
@@ -555,7 +555,10 @@ test('CGDD010786 已入完的物料分别新建并提示回填，不能并入同
    const found=matches(code);
    assert.equal(found.length,headers===C.ORDER_DETAIL?3:1);
    for(const row of found){
-    assert.match(row[ai],new RegExp('新建采购订单数量'+qty+'(?!\\d)'));
+    if(headers===C.SUMMARY){
+     if(code==='1010010017')assert.match(row[ai],/新建采购订单.*共80件[\s\S]*1010010017｜25件[\s\S]*1010010018｜55件/);
+     else assert.equal(row[ai],'');
+    }else assert.match(row[ai],new RegExp('新建采购订单数量'+qty+'(?!\\d)'));
     assert.doesNotMatch(row[ai],/合并调整|1002032611|不处理/);
     assert.match(row[fi],updateNewOrder);
     assert.match(row[fi],/CGDD010786/);
@@ -1731,6 +1734,81 @@ test('多订单中剩余为零或空白的零需求明细结案，保留同组�
  assert.deepEqual(multi.orderDetail.map(row=>row[3]),['CGDD2']);
  assert.equal(multi.stats.orderDetailCount,1);
  assert.equal(multi.stats.coveredOpenPurchaseRows,3);
+});
+
+test('供应商变更按未交付全量新建，旧单仅终止剩余量，其他物料仍在途时不关单',()=>{
+ const id='CGDD009589',code='1007010489',old='河北瑞朗德医疗器械科技集团有限公司',dest='迈德斯特（宁波）';
+ const p=po(id,30,old,code,'未关闭','正常','国内事业部','运营甲',50,20);
+ const f=fu(id,31,dest,code);
+ const r=build([p],[f]);
+ assert.deepEqual(r.summary[0].slice(13,16),[30,31,1]);
+ assert.match(r.summary[0][16],/CGDD009589】建议整单关闭.*30件/);
+ assert.match(r.summary[0][16],/向迈德斯特（宁波）新建采购订单.*31件/);
+ assert.match(r.summary[0][17],updateNewOrder);
+ assert.match(r.orderDetail[0].at(-3),/行终止（剩余30→0）/);
+ assert.doesNotMatch(actions(r),/变更单|调整到31|30→31|添加对应物料/);
+ const partial=build([p,po(id,5,old,'002')],[f,fu(id,5,old,'002')]);
+ assert.doesNotMatch(actions(partial),/整单关闭/);
+ assert.match(partial.summary.find(x=>x[10]===code)[16],/行终止（剩余30→0）/);
+ const shared=build([p],[f,fu(id,30,old,code)]);
+ assert.doesNotMatch(actions(shared),/行终止|整单关闭|下推金蝶变更单|调整到61/);
+ assert.match(shared.summary[0][16],/新建采购订单.*31件/);
+});
+
+test('新供应商同物料多个渠道在同一格分列，数量无效、为零或来源重叠时不新建',()=>{
+ const r=build([po()],[fu('CGDD1',6,'乙','001',divisionOne,americas),fu('CGDD1',3,'乙','001',divisionOne,multi)]);
+ assert.match(r.summary[0][16],/按渠道分别新建采购订单.*共9件/);
+ assert.match(r.summary[0][16],/001｜6件｜海外事业一部\*美洲部/);
+ assert.match(r.summary[0][16],/001｜3件｜海外事业一部\*多渠道部/);
+ for(const q of [0,null,-1])assert.doesNotMatch(actions(build([po()],[fu('CGDD1',q,'乙')])),/新建采购订单/);
+ const overlap=build([purchaseLine(5,'')],[fu('CGDD1',5,'乙'),fu('CGDD1',4,'乙','001',divisionOne,multi,'运营乙',0,oaB)]);
+ assert.match(actions(overlap),/重叠/);
+ assert.doesNotMatch(actions(overlap),/新建采购订单|行终止|整单关闭/);
+});
+
+test('同物料同时有新旧供应商需求，原行已全部入库后各按自己的数量补单',()=>{
+ for(const state of ['已关闭','未关闭']){
+  const r=build([po('CGDD1',0,'甲有限公司','001',state,'正常','国内事业部','运营甲',10,10)],
+   [fu('CGDD1',6,'乙'),fu('CGDD1',3,'甲')]);
+  assert.match(r.summary[0][16],/向乙新建采购订单.*6件/);
+  assert.match(r.summary[0][16],/甲有限公司.*新建采购订单.*3/);
+  assert.doesNotMatch(actions(r),/行终止|没有足够|变更单/);
+ }
+});
+
+test('同一履约简称唯一对应原供应商时，换供应商与已入完补单一起提醒',()=>{
+ const r=build([po(),po('CGDD2',0,'乙有限公司','002','已关闭','正常','国内事业部','运营甲',10,10)],
+  [fu('CGDD1',6,'乙'),fu('CGDD2',3,'乙','002')]);
+ assert.equal(r.summary.filter(row=>row[16].includes('新建采购订单')).length,1);
+ assert.match(actions(r),/共9件/);
+});
+
+test('汇总按履约供应商和完整备货OA组合只提示一行，原单分别关闭，筛选后仍可看到全部新建数量',()=>{
+ const codes=['001','002','003','004','005'];
+ const p=codes.map((c,i)=>po('CGDD1'+i,5,'原厂有限公司',c));
+ const f=codes.map((c,i)=>fu('CGDD1'+i,i+5,i===2?'另一家':'新工厂',c,'国内事业部','国内事业部','运营甲',0,[oaA,oaA,oaA,oaB,oaA+'+'+oaB][i]));
+ const r=build(p,f);
+ const notices=r.summary.filter(x=>x[16].includes('新建采购订单'));
+ assert.equal(notices.length,4);
+ const group=notices.find(x=>x[16].includes('共11件'));
+ assert.match(group[16],/新工厂/);
+ assert.match(group[16],/001｜5件/);
+ assert.match(group[16],/002｜6件/);
+ assert.doesNotMatch(group[16],/003｜|004｜|005｜/);
+ assert.equal(r.summary.filter(x=>x[16].includes('建议整单关闭')).length,5);
+ assert.equal(r.detail.filter(x=>x.at(-3).includes('新建采购订单')).length,5);
+ assert.ok(r.summary.every(x=>updateNewOrder.test(x[17])));
+ const i=r.summary.findIndex(x=>['001','002'].includes(x[10])&&x!==group);
+ assert.match(C.summaryAction(r.summaryLayout[i].parts,new Set()),/共11件/);
+});
+
+test('原物料已入完或已终止的数量差异按OA和供应商集中提示，空OA不合并',()=>{
+ const p=['001','002','003','004'].map((c,i)=>po('CGDD1'+i,0,'甲有限公司',c,i===1?'已关闭':'未关闭','正常','国内事业部','运营甲',10,10));
+ const f=p.map((v,i)=>fu(v[0],i+1,'甲',v[5],'国内事业部','国内事业部','运营甲',0,i<2?oaA:''));
+ const r=build(p,f);
+ assert.equal(r.summary.filter(x=>x[16].includes('新建采购订单')).length,3);
+ assert.match(r.summary.find(x=>x[10]==='001')[16],/共3件/);
+ assert.equal(r.detail.filter(x=>x.at(-3).includes('新建采购订单')).length,4);
 });
 
 test('单号唯一时仍提示供应商名称冲突，双零行直接结案',()=>{
