@@ -301,13 +301,18 @@ test('ledger due date takes precedence and only truly blank due dates use estima
   assert.deepEqual(a.records.map(r=>r.paymentTime),['2026-12-10','1月','未发货','','#DIV/0!']);
   assert.equal(a.records[2].month,'未发货');assert.equal(a.warnings.filter(w=>w.code==='UNKNOWN_MONTH_YEAR').length,3);
 });
-test('four forecast sheets with empty classification are merged, preserve explicit years and fill owners', () => {
+test('five forecast sheets including Sun Lizhu are merged, preserve explicit years and categories, and fill owners', () => {
   const h=['预估付款月份','供应商名称','付款主体','申请付款金额','已支付未支付','分类','跟单员'];
-  const input=source(Object.fromEntries(['李奇','徐英','操思敏','邢芳芳'].map((p,i)=>['已发货未登记到资金台账-'+p,sheet([h,[["1月","5月","","2026.4月"][i],p,'主体',10,'未支付','','']])])));
+  const input=source(Object.fromEntries(['李奇','徐英','操思敏','邢芳芳','孙立柱'].map((p,i)=>['已发货未登记到资金台账-'+p,sheet([h,[['1月','5月','','2026.4月','2027-01'][i],p,'主体',10,'未支付',p==='孙立柱'?'暂估应付':'',p==='孙立柱'?'孙立柱':'']])])));
   const a=Import.parse(input,'budget',{budgetStartMonth:'2026-12'});
-  assert.equal(a.records.length,4);assert.equal(a.errors.length,0);assert.deepEqual(a.records.map(r=>r.monthKey),['2027-01','2027-05','','2026-04']);
-  assert.deepEqual(a.records.map(r=>r.owner),['李奇','徐英','操思敏','邢芳芳']);assert(a.records.every(r=>r.status==='未支付'&&r.category==='正常付款-预估付款'));
-  assert.deepEqual(a.records.map(r=>r.paymentTime),['1月','5月','','2026.4月']);
+  assert.equal(a.records.length,5);assert.equal(a.errors.length,0);assert.deepEqual(a.records.map(r=>r.monthKey),['2027-01','2027-05','','2026-04','2027-01']);
+  assert.deepEqual(a.records.map(r=>r.owner),['李奇','徐英','操思敏','邢芳芳','孙立柱']);
+  assert.deepEqual(a.records.map(r=>r.category),['正常付款-预估付款','正常付款-预估付款','正常付款-预估付款','正常付款-预估付款','暂估应付']);
+  assert(a.records.every(r=>r.status==='未支付'));
+  assert.deepEqual(a.records.map(r=>r.paymentTime),['1月','5月','','2026.4月','2027-01']);
+  const mixed=source({'已发货未登记到资金台账-李奇':sheet([['预估付款月份','供应商名称','申请付款金额'],['1月','甲',10]]),'已发货未登记到资金台账-孙立柱':sheet([h,['2027-01','乙','主体',20,'未支付','暂估应付','孙立柱']])});
+  const b=Import.parse(mixed,'budget',{budgetStartMonth:'2026-12'});
+  assert.equal(b.errors.length,0);assert.deepEqual(b.records.map(r=>r.owner),['李奇','孙立柱']);
 });
 test('month-only values roll within twelve months from the budget start without replacing explicit dates', () => {
   const input=source({预估预算:sheet([headers,...['12月','1月','5月','11月','2026.4月',0,'2027-02-30'].map(m=>[m,'甲','','','',10])])});

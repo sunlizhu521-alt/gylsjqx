@@ -211,6 +211,7 @@
     if (!options.sheetName) {
       const candidates = names.filter(name => !/原始表|备份|旧表|backup/i.test(name) && inspected.get(name) && inspected.get(name).headerRow);
       let preferred = [];
+      const personalBudget = name => people.some(person => name === person || name.endsWith('-' + person));
       if (role === 'negotiated') {
         preferred = names.includes(summarySheet) ? [summarySheet] : [];
         if (!preferred.length) preferred = candidates.filter(name => name === '谈判付款');
@@ -229,10 +230,9 @@
         preferred = budgetCandidates.filter(name => /^(预估预算.*|未预估付款明细|预估付款明细|预算明细)$/.test(name));
         if (!preferred.length) {
           const standardized = budgetCandidates.filter(name => inspected.get(name).fields.category != null);
-          preferred = standardized.length ? standardized : budgetCandidates;
+          preferred = budgetCandidates.length && budgetCandidates.every(personalBudget) ? budgetCandidates : standardized.length ? standardized : budgetCandidates;
         }
       }
-      const personalBudget = name => people.slice(0, 4).some(person => name === person || name.endsWith('-' + person));
       const rawBudgetSheets = role === 'budget' && preferred.every(name => personalBudget(name) || inspected.get(name).fields.category == null && !/预算.*明细|预估预算/.test(name));
       const rawLedgerSheets = role === 'ledger' && preferred.every(name => people.some(person => name === '对账明细-' + person));
       if (preferred.length > 1 && !rawBudgetSheets && !rawLedgerSheets) {
