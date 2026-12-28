@@ -63,11 +63,11 @@ td.creation-col::after{content:'\200b'}
 <li><strong>同一备货 OA、同一履约供应商的新建采购订单建议集中在汇总表一行。</strong>列出各物料数量和总数，筛选后显示在首条可见记录上。采购主体取金蝶原单的“采购组织”（兼容“采购主体”）。同组有多个主体时逐项列出，分主体下单。原单缺失或主体无法确定时提示待核实。多个 OA 号须全部相同，缺号时单独提示。不同销售分渠道仍分别下单，差异明细和金蝶订单明细保留逐行说明。</li>
 <li>金蝶采购订单中，单据状态为「暂存」且单据编号为空的记录不参与比对和统计，下载文件仍保留采购原表。</li>
 <li>履约表中两个编号都填「订单调整」，或采购订单号填写「差异，需要新增采购订单」且没有 OA 备货号时，单独列为「数量差异」。未交付数量大于 0 时建议「新建采购订单」。缺少供应商、物料编码或数量异常时仍需先核实原表。</li>
-<li>调单匹配基准：同供应商与物料编码下，优先按「采购订单号」匹配（多单号合并单元格自动拆号核查，未查到的老单不阻塞有效单比对）；无采购订单号时自动改按「OA备货流程号」（兼容邢芳芳的 QA备货流程号）匹配；若按履约采购订单号未匹配到物料，则按同一 OA 号、供应商和物料编码查找未被占用的金蝶明细。</li>
+<li>调单匹配基准：同供应商与物料编码下，优先按「采购订单号」匹配（多单号合并单元格自动拆号核查，未查到的老单不阻塞有效单比对）；无采购订单号时自动改按「OA备货流程号」（兼容邢芳芳的 QA备货流程号）匹配；若原单没有该物料，则按同一 OA 号、供应商和物料编码查找未被占用的金蝶明细，原单主体明确时只查同一采购主体。</li>
 <li>原单有该物料但备货 OA 不符时，查找同供应商、同物料、同备货 OA 的其他未关闭订单。按单汇总，剩余入库数量与履约未交付数量相等、归属唯一且没有被其他有效需求占用时，在「建议履约表动作」提示核实原单号和对应单号，不建议关闭对应订单。</li>
 <li>原单缺少该物料时，若按备货 OA、供应商和物料编码找到对应订单，单号更正只提示在「建议履约表动作」。多个单号部分匹配时，只核实缺少该物料的单号。</li>
-<li>原单缺少物料且未按 OA 匹配时，按履约原表事业部查找同供应商、同物料的未关闭订单。跳过其他事业部和已足额对应其他履约需求的余量。按采购订单号唯一匹配且数量相等时，即使 OA 号不同也只提示校准 OA，不重复抵扣。还有可用余量或归属不明时，先在「建议履约表动作」核实单号与物料。</li>
-<li>没有可抵扣的余量时，优先调增同供应商、同物料编码、同销售分渠道的在途采购订单。已分配的余量不重复抵扣。若无可调增的订单，再按缺口建议新建，列出采购主体，金蝶订单号留空待回填。原单没有该物料，无需因此终止其他行。</li>
+<li>原单缺少物料且未按 OA 匹配时，按履约原表事业部查找同供应商、同物料的未关闭订单。跳过其他采购主体、其他事业部和已足额对应其他履约需求的余量。按采购订单号唯一匹配且数量相等时，即使 OA 号不同也只提示校准 OA，不重复抵扣。还有可用余量或归属不明时，先在「建议履约表动作」核实单号与物料。</li>
+<li><strong>跨订单追加必须同时满足采购主体、供应商、物料编码和销售分渠道一致。</strong>采购主体以履约表所填原单在金蝶中的采购组织为准。主体缺失或冲突时标为「待核实」，不跨单追加。已分配的余量不重复抵扣。没有符合条件的在途单时，按缺口提示新建采购订单，列出采购主体，金蝶订单号留空待回填。原单没有该物料，无需因此终止其他行。</li>
 <li>两笔履约记录的采购订单号相互交叉，且各自能唯一匹配同一供应商的金蝶明细、双方数量分别一致时，核对结果为「一致」。只在「建议履约表动作」提示交叉行号及双方单号，金蝶无需调整。单向填错仍提示「单号有误」。</li>
 <li>履约表一格填写多个备货 OA 号时，每张金蝶采购单命中其中任一完整编号即可通过 OA 核对。同一条金蝶明细只计一次，数量和采购订单号仍单独核对。</li>
 <li>OA 号不一致时，逐单列出采购订单号、金蝶 OA 号和履约表 OA 号。同组内已匹配的订单不列入差异提示。</li>
@@ -90,7 +90,7 @@ td.creation-col::after{content:'\200b'}
 <li>原单已关闭但仍有未交付数量时，先按供应商、物料编码、事业部、销售分渠道和备货 OA 查找其他未关闭订单。先核对单个 OA 的余量，再核对同一订单内多个对应 OA 的合计。唯一等量时提示核实履约表是否应改为该订单号，不自动换单。</li>
 <li>其余对应 OA 的余量单独核对。数量不同或归属不明时，列出双方数量，暂不建议重启旧单或调减候选单。未找到候选时，只有未入完且未业务终止的原单才建议重启。采购数量或累计入库数量缺失时，参考金蝶原表剩余入库数量，仍无法判断则提示核实。</li>
 <li><strong>在途追加必须同销售分渠道。</strong>原备货 OA 已入库但履约仍有未交付数量时，优先向原单同渠道同物料的最后一条可变更在途行追加，逐个注明 OA 号及数量。原已入库行保持不变，渠道不明时先核实。</li>
-<li>跨单调增时，优先选择已关联同一履约 OA 的订单，其次核对金蝶 OA。仍有多张候选时，先选金蝶运营与履约运营一致的订单，再选采购日期最新的一张。最新日期相同或日期不全时，列出候选订单和行号，供选择一张调增。跨订单追加时列明追加数量、原单运营、追加需求运营及履约表跟单员和行号。OA 号或已知采购主体不一致时，保留双方信息供核实。</li>
+<li>在符合条件的同主体在途单中，优先选择已关联同一履约 OA 的订单，其次核对金蝶 OA。仍有多张候选时，先选金蝶运营与履约运营一致的订单，再选采购日期最新的一张。最新日期相同或日期不全时，列出候选订单和行号，供选择一张调增。跨订单追加时列明追加数量、原单运营、追加需求运营及履约表跟单员和行号。OA 号不一致时，保留双方编号供核实。</li>
 <li>只有其他渠道的在途行时，该笔需求按履约未交付数量新建，计入对应渠道的新单一次。比较拆单方案时，这种必须新建的需求不计入原单能节省的行数。若原拟承接追加的行也转到新单，原单只终止其剩余入库数量，新单按各笔履约需求分别列明。</li>
 <li>原单已全部入库但履约仍有未交付数量时，按供应商、物料编码、事业部、销售分渠道查找剩余数量相等的其他未关闭采购单。备货 OA 号无冲突、余额未被其他需求占用且双方能唯一对应时，先核实单号，暂停新建和调减建议。金蝶缺少备货 OA 号时提示确认后补填，原始编号和数量保持不变。</li>
 <li>多单入库完结与 OA 号双校准：① 拆分合并单元格内的多个采购订单号，逐单标明「已入库完毕（已关闭）」「已入库完毕（未关闭待关单，剩余=0）」「在途未完（剩余数量）」；② 同一供应商、采购订单号和物料下，优先匹配单独标注的备货 OA 号。金蝶同格列出多个 OA 时，若履约只填其中一个且归属明确，结果只显示匹配的 OA。原表保留全部编号。即使数量一致，存在单号或 OA 待校准项也会纳入差异明细。</li>
@@ -123,5 +123,5 @@ td.creation-col::after{content:'\200b'}
 <div class="filter-bar"><div class="filter-bar-left"><label class="filter-toggle"><input id="filterNonZeroPo" type="checkbox"> 只要金蝶剩余入库非0且非空</label><label class="filter-toggle"><input id="filterOnlyDiff" type="checkbox"> 只看需处理（含履约数量不一致）</label><label class="filter-toggle"><input id="filterShowAdjusted" type="checkbox"> <span id="filterShowAdjustedLabel">显示已调整（0）</span></label><button id="filterReset" class="secondary" type="button">清空筛选</button></div><p id="filterSummary" class="filter-summary"></p></div>
 <div class="preview" id="preview"></div></section>
 </main>
-<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=po-cross-order-owners-20261228"></script><script src="fulfillment-check-export.js?v=po-purchase-date-20261228"></script><script src="fulfillment-check-tool.js?v=po-purchase-date-20261228"></script>
+<script src="vendor/xlsx.full.min.js"></script><script src="vendor/jszip.min.js"></script><script src="fulfillment-core.js?v=global-number-formats-20261118"></script><script src="fulfillment-validation.js?v=global-number-formats-20261118"></script><script src="fulfillment-dimensions.js?v=global-number-formats-20261118"></script><script src="fulfillment-cache.js?v=global-number-formats-20261118"></script><script src="fulfillment-check-core.js?v=po-cross-order-subject-20261228"></script><script src="fulfillment-check-export.js?v=po-purchase-date-20261228"></script><script src="fulfillment-check-tool.js?v=po-purchase-date-20261228"></script>
 </body></html>
