@@ -260,6 +260,30 @@ function fixture() {
     const multiPreview=await frame.locator('#normalPreview tbody tr').evaluateAll(nodes=>nodes.map(row=>[...row.cells].map(cell=>cell.textContent)));
     const shownMulti=multiPreview.find(row=>row[col('供应商全称')]==='空OA唯一候选');
     for(const key of ['申请日期','提交时间汇总'])assert.equal(shownMulti[col(key)],multiRecord[key]);
+
+    const normalApplications=X.utils.book_new();
+    X.utils.book_append_sheet(normalApplications,X.utils.aoa_to_sheet([
+      [...AH,'核对说明','是否已付款','应付时间'],
+      ['2026-11-26','有OA已结清','合成主体',flowCode(102),90,'正常付款-正常对账表','重新申请','是','2026-12-05'],
+      ['2026-12-21','有OA已结清','合成主体',flowCode(102),102,'正常付款-正常对账表','',{t:'n',v:46379,z:'yyyy-mm-dd'},'2026-12-25'],
+      ['2026-12-21','空OA唯一候选','合成主体',flowCode(100),100,'正常付款','','','2026-12-25']
+    ]),'付款申请汇总');
+    await upload('applications',normalApplications);await analyze();
+    const paidSheet=(await download()).Sheets.付款进度整理;
+    const statusCells=frame.locator('#progressPreview tbody tr td:last-child');
+    const expectedStates=['重新申请','已付款','未付款'];
+    assert.deepEqual(await statusCells.allTextContents(),expectedStates);
+    assert.match(await statusCells.nth(1).getAttribute('title'),/2026年12月23日/);
+    assert.equal(await statusCells.nth(1).evaluate(c=>getComputedStyle(c).backgroundColor),'rgb(255, 0, 0)');
+    assert.equal(paidSheet['!autofilter'].ref,'A1:M4');
+    assert.equal(paidSheet.G3.v,102);assert.equal(paidSheet.G3.z,'0.00');
+    for(const [i,state] of expectedStates.entries()){
+      const r=i+2;
+      assert.equal(paidSheet['K'+r].v,'未归档','保留实际 OA 流程状态');
+      assert.equal(paidSheet['M'+r].v,state);
+      assert.equal(paidSheet['M'+r].s?.fgColor?.rgb==='FF0000',state==='已付款');
+    }
+
     const usd=fixture(),source=usd.ledger.Sheets['对账明细-徐英'];
     source.H2={t:'n',v:107748.07,z:'\\$#,##0.00;[Red]\\$\\-#,##0.00'};
     source.M2={t:'n',v:10000};source.N2.v='否';source.O2.v=97748.07;

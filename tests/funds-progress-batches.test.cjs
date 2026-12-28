@@ -23,13 +23,41 @@ test('谈判付款申请状态空白可由唯一出纳证据补判，旧批注�
  assert.equal(r.progressRows[0][r.progressHeaders.indexOf('付款来源')].v,'谈判付款表');assert.match(r.progressEvidence[0],/出纳支付依据/);assert.equal(JSON.stringify(i),before);
  for(const row of [2,6])set(i,'oa','签字意见',row,'');assert.equal(states(C.build(i))[0],'待核对','仅旧批注不能证明本批付款');
 });
-test('谈判来源付款字段逐行判断是日期否空白异常，重新申请优先，正常来源忽略此列',()=>{
- for(const [value,wanted]of [['是','已付款'],['2026-11-16','已付款'],[46342,'已付款'],['否','未付款'],['','已付款'],['待确认','待核对'],[0,'待核对'],[{t:'e',v:23,w:'#REF!'},'待核对'],[{t:'n',f:'A99'},'待核对']]){
+test('谈判和正常付款逐行读取申请状态，空白各自按原规则判断，重新申请优先',()=>{
+ for(const [value,wanted]of [['是','已付款'],['已付款','已付款'],['2026-11-16','已付款'],[46342,'已付款'],['2026-02-30','待核对'],['否','未付款'],['','已付款'],['待确认','待核对'],[0,'待核对'],[{t:'e',v:23,w:'#REF!'},'待核对'],[{t:'n',f:'A99'},'待核对']]){
   const i=fixture(),s=i.applications.book.Sheets.付款申请汇总;
-  X.utils.sheet_add_aoa(s,[['是否已付款'],[value],['是'],['']],{origin:'H1'});
-  const before=JSON.stringify(i),r=C.build(i);assert.equal(states(r)[0],wanted,JSON.stringify(value));assert.equal(states(r)[1],'未付款','正常付款仍按原OA判断');assert.equal(states(r)[2],'已付款','空白申请独立读取本批出纳证据');assert.equal(JSON.stringify(i),before);
+  X.utils.sheet_add_aoa(s,[['是否已付款'],[value],[value],['']],{origin:'H1'});
+  const before=JSON.stringify(i),r=C.build(i);assert.equal(states(r)[0],wanted,JSON.stringify(value));assert.equal(states(r)[1],value===''?'未付款':wanted,'正常付款 '+JSON.stringify(value));assert.equal(states(r)[2],'已付款','空白申请独立读取本批出纳证据');assert.equal(JSON.stringify(i),before);
   X.utils.sheet_add_aoa(s,[['核对说明'],['重新申请']],{origin:'G1'});assert.equal(states(C.build(i))[0],'重新申请');
  }
+});
+test('正常对账表同一OA重新申请和已付分行判断，日期优先于未归档且保留原流程',()=>{
+ const i=fixture(),base=['2026-12-21','合成供应商2','迈德斯特',ID(2)];
+ i.applications.book=book('付款申请汇总',[[...AH,'核对说明','是否已付款','应付时间'],
+  [...base,1134,'正常付款-正常对账表','重新申请',46352,'2026-12-05'],
+  [...base,1173,'正常付款-正常对账表','',46379,'2026-12-25']]);
+ set(i,'oa','付款金额',3,1173);set(i,'oa','当前节点',3,'财务复审发票');
+ set(i,'ledger','申请付款金额',2,1173,'对账明细-徐英');
+ const r=C.build(i);
+ assert.deepEqual(states(r),['重新申请','已付款']);
+ assert.match(r.progressEvidence[1],/申请汇总是否已付款：2026年12月23日.*付款申请汇总 第 3 行/);
+ assert.equal(r.progressRows[1][r.progressHeaders.indexOf('流程状态')].v,'未归档');
+ assert.equal(r.progressRows[1][r.progressHeaders.indexOf('当前节点')].v,'财务复审发票');
+ set(i,'oa','流程状态',3,'归档');
+ for(const [value,wanted] of [['否','未付款'],['待确认','待核对'],['','已付款']]){
+  set(i,'applications','是否已付款',3,value);
+  const result=C.build(i);assert.deepEqual(states(result),['重新申请',wanted]);
+  if(wanted==='待核对')assert.match(reviewText(result),/是否已付款.*无法识别/);
+ }
+});
+test('正常付款分批时只使用本行填写的实付信息，空白批次仍要有对应出纳记录',()=>{
+ const i=batches(undefined,'');
+ X.utils.sheet_add_aoa(i.applications.book.Sheets.付款申请汇总,[['是否已付款'],['已付款'],['']],{origin:'H1'});
+ const result=C.build(i);
+ assert.deepEqual(states(result),['已付款','待核对']);
+ assert.match(result.progressEvidence[0],/申请汇总是否已付款/);
+ assert.equal(progressReviews(result).length,1);
+ assert.match(reviewText(result),/700000\.00/);
 });
 test('谈判付款是日期不受OA归档身份出纳退款及缺编号改写，原核对仍保留',()=>{
  for(const change of [i=>set(i,'oa','签字意见',2,'[出纳执行]\n银行退汇40元'),i=>set(i,'oa','流程状态',2,'未归档'),i=>set(i,'oa','收款单位',2,'其他供应商'),i=>set(i,'applications','流程编码',2,''),i=>set(i,'applications','流程编码',2,ID(99))]){

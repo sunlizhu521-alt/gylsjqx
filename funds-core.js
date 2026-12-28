@@ -1327,7 +1327,7 @@ function build(inputs,decisions={}){
    type=negotiatedMatch||norm(value(ledgerMatch||{values:{}},'是否谈判付款'))==='是'?'谈判付款':ledgerMatch?'正常付款':'';
   }
   const category=applicationClass(type),fromNegotiated=category?.source==='谈判付款表';
-  const applicationPayment=fromNegotiated?applicationEvent(application,'是否已付款'):null,oaFallback=applicationPayment?.state==='unknown';
+  const event=applicationEvent(application,'是否已付款'),useOA=event.state==='unknown';
   values['付款来源']=cell(category?(fromNegotiated&&category.label.includes('-')?'谈判付款表-'+category.kind:category.source):'');
   if(!category)notes.push('申请汇总付款分类为空或异常，请修正来源分类后重新上传');
   if(values['申请日期'].t==='n'){
@@ -1354,21 +1354,20 @@ function build(inputs,decisions={}){
    const matched=versions[0],invalid=FLOW_FIELDS.filter(h=>matched.values[h]?.t==='e'||(matched.values[h]?.f&&(matched.values[h].v==null||matched.values[h].v==='')));
    for(const h of FLOW_FIELDS)flowValues[h].push(prefix+sourceText(matched.values[h]));
    const status=norm(value(matched,'流程状态')),executing=norm(value(matched,'当前节点'))==='办理人执行';
-   const payment=category&&(!fromNegotiated||oaFallback)&&ids.length===1&&!isReapplication(application)?batchPayment(application,id,oaFallback):null;
+   const payment=category&&useOA&&ids.length===1&&!isReapplication(application)?batchPayment(application,id,fromNegotiated):null;
    if(invalid.length)notes.push('流程 '+id+' 的'+invalid.join('、')+'为空或异常，请核实 '+sourcePosition(matched));
    else if(payment){
     paymentStatus=payment.paid?'已付款':'待核对';paymentEvidence=payment.evidence;
     if(payment.review)notes.push(payment.review);
    }else if(!executing&&!['归档','未归档'].includes(status))notes.push('流程 '+id+' 的流程状态为空或异常，请核实 '+sourcePosition(matched));
-   else if(ids.length===1&&!fromNegotiated)paymentStatus=executing||status==='归档'?'已付款':'未付款';
+   else if(useOA&&ids.length===1&&!fromNegotiated)paymentStatus=executing||status==='归档'?'已付款':'未付款';
   }
-  if(fromNegotiated){
-   const event=applicationPayment;
-   if(!oaFallback)paymentStatus=event.state==='done'?'已付款':event.state==='no'?'未付款':'待核对';
-   if(!paymentEvidence)paymentEvidence='申请汇总是否已付款：'+event.text+'｜'+sourcePosition(application);
-   if(oaFallback&&paymentStatus==='已付款')oaPaidApplications.add(application);
+  if(category&&!useOA){
+   paymentStatus=event.state==='done'?'已付款':event.state==='no'?'未付款':'待核对';
+   paymentEvidence='申请汇总是否已付款：'+event.text+'｜'+sourcePosition(application);
    if(event.state==='invalid')notes.push('申请汇总“是否已付款”无法识别，请核实 '+sourcePosition(application)+' 的原值：'+event.text);
   }
+  if(fromNegotiated&&useOA&&paymentStatus==='已付款')oaPaidApplications.add(application);
   if(!category)paymentStatus='待核对';
   for(const h of FLOW_FIELDS)values[h]=cell(flowValues[h].join('\n'));
   values['是否已付款']=cell(isReapplication(application)?'重新申请':paymentStatus);
