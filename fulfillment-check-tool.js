@@ -29,7 +29,7 @@ const FILTER_KEYS=[
  {key:'state',id:'filterState',label:'全部金蝶状态',wrap:'filterStateWrap'},
  {key:'owner',id:'filterOwner',label:'全部运营',wrap:'filterOwnerWrap'}
 ];
-let result=null,busy=false,decisions={},page=0;
+let result=null,busy=false,decisions={},channelDecisions={},channelDrafts={},page=0;
 let adjustedKeys=new Set(),adjustedSignature='';
 let filters=emptyFilters();
 const currentSourceSignature=()=>{
@@ -252,11 +252,14 @@ function controls(){
  for(const kind of Object.keys(sources)){$(kind+'File').disabled=loading;$(kind+'Clear').disabled=loading;}
  for(const kind of Object.keys(refs)){$(kind+'File').disabled=loading;$(kind+'Clear').disabled=loading;}
  for(const select of $('choices').querySelectorAll('select'))select.disabled=loading;
+ $('editChannels').disabled=loading;
  $('download').disabled=loading||!result?.canExport;
  updateUploadSummary();
 }
 function clearResult(){
- result=null;decisions={};page=0;resetFilters();
+ result=null;decisions={};channelDecisions={};channelDrafts={};page=0;resetFilters();
+ $('channelChoices').replaceChildren();$('subjectHints').replaceChildren();
+ $('channelPanel').hidden=$('editChannels').hidden=$('subjectPanel').hidden=true;
  $('preview').replaceChildren();$('choices').replaceChildren();$('directoryWarnings').replaceChildren();$('dimensionWarnings').replaceChildren();
  $('result').hidden=$('choicePanel').hidden=$('directoryWarningPanel').hidden=$('dimensionWarningPanel').hidden=true;
  if($('uploadSection'))$('uploadSection').hidden=false;
@@ -358,6 +361,93 @@ function choices(){
  }
  if(Object.keys(decisions).length){const reset=document.createElement('button'),confirmed=document.createElement('p');confirmed.textContent='本次已确认：'+Object.entries(decisions).map(([from,to])=>from+' → '+to).join('；');reset.className='secondary';reset.textContent='清除本次供应商确认';reset.onclick=()=>{decisions={};calculate();};$('choices').prepend(confirmed,reset);$('choicePanel').hidden=false;}
 }
+function renderChannelChoices(items=[]){
+ const body=$('channelChoices');
+ body.replaceChildren();
+ $('channelPanel').hidden=!items.length;
+ $('editChannels').hidden=!!items.length||!Object.keys(channelDecisions).length;
+ if(!items.length)return;
+ const progress=()=>{
+  const pending=items.filter(item=>!channelDrafts[item.id]?.trim()).length;
+  $('channelProgress').textContent=pending?`还有 ${pending} 行需要补齐`:'请确认已填渠道，再重新核对。';
+ };
+ const lists=new Map();
+ for(const item of items){
+  const row=body.insertRow(),source=item.sheet+'第'+item.row+'行';
+  for(const value of [source,item.owner,item.date,item.division])row.insertCell().textContent=value||'—';
+  const cell=row.insertCell(),input=document.createElement('input');
+  input.required=true;
+  input.autocomplete='off';
+  input.setAttribute('aria-label',source+'销售分渠道');
+  input.placeholder=item.division?'选择或输入二级部门':'输入事业部或事业部*二级部门';
+  input.dataset.id=item.id;
+  input.dataset.division=item.division||'';
+  input.value=channelDrafts[item.id]||'';
+  cell.append(input);
+  if(item.options?.length){
+   const key=JSON.stringify(item.options);
+   if(!lists.has(key)){
+    const list=document.createElement('datalist');
+    list.id='channelOptions'+lists.size;
+    for(const name of item.options)list.append(new Option(name,name));
+    lists.set(key,list.id);cell.append(list);
+   }
+   input.setAttribute('list',lists.get(key));
+  }
+  input.oninput=()=>{
+   input.setCustomValidity('');
+   channelDrafts[item.id]=input.value;
+   progress();
+  };
+  for(const value of [item.rawOrder,item.rawSupplier,item.code,item.qty])row.insertCell().textContent=value??'';
+ }
+ progress();
+}
+$('channelForm').onsubmit=event=>{
+ event.preventDefault();
+ if(anyBusy())return;
+ const next={...channelDecisions};
+ for(const input of $('channelChoices').querySelectorAll('input')){
+  const {id,division}=input.dataset;
+  const value=input.value.normalize('NFKC').replace(/\s/g,'');
+  const parts=value.split('*'),parent=window.FulfillmentCore?.divisionName(parts[0]);
+  if(parts.some(s=>['','/','-','无','待确认','待核对','待核实','未匹配','NA','大合同'].includes(s))||
+     (!division&&!parent)||(division&&parts.length>1&&parts[0]!==division)||
+     (parts.length===1&&parent&&(parent==='海外事业一部'||division&&parent!==division))){
+   input.setCustomValidity(division?'请填写本事业部的销售分渠道，例如「美洲部」。':'请填写完整归属，例如「海外事业一部*美洲部」。');
+   input.reportValidity();return;
+  }
+  channelDrafts[id]=value;
+  next[id]=division&&parts.length===1&&division!==value?division+'*'+value:value;
+ }
+ channelDecisions=next;
+ calculate();
+};
+$('editChannels').onclick=()=>{channelDecisions={};calculate();};
+function renderSubjectHints(hints=[]){
+ const host=$('subjectHints');
+ host.replaceChildren();
+ $('subjectPanel').hidden=!hints.length;
+ for(const {division,orders,total,rows} of hints){
+  const details=document.createElement('details'),summary=document.createElement('summary');
+  const majority=orders[0]?.count>total/2;
+  const labels=(majority?orders.slice(0,1):orders).map(({org,count})=>
+   `${org} ${count}/${total} 张（${(100*count/total).toFixed(2)}%）`);
+  const history=total?(majority?'':'无过半主体，')+labels.join('、'):'无有效历史采购记录';
+  summary.textContent=`${division||'事业部未填写'} · ${rows.length} 行履约明细 ｜ ${history}`;
+  const grid=document.createElement('div'),table=document.createElement('table');
+  grid.className='review-grid';
+  const head=table.createTHead().insertRow(),body=table.createTBody();
+  for(const text of ['来源行','供应商','物料编码','未交付数量']){
+   const th=document.createElement('th');th.scope='col';th.textContent=text;head.append(th);
+  }
+  for(const item of rows){
+   const row=body.insertRow();
+   for(const value of [item.sheet+'第'+item.row+'行',item.rawSupplier,item.code,item.qty])row.insertCell().textContent=value??'';
+  }
+  grid.append(table);details.append(summary,grid);host.append(details);
+ }
+}
 function calculate(){
  if(Object.values(failures).some(Boolean)){clearResult();$('status').textContent='读取失败：'+Object.values(failures).filter(Boolean).join('；')+'。请重新上传或移除失败文件。';return;}
  if(anyBusy()){$('status').textContent='正在恢复浏览器缓存…';controls();return;}
@@ -370,9 +460,22 @@ function calculate(){
    product:refs.product.data,
    roster:refs.roster.data,
    channels:refs.channels.data,
-   decisions
+   decisions,channelDecisions
   });
   page=0;
+  renderChannelChoices(result.channelChoices);
+  if(result.channelChoices?.length){
+   $('status').textContent=`请先补齐 ${result.channelChoices.length} 行销售分渠道，确认后重新核对。`;
+   if(result.choices)choices();
+   result=null;
+   $('result').hidden=true;
+   $('preview').replaceChildren();
+   $('uploadSection').hidden=false;
+   $('uploadPanel').open=true;
+   controls();
+   return;
+  }
+  renderSubjectHints(result.subjectHints);
   syncAdjustedStateWithSources();
   $('directoryWarnings').replaceChildren();
   for(const text of result.directoryWarnings){const li=document.createElement('li');li.textContent=text;$('directoryWarnings').append(li);}
@@ -382,9 +485,9 @@ function calculate(){
   $('dimensionWarningPanel').hidden=!result.dimensionWarnings.length;
   const s=result.stats,sc=s.stateCounts||{},mc=s.matchCounts||{};
   const stateSummary=`状态：未关闭+正常 ${sc['未关闭+正常']||0}，未关闭+业务关闭 ${sc['未关闭+业务关闭']||0}，已关闭+正常 ${sc['已关闭+正常']||0}，已关闭+业务关闭 ${sc['已关闭+业务关闭']||0}，业务终止 ${sc['业务终止']||0}`;
-  const matchSummary=`匹配基准：按采购订单号 ${mc['按采购订单号']||0}，按OA备货号 ${mc['按OA备货号']||0}；单号待校准 ${s.poCalibrationCount||0}，OA待校准 ${s.oaCalibrationCount||0}`;
+  const matchSummary=`匹配基准：按采购订单号 ${mc['按采购订单号']||0}，按OA备货号 ${mc['按OA备货号']||0}，按核心维度 ${mc['按核心维度']||0}；单号待校准 ${s.poCalibrationCount||0}，OA待校准 ${s.oaCalibrationCount||0}`;
   $('counts').textContent=`采购 ${s.purchase} 条（在途未关闭 ${s.open}，已关闭/终止 ${s.closed}；${stateSummary}）；履约 ${s.fulfillment} 条；${matchSummary}；共 ${s.totalGroups} 组（一致 ${s.matched}，数量差异 ${s.diffCount}，单号有误 ${s.wrongPoCount||0}，OA号不一致 ${s.oaMismatchCount||0}，委外订单 ${s.outsourceOrderCount||0}，策备订单 ${s.reserveOrderCount||0}，电控生产部配件 ${s.electricPartsCount}，信息异常 ${s.errorCount||0}，涉及未关闭未终止金蝶订单明细 ${s.orderDetailCount} 条）。`;
-  $('result').hidden=false;choices();table();$('status').textContent='核对完成，可直接在线筛选按单调整金蝶或下载结果（核对结果分为一致、数量差异、单号有误、OA号不一致、委外订单、策备订单、电控生产部配件、信息异常八类）。';
+  $('result').hidden=false;choices();table();$('status').textContent='核对完成，可筛选查看金蝶和履约表的调整建议，或下载全部核对结果。';
  }catch(e){clearResult();$('status').textContent='核对失败：'+e.message;}
  controls();
 }
@@ -556,7 +659,7 @@ if($('toggleUpload')&&$('uploadPanel')){
 }
 $('view').onchange=()=>{page=0;if(result)table();};$('previous').onclick=()=>{page--;table();};$('next').onclick=()=>{page++;table();};
 $('download').onclick=async()=>{
- if(anyBusy()||!result)return;busy=true;controls();$('status').textContent='正在保留原表并生成核对文件…';let url;
+ if(anyBusy()||!result?.canExport)return;busy=true;controls();$('status').textContent='正在保留原表并生成核对文件…';let url;
  try{
   const bytes=await window.FulfillmentCheckExport(sources.purchase.data.bytes,sources.fulfillment.data.bytes,result);
   const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());let versions={};
