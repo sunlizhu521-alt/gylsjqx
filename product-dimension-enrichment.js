@@ -97,8 +97,15 @@
   function nameState(name) {
     return /^(?:老款)?(?:全新|新)换包装/.test(name)?'RE':/^(?:老款)?二手/.test(name)?'K1':'';
   }
+  function returnSku(code) {
+    // RE after the model can be a colour (Z11-A-RE). K1 is a separate marker, never part of K10.
+    const prefix=code.match(/^(?:(?:L|JZ)-)?(RE|K1)-(.+)$/i);
+    if(prefix)return {state:prefix[1].toUpperCase(),base:prefix[2]};
+    if(/(?:^|-)K1(?:-|$)/i.test(code))return {state:'K1',base:code.split('-').filter(part=>!/^K1$/i.test(part)).join('-')};
+    return {state:'',base:code};
+  }
   function states(values,headers) {
-    const ss=unique(['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)]).match(/^(?:L-)?(RE|K1)-/i)?.[1]?.toUpperCase()).filter(Boolean));
+    const ss=unique(['领星SKU','SKU'].map(h=>returnSku(sku(values[headers.indexOf(h)])).state).filter(Boolean));
     const name=text(values[headers.indexOf('金蝶名称')]);
     const ns=nameState(name);
     return ss.length>1 || (ss[0]&&ns&&ss[0]!==ns) ? 'conflict' : ss[0]||ns||'';
@@ -150,7 +157,7 @@
     return null;
   }
   function colorVariant(code) {
-    return code.match(/^((?:(?:L-|JZ-)?(?:RE|K1)-)?[A-Z]{1,8}\d{1,6}(?:-[A-Z0-9.]+)*)-(RD|BL|PP|BK|SV|GN|PB|WT|WH|GY|OG|PK|YL|VT|BU|PU|GD|BROWN)$/);
+    return code.match(/^((?:(?:L-|JZ-)?(?:RE|K1)-)?[A-Z]{1,8}\d{1,6}(?:-[A-Z0-9.]+)*)-(RD|RE|BL|PP|BK|SV|GN|PB|WT|WH|GY|OG|PK|YL|VT|BU|PU|GD|BROWN)$/);
   }
   // Classifications share a family across colours. The model always uses this row's colour.
   function salesVariant(values,headers) {
@@ -179,7 +186,7 @@
   }
   function model(values,headers) {
     const valuesToTry=['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)])).filter(Boolean);
-    const roots=unique(valuesToTry.map(v=>v.replace(/^(?:L-)?(RE|K1)-/i,'').match(/^([A-Z]{1,8}\d{1,6})(?:-|$)/i)?.[1]?.toUpperCase()).filter(Boolean));
+    const roots=unique(valuesToTry.map(v=>returnSku(v).base.match(/^([A-Z]{1,8}\d{1,6})(?:-|$)/i)?.[1]?.toUpperCase()).filter(Boolean));
     if(roots.length===1)return roots[0];
     if(roots.length>1)return '';
     return text(values[headers.indexOf('金蝶名称')]).replace(/^(全新换包装|二手)/,'').match(/^([A-Z]{1,8}\d{1,6})(?!\d)/i)?.[1]?.toUpperCase() || '';
@@ -209,7 +216,7 @@
   }
   function matches(index,keys) { return [...new Map(keys.flatMap(k=>index.get(k)||[]).map(r=>[r.rowNumber,r])).values()]; }
   function baseRecords(analysis,values) {
-    const keys=['领星SKU','SKU'].map(h=>sku(values[analysis.headers.indexOf(h)])).filter(s=>/^(?:L-)?(RE|K1)-/i.test(s)).map(s=>s.replace(/^(?:L-)?(RE|K1)-/i,''));
+    const keys=['领星SKU','SKU'].map(h=>returnSku(sku(values[analysis.headers.indexOf(h)]))).filter(x=>x.state&&x.base).map(x=>x.base);
     return matches(analysis.learning.index.sku,keys).filter(r=>!states(r.values,analysis.headers));
   }
   function tiers(analysis,values) {
@@ -250,7 +257,13 @@
   function sameState(analysis,values,field,records) {
     if(!['销售产品分类','三级分类','型号','是否正常备货'].includes(field))return records;
     const state=states(values,analysis.headers);
-    return state==='conflict'?[]:records.filter(r=>states(r.values,analysis.headers)===state);
+    if(state==='conflict')return [];
+    return records.filter(r=>{
+      if(states(r.values,analysis.headers)!==state)return false;
+      if(field!=='销售产品分类'||!state)return true;
+      const category=text(rawValue(r,field,analysis.headers));
+      return category!=='全新品'&&!category.startsWith(state==='K1'?'全新换包装':'二手商品');
+    });
   }
   function countryFacts(values,headers) {
     let name=text(values[headers.indexOf('金蝶名称')]);
@@ -310,8 +323,8 @@
     }
     return null;
   }
-  function namedClassification(analysis,values) {
-    const headers=analysis.headers,get=h=>text(values[headers.indexOf(h)]),state=nameState(get('金蝶名称'));
+  function returnClassification(analysis,values) {
+    const headers=analysis.headers,get=h=>text(values[headers.indexOf(h)]),state=states(values,headers);
     if(!state)return null;
     const scene=get('场景分组'),accessory=['销售产品线','销售系列','场景分组'].some(h=>['其他/配件','售后配件'].includes(get(h)));
     const suffix=scene==='九大产品线'?'九大产品线':scene==='其他'?'其他/成品':'';
@@ -319,12 +332,13 @@
     const category=accessory?'其他/配件':(state==='K1'?'二手商品-':'全新换包装-')+suffix;
     const records=(analysis.learning.index.classification.get(key(['销售产品分类',category]))||[]).filter(record=>{
       const value=h=>text(rawValue(record,h,headers));
-      return nameState(value('金蝶名称'))===state&&(accessory||value('场景分组')===scene);
+      return states(record.values,headers)===state&&(accessory||value('场景分组')===scene);
     });
-    return choose(records,'销售产品分类',headers,'derived','按金蝶名称的二手／换包装标记及本行场景，采用对应历史分类')
-      || {value:'待确认',conflict:true,field:detail('pending','金蝶名称已标明二手／换包装，但没有对应场景的历史分类，请确认')};
+    const source=nameState(get('金蝶名称'))?'金蝶名称':'SKU '+state;
+    return choose(records,'销售产品分类',headers,'derived',`按${source}及本行场景，采用历史分类“${category}”`)
+      || {value:'待确认',conflict:true,field:detail('pending',`${source}已标明二手／换包装，但没有对应场景的历史分类，请确认`)};
   }
-  function returnValue(analysis,values,field) {
+  function returnValue(analysis,{values,isNew},field) {
     const headers=analysis.headers,state=states(values,headers);
     if(!state)return null;
     if(state==='conflict')return {value:'待确认',conflict:true,field:detail('pending','名称与SKU的退回状态冲突')};
@@ -332,7 +346,9 @@
     if(['销售产品线','销售系列','场景分组','一级品类','二级分类','销售区域'].includes(field)) {
       const bg=options(bases,'销售产品线',headers),bh=options(bases,'销售系列',headers);
       if((!missing(g)&&bg.length===1&&g!==bg[0].value)||(!missing(h)&&bh.length===1&&h!==bh[0].value))return null;
-      return select(analysis,values,field,bases,'derived','去掉RE-/K1-后，SKU精确对应原成品');
+      // New returns have different sales and tertiary labels. Keep existing rows' stricter matching.
+      const constraints=isNew?['销售产品线','销售系列','场景分组','一级品类','二级分类']:CLASS_FIELDS;
+      return select(analysis,values,field,bases,'derived','去掉退回标记后，SKU 精确对应原成品',constraints);
     }
     if(['销售产品分类','三级分类'].includes(field))return (!missing(g)&&!missing(h)?select(analysis,values,field,analysis.learning.index.state.get(key([g,h,state]))||[],'derived','按同系列、同退回状态的已维护记录'):null)
       || {value:'待确认',conflict:true,field:detail('pending','缺少同系列、同退回状态的分类记录，请确认')};
@@ -341,12 +357,12 @@
     if(qs.length!==1)return {value:'待确认',conflict:true,field:detail('pending','无法唯一确认退回商品对应的原成品型号',qs)};
     return {value:qs[0].value,field:detail('derived','SKU对应唯一型号候选，直接填写候选原文，不增加RE-/K1-前缀',qs)};
   }
-  function automatic(analysis,values,field,manual) {
-    const headers=analysis.headers,name=text(values[headers.indexOf('金蝶名称')]);
+  function automatic(analysis,row,field,manual) {
+    const {values}=row,headers=analysis.headers,name=text(values[headers.indexOf('金蝶名称')]);
     const accessory=afterSalesValue(analysis,values,field);if(accessory)return accessory;
     if(['销售产品分类','三级分类','型号','是否正常备货'].includes(field)&&states(values,headers)==='conflict')return {value:'待确认',conflict:true,field:detail('pending','名称与SKU的退回状态冲突')};
     if(field==='型号'){const derived=regionalModel(values,headers);if(derived)return derived;}
-    if(field==='销售产品分类') {const named=namedClassification(analysis,values);if(named)return named;}
+    if(field==='销售产品分类') {const category=returnClassification(analysis,values);if(category)return category;}
     if(field==='品牌') {
       const brands=[...analysis.learning.index.brands].filter(([v])=>name.includes(v)).map(([value,records])=>({value,sourceRows:records.map(r=>r.rowNumber)}));
       if(brands.length)return {value:brands.length===1?brands[0].value:'待确认',field:detail(brands.length===1?'derived':'pending',brands.length===1?'商品名称明确包含品牌':'名称包含多个品牌，需确认',brands)};
@@ -373,7 +389,7 @@
     }
     const direct=lookup(analysis,values,field,2);if(direct)return direct;
     const classified=taxonomy(analysis,values,field);if(classified&&!classified.conflict)return classified;
-    const returned=returnValue(analysis,values,field);if(returned)return returned;
+    const returned=returnValue(analysis,row,field);if(returned)return returned;
     for(const [method,reason,records]of tiers(analysis,values).slice(2)) {
       const chosen=select(analysis,values,field,records,method,reason);if(chosen)return chosen;
     }
@@ -424,7 +440,7 @@
         } else if(useDefaults&&own(defaults,field)) {
           set(field,defaults[field],detail('derived',`按已确认的物料分组、名称和 SKU 规则填写${field}为“${defaults[field]}”`));
         } else {
-          const selected=automatic(analysis,row.values,field,manual);
+          const selected=automatic(analysis,row,field,manual);
           if(selected&&(!PRICES.includes(field)||!selected.conflict)&&(row.isNew||!missing(selected.value)))set(field,missing(selected.value)?'':selected.value,selected.field);
           else {fields[field]=selected?.field||detail(PRICES.includes(field)?'empty':'pending',PRICES.includes(field)?'新增编码没有可靠价格来源，可人工填写':'没有无冲突的历史依据，请确认是否保留空白');if(row.isNew)set(field,'',fields[field]);}
         }

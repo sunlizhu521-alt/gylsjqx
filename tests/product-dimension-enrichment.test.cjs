@@ -457,6 +457,55 @@ test('explicit product-name states use existing scene-specific categories and pr
  assert.deepEqual(a.groups.flatMap(g=>g.rows).map(row=>row.values),history);
 });
 
+test('K1 和 RE 按 SKU 独立标记及场景分类，捐赠和老款精确关联原成品',()=>{
+ const used='二手商品-九大产品线',repack='全新换包装-九大产品线',scene='九大产品线';
+ const history=[
+  old('成品','V41-A-BK-12AH',{场景分组:scene,型号:'V41-BK-12AH',销售系列:'V41'}),
+  old('其他成品','OT03-A-BK',{场景分组:'其他',销售系列:'OT03',销售产品分类:'其他/成品'}),
+  old('旧二手','K1-V42',{场景分组:scene,销售产品分类:used}),
+  old('旧换包装','RE-V42',{场景分组:scene,销售产品分类:repack}),
+  old('其他二手','K1-O1',{场景分组:'其他',销售产品分类:'二手商品-其他/成品'}),
+  old('其他换包装','RE-O1',{场景分组:'其他',销售产品分类:'全新换包装-其他/成品'}),
+  old('手填','JZ-K1-V45-A-BK-12AH',{场景分组:scene,销售产品分类:'原分类',型号:'原型号'})
+ ];
+ const codes=['JZ-K1-V41-A-BK-12AH','L-K1-V41-A-BK-12AH','V41-K1-A-BK-12AH','RE-V41-A-BK-12AH','JZ-RE-V41-A-BK-12AH','l-re-V41-A-BK-12AH','JZ-K1-OT03-A-BK','JZ-RE-OT03-A-BK'];
+ const a=analyze(history,codes.map(s=>material(s,s,'捐赠商品','产品/轮椅/退回件'))),r=C.resolve(a);
+ const rows=r.rows.slice(history.length);
+ assert.deepEqual(rows.map(x=>get(x,'销售产品分类')),[used,used,used,repack,repack,repack,'二手商品-其他/成品','全新换包装-其他/成品']);
+ for(const row of rows.slice(0,6)){
+   assert.equal(get(row,'销售系列'),'V41');assert.equal(get(row,'型号'),'V41-BK-12AH');
+   assert.match(row.fields.销售产品分类.reason,/SKU/);
+ }
+ unchangedExceptDates(r.rows[6].values,history[6]);
+ const edited=C.resolve(a,{[codes[0]]:{销售产品分类:'人工分类',型号:'手填型号'}});
+ assert.equal(get(edited.rows[history.length],'销售产品分类'),'人工分类');
+ assert.equal(get(edited.rows[history.length],'型号'),'手填型号');
+ assert.equal(get(edited.rows[history.length+1],'销售产品分类'),used);
+});
+test('型号后的 RE 表示颜色，单词中的 RE 和型号 K10 不改变成色，状态冲突留待确认',()=>{
+ const used='二手商品-九大产品线',repack='全新换包装-九大产品线',scene='九大产品线';
+ const history=[old('普通','Z11-A-RE',{场景分组:scene,型号:'Z11-RE'}),old('二手','K1-U1',{销售产品分类:used,场景分组:scene}),old('换包装','RE-U1',{销售产品分类:repack,场景分组:scene})];
+ const input=['Z11-A-RE','K1-Z11-A-RE','JZ-K1-Z11-A-RE','RE-Z11-A-RE','K10-A-RD','Z11-CareCo'].map(s=>material(s,s,'未标成色'));
+ input.push(['两列冲突','JZ-K1-Z11-A-RE','RE-Z11-A-RE','捐赠商品','2026/01/01','测试组'],
+   material('名称冲突','JZ-K1-Z11-A-RE','全新换包装助行器'));
+ const r=C.resolve(analyze(history,input)),rows=r.rows.slice(history.length);
+ assert.deepEqual(rows.map(x=>get(x,'销售产品分类')),['全新品',used,used,repack,'全新品','全新品','','']);
+ for(const row of rows.slice(0,4))assert.equal(get(row,'型号'),'Z11-RE');
+ for(const row of rows.slice(-2))assert.match(row.fields.销售产品分类.reason,/冲突/);
+});
+test('退回分类不同仍能精确关联原成品，缺少适用场景不继承历史全新品',()=>{
+ const history=[old('商品','D50-RD',{场景分组:'九大产品线',销售区域:'美国',型号:'D50-RD'}),
+   old('同系列','K1-D50-BL',{物料分组:'退回件',场景分组:'九大产品线',销售产品分类:'二手商品-九大产品线',三级分类:'二手商品',销售区域:'中国'}),
+   old('误填','RE-Z02',{场景分组:'独立场景',销售产品分类:'全新品'})];
+ const r=C.resolve(analyze(history,[material('捐赠','JZ-K1-D50-RD','捐赠代步车','退回件'),material('换包装','RE-Z02')]));
+ assert.equal(get(r.rows[3],'销售产品分类'),'二手商品-九大产品线');
+ assert.equal(get(r.rows[3],'销售区域'),'美国');
+ assert.equal(get(r.rows[2],'销售产品分类'),'全新品');
+ assert.equal(get(r.rows[4],'销售产品分类'),'');
+ const existing=old('原退回','K1-D50-RD',{物料分组:'退回件',场景分组:'九大产品线',销售产品分类:'二手商品-九大产品线',三级分类:'二手商品',销售区域:''});
+ const before=C.resolve(analyze([history[0],existing],[]));
+ assert.equal(get(before.rows[1],'销售区域'),'');
+});
 test('name-based classes distinguish other finished goods from accessories and do not invent unseen categories',()=>{
  const history=[
   old('other-used','K1-OTHER',{金蝶名称:'二手马桶椅',场景分组:'其他',销售产品分类:'二手商品-其他/成品'}),

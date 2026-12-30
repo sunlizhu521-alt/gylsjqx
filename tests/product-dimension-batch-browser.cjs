@@ -176,6 +176,22 @@ rows[3].push('乙线');
     await $('#review-filter').selectOption('all');
     await setLine(1,'人工指定线');await setLine(0,'更新产品线');
     assert.equal(await productLine(1).inputValue(),'人工指定线','单独手填的行不能被联动改写');
+    await click('remove-material');
+    const used='二手商品-九大产品线',repack='全新换包装-九大产品线',sku='V58-E-WT-24AH',model='V58-WT-24AH';
+    const history=(s,name,category,series,q)=>[s,s,s,name,'2024/06/01','产品/轮椅','电动轮椅',series,category,
+      '','','','九大产品线','轮椅','轮椅','电动轮椅',q];
+    await upload([rows[0],history(sku,'白色电动轮椅','全新品','V58',model),
+      history('K1-V41','二手电动轮椅',used,'V41','K1-V41'),history('RE-V41','全新换包装电动轮椅',repack,'V41','RE-V41')],'退回分类.xlsx');
+    const returns=[['JZ-K1-',used],['K1-',used],['RE-',repack],['L-RE-',repack],['JZ-RE-',repack]];
+    await upload(returns.map(([prefix],i)=>['V'+i,prefix+sku,prefix+sku,'捐赠V58电动轮椅','2024/06/01','产品/轮椅/退回件']),'退回物料.xlsx','material');
+    await $('#review-filter').selectOption('all');
+    for(const [i,[prefix,category]] of returns.entries()){
+      assert.equal(await cell(i,'销售产品分类').inputValue(),category,prefix+sku);
+      assert.equal(await cell(i,'型号').inputValue(),model,prefix+sku);
+    }
+    await click('batch-all');await click('batch-confirm');await click('batch-apply');
+    const returned=await readExport('退回分类.xlsx');
+    returns.forEach(([prefix,category],i)=>assert.deepEqual(['C','I','Q'].map(col=>returned[col+(i+6)]?.v),[prefix+sku,category,model]));
     // The homepage iframe expands with its contents. The dialog must stay inside the outer viewport.
     await page.setViewportSize({width:1440,height:900});
     await page.goto(new URL('index.html',base).href);
@@ -187,6 +203,6 @@ rows[3].push('乙线');
     assert(box.y>=0&&box.y+box.height<=page.viewportSize().height,'首页批量填写按钮在可见范围内');
     await click('batch-cancel');
     assert.deepEqual(errors,[]);
-    console.log('PASS 商品维度跨页选择、多列补填、同款七列独立联动与撤回、型号去地区保留颜色、独立确认、撤销、导出回读、换源重置、新增物料及首页弹窗');
+    console.log('PASS 商品维度跨页选择、多列补填、同款七列独立联动与撤回、型号去地区保留颜色、K1/RE 退回分类及型号、独立确认、撤销、导出回读、换源重置、新增物料及首页弹窗');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
