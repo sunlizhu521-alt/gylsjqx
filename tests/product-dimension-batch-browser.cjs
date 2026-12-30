@@ -27,7 +27,7 @@ rows[3].push('乙线');
       const book=X.utils.book_new();
       const titles=kind==='material'?C.MAPPING.map(([,field])=>field):headers;
       X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([titles,...data]),'商品维度');
-      await $('#'+kind+'File').setInputFiles({name,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}))});
+      await $('#'+kind+'File:enabled').setInputFiles({name,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}))});
       await $('#'+kind+'File:enabled').waitFor();
       await $('.batch-row').first().waitFor();
     }
