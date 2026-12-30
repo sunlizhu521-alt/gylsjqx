@@ -8,7 +8,9 @@ const live = process.env.QA_LIVE_CONVERTER === '1';
 const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
 
 function assertReservedTemplate({ cells, merges, heights, borders, setup, properties, firstWidth, breaks, pdfBreaks }, count) {
-  const extra = Math.max(0, count - 2), total = 10 + extra, last = total - 1;
+  const extra = count - 2, last = 7 + count, total = last + 1;
+  assert.equal(cells['A' + total].v, '含税合计', '合计行必须紧跟最后一条实际明细');
+  assert.equal(Object.keys(cells).filter(key => /^I\d+$/.test(key) && cells[key].f).length, count);
   assert.equal(firstWidth, 6);
   assert.equal(properties.fitToPage, '1');
   assert.deepEqual([setup.paperSize, setup.fitToWidth, setup.fitToHeight], ['9', '1', '5']);
@@ -17,24 +19,20 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
   assert.deepEqual(borders, ['1', '1', '0'], '明细金额保留边框，正文保持无框');
   assert.deepEqual([heights[1], heights[7], heights[total]], [50.25, 57, 60.75]);
   const detailHeights = Array.from({ length: last - 7 }, (_, i) => heights[8 + i]);
-  if (extra) {
+  if (extra > 0) {
     assert.ok(detailHeights.every(height => height > 0));
     assert.ok(detailHeights.reduce((a, b) => a + b) <= 87 + 72, '扩展明细后总高度不能超过模板预留高度');
-  } else assert.deepEqual(detailHeights, [87, 72]);
+  } else assert.deepEqual(detailHeights, [87, 72].slice(0, count));
+  if (count === 1) assert.equal(heights[18], 7.5 + 72, '删去的预留行高度留在第一页表格下方');
   for (let r = 8; r <= last; r++) {
     const amount = cells['I' + r];
     assert.equal(amount.f, `IF(COUNT(G${r}:H${r})=2,G${r}*H${r},"")`);
-    if (r < 8 + count) {
-      assert.equal(cells['B' + r].v, 'MAT-' + (r - 7));
-      assert.equal(amount.v, count === 2 ? 1.004 : (1000 + r - 8) * 700);
-    } else {
-      assert.equal(amount.v ?? '', '');
-      for (const col of 'BCDEFGHJ') assert.equal(cells[col + r]?.v ?? '', '', '预留明细行不能重复商品');
-    }
+    assert.equal(cells['B' + r].v, 'MAT-' + (r - 7));
+    assert.equal(amount.v, count === 2 ? 1.004 : (1000 + r - 8) * 700);
   }
   const sum = cells['D' + total];
   assert.equal(sum.f, `IF(OR(COUNT(I8:I${last})=0,COUNTA(G8:H${last})<>2*COUNT(I8:I${last})),"",SUM(I8:I${last}))`);
-  assert.equal(sum.v, [700000, 2.008, 2102100][count - 1]);
+  assert.equal(sum.v, count === 2 ? 2.008 : count * (1000 + (count - 1) / 2) * 700);
   if (count === 2) assert.equal(cells.H10.v, '贰元零壹分');
   assert.ok(merges.includes(`D${total}:E${total}`));
   assert.ok(merges.includes(`A${16 + extra}:B${18 + extra}`));
@@ -68,7 +66,7 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
       };
     });
     const cases = (live ? [11, 3] : [1, 11, 50, 2, 3]).map(count => ({ count }));
-    if (!live) for (const count of [1, 2, 3]) cases.push({ count, reserved: true });
+    if (!live) for (const count of [0, 1, 2, 3, 5]) cases.push({ count, reserved: true });
     for (const { count, reserved } of cases) {
       const files = await page.evaluate(async ({ count, reserved }) => {
         const headers = ['序号', '物料编码', '物料名称', '规格型号', 'SKU', '单位', '数量', '含税运单价（元）', '含税运总金额（元）', '备注'];
@@ -79,7 +77,9 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         const buyer = count === 1 ? '' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司';
         const product = i => count === 3 && i === 1 ? '2芯2.5m测试线带方形插头 螺旋形尾卡' : `测试控制器连接线${i + 1}`;
         const amounts = i => !reserved ? [20, 10, 200] : count === 2 ? [1, 1.004, 1.004] : [1000 + i, 700, (1000 + i) * 700];
-        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, product(i), '/', count === 3 && i === 2 ? 'AX25-A-BK-X' : '/', '根', ...amounts(i), '2026/12/18',buyer])]));
+        const details = Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, product(i), '/', count === 3 && i === 2 ? 'AX25-A-BK-X' : '/', '根', ...amounts(i), '2026/12/18',buyer]);
+        if (reserved) details.push(['合计']);
+        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...details]));
         if (reserved) headers.splice(7, 2, '含税单价（元）', '含税总金额（元）');
         const terms = ('乙方应根据甲方要求进行包装，产品所有权及风险转移到甲方。本合同一式二份。\n').repeat(6);
         const sheet = XLSX.utils.aoa_to_sheet([
@@ -181,6 +181,11 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
       }
       await page.locator('[data-manual-key="signDate"]').fill('2026-11-24');
       await page.locator('#confirmGenerate').check();
+      if (!count) {
+        assert.match(await page.locator('#contractIssues').innerText(), /没有可生成合同的物料明细/);
+        assert.ok(await page.locator('#generateContract').isDisabled());
+        continue;
+      }
       assert.equal(await page.locator('#generateContract').isEnabled(), true, await page.locator('#contractIssues').innerText());
       await page.locator('#generateContract').click();
       await page.waitForFunction(() => !document.querySelector('#resultStage').hidden || document.querySelector('#contractStatus').classList.contains('error'), null, { timeout: 360000 });
@@ -198,7 +203,7 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         const formats = styles.getElementsByTagNameNS(ns, 'cellXfs')[0].children;
         const border = address => formats[Number(all('c').find(c => c.getAttribute('r') === address)?.getAttribute('s'))].getAttribute('borderId');
         if (reserved) {
-          const last = 7 + Math.max(count, 2);
+          const last = 7 + count;
           const pdfZip = await JSZip.loadAsync(await window.pdfSource.arrayBuffer());
           const pdfXml = await pdfZip.file('xl/worksheets/sheet1.xml').async('string');
           const pdfSheet = new DOMParser().parseFromString(pdfXml, 'application/xml');

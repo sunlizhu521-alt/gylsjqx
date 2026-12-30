@@ -1131,6 +1131,7 @@
     if (!$('outputName').value.trim()) issues.push('请填写合同文件名称');
     if (state.templateBindings.signDate && !C.text(state.manualValues?.signDate).trim()) issues.push('请选择甲方签署日期，选择后才能生成PDF预览');
     const detailRows = detailRecords();
+    if (state.templateModel.reservedPages && !detailRows.length) issues.push('没有可生成合同的物料明细，请核对采购订单。');
     if (state.templateBindings.taxAmount || state.templateBindings.taxTotalLower || state.templateBindings.taxTotalUpper) {
       try { contractTotals(); } catch (error) { issues.push(error.message); }
     }
@@ -1964,8 +1965,8 @@
     if (!pages) return { blob };
 
     // PDF 转换器不能稳定识别“纵向 5 页”，仅在转换副本中指定各章节的分页位置。
-    const doc = context.sheetDoc, extra = context.detailRows.size - 2;
-    const boundaries = pages.slice(1).map(r => r + extra - 1);
+    const doc = context.sheetDoc;
+    const boundaries = pages.slice(1).map(r => r + context.detailDelta - 1);
     const heights = pages.map(() => 0);
     for (const row of direct(sheetData(doc), 'row', S)) {
       if (row.getAttribute('hidden') === '1') continue;
@@ -2576,7 +2577,6 @@
   // 保留原公式，给不主动重算的预览器也提供本次订单的数值。
   function cacheContractAmount(cell, amount) {
     clearFormulaCache(cell);
-    if (amount === null) { cell.setAttribute('t', 'str'); return; }
     cell.removeAttribute('t');
     const value = cell.ownerDocument.createElementNS(S, 'v');
     value.textContent = String(amount);
@@ -2634,8 +2634,7 @@
         else list.remove();
       }
     }
-    const outputCount = context.preserveLayout ? Math.max(records.length, reservedCount) : records.length;
-    const delta = outputCount - reservedCount;
+    const delta = records.length - reservedCount;
     if (delta !== 0) {
       const mergeRefs = all(context.sheetDoc, 'mergeCell', S).map(item => item.getAttribute('ref')).filter(Boolean);
       if (mergeRefs.some(ref => Array.from({ length: reservedCount }, (_, offset) => rowNumber + offset).some(targetRow => rangeTouchesRow(ref, targetRow)))) throw new Error('Excel明细模板行包含合并单元格，浏览器版不能安全扩展');
@@ -2661,7 +2660,7 @@
       return !(templateSheet['!merges'] || []).some(range => target.rowIndex >= range.s.r && target.rowIndex <= range.e.r
         && target.cellIndex >= range.s.c && target.cellIndex <= range.e.c && (target.rowIndex !== range.s.r || target.cellIndex !== range.s.c));
     });
-    for (let offset = 0; offset < outputCount; offset++) {
+    for (let offset = 0; offset < records.length; offset++) {
       const record = records[offset], targetRow = rowNumber + offset;
       const clone = originals[offset] || prototype.cloneNode(true);
       clone.setAttribute('r', String(targetRow));
@@ -2676,18 +2675,18 @@
         const source = XLSX.utils.decode_cell(targetId.slice(2)), address = XLSX.utils.encode_cell({ r: targetRow - 1, c: source.c });
         const cell = ensureRowCell(clone, address);
         if (context.preserveLayout && mapping.businessKey === 'taxAmount') {
-          cacheContractAmount(cell, totals.amounts[offset] ?? null);
+          cacheContractAmount(cell, totals.amounts[offset]);
           continue;
         }
         const isStockRemark = remark?.id === targetId;
-        if (!record || (isStockRemark && remark.markers[offset] === 'continue')) {
+        if (isStockRemark && remark.markers[offset] === 'continue') {
           for (const name of ['f', 'is', 'v']) direct(cell, name, S).forEach(node => node.remove());
           cell.removeAttribute('t');
           continue;
         }
         writeCellValue(cell, detailValue(mapping, record, offset), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey), forceText: isStockRemark });
       }
-      for (const target of record ? emptyTargets : []) {
+      for (const target of emptyTargets) {
         writeCellValue(ensureRowCell(clone, XLSX.utils.encode_cell({ r: targetRow - 1, c: target.cellIndex })), '/');
       }
       context.detailRows.add(clone);
@@ -2695,8 +2694,16 @@
     }
     reservedRows.forEach(row => row.remove());
     if (context.preserveLayout) {
-      const totalRow = rowNumber + outputCount;
+      context.detailDelta = delta;
+      const totalRow = rowNumber + records.length;
       cacheContractAmount(ensureRowCell(ensureSheetRow(context.sheetDoc, totalRow), 'D' + totalRow), totals.raw);
+      if (delta < 0) {
+        // 合计紧跟实际明细，删行释放的高度留在首页表格下方，保持续页位置。
+        const spacer = ensureSheetRow(context.sheetDoc, state.templateModel.reservedPages[1] + delta - 1);
+        const removedHeight = reservedRows.slice(records.length).reduce((sum, row) => sum + Number(row.getAttribute('ht')), 0);
+        spacer.setAttribute('ht', String(Number(spacer.getAttribute('ht')) + removedHeight));
+        spacer.setAttribute('customHeight', '1');
+      }
       if (delta > 0) await fitReservedContractDetails(zip, context, reservedRows);
       return;
     }
