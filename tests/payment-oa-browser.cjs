@@ -109,6 +109,17 @@ const docXml = async data => (await Zip.loadAsync(data)).file('word/document.xml
       assert.equal(await rows().first().locator('.payment-oa-unoperated').innerText(),'—');
       assert.equal(await rows().first().locator('[data-budget-confirm]').count(),1);
     }
+    async function checkOriginalOA(payee, amount) {
+      const row = rows().first(), candidate = row.locator('.payment-oa-amount .payment-budget-candidate');
+      assert.equal(await candidate.count(),1);
+      assert((await candidate.innerText()).includes(first.合同编号));
+      assert((await candidate.innerText()).includes(payee));
+      assert.equal(await candidate.locator('.payment-budget-amount').innerText(),'￥'+amount);
+      assert.equal(await row.locator('td').nth(1).locator('strong').innerText(),first.供应商全称);
+      assert.equal(await row.locator('.payment-budget-result').innerText(),'待核对');
+      assert.match(await row.locator('td').nth(6).innerText(),/不一致/);
+      assert.equal(await row.locator('[data-budget-confirm]').count(),1);
+    }
     async function assertNoOACache() {
       assert.equal(await page.evaluate(async () => !!(await PaymentCache.get('oa'))),false);
       assert(await page.evaluate(() => window.__oaCacheWrites.every(key => ['detail','template','directory','budget'].includes(key))),'OA uploads must not use a different persistent cache key');
@@ -182,8 +193,11 @@ const docXml = async data => (await Zip.loadAsync(data)).file('word/document.xml
     await upload('oa',oaBytes([oaRow(first),oaRow(second,'200.00','合成办理乙')]),'合成OA流程.xlsx');
 
     // Existing budget checks and the new OA checks share one row and confirmation.
-    await upload('budget',budgetBytes([budgetRow(first),budgetRow(second)]),'合成月份预算.xlsx');
-    await table(true); await generate();
+    await upload('budget',budgetBytes([budgetRow(first,99.9951),budgetRow(second,200.0049)]),'合成月份预算.xlsx');
+    await table(true);
+    assert.deepEqual(await rows().locator('td:nth-child(4) .payment-budget-amount').allTextContents(),['￥100.00','￥200.00']);
+    assert.equal(await page.locator('[data-budget-confirm]').count(),0);
+    await generate();
     const suggestedOA = 'MDST-DGFK20261127999';
     await upload('oa',oaBytes([oaRow({...first,合同编号:suggestedOA},'100.00','建议办理人'),oaRow(second)]),'唯一建议OA.xlsx');
     assert.equal(await rows().first().locator('[data-budget-confirm]').count(),1);
@@ -197,9 +211,12 @@ const docXml = async data => (await Zip.loadAsync(data)).file('word/document.xml
     assert.equal(await docXml(suggestedDoc),await docXml(initialDoc));
     assert.deepEqual(await previews(),initialImages);
 
-    // An original OA does not let another amount or supplier enter the candidate list.
-    await upload('oa',oaBytes([oaRow(first,'99.00'),oaRow(second)]),'合成OA流程.xlsx');
+    // Missing original code and no exact supplier/amount fallback.
+    await upload('oa',oaBytes([oaRow({...first,合同编号:suggestedOA},'99.00'),oaRow(second)]),'无对应流程.xlsx');
     await noOACandidate();
+    // Show a conflicting amount from the original OA, even if another code matches by name and amount.
+    await upload('oa',oaBytes([oaRow({...first,合同编号:suggestedOA}),oaRow(first,'99.00'),oaRow(second)]),'合成OA流程.xlsx');
+    await checkOriginalOA(first.供应商全称,'99.00');
     assert.equal(await page.locator('[data-budget-confirm]').count(),1);
     await blockedGeneration(); await confirmAll(); await generate();
     assert.match(await page.locator('#paymentStatus').innerText(),/已生成/);
@@ -209,11 +226,16 @@ const docXml = async data => (await Zip.loadAsync(data)).file('word/document.xml
     await upload('budget',budgetBytes([budgetRow(first,'90.00'),budgetRow(second)]),'合成月份预算.xlsx');
     assert.equal(await rows().first().locator('[data-budget-confirm]').count(),1,'a budget and OA mismatch share one confirmation per application');
     assert.equal(await page.locator('[data-budget-confirm]:checked').count(),0);
-    assert.match(await rows().first().innerText(),/90\.00/); await noOACandidate();
+    assert.match(await rows().first().innerText(),/90\.00/); await checkOriginalOA(first.供应商全称,'99.00');
     await blockedGeneration(); await confirmAll(); await generate();
-    await upload('budget',budgetBytes([budgetRow(first),budgetRow(second)]),'合成月份预算.xlsx');
-    await upload('oa',oaBytes([oaRow({...first,供应商全称:'合成其他收款单位'}),oaRow(second)]),'同号同额其他供应商.xlsx');
-    await noOACandidate(); await blockedGeneration();
+    await upload('budget',budgetBytes([budgetRow(first,99.9951),budgetRow(second)]),'合成月份预算.xlsx');
+    const differentPayee = '合成供应商商甲';
+    await upload('oa',oaBytes([oaRow({...first,供应商全称:differentPayee}),oaRow(second)]),'同号同额收款单位差一字.xlsx');
+    await checkOriginalOA(differentPayee,'100.00');
+    const reason = await rows().first().locator('td').nth(6).innerText();
+    assert(reason.includes(first.供应商全称) && reason.includes(differentPayee),'核对说明应显示申请和 OA 的两个原始名称');
+    await blockedGeneration(); await confirmAll(); await generate();
+    assert.equal(await docXml(await save('docx','confirmed-payee-difference')),await docXml(initialDoc));
 
     // Missing original OA still has a supplier/amount suggestion, which remains review-only.
     await upload('detail',detailBytes([{...first,合同编号:'/'},second]),'原OA空白付款明细.xlsx');
@@ -227,17 +249,28 @@ const docXml = async data => (await Zip.loadAsync(data)).file('word/document.xml
     assert.equal(await printedContract(missingOADoc),'/','suggested OA is never filled into the print form');
     await upload('detail',detailBytes([first,second]),'合成付款明细.xlsx');
 
-    // Matching the original OA must not hide other same-supplier/same-amount processes.
+    // Exact OA wins over other processes for the same supplier and amount.
     await upload('oa',oaBytes([
       oaRow({...first,合同编号:suggestedOA},'100.00','候选办理甲'),
       oaRow(first,'100.00','候选办理乙'),oaRow(second),
     ]),'同供应商同额多个OA.xlsx');
     await table(true);
     const candidates = rows().first().locator('.payment-oa-amount .payment-budget-candidate');
+    assert.equal(await candidates.count(),1);
+    assert((await candidates.innerText()).includes(first.合同编号));
+    assert.equal(await rows().first().locator('.payment-oa-unoperated').innerText(),'候选办理乙');
+    assert.equal(await rows().first().locator('.payment-budget-result').innerText(),'一致');
+    assert.equal(await page.locator('[data-budget-confirm]').count(),0);
+    // Without an exact code, list both possible processes and request confirmation.
+    const otherOA = 'MDST-DGFK20261127997';
+    await upload('oa',oaBytes([
+      oaRow({...first,合同编号:suggestedOA},'100.00','候选办理甲'),
+      oaRow({...first,合同编号:otherOA},'100.00','候选办理乙'),oaRow(second),
+    ]),'同供应商同额无原号.xlsx');
     assert.equal(await candidates.count(),2);
     assert.deepEqual(await candidates.locator('.payment-budget-amount').allTextContents(),['￥100.00','￥100.00']);
     assert.match(await candidates.nth(0).innerText(),new RegExp(suggestedOA));
-    assert.match(await candidates.nth(1).innerText(),new RegExp(first.合同编号));
+    assert.match(await candidates.nth(1).innerText(),new RegExp(otherOA));
     assert.equal(await rows().first().locator('.payment-oa-unoperated').innerText(),'记录 1：候选办理甲\n记录 2：候选办理乙');
     assert.equal(await rows().first().locator('.payment-budget-result').innerText(),'待核对');
     assert.equal(await rows().first().locator('[data-budget-confirm]').count(),1);

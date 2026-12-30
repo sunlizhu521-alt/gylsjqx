@@ -212,7 +212,7 @@
         : budget ? `<label>预算工作表 <select id="paymentBudgetSheet"><option value="">请选择预算工作表</option>${budget.sheetNames.map(name => `<option value="${esc(name)}" ${name === state.budgetSheet ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : ''}
       <button id="paymentClearBudget" class="secondary-button">移除月份预算表</button>
       ${budget?.selectedSheets.length && !budget.errors.length ? `<p>已读取 ${budget.rows.length} 条预算；核对工作表：${esc(budget.selectedSheets.join('、'))}。</p>` : ''}
-      <details><summary>查看预算核对规则</summary><p class="payment-hint">按月份分表的预算上传后须先选择月份，同月的瑞朗德等明细一并核对，汇总页不参与；旧版预算仍可选择工作表。OA号、供应商、付款主体及金额全部一致才显示“一致”；任一项不一致、缺失、异常或存在多条候选时显示“待核对”，须逐条确认后继续。金额逐笔核对，不累计、不扣减预算；确认不修改原数据。核对信息不写入打印单。</p></details>
+      <details><summary>查看预算核对规则</summary><p class="payment-hint">按月份分表的预算上传后须先选择月份，同月的瑞朗德等明细一并核对，汇总页不参与；旧版预算仍可选择工作表。OA号、供应商、付款主体及金额全部一致才显示“一致”；任一项不一致、缺失、异常或存在多条候选时显示“待核对”，须逐条确认后继续。预算金额逐笔四舍五入到分后核对，不累计、不扣减预算。确认不修改原数据。核对信息不写入打印单。</p></details>
       </section>`;
     host.querySelector(budget?.months.length ? '#paymentBudgetMonth' : '#paymentBudgetSheet')?.addEventListener('change', e => {
       invalidate(); state.budgetConfirmed.clear();
@@ -262,7 +262,7 @@
       <button id="paymentClearOA" class="secondary-button">移除对公付款OA</button>
       ${state.oa?.sheetName && !state.oa.errors.length ? `<p>已读取 ${state.oa.rows.length} 条OA记录。本文件不缓存，刷新或重新打开页面需再次上传。</p>` : ''}
       ${state.oa?.warnings?.length ? `<details><summary>查看 ${state.oa.warnings.length} 条来源提醒</summary><ul>${state.oa.warnings.map(message => `<li>${esc(message)}</li>`).join('')}</ul></details>` : ''}
-      <details><summary>查看OA核对规则</summary><p class="payment-hint">按付款明细“供应商全称＋本次申请付款金额”精确匹配OA的“收款单位＋付款金额”，金额按分比较。唯一对应的流程编码（兼容流程编号）再与原填“合同编号”核对，并显示未操作者。原编号不同、缺失或异常时提示建议编号；同名同金额对应多个流程时列出全部候选。相同流程的重复记录只有供应商、金额及未操作者都一致才通过。差异须逐笔确认，原填写编号不自动替换。未上传OA文件时提示未核对，仍允许生成。OA核对信息不写入Word/PDF。</p></details></section>`;
+      <details><summary>查看OA核对规则</summary><p class="payment-hint">先用付款明细的“合同编号”查找OA流程编码（兼容流程编号），再核对供应商全称与收款单位、本次申请付款金额与OA付款金额。编号匹配但名称或金额有差异时显示双方原值，请人工确认。原编号缺失、异常或未找到时，按供应商和金额列出候选供核实。相同流程的重复记录只有供应商、金额及未操作者都一致才通过。差异须逐笔确认，原填写编号不自动替换。未上传OA文件时提示未核对，仍允许生成。OA核对信息不写入Word/PDF。</p></details></section>`;
     host.querySelector('#paymentOASheet')?.addEventListener('change', e => {
       invalidate(); state.budgetConfirmed.clear();
       state.oa = C.parsePaymentOA(state.oaWorkbook, state.oaName, XLSX, e.target.value);

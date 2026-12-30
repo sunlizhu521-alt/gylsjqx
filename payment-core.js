@@ -4,13 +4,16 @@
   const required = ['申请日期', '付款主体', '申请部门', '经办人', ...fields.filter(field => field !== '对接人')];
   const infoFields = ['申请日期', '申请部门', '经办人'];
   const MAX_CENTS = 99999999999999n;
-  function cents(value) {
+  function cents(value, { roundBudget = false } = {}) {
     if (typeof value !== 'string' && typeof value !== 'number') throw new Error('金额不能为空或非数字');
+    if (roundBudget && typeof value === 'number' && value >= 0 && value < 0.005) return 0n;
     let s = String(value).trim().replace(/^[￥¥]\s*/, '');
-    if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) s = s.replace(/,/g, '');
-    if (!/^\d+(\.\d{1,2})?$/.test(s)) throw new Error('金额须为非负数，且最多两位小数');
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+    if (!/^\d+(\.\d+)?$/.test(s)) throw new Error('金额须为非负数');
     const [a, b = ''] = s.split('.');
-    const n = BigInt(a) * 100n + BigInt(b.padEnd(2, '0'));
+    if (!roundBudget && b.length > 2) throw new Error('金额须为非负数，且最多两位小数');
+    // Round the decimal digits directly so a half-cent such as 1.005 rounds to 1.01.
+    const n = BigInt(a) * 100n + BigInt(b.slice(0, 2).padEnd(2, '0')) + (b[2] >= '5' ? 1n : 0n);
     if (n > MAX_CENTS) throw new Error('金额超出支持范围（最高 9999 亿元）');
     return n;
   }
@@ -215,7 +218,7 @@
           }
         }
         let amount;
-        try { amount = cents(cells.amount?.v); }
+        try { amount = cents(cells.amount?.v, { roundBudget: true }); }
         catch (error) { result.errors.push(`${location}!${X.utils.encode_cell({ r, c: table.map.amount[0] })}（${budgetFields.amount[0]}）：${error.message}`); continue; }
         result.rows.push({ supplier: values.supplier, subject: subjectName(values.subject), oa: values.oa, amount, amountText: money(amount), source: { filename, sheet: sheetName, row: r + 1 } });
       }
@@ -315,22 +318,36 @@
     const result = { status: 'review', reason: '', candidates: [], unoperated: '', suggestedOA: '' };
     if (!parsed || parsed.errors?.length) { result.reason = '对公付款OA文件尚未有效读取，请检查OA文件'; return result; }
     const supplier = text(record['供应商全称']).trim();
+    const rawOA = record['合同编号'], oa = budgetOA(rawOA);
+    const unsafeNumber = typeof rawOA === 'number' && (!Number.isSafeInteger(rawOA) || Math.abs(rawOA) >= 1e15);
+    const rows = (parsed.rows || []).filter(row => { const code = budgetOA(row.oa); return code.key && !code.invalid; });
+    if (oa.key && !oa.invalid && !unsafeNumber) result.candidates = rows.filter(row => budgetOA(row.oa).key === oa.key);
     if (!budgetName(supplier)) { result.reason = '付款明细供应商为空、名称异常或包含多家供应商，请核实单一供应商全称'; return result; }
     let amount;
     try { amount = cents(record['本次申请付款金额']); }
     catch (error) { result.reason = `付款明细申请金额异常：${error.message}`; return result; }
-    const rows = (parsed.rows || []).filter(row => { const code = budgetOA(row.oa); return code.key && !code.invalid; });
-    result.candidates = rows.filter(row => budgetName(text(row.supplier).trim()) && text(row.supplier).trim() === supplier && row.amount === amount);
-    const codes = [...new Set(result.candidates.map(row => budgetOA(row.oa).key))];
-    if (!codes.length) { result.reason = `OA表未找到收款单位“${supplier}”及付款金额 ${money(amount)} 均一致的流程，请核实供应商名称、申请金额及OA来源`; return result; }
-    if (codes.length > 1) { result.reason = `同一供应商及金额对应 ${codes.length} 个OA流程，不能仅凭原合同编号选取，请核对正确付款OA号`; return result; }
-    result.candidates = rows.filter(row => budgetOA(row.oa).key === codes[0]);
+    const direct = result.candidates.length > 0;
+    let code = oa.key;
+    if (!direct) {
+      result.candidates = rows.filter(row => text(row.supplier).trim() === supplier && row.amount === amount);
+      const codes = [...new Set(result.candidates.map(row => budgetOA(row.oa).key))];
+      if (!codes.length) { result.reason = `OA表未找到收款单位“${supplier}”及付款金额 ${money(amount)} 均一致的流程，请核实供应商名称、申请金额及OA来源`; return result; }
+      if (codes.length > 1) { result.reason = `同一供应商及金额对应 ${codes.length} 个OA流程，请核对正确付款OA号`; return result; }
+      code = codes[0];
+      result.candidates = rows.filter(row => budgetOA(row.oa).key === code);
+    }
     const first = result.candidates[0];
-    if (result.candidates.some(row => text(row.supplier).trim() !== text(first.supplier).trim() || row.amount !== first.amount || row.unoperated !== first.unoperated)) { result.reason = `同一OA号“${codes[0]}”的收款单位、付款金额或未操作者不一致，请核实全部对应流程记录`; return result; }
-    result.suggestedOA = codes[0]; result.unoperated = first.unoperated;
-    const rawOA = record['合同编号'], oa = budgetOA(rawOA), comparison = `原合同编号“${text(rawOA).trim() || '（空白）'}”；供应商及金额唯一匹配的OA号为“${result.suggestedOA}”`;
-    if (typeof rawOA === 'number' && (!Number.isSafeInteger(rawOA) || Math.abs(rawOA) >= 1e15)) { result.reason = `${comparison}。原编号保存为数字可能丢失精度，请改为文本并核实`; return result; }
-    if (!oa.key || oa.invalid || oa.key !== result.suggestedOA) { result.reason = `${comparison}。${!oa.key ? '原编号未填写有效付款OA号' : oa.invalid ? '原编号包含多个编号或格式异常' : '两者编号不一致'}，请核实合同编号列`; return result; }
+    if (result.candidates.some(row => text(row.supplier).trim() !== text(first.supplier).trim() || row.amount !== first.amount || row.unoperated !== first.unoperated)) { result.reason = `同一OA号“${code}”的收款单位、付款金额或未操作者不一致，请核实全部对应流程记录`; return result; }
+    const differences = [];
+    if (supplier !== first.supplier) differences.push(`供应商名称不一致，申请单为“${supplier}”，OA收款单位为“${first.supplier || '（空白）'}”`);
+    if (amount !== first.amount) differences.push(`金额不一致，申请金额为 ${money(amount)}，OA付款金额为 ${first.amountText}`);
+    if (differences.length) { result.reason = `已找到OA号“${code}”。${differences.join('。')}。请人工核实。`; return result; }
+    result.suggestedOA = code; result.unoperated = first.unoperated;
+    if (!direct) {
+      const reason = unsafeNumber ? '原编号保存为数字可能丢失精度，请改为文本并核实' : !oa.key ? '原编号未填写有效付款OA号' : oa.invalid ? '原编号包含多个编号或格式异常' : '两者编号不一致';
+      result.reason = `原合同编号“${text(rawOA).trim() || '（空白）'}”；供应商及金额唯一匹配的OA号为“${code}”。${reason}，请核实合同编号列`;
+      return result;
+    }
     result.status = 'matched'; result.reason = '供应商、申请金额及付款OA号一致';
     return result;
   }

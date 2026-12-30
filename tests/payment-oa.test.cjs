@@ -32,7 +32,7 @@ test('收款单位优先所有供应商别名，存在空值不回退，兼容�
   const b=book([row()],['流程编号','付款金额','未操作者',alias]);const result=parse(b);assert.deepEqual(result.errors,[]);assert.equal(result.rows[0].supplier,'供应商甲');assert.equal(C.matchPaymentOA(payment(),result).status,'matched');
  }
  const b=book([['OA001',100,'人员甲','','供应商甲','供应商乙','供应商丙']],['流程编号','付款金额','未操作者','收款单位','供应商名称','供应商全称','供应商']);b.Sheets.OA明细.E2={t:'e',v:23,f:'#REF!'};
- const result=parse(b);assert.deepEqual(result.errors,[]);assert.equal(result.rows[0].supplier,'');assert.equal(C.matchPaymentOA(payment(),result).status,'review');assert.deepEqual(C.matchPaymentOA(payment(),result).candidates,[]);
+ const result=parse(b);assert.deepEqual(result.errors,[]);assert.equal(result.rows[0].supplier,'');assert.equal(C.matchPaymentOA(payment(),result).status,'review');assert.deepEqual(C.matchPaymentOA(payment(),result).candidates,result.rows);assert.match(C.matchPaymentOA(payment(),result).reason,/收款单位为“（空白）”/);
  const alternate=parse(book([['OA001',100,'人员甲','供应商乙','供应商甲','供应商丙']],['流程编号','付款金额','未操作者','供应商全称','供应商名称','供应商']));assert.equal(alternate.rows[0].supplier,'供应商甲');
 });
 test('多个有效OA表必须选择，没有有效表时明确必需收款单位及其他字段',()=>{
@@ -79,12 +79,12 @@ test('文本及显示前导零保留，数字OA精度异常有源定位并阻断
 test('供应商仅trim精确匹配，金额按分，OA规范化后核对，不改变原申请',()=>{
  const record=payment({合同编号:' mdst - dgfk20261201001 ',本次申请付款金额:.1,供应商全称:' 供应商甲 ',付款主体:'不同公司'}),before=JSON.stringify(record),result=C.matchPaymentOA(record,parse(book([row('ＭＤＳＴ－ＤＧＦＫ２０２６１２０１００１','0.10','人员甲\n人员乙',' 供应商甲 ')])));
  assert.equal(result.status,'matched');assert.equal(result.suggestedOA,'MDST-DGFK20261201001');assert.equal(result.unoperated,'人员甲\n人员乙');assert.equal(result.candidates.length,1);assert.equal(JSON.stringify(record),before);
- for(const supplier of ['供应商乙','供应 商甲','供應商甲']){const check=match([row()],{供应商全称:supplier});assert.equal(check.status,'review');assert.deepEqual(check.candidates,[]);assert.equal(check.suggestedOA,'');}
+ for(const supplier of ['供应商乙','供应 商甲','供應商甲']){const check=match([row()],{供应商全称:supplier});assert.equal(check.status,'review');assert.equal(check.candidates[0].oa,'OA001');assert.equal(check.suggestedOA,'');assert(check.reason.includes(supplier)&&check.reason.includes('供应商甲'));}
  assert.equal(match([row()],{本次申请付款金额:'100.00'}).status,'matched');
 });
 test('供应商缺失、占位或多家供应商不可匹配，预算与OA均不模糊合并',()=>{
  for(const supplier of ['', ' ', '/', '待核对','无','1234','多家供应商','甲、乙','甲；乙','甲\n乙']){
-  const result=match([row('OA001',100,'人员甲',supplier)],{供应商全称:supplier});assert.equal(result.status,'review',supplier);assert.deepEqual(result.candidates,[]);assert.equal(result.suggestedOA,'');assert.match(result.reason,/供应商为空、名称异常或包含多家供应商/);
+  const result=match([row('OA001',100,'人员甲',supplier)],{供应商全称:supplier});assert.equal(result.status,'review',supplier);assert.equal(result.candidates.length,1);assert.equal(result.suggestedOA,'');assert.match(result.reason,/供应商为空、名称异常或包含多家供应商/);
  }
 });
 test('英文法人名称中的逗号和&不推测为多家供应商，仍精确匹配完整名称',()=>{
@@ -92,13 +92,28 @@ test('英文法人名称中的逗号和&不推测为多家供应商，仍精确�
   const result=match([row('OA001',100,'人员甲',supplier)],{供应商全称:supplier});assert.equal(result.status,'matched');assert.equal(result.suggestedOA,'OA001');
  }
 });
-test('唯一名称金额匹配后才核对原OA，缺号异常及不同编号均提示建议号',()=>{
+test('缺号、异常或原号未找到时，只有名称金额唯一匹配才提示建议号',()=>{
  for(const oa of ['', ' ', '/', '未提交OA','未申请OA','未交OA','OA001;OA002','OA001 OA002','MDST-DGFK20261201001\nMDST-DGFK20261201002','OA001/002','待核对','OA999']){
   const record=payment({合同编号:oa}),before=JSON.stringify(record),result=C.matchPaymentOA(record,parse(book()));assert.equal(result.status,'review',oa);assert.equal(result.suggestedOA,'OA001');assert.equal(result.candidates.length,1);assert.equal(result.unoperated,'人员甲');assert.match(result.reason,/原合同编号.*唯一匹配的OA号.*OA001/s);assert.equal(JSON.stringify(record),before);
  }
 });
-test('没有名称金额匹配时不按原OA回退，无效来源OA不作为候选',()=>{
- for(const candidate of [row('OA001',100,'人员甲','供应商乙'),row('OA001',200),row('OA001;OA002'),row('OA001',100,'人员甲','')]){
+test('已有原号时不改选另一条同名同额流程，展示原号和双方差异',()=>{
+ const applicant='合成医疗器器材有限公司',payee='合成医疗器材有限公司';
+ const record=payment({供应商全称:applicant,本次申请付款金额:'2620.00'}),before=JSON.stringify(record);
+ for(const amount of [2620,2620.01]){
+  const b=book([row('OA002',2620,'另一人',applicant),row('OA001',amount,'人员甲',payee)]);
+  const result=C.matchPaymentOA(record,parse(b));
+  assert.equal(result.status,'review');assert.equal(result.suggestedOA,'');
+  assert.deepEqual(result.candidates.map(r=>r.source.row),[3]);
+  assert.match(result.reason,/已找到.*OA001.*供应商名称不一致/);
+  assert(result.reason.includes(applicant)&&result.reason.includes(payee));
+  assert.equal(result.reason.includes('金额不一致'),amount!==2620);
+  if(amount!==2620)assert.match(result.reason,/2,620\.00.*2,620\.01/);
+ }
+ assert.equal(JSON.stringify(record),before);
+});
+test('无效来源OA或不同编号且名称金额未匹配时无候选',()=>{
+ for(const candidate of [row('OA002',100,'人员甲','供应商乙'),row('OA002',200),row('OA001;OA002'),row('OA002',100,'人员甲','')]){
   const result=match([candidate]);assert.equal(result.status,'review');assert.deepEqual(result.candidates,[]);assert.equal(result.suggestedOA,'');assert.equal(result.unoperated,'');assert.match(result.reason,/未找到收款单位.*付款金额.*均一致/);
  }
 });
@@ -106,9 +121,14 @@ test('同号重复信息一致只算一个流程，保留各源行；原申请�
  const parsed=parse(book([row(),row(' oa001 ','100.00',' 人员甲 ',' 供应商甲 '),row()])),before=JSON.stringify(parsed,(_,v)=>typeof v==='bigint'?String(v):v),result=C.matchPaymentOA(payment(),parsed);
  assert.equal(result.status,'matched');assert.equal(result.unoperated,'人员甲');assert.equal(result.suggestedOA,'OA001');assert.equal(result.candidates.length,3);assert.deepEqual(result.candidates.map(r=>r.source.row),[2,3,4]);assert.deepEqual(C.matchPaymentOA(payment(),parsed),result);assert.equal(JSON.stringify(parsed,(_,v)=>typeof v==='bigint'?String(v):v),before);
 });
-test('同供应商金额对应多个不同流程，不按原号选择，列全候选',()=>{
+test('同名同金额有多个流程时优先定位原号，未命中才列出全部候选',()=>{
  const parsed=parse(book([row(),row('OA002'),row(' oa001 '),row('OA003',200),row('OA004',100,'人员甲','供应商乙')]));
- for(const oa of ['OA001','OA002','未提交OA']){const result=C.matchPaymentOA(payment({合同编号:oa}),parsed);assert.equal(result.status,'review');assert.equal(result.suggestedOA,'');assert.equal(result.unoperated,'');assert.deepEqual(result.candidates.map(r=>r.source.row),[2,3,4]);assert.match(result.reason,/2 个OA流程/);}
+ for(const [oa,expected] of [['OA001',[2,4]],['OA002',[3]]]){
+  const result=C.matchPaymentOA(payment({合同编号:oa}),parsed);
+  assert.equal(result.status,'matched');assert.equal(result.suggestedOA,oa);
+  assert.deepEqual(result.candidates.map(r=>r.source.row),expected);
+ }
+ for(const oa of ['OA999','未提交OA']){const result=C.matchPaymentOA(payment({合同编号:oa}),parsed);assert.equal(result.status,'review');assert.equal(result.suggestedOA,'');assert.equal(result.unoperated,'');assert.deepEqual(result.candidates.map(r=>r.source.row),[2,3,4]);assert.match(result.reason,/2 个OA流程/);}
 });
 test('唯一流程仍核验该号所有源行，供应商金额或未操作者冲突不能被初筛隐藏',()=>{
  for(const conflicting of [row('OA001',200),row('OA001',100,'人员乙'),row('OA001',100,''),row('OA001',100,'人员甲','供应商乙'),row('OA001',100,'人员甲','')]){
@@ -122,8 +142,8 @@ test('空未操作者不阻止唯一匹配，同金额不同供应商分别定�
  assert.equal(first.status,'matched');assert.equal(first.unoperated,'');assert.equal(first.candidates.length,1);assert.equal(second.status,'matched');assert.equal(second.unoperated,'人员乙');assert.equal(second.candidates[0].source.row,3);
 });
 test('申请金额必须严格相等，不累计分笔，不以小于OA金额通过',()=>{
- for(const amount of [40,60,99.99,100.01]){const result=match([row()],{本次申请付款金额:amount});assert.equal(result.status,'review');assert.deepEqual(result.candidates,[]);assert.equal(result.unoperated,'');assert.match(result.reason,/未找到收款单位.*付款金额.*均一致/);}
- const separate=match([row('OA001',40),row('OA002',60)]);assert.equal(separate.status,'review');assert.deepEqual(separate.candidates,[]);
+ for(const amount of [40,60,99.99,100.01]){const result=match([row()],{本次申请付款金额:amount});assert.equal(result.status,'review');assert.equal(result.candidates[0].oa,'OA001');assert.equal(result.unoperated,'');assert.match(result.reason,/金额不一致.*申请金额.*OA付款金额/);}
+ const separate=match([row('OA001',40),row('OA002',60)]);assert.equal(separate.status,'review');assert.deepEqual(separate.candidates.map(r=>r.amount),[4000n]);
  for(const amount of ['',null,'/',-1,'0.001']){const result=match([row()],{本次申请付款金额:amount});assert.equal(result.status,'review');assert.match(result.reason,/申请金额异常/);}
 });
 test('没有有效OA来源时不返回匹配结果',()=>{

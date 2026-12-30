@@ -40,8 +40,21 @@ test('必要列公式错误或缓存缺失阻断预算，空字符串有效缓�
  const b=book();b.Sheets['12月预算'].D2={t:'n',f:'1-1',v:0};b.Sheets['12月预算'].C2={t:'s',f:'IF(TRUE,"","OA001")',v:''};
  const result=parse(b);assert.deepEqual(result.errors,[]);assert.equal(result.rows[0].amount,0n);assert.equal(result.rows[0].oa,'');
 });
-test('不按零替代空白、非法或超精度金额；异常所选表不返回可用部分',()=>{
- for(const amount of ['',null,'/',-1,'1.001','1,23',true,Infinity,'9999999999999']){
+test('预算按十进制四舍五入到分，支持金额文本和公式结果，保留原值',()=>{
+ const cases=[[183251.1159,18325112n],[178452.8285,17845283n],[719993.6856,71999369n],
+  [1.005,101n],['¥1,234.9949',123499n],['1,234.995',123500n],[0,0n],[0.0049,0n],[1e-7,0n],
+  ['0.005',1n],['1.001',100n],['999999999999.9949',99999999999999n]];
+ const b=book(cases.map(([amount],i)=>entry('供应商甲','甲公司','OA'+i,amount)),HEADERS,'2027年1月');
+ b.Sheets['2027年1月'].D5.f='1005/1000';
+ const before=JSON.stringify(b),budget=C.parseBudget(b,'预算.xlsx',X,'','2027-01');
+ assert.deepEqual(budget.errors,[]);
+ assert.deepEqual(budget.rows.map(r=>r.amount),cases.map(([,expected])=>expected));
+ assert.equal(C.matchBudget(payment({合同编号:'OA3',本次申请付款金额:1.01}),budget).status,'matched');
+ assert.equal(C.matchBudget(payment({合同编号:'OA3',本次申请付款金额:1}),budget).status,'review');
+ assert.equal(JSON.stringify(b),before);
+});
+test('不按零替代空白、非法或超限金额；异常所选表不返回可用部分',()=>{
+ for(const amount of ['',null,'/',-1,-0.001,'1,23','1.0.1','1e5',true,Infinity,'999999999999.995','9999999999999']){
   const result=parse(book([entry(),entry('供应商乙','乙公司','OA002',amount)]));assert.equal(result.rows.length,0,String(amount));assert(result.errors.some(e=>e.includes('!D3')));
  }
 });
@@ -134,7 +147,7 @@ test('选择月份同时读取普通与瑞朗德明细，跨月同OA不混入，
  assert.equal(C.matchBudget(payment(),jan).status,'review');assert.equal(JSON.stringify(b),before);
 });
 test('所选月份任一附表有金额或表头异常时整月阻断，其他月份异常不影响当前月',()=>{
- for(const amount of ['',-1,'1.001']){
+ for(const amount of ['',-1,'1.0.1']){
   const b=monthlyBook();b.Sheets['2026年12月-瑞朗德'].D2={t:'s',v:amount};
   const dec=C.parseBudget(b,'预算.xlsx',X,'','2026-12');
   assert.equal(dec.rows.length,0);assert.match(dec.errors.join(' '),/2026年12月-瑞朗德!D2/);
