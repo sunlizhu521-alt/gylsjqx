@@ -200,58 +200,83 @@
     for(const field of result.pendingFields||[]){const key=rowKey(field);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(field);}
     return grouped;
   }
+  const reviewField=name=>!['当前日期','上架时间（月）','生命周期'].includes(name);
   function reviewToken(result,row,fields) {
     const pending=fields||(result.pendingFields||[]).filter(field=>rowKey(field)===rowKey(row));
     if(!pending.length)return '';
     // The processing date alone must not revoke a user's review on the next day.
-    const values=row.values.filter((_,c)=>!['当前日期','上架时间（月）','生命周期'].includes(result.headers[c]));
+    const values=row.values.filter((_,c)=>reviewField(result.headers[c]));
     return JSON.stringify([rowKey(row),values,pending.map(({field,reason,candidates})=>({field,reason,candidates}))]);
   }
   function unconfirmedRows(result) {
     const pending=pendingByRow(result);
     return (result.rows||[]).filter(row=>pending.has(rowKey(row))&&result.confirmations?.[rowKey(row)]!==reviewToken(result,row,pending.get(rowKey(row))));
   }
-  // Derive links from direct edits only, after normal inference. Linked cells never become learning samples.
-  function linkSalesLines(result,sourceKeys) {
-    if(sourceKeys?.size===0)return;
-    const field='销售产品线',c=result.headers.indexOf(field),sources=new Map();
+  // A row can be confirmed with some fields linked and others intentionally blank.
+  function reviewedValues(result,id) {
+    const token=result.confirmations[id];
+    if(!token)return null;
+    try {
+      const [key,values]=JSON.parse(token);
+      if(key===id&&Array.isArray(values))return values;
+    } catch { /* Invalid tokens cannot confirm a row. */ }
+    return null;
+  }
+  // Direct edits only. Batch edits and inferred values are never sources for other rows.
+  function linkClassifications(result,directFields) {
+    if(directFields?.size===0)return;
+    const families=new Map(),reviewHeaders=result.headers.filter(reviewField);
     for(const row of result.rows) {
-      if(row.fields[field]?.method!=='manual'||sourceKeys&&!sourceKeys.has(rowKey(row)))continue;
-      const value=row.values[c];
-      if(!Enrichment.validClassification(field,value))continue;
-      const variant=Enrichment.salesVariant(row.values,result.headers);
-      if(variant)sources.set(variant.family,{value,sku:variant.sku,code:row.code,targets:[]});
+      const id=rowKey(row);
+      if(directFields&&!directFields.has(id))continue;
+      const edited=directFields?.get?.(id);
+      for(const field of Enrichment.CLASS_FIELDS) {
+        if(row.fields[field]?.method!=='manual'||edited&&!edited.has(field))continue;
+        const c=result.headers.indexOf(field),value=row.values[c];
+        if(!Enrichment.validClassification(field,value))continue;
+        const variant=Enrichment.salesVariant(row.values,result.headers);
+        if(!variant)break;
+        if(!families.has(variant.family))families.set(variant.family,new Map());
+        families.get(variant.family).set(field,{value,c,sku:variant.sku,code:row.code,targets:[]});
+      }
     }
-    if(!sources.size)return;
-    const pending=pendingByRow(result),linked=new Set();
+    if(!families.size)return;
     for(const row of result.rows) {
       const variant=Enrichment.salesVariant(row.values,result.headers);
-      const source=variant&&sources.get(variant.family);
-      if(!source)continue;
-      const value=row.values[c];
-      if(Enrichment.validClassification(field,value)&&value!==source.value)source.conflict=true;
-      if(!Enrichment.blankCell(row.cells[c])||row.fields[field]?.method==='manual')continue;
-      const id=rowKey(row),items=pending.get(id);
-      if(!items?.some(item=>item.field===field))continue;
-      if(result.confirmations[id]&&result.confirmations[id]===reviewToken(result,row,items))continue;
-      source.targets.push(row);
+      const sources=variant&&families.get(variant.family);
+      if(!sources)continue;
+      const reviewed=reviewedValues(result,rowKey(row));
+      for(const [field,source] of sources) {
+        const value=row.values[source.c];
+        if(Enrichment.validClassification(field,value)&&value!==source.value)source.conflict=true;
+        // 三级分类 is optional and may be blank without a pending-field entry.
+        if(!Enrichment.blankCell(row.cells[source.c])||row.fields[field]?.method==='manual')continue;
+        if(reviewed&&(reviewed[reviewHeaders.indexOf(field)]??'')==='')continue;
+        source.targets.push(row);
+      }
     }
-    for(const source of sources.values())for(const row of source.targets) {
+    const linked=new Map(),conflicts=new Set();
+    for(const sources of families.values())for(const [field,source] of sources) {
       if(source.conflict) {
-        result.lineConflicts++;
+        if(source.targets.length)conflicts.add(field);
         continue;
       }
-      row.values[c]=source.value;row.cells[c]={t:'s',v:source.value};
-      if(!row.updatedColumns.includes(c))row.updatedColumns.push(c);
-      row.fields[field]={method:'linked-line',reason:`同款自动带入，来源 SKU ${source.sku}（物料编码 ${source.code}）。可单独修改。`};
-      linked.add(rowKey(row));
+      const {c,value}=source;
+      for(const row of source.targets) {
+        row.values[c]=value;row.cells[c]={t:'s',v:value};
+        if(!row.updatedColumns.includes(c))row.updatedColumns.push(c);
+        row.fields[field]={method:'linked-class',reason:`同款自动带入，来源 SKU ${source.sku}（物料编码 ${source.code}）。可单独修改。`};
+        linked.set(rowKey(row),row);
+        result.linkedFields++;
+      }
     }
+    result.linkConflicts=[...conflicts];
     if(!linked.size)return;
-    result.pendingFields=result.pendingFields.filter(item=>item.field!==field||!linked.has(rowKey(item)));
+    result.pendingFields=result.pendingFields.filter(item=>linked.get(rowKey(item))?.fields[item.field]?.method!=='linked-class');
     result.pendingRows=result.counts.pendingRows=new Set(result.pendingFields.map(rowKey)).size;
     result.linkedLines=linked.size;
   }
-  function resolve(analysis, overrides = {}, confirmations = {}, lineSources) {
+  function resolve(analysis, overrides = {}, confirmations = {}, directFields) {
     const rows = [];
     const sources = analysis.groups.flatMap(group=>group.rows.map(chosen=>({group,chosen,isNew:false})))
       .sort((a,b)=>a.chosen.rowNumber-b.chosen.rowNumber)
@@ -264,8 +289,8 @@
     const blocked = analysis.issues.some(item => item.severity === 'error');
     const enriched = !blocked ? Enrichment.enrich(analysis,rows,overrides) : {rows:[],pendingFields:[],pendingRows:0};
     const result = {...enriched,headers:analysis.headers.slice(),confirmations:{...confirmations},unresolved:[],counts:{...analysis.counts,resolvedRows:enriched.rows.length,pendingRows:enriched.pendingRows},issues:analysis.issues,canExport:false};
-    result.linkedLines=0;result.lineConflicts=0;
-    linkSalesLines(result,lineSources);
+    result.linkedLines=0;result.linkedFields=0;result.linkConflicts=[];
+    linkClassifications(result,directFields);
     const unconfirmed=new Set(unconfirmedRows(result).map(rowKey));
     result.unresolved=result.pendingFields.filter(field=>unconfirmed.has(rowKey(field)));
     result.canExport=!blocked&&!result.unresolved.length&&!Enrichment.validateResult(analysis,result).length;

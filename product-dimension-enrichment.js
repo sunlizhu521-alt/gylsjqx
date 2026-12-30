@@ -483,5 +483,5 @@
     for(const problem of analysis.issues.filter(i=>i.severity==='error'))push('','',problem.message);
     return errors;
   }
-  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,validClassification,salesVariant,rowKey,modelMayBeBlank,afterSalesPart};
+  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,CLASS_FIELDS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,validClassification,salesVariant,rowKey,modelMayBeBlank,afterSalesPart};
 });

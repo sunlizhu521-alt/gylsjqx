@@ -9,31 +9,65 @@ const analyze=(history,incoming,opts={})=>C.analyze(book(H,history),book(M,incom
 const get=(r,h)=>r.values[H.indexOf(h)];
 const unchangedExceptDates=(actual,source)=>H.forEach((h,c)=>{if(!['当前日期','上架时间（月）','生命周期'].includes(h))assert.deepEqual(actual[c],source[c],h);});
 const scooters='产品/电动代步车/电动代步车',wheelchairs='产品/轮椅/手动低靠背轮椅',lifts='产品/升降椅 移位机/升降椅 移位机';
-test('销售产品线随同款单行输入联动，跨顺序生效且不复制其他字段',()=>{
+test('同款七列分类可同时填写，跨顺序生效且不复制型号、价格和其他字段',()=>{
  const variants=['U48-A-BL','U48-A-PP','U48-A-RD','U480-A-RD','U48-PRO-A-BL','K1-U48-A-BL'];
  const input=variants.map(s=>material(s,s,'手动轮椅',wheelchairs));
  input.push(material('不同组','U48-A-BL','轮椅','其他分组'),material('无SKU','','U48手动轮椅',wheelchairs),
    ['冲突','U48-A-BL','D48-A-BL','手动轮椅','2025/01/01',wheelchairs]);
  const a=analyze([old('参照','REF')],input),base=C.resolve(a);
- const source={'U48-A-RD':{销售产品线:'手动轮椅',销售系列:'系列A',型号:'红款',财务加权平均价:0}};
- const r=C.resolve(a,source),col=H.indexOf('销售产品线');
+ const fields={销售产品线:'手动轮椅',销售系列:'系列A',销售产品分类:'全新品',场景分组:'九大产品线',一级品类:'轮椅',二级分类:'手动轮椅',三级分类:'低靠背轮椅'};
+ const source={'U48-A-RD':{...fields,型号:'红款',财务加权平均价:0,品牌:'测试品牌',国家:'英国',销售区域:'欧洲'}};
+ const r=C.resolve(a,source);
  for(const i of [1,2]){
-   const target=r.rows[i],expected=base.rows[i].values.slice();expected[col]='手动轮椅';
-   assert.deepEqual(target.values,expected);assert.equal(target.cells[col].v,'手动轮椅');
-   assert.match(target.fields.销售产品线.reason,/U48-A-RD/);
-   assert(!r.pendingFields.some(p=>p.code===target.code&&p.field==='销售产品线'));
+   const target=r.rows[i],expected=base.rows[i].values.slice();
+   for(const [field,value] of Object.entries(fields)){
+     const col=H.indexOf(field);expected[col]=value;
+     assert.equal(target.cells[col].v,value,field);
+     assert.match(target.fields[field].reason,/U48-A-RD/);
+     assert(!r.pendingFields.some(p=>p.code===target.code&&p.field===field));
+   }
+   assert.deepEqual(target.values,expected);
  }
- for(const row of r.rows.slice(4))assert.equal(row.values[col],'',row.code);
+ assert.equal(r.linkedFields,14);
+ for(const [i,row] of r.rows.entries())if(i>=4)assert.deepEqual(row.values,base.rows[i].values,row.code);
  assert.equal(C.validateResult(a,r).length,0);
  assert.equal(get(C.resolve(a,{},{}).rows[1],'销售产品线'),'','不污染本轮历史学习');
- assert.equal(get(C.resolve(a,source,{},new Set()).rows[1],'销售产品线'),'','显式批量填写不外溢');
+ assert.deepEqual(C.resolve(a,source,{},new Map()).rows[1].values,base.rows[1].values,'显式批量填写不外溢');
  for(const invalid of ['','   ','待确认','0','/'])assert.equal(get(C.resolve(a,{'U48-A-RD':{销售产品线:invalid}}).rows[1],'销售产品线'),'');
+});
+test('同款分类按列识别来源、隔离冲突和手工清空，保留此前已确认的空白',()=>{
+ const a=analyze([old('参照','REF')],['RD','BL','PP','BK'].map(s=>material(s,'U48-A-'+s,'轮椅',wheelchairs)));
+ const edits={RD:{销售系列:'U48',一级品类:'轮椅'},BL:{一级品类:'其他类别',二级分类:'手动轮椅'},PP:{销售系列:''}};
+ const r=C.resolve(a,edits),target=r.rows[4];
+ assert.deepEqual(r.rows.slice(1).map(row=>get(row,'销售系列')),['U48','U48','','U48']);
+ assert.deepEqual(r.rows.slice(1).map(row=>get(row,'一级品类')),['轮椅','其他类别','','']);
+ assert.equal(get(target,'二级分类'),'手动轮椅');
+ assert.match(target.fields.二级分类.reason,/U48-A-BL/);
+ assert.match(target.fields.销售系列.reason,/U48-A-RD/);
+ const keep={[C.rowKey(target)]:C.reviewToken(r,target)};
+ const extra={场景分组:'场景A',三级分类:'低靠背'};
+ const next=C.resolve(a,{...edits,RD:{...edits.RD,...extra}},keep);
+ assert.deepEqual(next.linkConflicts,['一级品类']);
+ for(const [field,value] of Object.entries(extra)) {
+   assert.equal(get(next.rows[4],field),'');
+   assert.equal(get(next.rows[3],field),value);
+ }
+ assert(!next.unresolved.some(item=>item.code==='BK'));
+});
+test('仅三级分类缺失也能联动，手工清空受保护，不增加必填项',()=>{
+ const a=C.analyze(book(H,['BL','RD','PP'].map(s=>old(s,'U48-A-'+s,{物料分组:wheelchairs,三级分类:''}))));
+ const base=C.resolve(a),id=i=>C.rowKey(base.rows[i]);
+ assert.equal(base.pendingRows,0);
+ const result=C.resolve(a,{[id(0)]:{三级分类:'低靠背'},[id(2)]:{三级分类:''}});
+ assert.deepEqual(result.rows.map(row=>get(row,'三级分类')),['低靠背','低靠背','']);
+ assert(result.rows[1].updatedColumns.includes(H.indexOf('三级分类')));
+ assert.equal(result.pendingRows,0);assert.equal(result.canExport,true);
 });
 test('同分组 U48 的地区和颜色变体只补空白，原表已有值和规格保留',()=>{
  const variants=['A','Y','E'].flatMap(m=>['BL','RD','PP'].map(c=>`U48-${m}-${c}`));
  const original=variants.map(s=>old(s,s,{物料分组:wheelchairs,销售产品线:'',型号:s}));
  const a=C.analyze(book(H,original)),source=C.resolve(a).rows[1],key=C.rowKey(source);
- const r=C.resolve(a,{[key]:{销售产品线:'手动轮椅'}},{},new Set([key]));
+ const r=C.resolve(a,{[key]:{销售产品线:'手动轮椅'}},{},new Map([[key,new Set(['销售产品线'])]]));
  assert.equal(r.linkedLines,8);assert.equal(r.pendingRows,0);assert.equal(r.canExport,true);
  assert.deepEqual(r.rows.map(x=>get(x,'型号')),variants);
  for(const row of r.rows)assert.equal(get(row,'销售产品线'),'手动轮椅');

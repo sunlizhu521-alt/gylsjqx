@@ -125,15 +125,19 @@ rows[3].push('乙线');
     const variants=['U48-A-RD','U48-A-BL','U48-A-PP','U480-A-BL'].map((sku,i)=>
       ['V'+i,sku,sku,'前后折叠手动轮椅'+'红蓝紫蓝'[i]+'色（美国） '+sku.split('-')[0],'2024/06/01','产品/轮椅/手动低靠背轮椅']);
     await upload(variants,'同款物料.xlsx','material');
-    const productLine=i=>$('#reviews input[data-code="V'+i+'"][data-field="销售产品线"]');
-    async function setLine(i,value){await productLine(i).fill(value);await productLine(i).blur();}
+    const cell=(i,field)=>$('#reviews input[data-code="V'+i+'"][data-field="'+field+'"]');
+    async function edit(i,field,value){await cell(i,field).fill(value);await cell(i,field).blur();}
+    const productLine=i=>cell(i,'销售产品线'),setLine=(i,value)=>edit(i,'销售产品线',value);
     await $('#review-search').fill('U48-A-RD');
     assert.equal(await $('.batch-row').count(),1);
     await click('batch-all');await click('batch-edit');
     await batch('销售产品线').fill('仅选中行');await click('batch-apply');
     await $('#review-search').fill('');
     assert.equal(await productLine(1).inputValue(),'','批量填写不扩散到未选中行');
-    await click('batch-undo');
+    await edit(0,'销售系列','U48');
+    assert.equal(await cell(1,'销售系列').inputValue(),'U48','单行维护系列仍能联动');
+    assert.equal(await productLine(1).inputValue(),'','同一行手填系列不能让批量产品线向外扩散');
+    await upload(variants,'同款联动.xlsx','material');
     await $('#review-search').fill('U48-A-RD');
     await setLine(0,'手动轮椅');
     await $('#review-search').fill('');
@@ -143,9 +147,24 @@ rows[3].push('乙线');
     await setLine(0,'');
     assert.equal(await productLine(1).inputValue(),'','撤回来源后取消联动');
     await setLine(0,'手动轮椅');
+    const related=[
+      ['销售系列','U48','H',1],['销售产品分类','全新品','I',2],['场景分组','九大产品线','M',1],
+      ['一级品类','轮椅','N',2],['二级分类','手动轮椅','O',1],['三级分类','低靠背轮椅','P',2]
+    ];
+    await $('#review-filter').selectOption('all');
+    for(const [field,value,,source] of related) {
+      await edit(source,field,value);
+      for(const i of [0,1,2])assert.equal(await cell(i,field).inputValue(),value,field+'独立来源带出');
+      assert.equal(await cell(3,field).inputValue(),'',field+'不联动到 U480');
+      await edit(source,field,'');
+      assert.equal(await cell(0,field).inputValue(),'',field+'清空后撤回');
+      assert.equal(await productLine(1).inputValue(),'手动轮椅','其他列联动不受影响');
+      await edit(source,field,value);
+    }
     await click('batch-all');await click('batch-confirm');await click('batch-apply');
     const linked=await readExport('换源.xlsx');
-    assert.deepEqual([3,4,5,6].map(n=>linked['G'+n]?.v??''),['手动轮椅','手动轮椅','手动轮椅','']);
+    for(const [field,value,column] of [['销售产品线','手动轮椅','G'],...related])
+      assert.deepEqual([3,4,5,6].map(n=>linked[column+n]?.v??''),[value,value,value,''],field+'联动结果导出回读');
     await $('#review-filter').selectOption('all');
     await setLine(1,'人工指定线');await setLine(0,'更新产品线');
     assert.equal(await productLine(1).inputValue(),'人工指定线','单独手填的行不能被联动改写');
@@ -160,6 +179,6 @@ rows[3].push('乙线');
     assert(box.y>=0&&box.y+box.height<=page.viewportSize().height,'首页批量填写按钮在可见范围内');
     await click('batch-cancel');
     assert.deepEqual(errors,[]);
-    console.log('PASS 商品维度跨页选择、多列补填、同款销售产品线联动与撤回、独立确认、撤销、导出回读、换源重置、新增物料及首页弹窗');
+    console.log('PASS 商品维度跨页选择、多列补填、同款七列独立联动与撤回、独立确认、撤销、导出回读、换源重置、新增物料及首页弹窗');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
