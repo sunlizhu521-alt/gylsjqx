@@ -137,6 +137,11 @@ rows[3].push('乙线');
     await edit(0,'销售系列','U48');
     assert.equal(await cell(1,'销售系列').inputValue(),'U48','单行维护系列仍能联动');
     assert.equal(await productLine(1).inputValue(),'','同一行手填系列不能让批量产品线向外扩散');
+    const models=['U48-RD','U48-BL','U48-PP','U480-BL'];
+    for(const [i,model] of models.entries())assert.equal(await cell(i,'型号').inputValue(),model,'型号按本行 SKU 识别');
+    await edit(0,'型号','人工红色型号');
+    assert.equal(await cell(0,'型号').inputValue(),'人工红色型号');
+    assert.equal(await cell(1,'型号').inputValue(),'U48-BL','人工型号不得联动到其他颜色');
     await upload(variants,'同款联动.xlsx','material');
     await $('#review-search').fill('U48-A-RD');
     await setLine(0,'手动轮椅');
@@ -161,8 +166,11 @@ rows[3].push('乙线');
       assert.equal(await productLine(1).inputValue(),'手动轮椅','其他列联动不受影响');
       await edit(source,field,value);
     }
+    for(const i of [0,1,2])assert.equal(await $('#reviews tr[data-code="V'+i+'"] .confirm-review').count(),0,'同款分类和型号齐全后无需确认');
+    assert(await $('#download').isDisabled(),'仍有其他不完整行需要确认');
     await click('batch-all');await click('batch-confirm');await click('batch-apply');
     const linked=await readExport('换源.xlsx');
+    assert.deepEqual([3,4,5,6].map(n=>linked['Q'+n]?.v),models,'导出 Q 列保留各 SKU 的独立型号');
     for(const [field,value,column] of [['销售产品线','手动轮椅','G'],...related])
       assert.deepEqual([3,4,5,6].map(n=>linked[column+n]?.v??''),[value,value,value,''],field+'联动结果导出回读');
     await $('#review-filter').selectOption('all');
@@ -179,6 +187,6 @@ rows[3].push('乙线');
     assert(box.y>=0&&box.y+box.height<=page.viewportSize().height,'首页批量填写按钮在可见范围内');
     await click('batch-cancel');
     assert.deepEqual(errors,[]);
-    console.log('PASS 商品维度跨页选择、多列补填、同款七列独立联动与撤回、独立确认、撤销、导出回读、换源重置、新增物料及首页弹窗');
+    console.log('PASS 商品维度跨页选择、多列补填、同款七列独立联动与撤回、型号去地区保留颜色、独立确认、撤销、导出回读、换源重置、新增物料及首页弹窗');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

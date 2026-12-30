@@ -76,6 +76,35 @@ test('同分组 U48 的地区和颜色变体只补空白，原表已有值和规
  assert.equal(get(preserved.rows.at(-1),'销售产品线'),'原表值');
  assert.equal(preserved.linkedLines,0);
 });
+test('型号逐行按 SKU 去掉地区、保留颜色和规格，原型号和人工修改优先',()=>{
+ const variants=['A','Y','E','US','UK','EU','CA'].flatMap(m=>['RD','BL','PP'].map(c=>`U48-${m}-${c}`));
+ const input=variants.map(s=>material(s,s,'手动轮椅',wheelchairs));
+ input.push(['规格','','u48-pro-y-bl','手动轮椅','2026/01/01',wheelchairs],
+   ['单列','Z17-E-BK','','助行器','2026/01/01','产品/助行器/助行器']);
+ const a=analyze([old('原有','U48-A-RD',{物料分组:wheelchairs,金蝶名称:'手动轮椅',型号:'原型号'}),
+   old('空白','U48-E-PP',{物料分组:wheelchairs,型号:''})],input),r=C.resolve(a);
+ assert.deepEqual(r.rows.map(x=>get(x,'型号')),['原型号','U48-PP',...variants.map(s=>'U48-'+s.split('-')[2]),'U48-PRO-BL','Z17-BK']);
+ assert.match(r.rows[2].fields.型号.reason,/U48-A-RD/);
+ assert(!r.pendingFields.some(p=>p.field==='型号'));
+ const edited=C.resolve(a,{'U48-A-RD':{型号:'手动型号'},'U48-A-BL':{型号:''}});
+ assert.deepEqual(edited.rows.slice(2,5).map(x=>get(x,'型号')),['手动型号','','U48-PP']);
+ assert(edited.pendingFields.some(p=>p.code==='U48-A-BL'&&p.field==='型号'));
+ assert.equal(C.validateResult(a,r).length,0);
+});
+test('型号不从冲突、缺失、不明标识、退回或配件 SKU 猜测颜色',()=>{
+ const rows=['','0','U48-A','U48-A-XX','U48-OTHER-RD','U48-PJ-A-BL','RE-U48-A-RD','JZ-K1-U48-A-RD'].map((s,i)=>material('样本'+i,s,'轮椅',wheelchairs));
+ rows.push(['冲突','U48-A-RD','U48-A-BL','手动轮椅','2026/01/01',wheelchairs],
+   material('售后','U48-A-RD','售后配件','产品/售后包/轮椅售后包'),material('退回','U48-A-RD','二手轮椅',wheelchairs));
+ const r=C.resolve(analyze([old('参照','REF')],rows));
+ assert.equal(r.rows.length,rows.length+1);
+ for(const row of r.rows.slice(1))assert.equal(get(row,'型号'),'',row.code);
+});
+test('型号去除地区时保留 U32 的座宽和 D74 的电池容量',()=>{
+ const rows=[material('宽座','U32-W20-E-RD-C','自制U32手动轮椅红坐垫（欧盟）',wheelchairs),
+   material('双锂','D74-Y-GN-18.6AH-X','D74绿色双锂手动折叠电动代步车（英国）',scooters)];
+ const r=C.resolve(analyze([old('参照','REF')],rows));
+ assert.deepEqual(r.rows.slice(1).map(row=>get(row,'型号')),['U32-W20-RD','D74-GN-18.6AH']);
+});
 test('同款联动跳过手动清空、已确认留空，人工冲突不猜测，确认令牌可复验',()=>{
  const a=analyze([old('参照','REF')],['RD','BL','PP','BK'].map(s=>material(s,'Z17-A-'+s,'助行器','产品/助行器/助行器')));
  const base=C.resolve(a),confirm={[C.rowKey(base.rows[2])]:C.reviewToken(base,base.rows[2])};

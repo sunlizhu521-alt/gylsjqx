@@ -107,15 +107,18 @@
     return {'销售产品线':line,'销售系列':series,'销售产品分类':'全新品','场景分组':'九大产品线',
       '一级品类':first,'二级分类':second,'三级分类':third,'型号':model};
   }
+  function unambiguousSku(values,headers) {
+    const codes=unique(['SKU','领星SKU'].map(h=>sku(values[headers.indexOf(h)]).toUpperCase()).filter(Boolean));
+    return codes.length===1?codes[0]:'';
+  }
   // Confirmed product families use the full variant SKU, never the material code or a majority vote.
   function confirmedDefaults(values,headers) {
     const get=h=>text(values[headers.indexOf(h)]),group=get('物料分组'),name=get('金蝶名称');
     if(/^(?:原材料\/钢材\/圆管(?:-|\/|$)|代步车(?:喷涂|焊接)部件(?:\/|$))/.test(group))
       return {...partCategories('售后配件'),'型号':'售后配件'};
     if(!group.startsWith('产品/')||states(values,headers))return null;
-    const codes=unique(['SKU','领星SKU'].map(h=>sku(get(h)).toUpperCase()).filter(Boolean));
-    if(codes.length!==1)return null;
-    const code=codes[0];
+    const code=unambiguousSku(values,headers);
+    if(!code)return null;
     if(code==='E61-PJ-SBCXTZ'&&/^E61\s*水泵冲洗套装/.test(name))return partCategories('护理床配件');
     if(/配件|售后|二手|换包装|焊接|喷涂/.test(name))return null;
     if(group==='产品/电动代步车/电动代步车'&&name.includes('代步车')){
@@ -146,15 +149,33 @@
     }
     return null;
   }
-  // Keep the whole specification (PRO, LITE, etc.), removing only known market and colour suffixes.
+  function colorVariant(code) {
+    return code.match(/^((?:(?:L-|JZ-)?(?:RE|K1)-)?[A-Z]{1,8}\d{1,6}(?:-[A-Z0-9.]+)*)-(RD|BL|PP|BK|SV|GN|PB|WT|WH|GY|OG|PK|YL|VT|BU|PU|GD|BROWN)$/);
+  }
+  // Classifications share a family across colours. The model always uses this row's colour.
   function salesVariant(values,headers) {
     const group=text(values[headers.indexOf('物料分组')]);
-    const codes=unique(['SKU','领星SKU'].map(h=>sku(values[headers.indexOf(h)]).toUpperCase()).filter(Boolean));
-    if(missing(group)||codes.length!==1)return null;
-    const match=codes[0].match(/^((?:(?:L-|JZ-)?(?:RE|K1)-)?[A-Z]{1,8}\d{1,6}(?:-[A-Z0-9.]+)*?)(?:-(?:A|Y|E))?-(?:RD|BL|PP|BK|SV|GN|PB|WT|WH|GY|OG|PK|YL|VT|BU|PU|GD|BROWN)$/);
-    if(!match)return null;
-    const state=states(values,headers);
-    return state==='conflict'?null:{family:key([group,state,match[1]]),sku:codes[0]};
+    const code=unambiguousSku(values,headers),match=colorVariant(code);
+    if(missing(group)||!match)return null;
+    const state=states(values,headers),base=match[1].replace(/-(?:A|Y|E)$/,'');
+    return state==='conflict'?null:{family:key([group,state,base]),sku:code};
+  }
+  function regionalModel(values,headers) {
+    const code=unambiguousSku(values,headers),group=text(values[headers.indexOf('物料分组')]),name=text(values[headers.indexOf('金蝶名称')]);
+    if(!/^[A-Z]+\d/.test(code)||code.includes('-PJ-')||states(values,headers)||modelMayBeBlank(values,headers))return null;
+    if(/配件|售后|二手|换包装|焊接|喷涂/.test(name))return null;
+    // Only these known formats have a non-model suffix after the colour or capacity.
+    let variant=code,capacity='';
+    if(group==='产品/轮椅/手动低靠背轮椅'&&/^U32-W20-[AYE]-[A-Z]{2}-C$/.test(code)&&name.includes('轮椅'))variant=code.slice(0,-2);
+    if(group==='产品/电动代步车/电动代步车'&&/^D74(?!\d).*代步车/.test(name)){
+      const battery=code.match(/^(D74-[AYE]-[A-Z]{2})(-[1-9]\d*(?:\.\d+)?AH)-X$/);
+      if(battery){variant=battery[1];capacity=battery[2];}
+    }
+    const match=colorVariant(variant);
+    const region=match?.[1].match(/-(A|Y|E|CA|UK|US|EU)$/);
+    if(!region)return null;
+    const value=match[1].slice(0,region.index)+'-'+match[2]+capacity;
+    return {value,field:detail('derived',`按本行 SKU ${code} 去掉地区标识 ${region[1]}，保留颜色和规格，型号为 ${value}`)};
   }
   function model(values,headers) {
     const valuesToTry=['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)])).filter(Boolean);
@@ -324,6 +345,7 @@
     const headers=analysis.headers,name=text(values[headers.indexOf('金蝶名称')]);
     const accessory=afterSalesValue(analysis,values,field);if(accessory)return accessory;
     if(['销售产品分类','三级分类','型号','是否正常备货'].includes(field)&&states(values,headers)==='conflict')return {value:'待确认',conflict:true,field:detail('pending','名称与SKU的退回状态冲突')};
+    if(field==='型号'){const derived=regionalModel(values,headers);if(derived)return derived;}
     if(field==='销售产品分类') {const named=namedClassification(analysis,values);if(named)return named;}
     if(field==='品牌') {
       const brands=[...analysis.learning.index.brands].filter(([v])=>name.includes(v)).map(([value,records])=>({value,sourceRows:records.map(r=>r.rowNumber)}));
