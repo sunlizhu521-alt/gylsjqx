@@ -33,7 +33,7 @@
     "test:quarter-budget-payment-date-browser": "node tests/quarter-budget-payment-date-browser.cjs",
     "test:quarter-budget-pagination-browser": "node tests/quarter-budget-pagination-browser.cjs",
     "test:quarter-budget-cache-browser": "node tests/quarter-budget-cache-browser.cjs",
-    "test:product-dimension-browser": "node tests/product-dimension-browser.cjs",
+    "test:product-dimension-browser": "node tests/product-dimension-browser.cjs && node tests/product-dimension-batch-browser.cjs",
     "test:fulfillment-check-browser": "node tests/fulfillment-check-browser.cjs",
     "test:payment-oa-browser": "node tests/payment-oa-browser.cjs",
     "build": "node scripts/build-site.cjs",

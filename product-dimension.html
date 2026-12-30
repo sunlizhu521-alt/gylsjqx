@@ -11,6 +11,30 @@
   <style>
     #reviews table{width:max-content;min-width:100%}#reviews th,#reviews td{min-width:150px;max-width:280px;white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}#reviews th{z-index:2;white-space:nowrap}#reviews th:nth-child(-n+4),#reviews td:nth-child(-n+4){position:sticky;z-index:1}#reviews th:nth-child(-n+4){z-index:3}#reviews th:first-child,#reviews td:first-child{left:var(--fixed-left-0,0px);min-width:130px}#reviews th:nth-child(2),#reviews td:nth-child(2){left:var(--fixed-left-1,0px)}#reviews th:nth-child(3),#reviews td:nth-child(3){left:var(--fixed-left-2,0px)}#reviews th:nth-child(4),#reviews td:nth-child(4){left:var(--fixed-left-3,0px);box-shadow:3px 0 4px #17203322}#reviews .pending-field{background:#fff7e6}.editor-field{width:210px;text-align:left}.editor-field input,select{font:inherit;padding:8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface-solid);color:var(--text);box-sizing:border-box}.editor-field input{width:100%}.editor-field input[readonly]{background:var(--surface);color:var(--muted)}.editor-field input[aria-invalid=true]{border:2px solid #b94725}.editor-field details{margin-top:6px;font-size:12px}.editor-field small{display:block;margin-top:7px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}.required-note{color:#a33e20}.review-toolbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.review-toolbar label{margin:0}.review-actions{width:240px;text-align:left}.review-actions p{margin:0 0 8px}.review-actions .actions{margin:0 0 8px}.review-actions small{display:block;line-height:1.6}#pending-counts{white-space:pre-wrap}#enrichment-counts{line-height:1.7}@media(max-width:650px){.review-toolbar{align-items:stretch;flex-direction:column}}
   </style>
+  <style>
+    .review-toolbar,.batch-tools{display:flex;flex-flow:row wrap;align-items:center;gap:8px 14px;font-size:14px}
+    .review-toolbar{margin-top:12px}
+    .review-toolbar label{display:flex;align-items:center;gap:6px;min-width:0}
+    .review-toolbar select,.review-toolbar input{font:inherit;font-weight:400;min-width:0;max-width:270px}
+    .review-toolbar button,.batch-tools button{padding:8px 12px}
+    .review-pager{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-left:auto}
+    .batch-tools{background:#eff5fc;color:#203e6c;border:1px solid #d6e4f7;border-radius:9px;margin:0 0 12px;padding:9px 12px;gap:8px}
+    #batch-count{font-weight:600;margin-right:4px}
+    #batch-message{margin-left:auto}
+    #reviews input[type=checkbox]{width:16px;height:16px;vertical-align:middle;margin:0 9px 0 0;accent-color:#315b9d;cursor:pointer}
+    #reviews .selected td:first-child{background:#e6f1ff;box-shadow:inset 3px 0 #315b9d}
+    #batch-dialog{width:min(680px,94vw);max-height:90dvh;border:1px solid var(--line);background:var(--surface-solid);color:var(--text);border-radius:14px;padding:22px;box-shadow:var(--shadow)}
+    #batch-dialog::backdrop{background:#17203359}
+    #batch-dialog p{font-size:14px;margin:8px 0;overflow-wrap:anywhere}
+    #batch-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:14px;margin:18px 0}
+    #batch-fields label{font-size:14px;margin:0;min-width:0}
+    #batch-fields input,#review-search{border:1px solid var(--line-strong);border-radius:6px;padding:8px;background:var(--surface-solid);color:var(--text)}
+    #batch-fields input{display:block;width:100%;margin-top:5px;font-weight:400}
+    #batch-fields input[aria-invalid=true]{border-color:#b94725}
+    #batch-dialog .actions{justify-content:flex-end;margin-top:14px;background:var(--surface-solid)}
+    #batch-dialog .actions button{max-width:100%}
+    @media(max-width:650px){.review-pager{margin-left:0}.review-toolbar label{max-width:100%}.batch-tools button{flex:auto}#batch-message{margin-left:0}}
+  </style>
 </head>
 <body><main>
   <a href="index.html">← 返回工具箱</a>
@@ -28,7 +52,31 @@
     <h2>未确定字段确认</h2><p id="pending-counts" role="status" aria-live="polite"></p>
     <details id="result" hidden><summary>维护结果与填写说明</summary><p id="counts"></p><p id="enrichment-counts"></p>
     <p class="muted">每个商品一行，横向滚动固定前4列；直接在单元格输入框填写，移开焦点后自动保存本次填写；浅黄色为未确定字段，可展开查看原因和候选值。也可在行末点击“确认本行”保留其余空白／原值。明确售后配件按分类规律自动补全，无需逐行确认；型号可留空。三级分类、国家、销售区域可留空；其他待确认行处理完成后才可下载。来源表已有非空内容不覆盖。</p></details>
-    <div class="review-toolbar"><label for="review-filter">查看商品</label><select id="review-filter"><option value="pending">待确认商品</option><option value="reviewed">已确认商品</option><option value="all">全部商品</option></select><label for="review-search">搜索编码、SKU或名称</label><input id="review-search" type="search" placeholder="查找待确认物料"><button id="review-prev" class="secondary">上一页</button><span id="review-page" role="status"></span><button id="review-next" class="secondary">下一页</button></div>
+    <div class="review-toolbar">
+      <label>查看商品<select id="review-filter"><option value="pending">待确认商品</option><option value="reviewed">已确认商品</option><option value="all">全部商品</option></select></label>
+      <label>物料分组<select id="review-group"><option value="">全部分组</option></select></label>
+      <label>未确定字段<select id="review-field"><option value="">全部字段</option></select></label>
+      <label>搜索<input id="review-search" type="search" placeholder="物料编码、SKU 或名称"></label>
+      <button id="review-reset" class="secondary">清除筛选</button>
+      <div class="review-pager"><button id="review-prev" class="secondary">上一页</button><span id="review-page" role="status"></span><button id="review-next" class="secondary">下一页</button></div>
+    </div>
+    <div class="batch-tools" role="group" aria-label="批量维护">
+      <span id="batch-count" role="status"></span>
+      <button id="batch-all" class="secondary">选中全部筛选结果</button>
+      <button id="batch-clear" class="secondary">取消选择</button>
+      <button id="batch-edit">批量填写</button>
+      <button id="batch-confirm" class="secondary">批量确认保留</button>
+      <button id="batch-undo" class="secondary" disabled>撤销上次批量操作</button>
+      <span id="batch-message" role="status"></span>
+    </div>
+    <dialog id="batch-dialog" aria-labelledby="batch-title">
+      <h2 id="batch-title"></h2>
+      <p id="batch-scope"></p>
+      <p id="batch-hint" class="muted"></p>
+      <div id="batch-fields"></div>
+      <p id="batch-preview" role="status"></p>
+      <div class="actions"><button id="batch-cancel" class="secondary">取消</button><button id="batch-apply">应用</button></div>
+    </dialog>
     <div id="reviews" tabindex="0" aria-label="未确定字段确认表格，可横向滚动"></div>
   </section>
   <section><details><summary>查看整理规则</summary><ul>
@@ -41,7 +89,9 @@
     <li>销售产品分类结合金蝶名称中的二手、全新换包装等标记和已有场景，使用本次表中的历史分类名称。型号候选唯一时直接填入候选原文，不额外加RE／K1前缀；多个候选仍需确认。</li>
     <li>保留已有非空内容、零值及人工填写。全新换包装、二手和普通商品分别学习，型号保留颜色、PRO/LITE等历史差异。本轮推算内容不作为其他商品的学习样本。</li>
     <li>U、V、W全部更新为公式：当前日期使用TODAY()；月龄计算自创建日期起的完整月数；≤6个月为新品期，7–24个月为稳定期，超过24个月为衰弱期。金蝶创建时间空白（含空格及公式已保存的空白结果）默认填2024/01/01，并据此计算月龄和生命周期；已有非空日期保留，无效或未来日期仍留空月龄和生命周期并提示。</li>
-    <li>三级分类、国家、销售区域允许空白；分类明确为其他/配件、其他配件或售后配件的记录，型号也允许空白。不因此要求确认或阻止下载；可在“全部商品”中按需补填。其他未确定字段展示来源信息和候选依据，可补填或逐行确认保留空白／原值；全部待确认项处理完成后才允许下载。编辑内容变化后需重新确认该行。三个价格字段不套用其他商品价格。</li>
+    <li>按物料分组、未确定字段、编码、SKU 或名称筛选。勾选商品或用表头勾选本页，也可跨页选中筛选出的所有待确认商品。更改筛选会清空选择。</li>
+    <li>批量填写只补选中商品的未确定空白分类和型号。留空的输入框跳过，已有值及手动清空的格子保留。核对后可批量确认保留其余空白和原值。可撤销最近一次批量操作，下一次编辑、确认或替换文件会更新或清除撤销记录。</li>
+    <li>三级分类、国家、销售区域允许空白；分类明确为其他/配件、其他配件或售后配件的记录，型号也允许空白。不因此要求确认或阻止下载；可在“全部商品”中按需补填。其他未确定字段展示来源信息和候选依据，可补填或确认保留空白／原值；全部待确认项处理完成后才允许下载。编辑内容变化后需重新确认该行。三个价格字段不套用其他商品价格。</li>
     <li>商品维度表所有原记录按原顺序保留，包括重复编码；重复内容不同会提示。物料表相同新增编码只追加一行，映射内容冲突时需先核对来源。</li>
     <li>U、V、W保留公式和当前计算结果，打开Excel/WPS后可重新计算；其他主表公式沿用已保存结果值。保留原样式、批注及其他工作表。清除主表筛选条件，默认显示全部记录。</li>
     <li>文件在当前浏览器本地处理，原文件不修改。切换工具保留文件、人工填写及确认；替换或移除来源文件会清除本次填写和确认，刷新后需重新上传并核对。下载文件名与本次上传的商品维度表文件名完全一致，不额外添加版本号。</li>
@@ -49,9 +99,9 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="product-dimension-enrichment.js?v=dimension-variants-20261217"></script>
+<script src="product-dimension-enrichment.js?v=dimension-batch-20261230"></script>
 <script src="product-dimension-core.js?v=dimension-default-created-20261204"></script>
 <script src="product-dimension-export.js?v=dimension-default-created-20261204"></script>
-<script src="product-dimension-tool.js?v=dimension-fixed-four-20261204"></script>
+<script src="product-dimension-tool.js?v=dimension-batch-20261230"></script>
 </body>
 </html>

@@ -69,12 +69,13 @@
     return {months,age:`${months}个月`,stage:months<=6?'新品期':months<=24?'稳定期':'衰弱期'};
   }
   function rawValue(record,field,headers) { return record.values[headers.indexOf(field)]; }
+  function validClassification(field,value) {
+    return !missing(value) && (field==='型号' || !numericCategory(value));
+  }
   function learnedValue(record,field,headers) {
     const v=rawValue(record,field,headers);
     if (PRICES.includes(field)) return !missing(v) && (typeof v==='number'||typeof v==='string') && Number.isFinite(Number(v)) ? Number(v) : null;
-    if (missing(v)) return null;
-    if (field!=='型号' && numericCategory(v)) return null;
-    return text(v);
+    return validClassification(field,v) ? text(v) : null;
   }
   function options(records,field,headers) {
     const map=new Map();
@@ -451,7 +452,7 @@
       for(const field of [...CLASS_FIELDS,'销售区域','品牌','国家','是否正常备货']) {
         const c=headers.indexOf(field);
         if(!row.isNew&&!updated.has(c))continue;
-        if(typeof get(field)!=='string'||text(get(field))!==''&&(missing(get(field))||numericCategory(get(field))))push(row.code,field,'分类内容无效，请填写明确内容或留空');
+        if(typeof get(field)!=='string'||text(get(field))!==''&&!validClassification(field,get(field)))push(row.code,field,'分类内容无效，请填写明确内容或留空');
       }
       if(row.isNew)for(const field of PRICES)if(get(field)!==''&&get(field)!=null&&(typeof get(field)!=='number'||!Number.isFinite(get(field))))push(row.code,field,'价格必须是有限数值或空白');
       const modelColumn=headers.indexOf('型号');
@@ -472,5 +473,5 @@
     for(const problem of analysis.issues.filter(i=>i.severity==='error'))push('','',problem.message);
     return errors;
   }
-  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,rowKey,modelMayBeBlank,afterSalesPart};
+  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,validClassification,rowKey,modelMayBeBlank,afterSalesPart};
 });

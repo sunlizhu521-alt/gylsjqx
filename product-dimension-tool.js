@@ -1,22 +1,26 @@
 (() => {
   'use strict';
-  const $ = id => document.getElementById(id), C = window.ProductDimensionCore;
+  const $ = id => document.getElementById(id), C = window.ProductDimensionCore, E = window.ProductDimensionEnrichment;
   const sources = {dimension:null,material:null};
   let analysis = null, result = null, busy = false, overrides = Object.create(null), confirmations = Object.create(null);
   let reviewPage = 0, pendingByRow = new Map(), invalidByRow = new Map(), originalByRow = new Map();
   const pageSize = 50;
   const rowKey = row => C.rowKey(row);
+  const selected = new Set();
+  let batchRows = [], lastBatch = null, batchMessage = '';
   function controls() {
     for (const kind of ['dimension','material']) $(kind+'File').disabled = busy;
     $('clear').disabled = busy || !sources.dimension && !sources.material;
     $('download').disabled = busy || !result?.canExport;
-    $('review-filter').disabled=busy;
-    $('review-search').disabled=busy;
+    for(const id of ['review-filter','review-search','review-group','review-field','review-reset'])$(id).disabled=busy;
     $('remove-material').disabled=busy || !sources.material;
     $('reviews').querySelectorAll('input,button').forEach(input=>{input.disabled=busy || input.dataset.blocked==='true';});
+    updateSelection();
   }
   function invalidate() {
     analysis=result=null;overrides=Object.create(null);confirmations=Object.create(null);
+    resetBatch();batchRows=[];$('batch-dialog').close();
+    for(const id of ['review-group','review-field'])$(id).options.length=1;
     reviewPage=0;pendingByRow=new Map();invalidByRow=new Map();originalByRow=new Map();$('review-search').value='';
     for(const id of ['result','issue-panel','review-panel']) $(id).hidden=true;
     for(const id of ['issues','reviews']) $(id).replaceChildren();
@@ -33,6 +37,141 @@
   const computedFields=['当前日期','上架时间（月）','生命周期'];
   const priceFields=['财务加权平均价','不含税结算价','结算价'];
   const optionalBlankFields=['三级分类','国家','销售区域'];
+  function resetBatch() {
+    selected.clear();lastBatch=null;batchMessage='';
+  }
+  function canEdit(row,header) {
+    const source=originalByRow.get(rowKey(row))?.cells[analysis.headers.indexOf(header)];
+    return C.EDITABLE_HEADERS.includes(header)&&(row.isNew||header!=='金蝶创建时间'&&!priceFields.includes(header)&&E.blankCell(source));
+  }
+  function canFill(row,field) {
+    return field!=='金蝶创建时间'&&!priceFields.includes(field)&&canEdit(row,field)
+      &&!Object.hasOwn(overrides[rowKey(row)]||{},field)&&E.blankCell(row.cells[analysis.headers.indexOf(field)]);
+  }
+  function updateSelection() {
+    const boxes=[...$('reviews').querySelectorAll('.batch-row')];
+    for(const box of boxes) {
+      const tr=box.closest('tr');
+      box.checked=selected.has(tr.dataset.rowKey);
+      tr.classList.toggle('selected',box.checked);
+    }
+    const page=$('batch-page');
+    if(page) {
+      const checked=boxes.filter(box=>box.checked).length;
+      page.checked=checked===boxes.length;page.indeterminate=checked>0&&!page.checked;
+    }
+    const invalid=[...selected].some(key=>invalidByRow.has(key));
+    const fillable=batchRows.some(row=>selected.has(rowKey(row))&&pendingByRow.get(rowKey(row)).some(item=>canFill(row,item.field)));
+    $('batch-count').textContent=`已选 ${selected.size} 行`;
+    $('batch-all').textContent=`跨页全选待确认（${batchRows.length}）`;
+    $('batch-all').disabled=busy||selected.size===batchRows.length;
+    $('batch-clear').disabled=busy||!selected.size;
+    $('batch-edit').disabled=busy||!fillable;
+    $('batch-confirm').disabled=busy||!selected.size||invalid;
+    $('batch-undo').disabled=busy||!lastBatch;
+    $('batch-message').textContent=invalid?'选中行有无效内容，请先修正再确认。':selected.size
+      ?fillable?'仅补未确定的空白格，保留原表和人工填写内容。':'没有可批量填写的空白格，可核对后确认保留。'
+      :batchMessage||'勾选物料编码前的方框，可一次填写多个字段。';
+  }
+  $('batch-all').onclick=()=>{for(const row of batchRows)selected.add(rowKey(row));updateSelection();};
+  $('batch-clear').onclick=()=>{selected.clear();updateSelection();};
+  $('batch-undo').onclick=()=>{
+    if(busy||!lastBatch)return;
+    ({overrides,confirmations}=lastBatch);
+    resetBatch();batchMessage='已撤销上次批量操作。';calculate();
+  };
+  // The toolbox grows its iframe to fit the document. Use the visible part of it for the dialog.
+  function positionBatchDialog() {
+    const frame=window.frameElement,dialog=$('batch-dialog');
+    if(!frame||frame.hidden||!dialog.open)return;
+    const top=frame.getBoundingClientRect().top;
+    const header=parent.document.querySelector('.app-header')?.getBoundingClientRect().bottom||0;
+    const start=Math.max(0,header-top),end=Math.min(innerHeight,parent.innerHeight-top);
+    dialog.style.maxHeight=`${Math.max(240,end-start-24)}px`;
+    dialog.style.marginTop=`${start+Math.max(12,(end-start-dialog.offsetHeight)/2)}px`;
+  }
+  if(window.frameElement) {
+    const resize=()=>{
+      $('reviews').style.height=`${parent.innerHeight*0.8}px`;
+      positionBatchDialog();
+    };
+    resize();
+    parent.addEventListener('resize',resize);
+    parent.addEventListener('scroll',positionBatchDialog,{passive:true});
+  }
+  function openBatch(confirmOnly) {
+    const rows=batchRows.filter(row=>selected.has(rowKey(row)));
+    if(busy||!rows.length||confirmOnly&&rows.some(row=>invalidByRow.has(rowKey(row))))return;
+    const dialog=$('batch-dialog'),fields=$('batch-fields'),apply=$('batch-apply');
+    fields.replaceChildren();
+    $('batch-title').textContent=`${confirmOnly?'批量确认保留':'批量填写'} · ${rows.length} 行`;
+    const examples=rows.slice(0,3).map(row=>[row.code,displayValue(row,'SKU')].filter(Boolean).join(' / '));
+    $('batch-scope').textContent=examples.join('、')+(rows.length>3?` 等 ${rows.length} 行`:'');
+    $('batch-hint').textContent=confirmOnly?'将确认以下未确定项，保留现有空白和原值。请核实后再继续。'
+      :'选择历史候选或直接填写，留空则跳过。原表和人工填写内容（含手动清空）保留，关联分类会重新推算。型号不同请分开填写。';
+    const targets=new Map();
+    for(const row of rows)for(const {field,candidates} of pendingByRow.get(rowKey(row))) {
+      if(!confirmOnly&&!canFill(row,field))continue;
+      if(!targets.has(field))targets.set(field,{keys:[],values:new Set()});
+      const target=targets.get(field);target.keys.push(rowKey(row));
+      if(!confirmOnly)for(const candidate of candidates||[])target.values.add(candidate.value);
+    }
+    for(const [field,target] of targets) {
+      const label=document.createElement(confirmOnly?'span':'label');
+      label.textContent=`${field}（${target.keys.length} 行）`;
+      fields.append(label);
+      if(confirmOnly)continue;
+      const input=document.createElement('input'),list=document.createElement('datalist');
+      list.id=`batch-options-${fields.children.length}`;
+      input.dataset.field=field;input.setAttribute('list',list.id);input.autocomplete='off';
+      input.placeholder=target.values.size?'选择候选或填写':'留空则跳过';
+      for(const value of [...target.values].slice(0,200))list.append(new Option(value,value));
+      label.append(input,list);target.input=input;
+    }
+    function preview() {
+      const changes=new Map();
+      let count=0,invalid=false;
+      if(!confirmOnly)for(const [field,{input,keys}] of targets) {
+        const value=input.value.trim(),error=!!value&&!E.validClassification(field,value);
+        input.setAttribute('aria-invalid',String(error));
+        if(error)invalid=true;
+        if(!value||error)continue;
+        for(const key of keys) {
+          if(!changes.has(key))changes.set(key,{});
+          changes.get(key)[field]=value;count++;
+        }
+      }
+      $('batch-preview').textContent=invalid?'请修正红框内容，分类不能填纯数字，所有字段都不能填占位文字。'
+        :confirmOnly?'确认后这些行将从待确认列表移出。':`将填写 ${changes.size} 行、${count} 个空白格，其余未确定项继续待确认。`;
+      apply.disabled=invalid||!confirmOnly&&!count;
+      return changes;
+    }
+    fields.oninput=preview;preview();
+    apply.textContent=confirmOnly?'确认保留空白和原值':'应用填写';
+    apply.onclick=()=>{
+      const changes=preview();
+      if(busy||apply.disabled)return;
+      // Keep the previous maps intact for one-step undo. Replace only the rows edited in this batch.
+      lastBatch={overrides,confirmations};
+      if(confirmOnly) {
+        confirmations={...confirmations};
+        for(const row of rows)confirmations[rowKey(row)]=C.reviewToken(result,row,pendingByRow.get(rowKey(row)));
+        batchMessage=`已确认 ${rows.length} 行，保留空白和原值。`;
+      } else {
+        overrides={...overrides};
+        for(const [key,values] of changes)overrides[key]={...overrides[key],...values};
+        batchMessage=`已批量填写 ${changes.size} 行。`;
+      }
+      selected.clear();dialog.close();calculate();
+    };
+    dialog.showModal();positionBatchDialog();
+  }
+  $('batch-edit').onclick=()=>openBatch(false);
+  $('batch-confirm').onclick=()=>openBatch(true);
+  $('batch-cancel').onclick=()=>$('batch-dialog').close();
+  $('batch-dialog').onclose=()=>{
+    $('batch-fields').replaceChildren();$('batch-fields').oninput=null;$('batch-apply').onclick=null;
+  };
   function displayValue(row,header) {
     const value=row.values[analysis.headers.indexOf(header)];
     return dateFields.includes(header)&&typeof value==='number' ? XLSX.SSF.format('yyyy-mm-dd',value,{date1904:analysis.date1904}) : value ?? '';
@@ -50,9 +189,34 @@
     const table=entries[0].target;let left=0;
     for(const [index,cell]of [...table.tHead.rows[0].cells].slice(0,4).entries()){table.style.setProperty(`--fixed-left-${index}`,`${left}px`);left+=cell.getBoundingClientRect().width;}
   });
+  function setFilterOptions(id,counts) {
+    const select=$(id),previous=select.value;
+    select.options.length=1;
+    if(previous&&!counts.has(previous))counts.set(previous,0);
+    for(const [value,count] of [...counts].sort((a,b)=>b[1]-a[1]))select.add(new Option(`${value}（${count}）`,value));
+    select.value=previous;
+  }
+  function filterRows(rows,unconfirmed) {
+    const groupColumn=analysis.headers.indexOf('物料分组'),groups=new Map(),fields=new Map();
+    const groupOf=row=>String(row.values[groupColumn]??'').trim()||'（未分组）';
+    const query=$('review-search').value.trim().toLowerCase(),filter=$('review-filter').value;
+    const searchColumns=['物料编码','SKU','领星SKU','金蝶名称'].map(h=>analysis.headers.indexOf(h));
+    const group=$('review-group').value,field=$('review-field').value;
+    const filtered=rows.filter(row=>{
+      const key=rowKey(row),pending=pendingByRow.get(key)||[];
+      if(filter==='pending'&&!unconfirmed.has(key)||filter==='reviewed'&&(!pending.length||unconfirmed.has(key)))return false;
+      if(query&&!searchColumns.some(c=>String(row.values[c]??'').toLowerCase().includes(query)))return false;
+      const name=groupOf(row),sameGroup=!group||name===group,sameField=!field||pending.some(item=>item.field===field);
+      if(sameField)groups.set(name,(groups.get(name)||0)+1);
+      if(sameGroup)for(const item of pending)fields.set(item.field,(fields.get(item.field)||0)+1);
+      return sameGroup&&sameField;
+    });
+    setFilterOptions('review-group',groups);setFilterOptions('review-field',fields);
+    return filtered;
+  }
   function showReviews() {
     const scrollLeft=$('reviews').scrollLeft,scrollTop=$('reviews').scrollTop;
-    const focused=document.activeElement?.closest('#reviews input'),focusId=focused?.id;
+    const focused=document.activeElement?.closest('#reviews input[data-field]'),focusId=focused?.id;
     const selection=focused ? [focused.selectionStart,focused.selectionEnd] : null;
     fixedColumnsObserver.disconnect();$('reviews').replaceChildren();
     const rows=result.rows,pending=result.pendingFields || [];
@@ -60,15 +224,22 @@
     const unconfirmed=new Set((result.unresolved||[]).map(rowKey));
     $('review-panel').hidden=!rows.length;
     $('pending-counts').textContent=pending.length ? `未确定字段共 ${pendingByRow.size} 行、${pending.length} 项；还有 ${unconfirmed.size} 行未确认。请查看现有信息后补填，或确认保留空白／原值；全部处理后允许下载。` : '没有未确定字段。';
-    const query=$('review-search').value.trim().toLowerCase(),filter=$('review-filter').value;
-    const searchColumns=['物料编码','SKU','领星SKU','金蝶名称'].map(h=>analysis.headers.indexOf(h));
-    const filtered=rows.filter(row=>(filter==='all'||filter==='pending'&&unconfirmed.has(rowKey(row))||filter==='reviewed'&&pendingByRow.has(rowKey(row))&&!unconfirmed.has(rowKey(row)))&&(!query||searchColumns.some(c=>String(row.values[c]??'').toLowerCase().includes(query))));
+    const filtered=filterRows(rows,unconfirmed);
+    batchRows=filtered.filter(row=>unconfirmed.has(rowKey(row)));
     const page=paginate(filtered,reviewPage,'review-prev','review-next','review-page');reviewPage=page.page;
     const visible=page.rows;
-    if(!visible.length){const p=document.createElement('p');p.className='muted';p.textContent=query?'没有符合搜索条件的商品。':'当前没有待确认商品。可切换到“已确认”或“全部商品”查看。';$('reviews').append(p);}
+    if(!visible.length){const p=document.createElement('p');p.className='muted';p.textContent=$('review-search').value||$('review-group').value||$('review-field').value?'没有符合当前条件的商品，可清除筛选后继续。':'当前列表为空，可切换到“全部商品”查看。';$('reviews').append(p);}
     const t=document.createElement('table'),head=t.createTHead().insertRow(),body=t.createTBody();
     t.setAttribute('aria-label','未确定字段确认');
     for(const header of [...analysis.headers,'确认处理']){const th=document.createElement('th');th.scope='col';th.textContent=header;head.append(th);}
+    const codeColumn=analysis.headers.indexOf('物料编码');
+    const pageKeys=visible.map(rowKey).filter(key=>unconfirmed.has(key));
+    if(pageKeys.length) {
+      const box=document.createElement('input');box.type='checkbox';box.id='batch-page';
+      box.title='选中本页待确认行';box.setAttribute('aria-label',box.title);
+      box.onchange=()=>{for(const key of pageKeys)box.checked?selected.add(key):selected.delete(key);updateSelection();};
+      head.cells[codeColumn].prepend(box);
+    }
     if(visible.length)$('reviews').append(t);
     for(const row of visible) {
       const missing=pendingByRow.get(rowKey(row))||[],missingFields=new Set(missing.map(item=>item.field)),invalidFields=new Set((invalidByRow.get(rowKey(row))||[]).map(item=>item.field));
@@ -81,8 +252,7 @@
           const output=document.createElement('output');output.dataset.code=row.code;output.dataset.field=header;
           output.setAttribute('aria-label',header);output.textContent=String(displayValue(row,header));cell.append(output);continue;
         }
-        const sourceCell=original?.cells[analysis.headers.indexOf(header)];
-        const editable=fieldIndex>=0&&(row.isNew||header!=='金蝶创建时间'&&!priceFields.includes(header)&&!sourceCell?.f&&sourceCell?.t!=='e'&&(sourceCell?.v==null||sourceCell.v===''));
+        const editable=canEdit(row,header);
         if(fieldIndex<0||!editable&&!missingFields.has(header)){cell.textContent=displayValue(row,header);continue;}
         if(missingFields.has(header))cell.classList.add('pending-field');
         const meta=row.fields?.[header] || {},wrap=document.createElement('div');wrap.className='editor-field';
@@ -106,6 +276,7 @@
         note.textContent=[!editable?'保留来源原值；需修改时请在原文件处理后重新上传。':mayBeBlank(header)?'可留空，无需确认。':meta.method==='manual'?'人工填写':'可补填；无法确定时可确认保留空白。',reason,origin,candidates?'候选：'+candidates:''].filter(Boolean).join('\n');
         input.addEventListener('change',()=>{
           if(busy||!editable)return;
+          resetBatch();
           if(!Object.hasOwn(overrides,key))overrides[key]=Object.create(null);
           overrides[key][header]=input.value;delete confirmations[key];
           calculate();
@@ -113,6 +284,12 @@
         const details=document.createElement('details'),summary=document.createElement('summary');
         summary.textContent=invalidFields.has(header)?'需要修正':missingFields.has(header)?'未确定原因／候选':'填写依据';
         details.append(summary,note);wrap.append(input,suggestions,details);cell.append(wrap);
+      }
+      if(unconfirmed.has(key)) {
+        const box=document.createElement('input');box.type='checkbox';box.className='batch-row';box.value=row.code;
+        box.setAttribute('aria-label',`选择 ${row.code} 第${row.sourceRow}行`);
+        box.onchange=()=>{box.checked?selected.add(key):selected.delete(key);updateSelection();};
+        card.cells[codeColumn].prepend(box);
       }
       const actionCell=card.insertCell();actionCell.className='review-actions';
       const state=document.createElement('p');state.textContent=missing.length?`${unconfirmed.has(key)?'待确认':'已确认保留'} ${missing.length} 项`:C.afterSalesPart(row.values,analysis.headers)?'售后配件，自动处理，无需确认':'已补全';actionCell.append(state);
@@ -124,16 +301,17 @@
         if(unconfirmed.has(key)) {
           confirm.className='confirm-review';confirm.textContent='确认本行，保留其余空白／原值';
           confirm.dataset.blocked=String(invalidFields.size>0);confirm.disabled=busy||invalidFields.size>0;
-          confirm.addEventListener('click',()=>{if(busy||invalidFields.size)return;confirmations[key]=C.reviewToken(result,row);calculate();});
+          confirm.addEventListener('click',()=>{if(busy||invalidFields.size)return;resetBatch();confirmations[key]=C.reviewToken(result,row,missing);calculate();});
         } else {
           confirm.className='reopen-review secondary';confirm.textContent='撤销本行确认';
-          confirm.addEventListener('click',()=>{if(busy)return;delete confirmations[key];calculate();});
+          confirm.addEventListener('click',()=>{if(busy)return;resetBatch();delete confirmations[key];calculate();});
         }
         actions.append(confirm);actionCell.append(actions);
       }
       actionCell.append(provenance);
     }
     if(visible.length)fixedColumnsObserver.observe(t);
+    updateSelection();
     $('reviews').scrollLeft=scrollLeft;$('reviews').scrollTop=scrollTop;
     const restored=focusId&&document.getElementById(focusId);
     if(restored){restored.focus({preventScroll:true});if(selection)restored.setSelectionRange(...selection);}
@@ -170,9 +348,17 @@
     $('status').textContent=result.canExport?'整理与确认已完成，可以下载。':result.unresolved?.length?`还有 ${new Set(result.unresolved.map(rowKey)).size} 行未确认，请在下方核对后下载。`:'存在异常内容，请核对下方标记字段。';
     controls();
   }
-  $('review-filter').addEventListener('change',()=>{reviewPage=0;if(result)showReviews();});
-  $('review-search').addEventListener('input',()=>{reviewPage=0;if(result)showReviews();});
-  for(const [id,change] of [['review-prev',-1],['review-next',1]])$(id).addEventListener('click',()=>{if(!busy&&result){reviewPage+=change;showReviews();}});
+  function filterChanged() {
+    reviewPage=0;selected.clear();batchMessage='';$('reviews').scrollTop=0;
+    if(result)showReviews();
+  }
+  for(const id of ['review-filter','review-group','review-field'])$(id).addEventListener('change',filterChanged);
+  $('review-search').addEventListener('input',filterChanged);
+  $('review-reset').onclick=()=>{
+    for(const id of ['review-search','review-group','review-field'])$(id).value='';
+    filterChanged();
+  };
+  for(const [id,change] of [['review-prev',-1],['review-next',1]])$(id).addEventListener('click',()=>{if(!busy&&result){reviewPage+=change;$('reviews').scrollTop=0;showReviews();}});
   async function readBook(bytes,zip) {
     const book=XLSX.read(bytes,{type:'array',cellFormula:true,cellNF:true,cellStyles:true,sheetStubs:true});
     const parse=xml=>new DOMParser().parseFromString(xml,'application/xml');
