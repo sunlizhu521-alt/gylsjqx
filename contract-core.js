@@ -481,19 +481,40 @@
     return output;
   }
 
-  function lineAmountCents(quantity, price) {
+  // 数量和单价各最多 8 位小数，乘积保留 16 位，按模板选择取整时点。
+  function lineProduct(quantity, price) {
     function decimal(value, label) {
       let input = text(value).trim();
       if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(input)) input = input.replace(/,/g, '');
       if (!/^\d{1,15}(\.\d{1,8})?$/.test(input)) throw new Error(`${label}须为非负数字，最多8位小数，不能为空`);
       const [whole, fraction = ''] = input.split('.');
-      return { integer: BigInt(whole + fraction), scale: 10n ** BigInt(fraction.length) };
+      return BigInt(whole + fraction.padEnd(8, '0'));
     }
-    const q = decimal(quantity, '数量'), p = decimal(price, '含税单价');
-    const divisor = q.scale * p.scale, scaled = q.integer * p.integer * 100n;
-    const result = (scaled * 2n + divisor) / (divisor * 2n);
+    return decimal(quantity, '数量') * decimal(price, '含税单价');
+  }
+
+  function productCents(product) {
+    const result = (product + 5n * 10n ** 13n) / (10n ** 14n);
     if (result > MAX_AMOUNT_CENTS) throw new Error('明细金额超出支持范围');
     return result;
+  }
+
+  function lineAmountCents(quantity, price) {
+    return productCents(lineProduct(quantity, price));
+  }
+
+  // 与预留明细模板的 G×H、SUM(I...) 一致，仅在合计显示为元时四舍五入到分。
+  function formulaContractTotals(rows, fields) {
+    let sum = 0n;
+    const amounts = rows.map(row => {
+      try {
+        const product = lineProduct(row[fields.quantity], row[fields.taxUnitPrice]);
+        sum += product;
+        return Number(`${product}e-16`);
+      } catch (error) { throw new Error(`订单第 ${row._row} 行：${error.message}`); }
+    });
+    const cents = productCents(sum);
+    return { amounts, raw: Number(`${sum}e-16`), cents, lower: formatAmountCents(cents), upper: amountUpper(cents) };
   }
 
   function compareSourceTotals(source, calculated) {
@@ -580,6 +601,7 @@
     amountUpper,
     sumAmountField,
     lineAmountCents,
+    formulaContractTotals,
     compareSourceTotals,
     resolveField,
     mappingIssues,

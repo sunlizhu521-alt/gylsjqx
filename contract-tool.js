@@ -732,7 +732,7 @@
 
   function updateOrderAmounts(selections) {
     const list = state.purchaseList;
-    const key = JSON.stringify([selections?.quantity, selections?.taxUnitPrice]);
+    const key = JSON.stringify([selections?.quantity, selections?.taxUnitPrice, !!state.templateModel?.reservedPages]);
     if (!list || list.amountKey === key) return;
     list.amountKey = key;
     const labels = $('orderOptions').querySelectorAll('.order-amount');
@@ -958,6 +958,9 @@
       usedTargets.add(target.id);
     }
     state.templateBindings = bindings;
+    if (state.templateModel.type === 'xlsx' && state.templateBook) {
+      state.templateModel.reservedPages = reservedContractPages(state.templateBook.Sheets[state.templateSheet], bindings);
+    }
   }
 
   function ensureBusinessMappings() {
@@ -1173,16 +1176,16 @@
         await state.purchaseList.historyReady;
         if ($('orderHistoryHint').textContent) toast($('orderHistoryHint').textContent);
       }
-      const blob = state.templateType === 'docx' ? await generateDocx() : await generateXlsx();
+      const { blob, pdfSource = blob } = state.templateType === 'docx' ? { blob: await generateDocx() } : await generateXlsx();
       state.output = blob; state.outputFileName = `${C.sanitizeFileName($('outputName').value)}.${state.templateType}`;
       $('generateContract').textContent = '正在转换PDF…';
-      let pdfFile = await convertContractWithRetry(blob, state.outputFileName);
+      let pdfFile = await convertContractWithRetry(pdfSource, state.outputFileName);
       status('PDF已转换，正在准备预览…');
       try { state.outputPdf = await preparePdfPreview(pdfFile, false); }
       catch (error) {
         if (error.code !== 'PDF_PARSE_FAILED') throw error;
         status('第一次PDF结果无法解析，正在自动重新转换…');
-        pdfFile = await convertContractWithRetry(blob, state.outputFileName);
+        pdfFile = await convertContractWithRetry(pdfSource, state.outputFileName);
         state.outputPdf = await preparePdfPreview(pdfFile, true);
       }
       state.outputPdfFileName = `${C.sanitizeFileName($('outputName').value)}.pdf`;
@@ -1907,29 +1910,75 @@
     zip.file('xl/styles.xml', new XMLSerializer().serializeToString(doc));
   }
 
+  const FIVE_PAGE_TITLES = ['采购合同', '通用条款', '通用条款', '通用条款', '供应方廉洁诚信承诺书'];
+
+  // 新版已按五页排好。旧版的收款信息只有一行，仍按原来的 Word 样式排版。
+  function reservedContractPages(sheet, bindings) {
+    if (!sheet || bindings.quantity?.targetId !== 'x:G8' || bindings.taxUnitPrice?.targetId !== 'x:H8' ||
+        bindings.taxAmount?.targetId !== 'x:I8' || bindings.taxTotalLower?.targetId !== 'x:D10' ||
+        normalizeBusinessLabel(sheet.A4?.v) !== '采购方甲方' || normalizeBusinessLabel(sheet.A16?.v) !== '乙方收款信息') return null;
+    const formula = address => compactText(sheet[address]?.f).toUpperCase();
+    if (![8, 9].every(r => formula('I' + r) === `IF(COUNT(G${r}:H${r})=2,G${r}*H${r},"")`) ||
+        formula('D10') !== 'IF(OR(COUNT(I8:I9)=0,COUNTA(G8:H9)<>2*COUNT(I8:I9)),"",SUM(I8:I9))') return null;
+    const merges = new Set((sheet['!merges'] || []).map(range => XLSX.utils.encode_range(range)));
+    if (!merges.has('A16:B18')) return null;
+    const headings = (sheet['!merges'] || []).filter(({ s, e }) => s.c === 2 && e.c === 7 && e.r === s.r + 1)
+      .map(({ s }) => s.r + 1).sort((a, b) => a - b);
+    const valid = headings.length === FIVE_PAGE_TITLES.length && headings.every((r, i) =>
+      compactText(sheet['C' + r]?.v) === FIVE_PAGE_TITLES[i] && compactText(sheet['I' + r]?.v) === `${i + 1}/5` &&
+      merges.has(`I${r}:J${r + 1}`));
+    return valid ? headings : null;
+  }
+
   async function generateXlsx() {
     const zip = await JSZip.loadAsync(state.templateBytes);
     const context = await locateXlsxSheet(zip, state.templateSheet);
+    const pages = state.templateModel.reservedPages;
+    context.preserveLayout = !!pages;
     for (const [id, value] of contractNumberClearings()) writeSheetCell(context.sheetDoc, id.slice(2), value);
     const identifiers = [];
     for (const [targetId, mapping] of mappedEntries()) {
       if (mapping.mode === 'detail') continue;
+      if (context.preserveLayout && mapping.businessKey === 'taxTotalLower') continue;
       const value = resolveMapping(mapping);
       writeSheetCell(context.sheetDoc, targetId.slice(2), templateValue(mapping, value), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey) && !mapping.preserveLabel });
       if (mapping.businessKey === 'contractNumber') identifiers.push(all(context.sheetDoc, 'c', S).find(cell => cellAddressOf(cell) === targetId.slice(2)));
     }
-    await formatExcelContractCells(zip, identifiers.filter(Boolean));
+    if (!context.preserveLayout) await formatExcelContractCells(zip, identifiers.filter(Boolean));
     if (state.detailRow) {
       const rowNumber = Number(state.detailRow.split(':')[1]);
       const rowMappings = mappedEntries().filter(([id, mapping]) => mapping.mode === 'detail' && findTarget(id)?.rowKey === state.detailRow);
       await expandExcelDetailRowXml(zip, context, rowNumber, detailRecords(), rowMappings);
     }
-    await normalizeExcelContractTerms(zip, context);
-    await fitExcelRowHeights(zip, context);
-    await fitExcelContractMainPage(zip, context);
+    if (!context.preserveLayout) {
+      await normalizeExcelContractTerms(zip, context);
+      await fitExcelRowHeights(zip, context);
+      await fitExcelContractMainPage(zip, context);
+    }
     await forceWorkbookRecalculation(zip, context);
-    zip.file(context.sheetPath, new XMLSerializer().serializeToString(context.sheetDoc));
-    return zip.generateAsync({ type: 'blob', mimeType: MIME.xlsx, compression: 'DEFLATE' });
+    const save = () => {
+      zip.file(context.sheetPath, new XMLSerializer().serializeToString(context.sheetDoc));
+      return zip.generateAsync({ type: 'blob', mimeType: MIME.xlsx, compression: 'DEFLATE' });
+    };
+    const blob = await save();
+    if (!pages) return { blob };
+
+    // PDF 转换器不能稳定识别“纵向 5 页”，仅在转换副本中指定各章节的分页位置。
+    const doc = context.sheetDoc, extra = context.detailRows.size - 2;
+    const boundaries = pages.slice(1).map(r => r + extra - 1);
+    const heights = pages.map(() => 0);
+    for (const row of direct(sheetData(doc), 'row', S)) {
+      if (row.getAttribute('hidden') === '1') continue;
+      const page = boundaries.filter(end => end < rowNumberOf(row)).length;
+      heights[page] += Number(row.getAttribute('ht') || 15);
+    }
+    configureExcelContractPrint(doc);
+    const setup = direct(doc.documentElement, 'pageSetup', S)[0];
+    const margins = direct(doc.documentElement, 'pageMargins', S)[0];
+    const usable = 841.89 - 72 * (Number(margins?.getAttribute('top') || 0.4) + Number(margins?.getAttribute('bottom') || 0.4)) - 12;
+    setContractPageBreaks(doc, setup, boundaries);
+    setup.setAttribute('scale', String(Math.max(10, Math.floor(100 * usable / Math.max(...heights)))));
+    return { blob, pdfSource: await save() };
   }
 
   function compactText(value) { return C.text(value).replace(/\s+/g, ''); }
@@ -2081,12 +2130,11 @@
   function wordContractPages(doc, boundaries, usedCells, cellText) {
     if (boundaries.length !== 4) return null;
     const starts = [1, ...boundaries.map(id => id + 1)];
-    const titles = ['采购合同', '通用条款', '通用条款', '通用条款', '供应方廉洁诚信承诺书'];
     const values = new Map(usedCells.map(cell => [cellAddressOf(cell), cellText(cell)]));
     const merges = new Map(all(doc, 'mergeCell', S).map(node => [node.getAttribute('ref'), node]));
     const pages = starts.map((r, i) => ({
       r, title: values.get('C' + r), heading: merges.get(`C${r}:H${r + 1}`), counter: merges.get(`I${r}:J${r + 1}`),
-      valid: compactText(values.get('I' + r)) === `${i + 1}/5` && compactText(values.get('C' + r)) === titles[i],
+      valid: compactText(values.get('I' + r)) === `${i + 1}/5` && compactText(values.get('C' + r)) === FIVE_PAGE_TITLES[i],
     }));
     const appendix = starts[4] + 2;
     if (!pages.every(p => p.valid && p.heading && p.counter) ||
@@ -2352,19 +2400,7 @@
       // Large forms use explicit scale so the signature block can stay together.
 
     }
-    let breaks = direct(worksheet, 'rowBreaks', S)[0];
-    if (!breaks) { breaks = doc.createElementNS(S, 'rowBreaks'); worksheet.insertBefore(breaks, [...worksheet.children].find(n => ['colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors', 'smartTags', 'drawing', 'legacyDrawing', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'].includes(n.localName)) || null); }
-    const ids = new Set([...direct(breaks, 'brk', S).map(n => Number(n.getAttribute('id'))), ...boundaries.filter(n => n > 0)]);
-    breaks.replaceChildren();
-    for (const id of [...ids].sort((a, b) => a - b)) {
-      const node = doc.createElementNS(S, 'brk');
-      for (const [key, value] of Object.entries({ id, min: 0, max: 16383, man: 1 })) node.setAttribute(key, String(value));
-      breaks.append(node);
-    }
-    breaks.setAttribute('count', String(ids.size)); breaks.setAttribute('manualBreakCount', String(ids.size));
-    // Excel ignores manual section breaks in fit-to-page mode; use explicit print scale.
-    direct(direct(worksheet, 'sheetPr', S)[0], 'pageSetUpPr', S)[0].setAttribute('fitToPage', '0');
-    setup.removeAttribute('fitToWidth'); setup.removeAttribute('fitToHeight');
+    const { breaks, ids } = setContractPageBreaks(doc, setup, boundaries);
     if (pages) return;
     const lastColumn = lastUsedColumn;
     const columns = all(doc, 'col', S);
@@ -2395,6 +2431,24 @@
         breaks.replaceChildren(...nodes); breaks.setAttribute('count', String(ids.size)); breaks.setAttribute('manualBreakCount', String(ids.size));
       }
     }
+  }
+
+  function setContractPageBreaks(doc, setup, boundaries) {
+    const worksheet = doc.documentElement;
+    let breaks = direct(worksheet, 'rowBreaks', S)[0];
+    if (!breaks) { breaks = doc.createElementNS(S, 'rowBreaks'); worksheet.insertBefore(breaks, [...worksheet.children].find(n => ['colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors', 'smartTags', 'drawing', 'legacyDrawing', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'].includes(n.localName)) || null); }
+    const ids = new Set([...direct(breaks, 'brk', S).map(n => Number(n.getAttribute('id'))), ...boundaries.filter(n => n > 0)]);
+    breaks.replaceChildren();
+    for (const id of [...ids].sort((a, b) => a - b)) {
+      const node = doc.createElementNS(S, 'brk');
+      for (const [key, value] of Object.entries({ id, min: 0, max: 16383, man: 1 })) node.setAttribute(key, String(value));
+      breaks.append(node);
+    }
+    breaks.setAttribute('count', String(ids.size)); breaks.setAttribute('manualBreakCount', String(ids.size));
+    // Excel ignores manual section breaks in fit-to-page mode; use explicit print scale.
+    direct(direct(worksheet, 'sheetPr', S)[0], 'pageSetUpPr', S)[0].setAttribute('fitToPage', '0');
+    setup.removeAttribute('fitToWidth'); setup.removeAttribute('fitToHeight');
+    return { breaks, ids };
   }
 
   function configureExcelContractPrint(doc) {
@@ -2519,12 +2573,50 @@
     list.setAttribute('count', String(direct(list, 'mergeCell', S).length));
   }
 
+  // 保留原公式，给不主动重算的预览器也提供本次订单的数值。
+  function cacheContractAmount(cell, amount) {
+    clearFormulaCache(cell);
+    if (amount === null) { cell.setAttribute('t', 'str'); return; }
+    cell.removeAttribute('t');
+    const value = cell.ownerDocument.createElementNS(S, 'v');
+    value.textContent = String(amount);
+    cell.append(value);
+  }
+
+  async function fitReservedContractDetails(zip, context, reservedRows) {
+    // 续页由模板的累计行高定位。只在扩行时重新分配明细区高度。
+    const height = reservedRows.reduce((sum, row) => sum + Number(row.getAttribute('ht')), 0);
+    const rows = [...context.detailRows], columns = state.templateBook.Sheets[state.templateSheet]['!cols'];
+    const canvas = document.createElement('canvas').getContext('2d'), overflow = [];
+    const { CellXf, Fonts } = state.templateBook.Styles;
+    const needs = rows.map(row => direct(row, 'c', S).map(cell => {
+      const value = all(cell, 't', S).map(t => t.textContent).join('');
+      const font = Fonts[CellXf[Number(cell.getAttribute('s'))]?.fontId || 0];
+      const size = font?.sz || 11, column = XLSX.utils.decode_cell(cellAddressOf(cell)).c;
+      const width = (columns?.[column]?.wpx || 64) * 0.75 - 4;
+      canvas.font = `${size * 4 / 3}px "${font?.name || '宋体'}"`;
+      return { cell, height: contractTableLines(canvas, value, width, size) * size * 1.4 + 3 };
+    }));
+    const minima = needs.map(cells => Math.max(...cells.map(c => c.height)));
+    const total = minima.reduce((sum, n) => sum + n, 0);
+    rows.forEach((row, i) => {
+      const share = total <= height ? minima[i] + (height - total) / rows.length : height / rows.length;
+      const points = Math.max(16.5, Math.floor(share * 4) / 4);
+      row.setAttribute('ht', String(points));
+      for (const entry of needs[i]) if (entry.height > points) overflow.push(entry.cell);
+    });
+    await formatExcelContractCells(zip, overflow);
+  }
+
   async function expandExcelDetailRowXml(zip, context, rowNumber, records, rowMappings) {
     const data = sheetData(context.sheetDoc), rows = direct(data, 'row', S), prototype = rows.find(row => rowNumberOf(row) === rowNumber);
     if (!prototype) throw new Error('找不到Excel明细模板行');
-    const reservedCount = detailTemplateRowCount();
+    // 公式可能带有上次保存的数值，不能用缓存值判断第二行是否为预留行。
+    const reservedCount = context.preserveLayout ? 2 : detailTemplateRowCount();
     const reservedRows = rows.filter(row => rowNumberOf(row) >= rowNumber && rowNumberOf(row) < rowNumber + reservedCount);
-    const remark = stockRemarkPlan(records, rowMappings);
+    const originals = context.preserveLayout ? reservedRows.map(row => row.cloneNode(true)) : [];
+    const totals = context.preserveLayout ? contractTotals(state.fieldSelections, records) : null;
+    const remark = context.preserveLayout ? null : stockRemarkPlan(records, rowMappings);
     if (remark) {
       const column = XLSX.utils.decode_cell(remark.id.slice(2)).c;
       const list = all(context.sheetDoc, 'mergeCells', S)[0];
@@ -2542,7 +2634,8 @@
         else list.remove();
       }
     }
-    const delta = records.length - reservedCount;
+    const outputCount = context.preserveLayout ? Math.max(records.length, reservedCount) : records.length;
+    const delta = outputCount - reservedCount;
     if (delta !== 0) {
       const mergeRefs = all(context.sheetDoc, 'mergeCell', S).map(item => item.getAttribute('ref')).filter(Boolean);
       if (mergeRefs.some(ref => Array.from({ length: reservedCount }, (_, offset) => rowNumber + offset).some(targetRow => rangeTouchesRow(ref, targetRow)))) throw new Error('Excel明细模板行包含合并单元格，浏览器版不能安全扩展');
@@ -2568,33 +2661,45 @@
       return !(templateSheet['!merges'] || []).some(range => target.rowIndex >= range.s.r && target.rowIndex <= range.e.r
         && target.cellIndex >= range.s.c && target.cellIndex <= range.e.c && (target.rowIndex !== range.s.r || target.cellIndex !== range.s.c));
     });
-    records.forEach((record, offset) => {
-      const clone = prototype.cloneNode(true), targetRow = rowNumber + offset; clone.setAttribute('r', String(targetRow));
+    for (let offset = 0; offset < outputCount; offset++) {
+      const record = records[offset], targetRow = rowNumber + offset;
+      const clone = originals[offset] || prototype.cloneNode(true);
+      clone.setAttribute('r', String(targetRow));
       for (const cell of direct(clone, 'c', S)) {
         cell.setAttribute('r', replaceAddressRow(cellAddressOf(cell), targetRow));
         for (const formula of direct(cell, 'f', S)) {
-          if (offset) formula.textContent = adjustCopiedFormula(formula.textContent || '', offset);
+          if (offset && !originals[offset]) formula.textContent = adjustCopiedFormula(formula.textContent || '', offset);
           clearFormulaCache(cell);
         }
       }
       for (const [targetId, mapping] of rowMappings) {
         const source = XLSX.utils.decode_cell(targetId.slice(2)), address = XLSX.utils.encode_cell({ r: targetRow - 1, c: source.c });
         const cell = ensureRowCell(clone, address);
+        if (context.preserveLayout && mapping.businessKey === 'taxAmount') {
+          cacheContractAmount(cell, totals.amounts[offset] ?? null);
+          continue;
+        }
         const isStockRemark = remark?.id === targetId;
-        if (isStockRemark && remark.markers[offset] === 'continue') {
+        if (!record || (isStockRemark && remark.markers[offset] === 'continue')) {
           for (const name of ['f', 'is', 'v']) direct(cell, name, S).forEach(node => node.remove());
           cell.removeAttribute('t');
           continue;
         }
         writeCellValue(cell, detailValue(mapping, record, offset), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey), forceText: isStockRemark });
       }
-      for (const target of emptyTargets) {
+      for (const target of record ? emptyTargets : []) {
         writeCellValue(ensureRowCell(clone, XLSX.utils.encode_cell({ r: targetRow - 1, c: target.cellIndex })), '/');
       }
       context.detailRows.add(clone);
       data.insertBefore(clone, prototype);
-    });
+    }
     reservedRows.forEach(row => row.remove());
+    if (context.preserveLayout) {
+      const totalRow = rowNumber + outputCount;
+      cacheContractAmount(ensureRowCell(ensureSheetRow(context.sheetDoc, totalRow), 'D' + totalRow), totals.raw);
+      if (delta > 0) await fitReservedContractDetails(zip, context, reservedRows);
+      return;
+    }
     if (remark?.runs.length) mergeExcelRemarks(context.sheetDoc, rowNumber, remark);
     const cells = [...context.detailRows].flatMap(row => direct(row, 'c', S));
     await formatExcelContractCells(zip, cells, { detail: true });
@@ -2770,6 +2875,7 @@
     catch (e) { throw new Error(`订单第 ${record._row} 行：${e.message}`); }
   }
   function contractTotals(selections = state.fieldSelections, rows = detailRecords(selections)) {
+    if (state.templateModel?.reservedPages) return C.formulaContractTotals(rows, selections);
     return C.sumAmountField(rows.map(record => ({ _row: record._row, calculated: calculatedAmount(record, selections) })), 'calculated');
   }
   function resolveMapping(mapping) {

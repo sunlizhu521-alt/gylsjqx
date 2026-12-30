@@ -215,6 +215,16 @@ test('数量乘单价使用十进制定点运算并逐行四舍五入到分', ()
   assert.throws(()=>C.lineAmountCents('999999999999999','999999999999999'));
 });
 
+test('五页预留明细模板保留乘积精度，合计与 Excel SUM 重算一致', () => {
+  const sum = (...values) => C.formulaContractTotals(values.map((p, i) => ({ q: '1', p, _row: 8 + i })), { quantity: 'q', taxUnitPrice: 'p' });
+  assert.deepEqual(sum('1.004', '1.004'), { amounts: [1.004, 1.004], raw: 2.008, cents: 201n, lower: '2.01', upper: '贰元零壹分' });
+  assert.equal(sum('0.005', '0.005').lower, '0.01');
+  assert.equal(sum('0.00499999', '0.00000001').lower, '0.01');
+  assert.equal(sum('0').raw, 0);
+  for (const p of ['', 'abc', '-2', '0.123456789']) assert.throws(() => sum(1, p), /第 9 行/);
+  assert.throws(() => sum('999999999999999'), /超出/);
+});
+
 test('原表合计仅核对，兼容圆元与系统点零零写法', () => {
  const calculated={cents:8761200n,lower:'87612.00',upper:C.amountUpper(8761200n)};
  assert.deepEqual(C.compareSourceTotals({lower:'87,612.00',upper:'捌万柒仟陆佰壹拾贰点零零'},calculated),[]);
