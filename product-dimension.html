@@ -14,6 +14,7 @@
   <style>
     .review-toolbar,.batch-tools{display:flex;flex-flow:row wrap;align-items:center;gap:8px 14px;font-size:14px}
     .review-toolbar{margin-top:12px}
+    .linked-line{color:#16715b}
     .review-toolbar label{display:flex;align-items:center;gap:6px;min-width:0}
     .review-toolbar select,.review-toolbar input{font:inherit;font-weight:400;min-width:0;max-width:270px}
     .review-toolbar button,.batch-tools button{padding:8px 12px}
@@ -50,6 +51,7 @@
   </section>
   <section id="review-panel" hidden>
     <h2>未确定字段确认</h2><p id="pending-counts" role="status" aria-live="polite"></p>
+    <p class="muted">在任一行填好销售产品线，移开焦点后会自动补齐同分组、同款不同颜色或地区的空白产品线，含其他页和筛选外的商品。只想改指定行时，请勾选后用“批量填写”。</p>
     <details id="result" hidden><summary>维护结果与填写说明</summary><p id="counts"></p><p id="enrichment-counts"></p>
     <p class="muted">每个商品一行，横向滚动固定前4列；直接在单元格输入框填写，移开焦点后自动保存本次填写；浅黄色为未确定字段，可展开查看原因和候选值。也可在行末点击“确认本行”保留其余空白／原值。明确售后配件按分类规律自动补全，无需逐行确认；型号可留空。三级分类、国家、销售区域可留空；其他待确认行处理完成后才可下载。来源表已有非空内容不覆盖。</p></details>
     <div class="review-toolbar">
@@ -89,6 +91,7 @@
     <li>销售产品分类结合金蝶名称中的二手、全新换包装等标记和已有场景，使用本次表中的历史分类名称。型号候选唯一时直接填入候选原文，不额外加RE／K1前缀；多个候选仍需确认。</li>
     <li>保留已有非空内容、零值及人工填写。全新换包装、二手和普通商品分别学习，型号保留颜色、PRO/LITE等历史差异。本轮推算内容不作为其他商品的学习样本。</li>
     <li>U、V、W全部更新为公式：当前日期使用TODAY()；月龄计算自创建日期起的完整月数；≤6个月为新品期，7–24个月为稳定期，超过24个月为衰弱期。金蝶创建时间空白（含空格及公式已保存的空白结果）默认填2024/01/01，并据此计算月龄和生命周期；已有非空日期保留，无效或未来日期仍留空月龄和生命周期并提示。</li>
+    <li>单行填写销售产品线后，按完整物料分组及 SKU 识别同款。忽略末尾可识别的颜色及其前的 A、Y、E 地区标记，保留 PRO、LITE 等规格。原有内容、人工填写、手动清空及已确认保留的空白不覆盖。同款有冲突时暂停带入。修改或清空来源后重新计算，其他字段不从该行复制。</li>
     <li>按物料分组、未确定字段、编码、SKU 或名称筛选。勾选商品或用表头勾选本页，也可跨页选中筛选出的所有待确认商品。更改筛选会清空选择。</li>
     <li>批量填写只补选中商品的未确定空白分类和型号。留空的输入框跳过，已有值及手动清空的格子保留。核对后可批量确认保留其余空白和原值。可撤销最近一次批量操作，下一次编辑、确认或替换文件会更新或清除撤销记录。</li>
     <li>三级分类、国家、销售区域允许空白；分类明确为其他/配件、其他配件或售后配件的记录，型号也允许空白。不因此要求确认或阻止下载；可在“全部商品”中按需补填。其他未确定字段展示来源信息和候选依据，可补填或确认保留空白／原值；全部待确认项处理完成后才允许下载。编辑内容变化后需重新确认该行。三个价格字段不套用其他商品价格。</li>
@@ -99,9 +102,9 @@
 </main>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
-<script src="product-dimension-enrichment.js?v=dimension-batch-20261230"></script>
-<script src="product-dimension-core.js?v=dimension-default-created-20261204"></script>
+<script src="product-dimension-enrichment.js?v=dimension-linked-line-20261230"></script>
+<script src="product-dimension-core.js?v=dimension-linked-line-20261230"></script>
 <script src="product-dimension-export.js?v=dimension-default-created-20261204"></script>
-<script src="product-dimension-tool.js?v=dimension-batch-20261230"></script>
+<script src="product-dimension-tool.js?v=dimension-linked-line-20261230"></script>
 </body>
 </html>

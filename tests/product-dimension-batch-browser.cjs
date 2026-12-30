@@ -86,12 +86,15 @@ rows[3].push('乙线');
     await click('batch-all');
     await click('batch-confirm');
     await click('batch-apply');
-    const pending=page.waitForEvent('download');
-    await click('download');
-    const file=await pending,chunks=[];
-    for await(const chunk of await file.createReadStream())chunks.push(chunk);
-    const book=X.read(Buffer.concat(chunks),{type:'buffer',cellFormula:true}),sheet=book.Sheets['商品维度'];
-    assert.equal(file.suggestedFilename(),'批量核对.xlsx');
+    async function readExport(name) {
+      const pending=page.waitForEvent('download');
+      await click('download');
+      const file=await pending,chunks=[];
+      assert.equal(file.suggestedFilename(),name);
+      for await(const chunk of await file.createReadStream())chunks.push(chunk);
+      return X.read(Buffer.concat(chunks),{type:'buffer',cellFormula:true}).Sheets['商品维度'];
+    }
+    const sheet=await readExport('批量核对.xlsx');
     assert.equal(sheet['!ref'],'A1:X55');
     rows.forEach((row,i)=>{
       const n=i+2,selected=i!==1&&i!==53;
@@ -119,6 +122,33 @@ rows[3].push('乙线');
     await click('remove-material');
     assert.equal(await $('#review-group').inputValue(),'');
     assert(await $('#batch-undo').isDisabled());
+    const variants=['U48-A-RD','U48-A-BL','U48-A-PP','U480-A-BL'].map((sku,i)=>
+      ['V'+i,sku,sku,'前后折叠手动轮椅'+'红蓝紫蓝'[i]+'色（美国） '+sku.split('-')[0],'2024/06/01','产品/轮椅/手动低靠背轮椅']);
+    await upload(variants,'同款物料.xlsx','material');
+    const productLine=i=>$('#reviews input[data-code="V'+i+'"][data-field="销售产品线"]');
+    async function setLine(i,value){await productLine(i).fill(value);await productLine(i).blur();}
+    await $('#review-search').fill('U48-A-RD');
+    assert.equal(await $('.batch-row').count(),1);
+    await click('batch-all');await click('batch-edit');
+    await batch('销售产品线').fill('仅选中行');await click('batch-apply');
+    await $('#review-search').fill('');
+    assert.equal(await productLine(1).inputValue(),'','批量填写不扩散到未选中行');
+    await click('batch-undo');
+    await $('#review-search').fill('U48-A-RD');
+    await setLine(0,'手动轮椅');
+    await $('#review-search').fill('');
+    for(const i of [1,2])assert.equal(await productLine(i).inputValue(),'手动轮椅','筛选之外的同款同步');
+    assert.equal(await productLine(3).inputValue(),'','U480 不能误匹配 U48');
+    assert.match(await $('#reviews tr[data-code="V1"]').textContent(),/U48-A-RD/,'提示联动来源');
+    await setLine(0,'');
+    assert.equal(await productLine(1).inputValue(),'','撤回来源后取消联动');
+    await setLine(0,'手动轮椅');
+    await click('batch-all');await click('batch-confirm');await click('batch-apply');
+    const linked=await readExport('换源.xlsx');
+    assert.deepEqual([3,4,5,6].map(n=>linked['G'+n]?.v??''),['手动轮椅','手动轮椅','手动轮椅','']);
+    await $('#review-filter').selectOption('all');
+    await setLine(1,'人工指定线');await setLine(0,'更新产品线');
+    assert.equal(await productLine(1).inputValue(),'人工指定线','单独手填的行不能被联动改写');
     // The homepage iframe expands with its contents. The dialog must stay inside the outer viewport.
     await page.setViewportSize({width:1440,height:900});
     await page.goto(new URL('index.html',base).href);
@@ -130,6 +160,6 @@ rows[3].push('乙线');
     assert(box.y>=0&&box.y+box.height<=page.viewportSize().height,'首页批量填写按钮在可见范围内');
     await click('batch-cancel');
     assert.deepEqual(errors,[]);
-    console.log('PASS 商品维度跨页选择、多列补填、独立确认、撤销、导出回读、换源重置、新增物料及首页弹窗');
+    console.log('PASS 商品维度跨页选择、多列补填、同款销售产品线联动与撤回、独立确认、撤销、导出回读、换源重置、新增物料及首页弹窗');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

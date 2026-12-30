@@ -6,7 +6,7 @@
   let reviewPage = 0, pendingByRow = new Map(), invalidByRow = new Map(), originalByRow = new Map();
   const pageSize = 50;
   const rowKey = row => C.rowKey(row);
-  const selected = new Set();
+  const selected = new Set(), lineSources = new Set();
   let batchRows = [], lastBatch = null, batchMessage = '';
   function controls() {
     for (const kind of ['dimension','material']) $(kind+'File').disabled = busy;
@@ -19,6 +19,7 @@
   }
   function invalidate() {
     analysis=result=null;overrides=Object.create(null);confirmations=Object.create(null);
+    lineSources.clear();
     resetBatch();batchRows=[];$('batch-dialog').close();
     for(const id of ['review-group','review-field'])$(id).options.length=1;
     reviewPage=0;pendingByRow=new Map();invalidByRow=new Map();originalByRow=new Map();$('review-search').value='';
@@ -224,6 +225,8 @@
     const unconfirmed=new Set((result.unresolved||[]).map(rowKey));
     $('review-panel').hidden=!rows.length;
     $('pending-counts').textContent=pending.length ? `未确定字段共 ${pendingByRow.size} 行、${pending.length} 项；还有 ${unconfirmed.size} 行未确认。请查看现有信息后补填，或确认保留空白／原值；全部处理后允许下载。` : '没有未确定字段。';
+    if(result.linkedLines)$('pending-counts').textContent+=` 已自动带入 ${result.linkedLines} 行同款销售产品线。`;
+    if(result.lineConflicts)$('pending-counts').textContent+=` 同款销售产品线存在冲突，${result.lineConflicts} 行暂未带入，请单独核对。`;
     const filtered=filterRows(rows,unconfirmed);
     batchRows=filtered.filter(row=>unconfirmed.has(rowKey(row)));
     const page=paginate(filtered,reviewPage,'review-prev','review-next','review-page');reviewPage=page.page;
@@ -279,10 +282,12 @@
           resetBatch();
           if(!Object.hasOwn(overrides,key))overrides[key]=Object.create(null);
           overrides[key][header]=input.value;delete confirmations[key];
+          if(header==='销售产品线')lineSources.add(key);
           calculate();
         });
         const details=document.createElement('details'),summary=document.createElement('summary');
         summary.textContent=invalidFields.has(header)?'需要修正':missingFields.has(header)?'未确定原因／候选':'填写依据';
+        if(meta.method==='linked-line'){summary.textContent='同款自动带入';summary.className='linked-line';}
         details.append(summary,note);wrap.append(input,suggestions,details);cell.append(wrap);
       }
       if(unconfirmed.has(key)) {
@@ -317,7 +322,7 @@
     if(restored){restored.focus({preventScroll:true});if(selection)restored.setSelectionRange(...selection);}
   }
   function calculate() {
-    result=C.resolve(analysis,overrides,confirmations);
+    result=C.resolve(analysis,overrides,confirmations,lineSources);
     originalByRow=new Map(analysis.groups.flatMap(group=>group.rows.map(source=>[rowKey({code:group.code,sourceRow:source.rowNumber,isNew:false}),source])).concat(analysis.added.map(group=>[rowKey({code:group.code,sourceRow:group.rows[0].rowNumber,isNew:true}),group.rows[0]])));
     const rowsByCode=new Map();
     for(const row of result.rows){if(!rowsByCode.has(row.code))rowsByCode.set(row.code,[]);rowsByCode.get(row.code).push(row);}

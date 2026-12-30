@@ -146,6 +146,16 @@
     }
     return null;
   }
+  // Keep the whole specification (PRO, LITE, etc.), removing only known market and colour suffixes.
+  function salesVariant(values,headers) {
+    const group=text(values[headers.indexOf('物料分组')]);
+    const codes=unique(['SKU','领星SKU'].map(h=>sku(values[headers.indexOf(h)]).toUpperCase()).filter(Boolean));
+    if(missing(group)||codes.length!==1)return null;
+    const match=codes[0].match(/^((?:(?:L-|JZ-)?(?:RE|K1)-)?[A-Z]{1,8}\d{1,6}(?:-[A-Z0-9.]+)*?)(?:-(?:A|Y|E))?-(?:RD|BL|PP|BK|SV|GN|PB|WT|WH|GY|OG|PK|YL|VT|BU|PU|GD|BROWN)$/);
+    if(!match)return null;
+    const state=states(values,headers);
+    return state==='conflict'?null:{family:key([group,state,match[1]]),sku:codes[0]};
+  }
   function model(values,headers) {
     const valuesToTry=['领星SKU','SKU'].map(h=>sku(values[headers.indexOf(h)])).filter(Boolean);
     const roots=unique(valuesToTry.map(v=>v.replace(/^(?:L-)?(RE|K1)-/i,'').match(/^([A-Z]{1,8}\d{1,6})(?:-|$)/i)?.[1]?.toUpperCase()).filter(Boolean));
@@ -473,5 +483,5 @@
     for(const problem of analysis.issues.filter(i=>i.severity==='error'))push('','',problem.message);
     return errors;
   }
-  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,validClassification,rowKey,modelMayBeBlank,afterSalesPart};
+  return {REQUIRED_HEADERS,EDITABLE_HEADERS,FIELD_HEADERS,prepare,enrich,validateResult,dateValue,dateFormulas,blankCell,validClassification,salesVariant,rowKey,modelMayBeBlank,afterSalesPart};
 });
