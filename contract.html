@@ -120,8 +120,8 @@
       <section class="contract-card confirm-stage" id="confirmStage" hidden aria-labelledby="confirmHeading">
         <div class="contract-section-heading"><div><h2 id="confirmHeading">生成PDF预览</h2><p>核对文件名、映射和冲突处理规则后，生成合同副本并转换为PDF。</p></div></div>
         <div class="confirm-grid">
-          <label class="contract-name-field">供应商简称&amp;付款主体简称<input id="outputParties" maxlength="60" placeholder="例如：亿恒&amp;迈德斯特" /><small>供应商简称取自模板文件名，付款主体按采购组织带入。未匹配简称时显示全称，可手动修改。</small></label>
-          <label class="contract-name-field">合同文件名称<input id="outputName" maxlength="180" placeholder="合同-亿恒&amp;迈德斯特-2026-09-29-87612.00-CGDD015074" /><small>合同-供应商简称&amp;付款主体简称-签署日期-金额-采购订单号。可手动修改完整名称。</small></label>
+          <label class="contract-name-field">供应商简称&amp;采购主体简称<input id="outputParties" maxlength="60" placeholder="亿恒&amp;迈德斯特" /><small>供应商简称取自模板文件名。采购主体取自订单的“采购组织”，缺少该列时取“采购主体”。未匹配简称时显示全称，可手动修改。</small></label>
+          <label class="contract-name-field">合同文件名称<input id="outputName" maxlength="180" placeholder="合同-亿恒&amp;迈德斯特-2026-09-29-87612.00-CGDD015074" /><small>合同-供应商简称&amp;采购主体简称-签署日期-金额-采购订单号。可手动修改完整名称。</small></label>
           <dl class="confirm-summary" id="confirmSummary"></dl>
         </div>
         <div class="contract-issues" id="contractIssues"></div>

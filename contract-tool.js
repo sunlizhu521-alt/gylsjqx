@@ -367,12 +367,17 @@
     const rightSideValues = C.extractAdjacentLabelValues(
       matrix,
       {
+        documentNumber: ['单据编号'],
         ...Object.fromEntries(BUSINESS_FIELDS.map(field => [field.key, field.key === 'taxTotalLower' ? [...field.aliases, '含税合计', '价税合计'] : field.aliases])),
         organization: ['采购组织'], purchasingEntity: ['采购主体'],
       },
       merges,
       [order.headerIndex],
     );
+    // 部分旧套打表把金蝶采购订单号写在“合同编号”右侧。普通合同编号不用于文件名。
+    order.purchaseNumber = rightSideValues.orderNumber || rightSideValues.documentNumber
+      || (/^CGDD\d+$/i.test(rightSideValues.contractNumber) ? rightSideValues.contractNumber : '');
+    rightSideValues.contractNumber ||= rightSideValues.documentNumber;
     order.sourceTotals = { lower: rightSideValues.taxTotalLower || '', upper: rightSideValues.taxTotalUpper || '' };
     order.rightSideFields = {};
     for (const definition of BUSINESS_FIELDS.filter(field => ORDER_RIGHT_SIDE_FIELDS.has(field.key) && !field.manualInput)) {
@@ -494,6 +499,7 @@
       };
     }
     Object.assign(state.order, C.orderBuyer(parsedSections.map(section => section.buyerNames)));
+    state.order.purchaseNumbers = C.distinctValues(parsedSections, 'purchaseNumber');
     const allowed = new Set(state.order.headers);
     for (const [target, mapping] of Object.entries(state.mappings)) if (!allowed.has(mapping.field)) delete state.mappings[target];
   }
@@ -1099,7 +1105,7 @@
       .filter(target => target?.rowKey === state.detailRow && !state.mappings[target.id]?.field && !C.text(target.value).trim());
   }
 
-  function updateAutomaticOutputName() {
+  function updateAutomaticOutputName(orderNumbers) {
     const buyer = state.order.buyerIssue ? null : state.order.buyer || '';
     if (state.partiesBuyer !== buyer) {
       const supplier = $('outputParties').value.split(/[&＆]/)[0].trim();
@@ -1107,15 +1113,10 @@
       state.partiesBuyer = buyer;
     }
     if (state.customOutputName) return;
-    let amount = '', number = '';
+    let amount = '';
     try { amount = contractTotals().lower; } catch (_) { /* Invalid amounts are reported by confirmation validation. */ }
-    const field = state.fieldSelections.contractNumber;
-    if (state.order.ids) {
-      const ids = state.order.ids;
-      number = ids.join('、').length <= 100 ? ids.join('、') : `${ids[0]}等${ids.length}单`;
-    } else if (field) {
-      try { number = C.resolveField(state.order.rows, field, state.fieldStrategies.contractNumber || 'merge', ''); } catch (_) { /* No fabricated number on conflicting records. */ }
-    }
+    const joined = orderNumbers.join('、');
+    const number = joined.length <= 100 ? joined : `${orderNumbers[0]}等${orderNumbers.length}单`;
     const parties = $('outputParties').value.trim().replace(/^(?:合同-)+/, '');
     const parts = ['合同', parties, state.manualValues.signDate || '', amount, number];
     $('outputName').value = parts.map(value => C.text(value).trim()).filter(Boolean).join('-');
@@ -1124,7 +1125,8 @@
   function updateConfirmation() {
     if (uploadsPending.order || uploadsPending.template || state.purchaseList?.restoring) { $('generateContract').disabled = true; return; }
     if (!state.order || !state.templateModel) { $('generateContract').disabled = true; return; }
-    updateAutomaticOutputName();
+    const orderNumbers = state.order.ids || state.order.purchaseNumbers || [];
+    updateAutomaticOutputName(orderNumbers);
     const issues = C.mappingIssues(state.order.rows, state.mappings, state.detailRow);
     if (state.order.buyerIssue) issues.push(state.order.buyerIssue);
     if (state.detailRow && !mappedEntries().some(([id, mapping]) => mapping.mode === 'detail' && findTarget(id)?.rowKey === state.detailRow)) issues.push('明细模板行还没有映射任何订单字段');
@@ -1144,7 +1146,7 @@
         : '';
     const summaryRows = [
       ['订单工作表', state.orderSheet],
-      ...(state.order.ids ? [['采购订单号', state.order.ids.join('、')]] : []),
+      ...(orderNumbers.length ? [['采购订单号', orderNumbers.join('、')]] : []),
       ...(state.templateBindings.buyer ? [['采购方（甲方）', state.order.buyer || state.order.buyerIssue || '未读取到采购组织，请核对模板原值']] : []),
       ['物料明细', `识别 ${detailRows.length} 条物料明细${detailNote}`],
       ['合同模板', state.templateFile.name],

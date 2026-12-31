@@ -54,6 +54,7 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
     assert.ok(detailHeights.reduce((a, b) => a + b) <= 87 + 72, '扩展明细后总高度不能超过模板预留高度');
   } else assert.deepEqual(detailHeights, [87, 72].slice(0, count));
   if (count === 1) assert.equal(heights[18], 7.5 + 72, '删去的预留行高度留在第一页表格下方');
+  if (count === 1) assert.equal(cells.C4.v, '浙江迈德斯特医疗器械科技有限公司', '合同正文使用采购主体全称');
   for (let r = 8; r <= last; r++) {
     const amount = cells['I' + r];
     assert.equal(amount.f, `IF(COUNT(G${r}:H${r})=2,G${r}*H${r},"")`);
@@ -105,17 +106,20 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
           const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, '合同');
           return XLSX.write(book, { type: 'array', bookType: 'xlsx' });
         };
-        const buyer = count === 1 ? '' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司';
+        const namedOrder = reserved && count === 1;
+        const buyer = namedOrder ? '浙江迈德斯特医疗器械科技有限公司' : count === 1 ? '' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司';
         const product = i => count === 3 && i === 1 ? '2芯2.5m测试线带方形插头 螺旋形尾卡' : `测试控制器连接线${i + 1}`;
         const amounts = i => short ? [40, 0.45, 18] : !reserved ? [20, 10, 200] : count === 2 ? [1, 1.004, 1.004] : [1000 + i, 700, (1000 + i) * 700];
         const details = Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, product(i), '/', count === 3 && i === 2 ? 'AX25-A-BK-X' : '/', '根', ...amounts(i), '2026/12/18',buyer]);
-        const orderHeaders = [...headers, '采购组织'];
+        const orderHeaders = [...headers, namedOrder ? '采购主体' : '采购组织'];
         if (reserved || short) {
           orderHeaders.push('OA备货流程号');
           details.forEach((row, i) => row.push(['OA-001', 'OA-001', 'OA-002', 'OA-002', 'OA-001'][i]));
           details.push(['合计']);
         }
-        const order = write(XLSX.utils.aoa_to_sheet([orderHeaders, ...details]));
+        const orderRows = [orderHeaders, ...details];
+        if (namedOrder) orderRows.unshift(['合同编号：', 'HT-TEST', '采购订单号：', 'CGDD990099']);
+        const order = write(XLSX.utils.aoa_to_sheet(orderRows));
         if (reserved || short) headers.splice(7, 2, '含税单价（元）', '含税总金额（元）');
         const sheet = XLSX.utils.aoa_to_sheet([
           ['采购合同'], [], ['', '', '', '', '', '', '', '合同编号：'],
@@ -253,7 +257,9 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
       let pending = page.waitForEvent('download'); await page.locator('#downloadContract').click();
       const download = await pending, file = path.join(out, `contract-${reserved ? 'reserved-' : short ? 'short-' : ''}${count}.xlsx`); await download.saveAs(file);
       if (reserved && count === 1) {
-        const base = '合同-测试智能-2026-12-31-700000.00';
+        const base = '合同-测试智能&迈德斯特-2026-12-31-700000.00-CGDD990099';
+        assert.equal(await page.locator('#outputParties').inputValue(), '测试智能&迈德斯特');
+        assert.match(await page.locator('#confirmSummary').innerText(), /CGDD990099/);
         assert.equal(await page.locator('#outputName').inputValue(), base);
         assert.equal(download.suggestedFilename(), base + '.xlsx');
         pending = page.waitForEvent('download'); await page.locator('#downloadPdf').click();
