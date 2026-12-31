@@ -45,6 +45,14 @@ test('合同文件名用模板供应商与订单组织的明确简称，缺少�
   assert.equal(C.contractParties('兴佳杰.xlsx','杭州国源养老科技有限公司'),'兴佳杰&国源');
 });
 
+test('合同简称去掉模板年度、金额档和版本，保留真实名称、付款主体和手填简称', () => {
+  assert.equal(C.contractParties('测试智能（＜3万）-2027年度.xlsx', ''), '测试智能');
+  assert.equal(C.contractParties('测试智能（≥3万）-2027年度_V1.xlsx', '浙江迈德斯特医疗器械科技有限公司'), '测试智能&迈德斯特');
+  assert.equal(C.contractParties('测试（厦门）&国源（＜3万）-2028年度_V2.docx', ''), '测试（厦门）&国源');
+  assert.equal(C.contractParties('测试-2027年度科技.xlsx', ''), '测试-2027年度科技');
+  assert.equal(C.contractParties('测试（≥3万）-2027年度.xlsx', '', '自定-2027年度'), '自定-2027年度');
+});
+
 test('采购组织优先于采购主体，允许同单空白续行，不从另一张单借用甲方', () => {
   const list = C.purchaseOrderList([
     ['单据编号','采购主体','采购组织','物料编码','采购数量'],

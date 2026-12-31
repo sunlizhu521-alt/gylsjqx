@@ -69,7 +69,8 @@
 
   function contractParties(templateName, buyer, supplierOverride = '') {
     const base = text(templateName).replace(/\.[^.]+$/, '').replace(/-生成合同$/, '')
-      .replace(/[_-]V\d+$/i, '').replace(/[（(]\s*[＜＞<>≤≥]\s*3万\s*[）)](?:xlsx)?$/i, '').trim();
+      .replace(/[_-]V\d+$/i, '').replace(/\s*[_-]\s*\d{4}年度\s*$/, '')
+      .replace(/[（(]\s*[＜＞<>≤≥]\s*3万\s*[）)](?:xlsx)?$/i, '').trim();
     const [supplier, fallback] = base.split(/[&＆]/).map(part => part.trim());
     const name = text(buyer).trim();
     const subject = (buyerShortNames.get(name.normalize('NFKC').replace(/\s+/g, '')) || name) || fallback;
