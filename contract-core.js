@@ -298,10 +298,9 @@
       sourceTotals, warnings, rightSideFields: { contractNumber: number, quantity } };
   }
 
-  // 只合并连续、非空、同号的备货 OA，不合并普通备注或占位符。
-  function stockOaRuns(rows, field) {
+  // 仅在合同备注列内合并连续相同的内容，不跨空行、占位符或其他备注。
+  function remarkRuns(rows, field) {
     const runs = [];
-    if (!isStockOa(field)) return runs;
     for (let start = 0; start < rows.length;) {
       const value = text(rows[start][field]).trim();
       let end = start;
@@ -588,7 +587,7 @@
     purchaseOrderList,
     orderBuyer,
     selectPurchaseOrders,
-    stockOaRuns,
+    remarkRuns,
     extractAdjacentLabelValues,
     distinctValues,
     selectDetailRows,

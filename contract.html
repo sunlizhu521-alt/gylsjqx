@@ -90,7 +90,7 @@
             <button class="ghost-button" type="button" id="clearSelectedOrders">清空选择</button>
           </div>
           <div class="order-options" id="orderOptions"></div>
-          <small>全选仅勾选当前显示的订单。发起合同或 PDF 下载后记为已操作，记录仅保存在当前浏览器。所选订单按原表顺序生成一份合同，甲方名称取采购组织。单位默认填 /，相邻相同的备货 OA 号在备注列合并显示。</small>
+          <small>全选仅勾选当前显示的订单。发起合同或 PDF 下载后记为已操作，记录仅保存在当前浏览器。所选订单按原表顺序生成一份合同，甲方名称取采购组织。单位默认填 /。备注默认取备货 OA 号，连续相同的备注合并为一格，空白和占位符除外。</small>
           <div id="orderSelectionNote" role="status"></div>
         </section>
         <div class="contract-status" id="contractStatus" role="status" aria-live="polite"></div>
@@ -155,7 +155,7 @@
   <script src="vendor/xlsx.full.min.js"></script>
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/pdf-lib.min.js"></script>
-  <script src="contract-core.js?v=14"></script>
-  <script src="contract-tool.js?v=60"></script>
+  <script src="contract-core.js?v=15"></script>
+  <script src="contract-tool.js?v=61"></script>
 </body>
 </html>
