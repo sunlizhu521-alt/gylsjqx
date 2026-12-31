@@ -18,7 +18,11 @@ const norm=v=>String(v??'').replace(/\s/g,'');
 // Normalize only the supplier field in generated views, leaving both source snapshots intact.
 const supplierName=value=>norm(value).normalize('NFKC')==='迈德斯特(二楼)'?'电控生产部':value;
 function summaryRows(rows,sources=[]){return rows.map((row,index)=>SUMMARY_COLUMNS.map(key=>{
- if(key==='采购跟单员')return {t:'s',v:sources[index]?.sheet||'',z:'@'};
+ if(key==='采购跟单员'){
+  const sheet=sources[index]?.sheet||'';
+  const owner=norm(sheet).endsWith('已更新')&&sheetBuyer(sheet);
+  return {t:'s',v:owner||sheet,z:'@'};
+ }
  const sourceKey=key==='OA流程号'?'OA备货单号':key==='为生产预计交付时间'?'未生产预计交付时间':key;
  const cell=defaultCell(sourceKey,row[COLUMNS.indexOf(sourceKey)]);
  if(sourceKey==='下单月份'){const date=dateCell(cell);return {t:'s',v:date.invalid?formatCell(cell):date.t==='n'?X.SSF.format(MONTH_FORMAT,date.v):String(date.v??''),z:'@'};}

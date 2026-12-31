@@ -22,6 +22,7 @@ function fixture(delta = 0) {
     const rows = [0, 1].map(row => {
       const values = {
         '事业部': divisions[person % divisions.length],
+        '销售分渠道': divisions[person % divisions.length] === '海外事业一部' ? '海外事业一部*美洲部' : divisions[person % divisions.length],
         '采购下单人': name,
         '供应商简称': '合成供应商' + person,
         '物料编码': '000' + person + row,

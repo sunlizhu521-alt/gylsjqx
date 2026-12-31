@@ -125,12 +125,27 @@ test('孙立柱按履约表头参与汇总，兼容改名和 QA 备货列，保�
  assert.equal(result.rows.length,9);
  assert.deepEqual(result.counts.at(-1),{sheet:name,count:1});
  assert.deepEqual(result.sources.at(-1),{sheet:name,row:3});
+ assert.equal(summary.at(-1)[0].v,'孙立柱');
  assert.equal(summary.at(-1)[6].v,'MDST-WCBH20261228001');
  assert.deepEqual(result.rows.at(-1).slice(10,16).map(c=>c.v),[1000,'','','','',0]);
  assert.deepEqual(C.currentScope(result).counts,result.counts);
  assert.equal(C.currentScope(result).rows.length,9);
  book.Sheets.孙立柱=book.Sheets[name];assert.throws(()=>C.merge(book),/孙立柱：匹配到多个工作表/);
  delete book.Sheets.孙立柱;delete book.Sheets[name].K2;assert.throws(()=>C.merge(book),/缺少列“未交付数量”/);
+});
+
+test('邢芳芳1230已更新按邢芳芳汇总，保留原始来源；与孙立柱各计一次',()=>{
+ const book=fixture(),title='邢芳芳1230已更新';
+ book.Sheets[title]=book.Sheets.邢芳芳;delete book.Sheets.邢芳芳;
+ book.SheetNames=Object.keys(book.Sheets);
+ X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([C.COLUMNS,C.COLUMNS.map(k=>k==='物料编码'?'S001':k==='未交付数量'?2:'')]),'孙立柱');
+ const result=C.merge(book),sheet=C.workbook(result).Sheets.汇总表,rows=X.utils.sheet_to_json(sheet);
+ assert.equal(rows.length,9);
+ assert.equal(rows.filter(row=>row.采购跟单员==='邢芳芳').length,2);
+ assert.deepEqual(rows.filter(row=>row.采购跟单员==='孙立柱').map(row=>row.物料编码),['S001']);
+ assert.equal(result.sources[4].sheet,title);
+ book.Sheets.邢芳芳=book.Sheets[title];
+ assert.throws(()=>C.merge(book),/邢芳芳：匹配到多个工作表/);
 });
 
 test('孙立柱旧版采购订单和说明页保留原样，不计入履约；旧缓存只补缺失明细一次',()=>{
