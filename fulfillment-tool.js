@@ -256,7 +256,7 @@ async function show(history,restored=false){
  if(!history){showFileReference('','尚未上传订单履约表');$('status').textContent='等待首次上传';$('history').textContent='尚无历史数据。可先上传上周版本，再上传本次文件；建立上一版后将固定不变。';return;}
  filename=history.current.filename;sourceBytes=history.current.sourceBytes||null;formulaInfo=history.current.formulaInfo||null;
  if(sourceBytes){
-  const prepared=await FulfillmentValues.prepare(sourceBytes),converted=prepared.formulaCount||prepared.clearedFilterCount||prepared.normalizedSheetCount,rebuilt=converted||history.current.result.sources?.length!==history.current.result.rows.length||history.current.result.sources?.some(source=>!source?.sheet||!Number.isInteger(source.row)),merged=rebuilt?C.merge(prepared.book,filename):C.refreshQuantities(history.current.result,prepared.book),quantityChanged=JSON.stringify(merged.rows)!==JSON.stringify(history.current.result.rows);
+  const prepared=await FulfillmentValues.prepare(sourceBytes),converted=prepared.formulaCount||prepared.clearedFilterCount||prepared.normalizedSheetCount,rebuilt=converted||history.current.result.sources?.length!==history.current.result.rows.length||history.current.result.sources?.some(source=>!source?.sheet||!Number.isInteger(source.row)),merged=rebuilt?C.merge(prepared.book,filename):C.refreshQuantities(C.includeSavedBuyer(history.current,prepared.book),prepared.book),quantityChanged=JSON.stringify(merged.rows)!==JSON.stringify(history.current.result.rows);
   validation=checkPrepared(prepared,merged);sourceBytes=prepared.bytes;
   if(converted||prepared.converted)formulaInfo=conversionInfo(prepared);
   if(rebuilt||prepared.converted||quantityChanged){
@@ -265,7 +265,7 @@ async function show(history,restored=false){
    if(validation.passed)await FulfillmentCache.replace(history);
   }
  }else validation=null;
- rawPrevious=history.previous?.result||null;rawCurrent=history.current.result;
+ rawPrevious=C.includeSavedBuyer(history.previous)||null;rawCurrent=history.current.result;
  if(!rawCurrent.rows.length){
   resetCurrent();
   $('status').textContent='跳过空白行后没有可汇总的明细，请重新上传履约表。';

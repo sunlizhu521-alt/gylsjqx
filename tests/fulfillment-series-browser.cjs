@@ -9,7 +9,7 @@ function checkSeries(actual,expected,message){
 function fixture(stage){
  const book=X.utils.book_new();
  for(const [index,name]of [...C.SHEETS,'孙立柱'].entries()){
-  const records=index===4?[['排除','其他采购员','其他系列',999]]:stage===1?
+  const records=stage===1?
    [[name+'-共','采购员甲','共用系列',index+1],...(index===0?[['消失','采购员乙','旧系列',5],['小数1','小数采购员','小数系列',0.1],['小数2','小数采购员','小数系列',0.2]]:[])]:
    [[name+'-共','采购员甲','共用系列',index+2],...(index===0?[['新增','采购员乙','新系列',7],['小数1','小数采购员','小数系列',0.3],['零值','零值采购员','零值系列',0]]:[])];
   const rows=records.map(([code,owner,series,quantity])=>C.COLUMNS.map(key=>({
@@ -89,13 +89,13 @@ function fallbackFixture(stage){
   };
   await upload(fixture(1),'上期更新版.xlsx');assert.equal((await history()).previous,null);
   const first=await download('#download');assert.deepEqual(rows(first.book),[
-   HEADERS,['采购员甲','国内事业部','国内事业部*TEMU业务部','合成供应商','共用系列','',10,'','',''],
+   HEADERS,['采购员甲','国内事业部','国内事业部*TEMU业务部','合成供应商','共用系列','',15,'','',''],
    ['采购员乙','国内事业部','国内事业部*TEMU业务部','合成供应商','旧系列','',5,'','',''],
    ['小数采购员','国内事业部','国内事业部*TEMU业务部','合成供应商','小数系列','',0.3,'','','']
   ]);
   await upload(fixture(2),'本期更新版.xlsx');const expected=[
    HEADERS,
-   ['采购员甲','国内事业部','国内事业部*TEMU业务部','合成供应商','共用系列',10,14,4,'',/(?=.*未交付数量10→14（差异\+4）)(?=.*明细行数4→4)(?=.*订单标识缺失或重复，具体原因待核对)/],
+   ['采购员甲','国内事业部','国内事业部*TEMU业务部','合成供应商','共用系列',15,20,5,'',/(?=.*未交付数量15→20（差异\+5）)(?=.*明细行数5→5)(?=.*订单标识缺失或重复，具体原因待核对)/],
    ['采购员乙','国内事业部','国内事业部*TEMU业务部','合成供应商','新系列',0,7,7,'','2026年11月净增1行（上期0行，本期1行）；本期相关行（新增行待确认）：徐英第3行'],
    ['采购员乙','国内事业部','国内事业部*TEMU业务部','合成供应商','旧系列',5,0,-5,'','']
   ];

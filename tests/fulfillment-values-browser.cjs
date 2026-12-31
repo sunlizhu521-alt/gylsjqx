@@ -23,6 +23,7 @@ async function fixture({ unsupported = false, formulas = true, brokenAuxiliary =
       return ({
         '采购下单人': name === '操思敏' ? '陈燕' : name,
         '事业部': divisions[index % divisions.length],
+        '销售分渠道': '合成渠道',
         '供应商简称': '合成供应商',
         '物料编码': name === '李奇' ? materialCodes[row] : 'SYN-' + index,
         'SKU': 'SKU-' + index + '-' + row,
@@ -85,7 +86,7 @@ function shiftedHeadersFixture() {
     const order = C.COLUMNS.map((_, column) => C.COLUMNS[(column * (person % 2 ? 7 : 5) + person * 3 + 1) % C.COLUMNS.length]);
     const headers = order.map((field, column) => column % 2 ? ' ' + field + ' ' : field.slice(0, 2) + '\n' + field.slice(2));
     const values = Object.fromEntries(quantities.map((field, q) => [field, (person + 1) * 100 + (q + 1) * 7]));
-    Object.assign(values, { '采购下单人': name, '事业部': divisions[person % divisions.length], '物料编码': 'SHIFT-' + person, 'SKU': 'SHIFT-SKU-' + person, '供应商简称': '移位合成供应商', '物料名称': '按表头取值物料' });
+    Object.assign(values, { '采购下单人': name, '事业部': divisions[person % divisions.length], '销售分渠道': '合成渠道', '物料编码': 'SHIFT-' + person, 'SKU': 'SHIFT-SKU-' + person, '供应商简称': '移位合成供应商', '物料名称': '按表头取值物料' });
     const dataRow = person + 3;
     const sheet = X.utils.aoa_to_sheet([
       ...Array.from({ length: person + 1 }, (_, row) => row ? [] : ['各人员独立列顺序']),
@@ -113,7 +114,7 @@ function mergedTextFixture() {
   const book=X.utils.book_new();
   for(const [person,name] of C.SHEETS.entries()){
     const columns=C.COLUMNS.slice(person*4).concat(C.COLUMNS.slice(0,person*4));if(person%2)columns.reverse();
-    const rows=Array.from({length:3},(_,row)=>columns.map(field=>quantities.includes(field)?(row?'':field==='生产中产品'?'物料通用   474套左右':'约'+(100+quantities.indexOf(field))+'件'):({'物料编码':'MERGED-'+person+'-'+row,'事业部':divisions[person%divisions.length],'物料名称':'合并数量测试'})[field]??''));
+    const rows=Array.from({length:3},(_,row)=>columns.map(field=>quantities.includes(field)?(row?'':field==='生产中产品'?'物料通用   474套左右':'约'+(100+quantities.indexOf(field))+'件'):({'物料编码':'MERGED-'+person+'-'+row,'事业部':divisions[person%divisions.length],'销售分渠道':'合成渠道','物料名称':'合并数量测试'})[field]??''));
     const sheet=X.utils.aoa_to_sheet([columns,...rows]);sheet['!merges']=quantities.map(field=>({s:{r:1,c:columns.indexOf(field)},e:{r:3,c:columns.indexOf(field)}}));X.utils.book_append_sheet(book,sheet,name);
   }
   return Buffer.from(X.write(book,{type:'buffer',bookType:'xlsx'}));
@@ -189,13 +190,13 @@ function mergedTextFixture() {
     await upload(input, '合成订单2026.10.23更新版.xlsx');
     assert.equal(await page.locator('#download').isDisabled(), false, await page.locator('#status').innerText());
     assert.match(await page.locator('#quantityStatus').innerText(), /通过/);
-    assert.equal(await page.locator('#quantityChecks tbody tr').count(), 30);
+    assert.equal(await page.locator('#quantityChecks tbody tr').count(), 36);
     const cached = await history();
     const preparedBytes = Buffer.from(cached.current.sourceBytes);
     const prepared = X.read(preparedBytes, { type: 'buffer', cellNF: true, cellStyles: true });
     assertNoFormulas(prepared);
     assert.deepEqual(detailValues.map((_, index) => prepared.Sheets.李奇['K' + (index + 2)].v), detailValues);
-    assert.equal(prepared.Sheets.孙立柱.K2.v, 11, '不参与汇总的工作表也计算并转值');
+    assert.equal(prepared.Sheets.孙立柱.K2.v, 11, '孙立柱工作表也计算并转值');
     assert.equal(prepared.Sheets.辅助.B2.v, 1256, '跨工作表公式读取重算后的依赖');
     assert.equal(prepared.Sheets.辅助.C2.v, 0, '公式得到的零必须保留');
     assert(Math.abs(prepared.Sheets.辅助.D2.v - 0.3) < 1e-12);
@@ -224,9 +225,9 @@ function mergedTextFixture() {
       const after = await xmlSnapshot(await preparedZip.file(file).async('string'));
       assert.deepEqual(after.structure, before.structure, '原工作表合并、列宽及其他结构保持：' + file);
       assert.deepEqual(after.rows, before.rows, '原工作表行高等属性保持：' + file);
-      if (index >= 5) assert.deepEqual(after.cellStyles, before.cellStyles, '孙立柱及辅助表格式不变：' + file);
+      if (index === 6) assert.deepEqual(after.cellStyles, before.cellStyles, '辅助表格式不变：' + file);
     }
-    for (const name of ['徐英', '操思敏', '邢芳芳1017', '李奇']) {
+    for (const name of ['徐英', '操思敏', '邢芳芳1017', '李奇', '孙立柱']) {
       const sheet = prepared.Sheets[name];
       for (const field of quantities) {
         const cell = sheet[X.utils.encode_cell({ r: 1, c: C.COLUMNS.indexOf(field) })];
@@ -241,15 +242,16 @@ function mergedTextFixture() {
     assert.doesNotMatch(await preparedZip.file('[Content_Types].xml').async('string'), /calcChain/);
 
     const download = await getDownload();
-    assert.equal(download.name, '合成订单2026.10.23汇总版.xlsx');
+    assert.equal(download.name, '合成订单2026.10.23汇总版_V1.xlsx');
     const exported = X.read(download.bytes, { type: 'buffer', cellNF: true });
     assertNoFormulas(exported);
     assert.deepEqual([exported.Sheets.辅助.E2.v, exported.Sheets.辅助.F2.v, exported.Sheets.辅助.G2.v], ['一致', '', 11]);
     assert.deepEqual(exported.SheetNames, ['汇总表', '系列对比', '徐英', '操思敏', '邢芳芳1017', '李奇', '孙立柱', '辅助']);
     const rows = X.utils.sheet_to_json(exported.Sheets.汇总表, { header: 1, defval: '' });
     assert.deepEqual(rows[0], C.SUMMARY_COLUMNS);
-    assert.equal(rows.length - 1, 8, '保留全部明细，不因公式删行或合并物料');
-    assert.deepEqual(rows.slice(-5).map(row => [row[C.SUMMARY_COLUMNS.indexOf('物料编码')], row[C.SUMMARY_COLUMNS.indexOf('未交付数量')]]), materialCodes.map((code, index) => [code, detailValues[index]]));
+    assert.equal(rows.length - 1, 9, '保留全部明细，不因公式删行或合并物料');
+    assert.equal(rows.find(row => row[0] === '孙立柱')[C.SUMMARY_COLUMNS.indexOf('未交付数量')], 11);
+    assert.deepEqual(rows.filter(row => row[0] === '李奇').map(row => [row[C.SUMMARY_COLUMNS.indexOf('物料编码')], row[C.SUMMARY_COLUMNS.indexOf('未交付数量')]]), materialCodes.map((code, index) => [code, detailValues[index]]));
     assert.equal(rows.filter(row => row[C.SUMMARY_COLUMNS.indexOf('物料编码')] === materialCodes[0]).reduce((sum, row) => sum + row[C.SUMMARY_COLUMNS.indexOf('未交付数量')], 0), 1295);
     assert.equal(rows.filter(row => row[C.SUMMARY_COLUMNS.indexOf('物料编码')] === materialCodes[2]).reduce((sum, row) => sum + row[C.SUMMARY_COLUMNS.indexOf('未交付数量')], 0), 1240);
     const outputZip = await Zip.loadAsync(download.bytes);
@@ -281,7 +283,7 @@ function mergedTextFixture() {
     assert.equal(repaired.Sheets.操思敏.AI159.v, '#REF!'); assert.equal(repaired.Sheets.操思敏.AJ159.v, '#REF!');
     assert.equal(repaired.Sheets.操思敏.AI159.t, 's'); assert.equal(repaired.Sheets.操思敏.AI159.z, '@');
     assert.equal(repaired.Sheets.李奇.K2.v, 1245, '数量公式仍重算，不能采用旧零');
-    assert.equal(X.utils.sheet_to_json(repaired.Sheets.汇总表, { header: 1 }).length, 9, '移除公式不删除数据行');
+    assert.equal(X.utils.sheet_to_json(repaired.Sheets.汇总表, { header: 1 }).length, 10, '移除公式不删除数据行');
     for (const division of divisions) {
       const divided = X.read((await getDownload('[data-download-division="' + division + '"]')).bytes, { type: 'buffer' });
       assert.deepEqual(divided.SheetNames, ['汇总表']); assertNoFormulas(divided);
@@ -303,7 +305,7 @@ function mergedTextFixture() {
     assert.equal(legacyAfter.current.filename, legacyBefore.current.filename);
     assert.equal(legacyAfter.current.savedAt, legacyBefore.current.savedAt);
     assert.deepEqual(legacyAfter.previous, legacyBefore.previous, '迁移当前公式不推进或改写上次历史');
-    assert.deepEqual(legacyAfter.current.result.rows.slice(-5).map(row => row[C.COLUMNS.indexOf('未交付数量')].v), detailValues);
+    assert.deepEqual(legacyAfter.current.result.rows.filter((_, i) => legacyAfter.current.result.sources[i].sheet === '李奇').map(row => row[C.COLUMNS.indexOf('未交付数量')].v), detailValues);
     assertNoFormulas(X.read(Buffer.from(legacyAfter.current.sourceBytes), { type: 'buffer' }));
     await page.reload(); await ready();
     assert.equal(await page.locator('#download').isDisabled(), false);
@@ -348,6 +350,6 @@ function mergedTextFixture() {
     const oldQuantityHistory=await history();await page.reload();await ready();assert.equal(await page.locator('#download').isDisabled(),false);const normalizedHistory=await history();assert.equal(normalizedHistory.current.savedAt,oldQuantityHistory.current.savedAt);assert.deepEqual(normalizedHistory.previous,oldQuantityHistory.previous);
     assert.deepEqual(normalizedHistory.current.result.rows.slice(0,3).map(row=>row[C.COLUMNS.indexOf('生产中产品')].v),[474,0,0]);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ url, detailRows: 8, codes: { '1007010122': 1295, '1007010123': 1240 }, allSheetsValuesOnly: 'passed', crossSheet: 'passed', preservedStructure: 'passed', legacyMigration: 'passed', blockedUnsupported: 'passed', independentHeaderPositions: 'passed', ifResults:'passed', mergedTextQuantities:'passed' }));
+    console.log(JSON.stringify({ url, detailRows: 9, codes: { '1007010122': 1295, '1007010123': 1240 }, allSheetsValuesOnly: 'passed', crossSheet: 'passed', preservedStructure: 'passed', legacyMigration: 'passed', blockedUnsupported: 'passed', independentHeaderPositions: 'passed', ifResults:'passed', mergedTextQuantities:'passed' }));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -24,8 +24,8 @@ test('声明范围可膨胀到整张表或遗漏末行，实际内容仍完整�
 test('六字段逐表及合计，按来源工作表归属而非下单人，保留源文件',()=>{
  const book=fixture();book.Sheets.孙立柱=X.utils.aoa_to_sheet([C.COLUMNS,C.COLUMNS.map(key=>V.FIELDS.includes(key)?999:'')]);
  const before=JSON.stringify(book),result=validate(book);
- assert.equal(result.passed,true);assert.equal(result.checks.length,30);assert.equal(result.formulaCount,0);
- for(const [index,field] of V.FIELDS.entries()){assert.equal(result.checks.find(c=>c.sheet==='操思敏'&&c.field===field).sourceTotal,index+1);assert.equal(result.checks.find(c=>c.sheet==='合计'&&c.field===field).sourceTotal,(index+1)*4);}
+ assert.equal(result.passed,true);assert.equal(result.checks.length,36);assert.equal(result.formulaCount,0);
+ for(const [index,field] of V.FIELDS.entries()){assert.equal(result.checks.find(c=>c.sheet==='操思敏'&&c.field===field).sourceTotal,index+1);assert.equal(result.checks.find(c=>c.sheet==='合计'&&c.field===field).sourceTotal,(index+1)*4+999);}
  assert.equal(JSON.stringify(book),before);assert.deepEqual(result.issues,[]);
 });
 test('支持姓名后日期后缀，缺失或多个同人来源不能通过',()=>{

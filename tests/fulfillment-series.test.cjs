@@ -100,13 +100,13 @@ test('最新月份和新增行按供应商独立判断，相同订单物料在�
  assert.deepEqual({before,current},input);
 });
 
-test('只使用四个人员来源，兼容日期后缀，采购下单人取字段而非sheet名称',()=>{
+test('使用五个人员来源，兼容日期后缀，采购下单人取字段而非sheet名称',()=>{
  const sourceNames=['徐英','操思敏1113','邢芳芳20261113','李奇','孙立柱','汇总表','徐英备份'];
- const current=snapshot(sourceNames.map((_,i)=>['真实采购员','部门','渠道','S',i<4?i+1:999]),sourceNames);
- assert.deepEqual(values(C.seriesComparison(null,current)),[['真实采购员','部门','渠道','','S','',10,'','','']]);
- const previous=snapshot([['真实采购员','部门','渠道','S',2],['真实采购员','部门','渠道','S',999]],['徐英','孙立柱']);
+ const current=snapshot(sourceNames.map((_,i)=>['真实采购员','部门','渠道','S',i<5?i+1:999]),sourceNames);
+ assert.deepEqual(values(C.seriesComparison(null,current)),[['真实采购员','部门','渠道','','S','',15,'','','']]);
+ const previous=snapshot([['真实采购员','部门','渠道','S',2],['真实采购员','部门','渠道','S',3]],['徐英','孙立柱']);
  const rows=C.seriesComparison(previous,current);
- assert.deepEqual(values(rows).map(row=>row.slice(0,9)),[['真实采购员','部门','渠道','','S',2,10,8,'']]);assert(rows[0][9].v.trim());
+ assert.deepEqual(values(rows).map(row=>row.slice(0,9)),[['真实采购员','部门','渠道','','S',5,15,10,'']]);assert(rows[0][9].v.trim());
 });
 
 test('系列对比仅对空白采购下单人按来源表补姓名，跨期归组并保留原始明细',()=>{

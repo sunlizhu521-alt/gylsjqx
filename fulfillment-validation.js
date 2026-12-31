@@ -142,13 +142,14 @@ function evaluator(sheet,onIssue,onFormula,options={}){
 function materialize(book){
  const updates=[],issues=[],readers=new Map(),sheets=book.Sheets||{},names=Object.keys(sheets),copy={...book,Sheets:{...sheets}};let formulaCount=0,correctedCount=0,preservedAuxiliaryCount=0;
  const resolve=name=>{const matches=names.filter(item=>item.toLowerCase()===String(name).toLowerCase());if(matches.length!==1)throw Error(matches.length?'引用的工作表名称不唯一：'+name:'引用的工作表不存在：'+name);const actual=matches[0];if(!readers.has(actual))readers.set(actual,evaluator(sheets[actual],()=>{},()=>{},{valuesOnly:true,name:actual,resolve}));return readers.get(actual);};
+ const selected=new Set([...core.sourceSheets(book).values()].flat());
  for(const name of names){
   const sheet=sheets[name],{rows:contentRows,range}=core.sheetContent(sheet);let header=-1,requiredColumns=new Set();
-  if(core.sheetBuyer(name)){
+  if(selected.has(name)){
    for(const [r,cells] of contentRows){if(r>range.s.r+29)break;
     const fields=new Map([...cells].map(([c,cell])=>[c,norm(cell.v)]));
     if([...fields.values()].includes('事业部')&&[...fields.values()].includes('物料编码')){
-     header=r;requiredColumns=new Set([...fields].filter(([,field])=>core.COLUMNS.includes(field)||['OA备货流程号','OA流程号','为生产预计交付时间','销售分渠道部'].includes(field)).map(([c])=>c));break;
+     header=r;requiredColumns=new Set([...fields].filter(([,field])=>core.COLUMNS.includes(field)||['OA备货流程号','QA备货流程号','OA流程号','为生产预计交付时间','销售分渠道部'].includes(field)).map(([c])=>c));break;
     }
    }
   }
@@ -181,8 +182,7 @@ function validate(book,result,core){
  const issue=(sheet,cell,field,message,kind)=>{const key=[sheet,cell,field,kind,message].join('\0');if(!issueKeys.has(key)){issueKeys.add(key);issues.push({sheet,cell,field,message,kind});}};
  const total=(values,sheet,field)=>{const value=sum(values);if(finite(value))return value;issue(sheet,'',field,'合计超出可精确核验范围','total');return null;};
  const selected=[];
- for(const person of core.SHEETS){
-  const matches=Object.keys(book.Sheets||{}).filter(name=>core.sheetBuyer(name)===person);
+ for(const [person,matches] of core.sourceSheets(book)){
   if(matches.length!==1){issue(person,'','',matches.length?'匹配到多张来源工作表，无法核验':'缺少来源工作表','sheet');selected.push({name:person,invalid:true});}
   else selected.push({name:matches[0],sheet:book.Sheets[matches[0]]});
  }
@@ -191,7 +191,7 @@ function validate(book,result,core){
  if((result.sources||[]).length!==rowCount||summaries.length!==rowCount)issue('汇总表','','','汇总记录与来源映射的数量不一致','mapping');
  for(let i=0;i<rowCount;i++){
   const source=result.sources?.[i];
-  if(!source||!selected.some(item=>!item.invalid&&item.name===source.sheet)||!Number.isInteger(source.row)||source.row<1){issue(source?.sheet||'汇总表','', '', '第 '+(i+2)+' 行来源无效或不属于本次四人工作表','mapping');continue;}
+  if(!source||!selected.some(item=>!item.invalid&&item.name===source.sheet)||!Number.isInteger(source.row)||source.row<1){issue(source?.sheet||'汇总表','', '', '第 '+(i+2)+' 行来源无效或不属于本次履约明细工作表','mapping');continue;}
   const key=source.sheet+'\0'+source.row;if(!output.has(key))output.set(key,[]);output.get(key).push(i);
  }
  const grandSource=FIELDS.map(()=>[]),grandSummary=FIELDS.map(()=>[]),grandInvalid=FIELDS.map(()=>false);

@@ -6,8 +6,8 @@ const Zip = require('../vendor/jszip.min.js');
 const C = require('../fulfillment-core.js');
 
 // Synthetic workbooks only: the same suite can run against the published page.
-const people = ['徐英', '操思敏', '邢芳芳', '李奇'];
-const sheetNames = ['徐英', '操思敏', '邢芳芳1017', '李奇'];
+const people = ['徐英', '操思敏', '邢芳芳', '李奇', '孙立柱'];
+const sheetNames = ['徐英', '操思敏', '邢芳芳1230已更新', '李奇', '孙立柱'];
 const quantities = ['未交付数量', '已下单未备料未生产', '已备料未生产', '生产中产品', '完工未发产品', '已发货数量'];
 const divisions = ['海外事业一部', '海外事业二部', '国内事业部'];
 const mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -21,6 +21,7 @@ function fixture(change, withFormula = true) {
       return ({
         '采购下单人': person === 1 ? '陈燕' : people[person],
         '事业部': divisions[(person + row) % divisions.length],
+        '销售分渠道': '合成渠道',
         '供应商简称': '合成供应商' + person,
         '物料编码': 'SYN-' + person + '-' + row,
         'SKU': 'SKU-' + person + '-' + row,
@@ -30,9 +31,6 @@ function fixture(change, withFormula = true) {
     }));
     X.utils.book_append_sheet(book, X.utils.aoa_to_sheet([C.COLUMNS, ...rows]), name);
   }
-  X.utils.book_append_sheet(book, X.utils.aoa_to_sheet([C.COLUMNS, C.COLUMNS.map(key =>
-    quantities.includes(key) ? 99999 : ({ '采购下单人': '孙立柱', '事业部': divisions[0], '物料编码': 'EXCLUDED' })[key] ?? ''
-  )]), '孙立柱');
   const note = X.utils.aoa_to_sheet([['保留原始工作表', ''], [2, 3], [5]]);
   if (withFormula) note.A3.f = 'SUM(A2:B2)';
   note['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 1 } }];
@@ -116,11 +114,10 @@ function staleFormula(field, formula = 'SUM(AA2:AA3)') {
     assert.equal(await page.locator('#download').isDisabled(), false);
     assert.match(await page.locator('#quantityStatus').innerText(), /通过/);
     const checkRows = page.locator('#quantityChecks tbody tr');
-    assert.equal(await checkRows.count(), 30, '四人各六项，加六项合计');
+    assert.equal(await checkRows.count(), 36, '五人各六项，加六项合计');
     const checks = await checkRows.allTextContents();
     for (const person of people) assert.equal(checks.filter(text => text.includes(person)).length, 6);
     assert.equal(checks.some(text => text.includes('陈燕')), false, '归属按来源工作表，不按采购下单人字段');
-    assert.equal(checks.some(text => text.includes('孙立柱')), false, '孙立柱不参与校验汇总');
 
     const downloaded = page.waitForEvent('download');
     await page.locator('#download').click();
@@ -128,20 +125,20 @@ function staleFormula(field, formula = 'SUM(AA2:AA3)') {
     assert.equal(download.suggestedFilename(), '合成订单2026.10.23汇总版_V1.xlsx');
     const output = await fs.readFile(await download.path());
     const exported = X.read(output, { type: 'buffer', cellNF: true });
-    assert.deepEqual(exported.SheetNames, ['汇总表', '系列对比', ...sheetNames, '孙立柱', '说明']);
+    assert.deepEqual(exported.SheetNames, ['汇总表', '系列对比', ...sheetNames, '说明']);
     const summary = X.utils.sheet_to_json(exported.Sheets.汇总表, { header: 1, defval: '' });
     assert.deepEqual(summary[0], C.SUMMARY_COLUMNS);
-    assert.equal(summary[0].length, 22);
-    assert.equal(summary.length - 1, 8);
-    assert.deepEqual(summary.slice(1).map(row => row[9]), people.flatMap((_, person) => [0, 1].map(row => 'SYN-' + person + '-' + row)));
+    assert.equal(summary[0].length, 23);
+    assert.equal(summary.length - 1, 10);
+    assert.deepEqual(summary.slice(1).map(row => row[summary[0].indexOf('物料编码')]), people.flatMap((_, person) => [0, 1].map(row => 'SYN-' + person + '-' + row)));
     for (const [q, field] of quantities.entries()) {
       const col = summary[0].indexOf(field);
       assert(summary.slice(1).every(row => typeof row[col] === 'number'), field + '必须导出数字');
-      assert.equal(summary.slice(1).reduce((sum, row) => sum + row[col], 0), 224 + q * 8);
+      assert.equal(summary.slice(1).reduce((sum, row) => sum + row[col], 0), 330 + q * 10);
     }
     const preparedBytes = Buffer.from((await history()).current.sourceBytes);
     const [originalZip, outputZip] = await Promise.all([Zip.loadAsync(preparedBytes), Zip.loadAsync(output)]);
-    for (let n = 1; n <= sheetNames.length + 1; n++) {
+    for (let n = 1; n <= sheetNames.length; n++) {
       const name = 'xl/worksheets/sheet' + n + '.xml';
       assert.equal(await outputZip.file(name).async('string'), await originalZip.file(name).async('string'), '保留转值并规范格式后的原表 XML：' + name);
     }
@@ -190,7 +187,7 @@ function staleFormula(field, formula = 'SUM(AA2:AA3)') {
     assert.equal(await page.locator('#download').isDisabled(), false);
     assert.equal(await page.locator('#quantityIssues').innerText(), '', '有效上传应清除旧差异');
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ url, checks: 30, fields: quantities, rows: 8, sourcePreservation: 'passed', formulaCache: 'passed', blockedDownloads: 'passed', historyRollback: 'passed', legacyCache: 'passed' }));
+    console.log(JSON.stringify({ url, checks: 36, fields: quantities, rows: 10, sourcePreservation: 'passed', formulaCache: 'passed', blockedDownloads: 'passed', historyRollback: 'passed', legacyCache: 'passed' }));
   } finally {
     await browser.close();
   }

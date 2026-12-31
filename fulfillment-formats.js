@@ -4,7 +4,7 @@ const DAY_FORMAT='yyyy"年"m"月"d"日"',MONTH_FORMAT='yyyy"年"m"月"';
 const norm=value=>String(value??'').replace(/\s/g,'');
 const decimal=value=>value.toLocaleString('en-US',{useGrouping:false,maximumSignificantDigits:21});
 const deliveryFields=new Set(['合同约定交期','生产中交付时间','为生产预计交付时间','未生产预计交付时间']);
-const identifiers=new Set(['物料编码','SKU','OA备货单号','OA备货流程号','OA流程号','采购订单号','合同编号','合同号']);
+const identifiers=new Set(['物料编码','SKU','OA备货单号','OA备货流程号','QA备货流程号','OA流程号','采购订单号','合同编号','合同号']);
 const errors={0:'#NULL!',7:'#DIV/0!',15:'#VALUE!',23:'#REF!',29:'#NAME?',36:'#NUM!',42:'#N/A',43:'#GETTING_DATA'};
 function dateInput(cell){
  if(cell?.v instanceof Date){const d=cell.v;return Number.isFinite(d.getTime())?{...cell,v:`${d.getUTCFullYear()}-${d.getUTCMonth()+1}-${d.getUTCDate()}`}:{...cell,v:String(d)};}
@@ -29,7 +29,7 @@ function textValue(cell,field,date1904,core){
 function normalize(input,core=defaultCore){
  const book={...input,Sheets:{...input.Sheets}},updates=[],issues=[],warnings=[];let normalizedSheetCount=0;
  const quantityFields=new Set(core.QUANTITY_FIELDS),date1904=!!input.Workbook?.WBProps?.date1904;
- const selected=Object.keys(input.Sheets||{}).filter(name=>core.sheetBuyer(name));
+ const selected=[...core.sourceSheets(input).values()].flat();
  for(const name of selected){
   const original=input.Sheets[name],{rows:contentRows,range}=core.sheetContent(original);let header=-1,fields=new Map();
   for(const [r,cells] of contentRows){if(r>range.s.r+29)break;

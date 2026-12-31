@@ -116,16 +116,38 @@ test('相同汇总补存或更新原文件时不推进对比基准',()=>{
  assert.equal(C.advance(upgraded,changed).previous,previous);
 });
 
-test('孙立柱及日期后缀表不汇总，旧历史按同样口径排除以免产生虚假差异',()=>{
- const book=fixture();X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([['无需校验表头'],['原始内容']]),'孙立柱1023');
- assert.equal(C.merge(book).rows.length,8);assert.equal(book.Sheets.孙立柱1023.A2.v,'原始内容');
- const result=snapshot([['001',5],['001',99],['002',9]]);
- result.sources=[{sheet:'徐英',row:2},{sheet:'孙立柱',row:2},{sheet:'孙立柱1023',row:3}];
- result.counts=[{sheet:'徐英',count:1},{sheet:'孙立柱',count:1},{sheet:'孙立柱1023',count:1}];
- const filtered=C.currentScope(result);
- assert.equal(filtered.rows.length,1);assert.equal(result.rows.length,3);
- assert.deepEqual(filtered.counts,[{sheet:'徐英',count:1}]);
- assert.deepEqual(C.difference(filtered,snapshot([['001',5]])),[]);
+test('孙立柱按履约表头参与汇总，兼容改名和 QA 备货列，保留空白与零值',()=>{
+ const book=fixture(),name='孙立柱1230已更新';
+ const headers=C.COLUMNS.map(k=>k==='OA备货单号'?'QA备货流程号':k);
+ const row=headers.map(k=>({'物料编码':'001','QA备货流程号':'MDST-WCBH20261228001','未交付数量':1000,'已发货数量':0})[k]??'');
+ X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([['标题'],headers,row]),name);
+ const result=C.merge(book),summary=C.summaryRows(result.rows,result.sources);
+ assert.equal(result.rows.length,9);
+ assert.deepEqual(result.counts.at(-1),{sheet:name,count:1});
+ assert.deepEqual(result.sources.at(-1),{sheet:name,row:3});
+ assert.equal(summary.at(-1)[6].v,'MDST-WCBH20261228001');
+ assert.deepEqual(result.rows.at(-1).slice(10,16).map(c=>c.v),[1000,'','','','',0]);
+ assert.deepEqual(C.currentScope(result).counts,result.counts);
+ assert.equal(C.currentScope(result).rows.length,9);
+ book.Sheets.孙立柱=book.Sheets[name];assert.throws(()=>C.merge(book),/孙立柱：匹配到多个工作表/);
+ delete book.Sheets.孙立柱;delete book.Sheets[name].K2;assert.throws(()=>C.merge(book),/缺少列“未交付数量”/);
+});
+
+test('孙立柱旧版采购订单和说明页保留原样，不计入履约；旧缓存只补缺失明细一次',()=>{
+ const book=fixture(),old=C.merge(book);
+ X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([['原说明']]),'孙立柱1023');
+ X.utils.book_append_sheet(book,X.utils.aoa_to_sheet([['事业部','物料编码','采购数量','剩余入库数量'],['国内事业部','001',28,15]]),'孙立柱');
+ assert.deepEqual(C.merge(book),old);
+ assert.equal(book.Sheets.孙立柱.D2.v,15);
+ const snapshot={result:old,filename:'旧版.xlsx'};
+ assert.equal(C.includeSavedBuyer(snapshot,book),old);
+ book.Sheets.孙立柱=X.utils.aoa_to_sheet([C.COLUMNS,C.COLUMNS.map(k=>({'物料编码':'002','未交付数量':7})[k]??'')]);
+ snapshot.sourceBytes=X.write(book,{type:'array',bookType:'xlsx'});
+ const restored=C.includeSavedBuyer(snapshot);
+ assert.equal(old.rows.length,8);assert.equal(restored.rows.length,9);
+ assert.equal(restored.rows.at(-1)[10].v,7);
+ assert.equal(C.includeSavedBuyer({...snapshot,result:restored}),restored);
+ assert.deepEqual(C.difference(restored,C.merge(book)),[]);
 });
 
 test('汇总23列按指定顺序，月份及OA字段对应，旧缓存缺月份不借用下单日期',()=>{
