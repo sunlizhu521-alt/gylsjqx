@@ -71,11 +71,11 @@ test('采购订单只限制所选明细行数，异常核对金额提示来源�
   assert.throws(()=>C.selectPurchaseOrders(list,new Set(['PO2','PO1'])),/1000/);
 });
 
-test('合同备注只合并连续同号的备货 OA，空白、占位符和普通备注保持分行', () => {
-  for (const field of ['OA备货流程号','备货OA号','备货0A流程编号','OA备货号']) {
-    const rows=['001','001 ','002','001','','','/','/','003','003','003'].map(v=>({[field]:v,备注:v}));
-    assert.deepEqual(C.stockOaRuns(rows,field),[{start:0,end:1},{start:8,end:10}]);
-    assert.deepEqual(C.stockOaRuns(rows,'备注'),[]);
+test('备货 OA 和手选备注只合并相邻相同内容，空白与占位符不合并', () => {
+  for (const field of ['OA备货流程号','备货OA号','备货0A流程编号','OA备货号','备注']) {
+    if (field !== '备注') assert.ok(C.isStockOa(field));
+    const rows=['001','001 ','002','001','','','/','/','003','003','003',null,'003','—','—',0,0].map(v=>({[field]:v}));
+    assert.deepEqual(C.remarkRuns(rows,field),[{start:0,end:1},{start:8,end:10},{start:15,end:16}]);
   }
 });
 

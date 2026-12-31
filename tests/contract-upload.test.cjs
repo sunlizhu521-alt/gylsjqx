@@ -20,7 +20,7 @@ function harness(crypto = require('node:crypto').webcrypto) {
     parseXlsx = () => {};
     window.api = {loadOrder, loadTemplate, parsePdfDocument, state, uploadsPending, analyzeOrderSection,
       ensureBusinessMappings, detailValue, mappingPayload, restoreMapping, localStorage,
-      prepareOrderDetails, stockRemarkPlan, contractTotals, resolveMapping, templateValue, buildExcelModel, deliveryDateForTemplate};
+      prepareOrderDetails, remarkPlan, contractTotals, resolveMapping, templateValue, buildExcelModel, deliveryDateForTemplate};
   })();`);
   vm.runInContext(source,ctx);
   return {...ctx.window.api, element};
@@ -97,13 +97,16 @@ test('金蝶明细默认使用备货 OA 号作为备注，单位默认 /，兼�
   assert.equal(state.fieldSelections.unit,'@slash');
   assert.equal(state.fieldStrategies.deliveryTime,'merge');
   assert.equal(h.contractTotals().lower,'20.50');
-  const plan=h.stockRemarkPlan(state.order.rows,Object.entries(state.mappings));
+  const plan=h.remarkPlan(state.order.rows,Object.entries(state.mappings));
   assert.equal(plan.id,'1-3');
   assert.deepEqual(Array.from(plan.markers),['restart','continue']);
   assert.equal(h.detailValue(state.mappings['1-3'],state.order.rows[2],2),'/');
   state.fieldSelections.unit='采购单位'; state.fieldSelections.remark='备注'; h.ensureBusinessMappings();
   assert.equal(h.detailValue(state.mappings['1-2'],state.order.rows[0],0),'箱');
-  assert.equal(h.stockRemarkPlan(state.order.rows,Object.entries(state.mappings)),null);
+  const manual=h.remarkPlan(state.order.rows,Object.entries(state.mappings));
+  assert.deepEqual(Array.from(manual.markers),['restart','continue','continue']);
+  state.fieldSelections.remark='@slash'; h.ensureBusinessMappings();
+  assert.equal(h.remarkPlan(state.order.rows,Object.entries(state.mappings)),null);
 });
 
 test('无备货 OA 时备注默认逐行填 /，不影响从订单备注提取交货时间，手选来源后可恢复', () => {

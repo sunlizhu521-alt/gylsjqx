@@ -1026,7 +1026,7 @@
         <div class="business-order-field" role="cell" data-cell-label="订单明细">${inputControl}${strategy}${sourceNote}</div>
         <span class="business-template-field" role="cell" data-cell-label="合同模板">${esc(templateField)}</span>
         <span class="template-detection ${success ? 'detected' : ''}" role="cell"><span class="mobile-cell-label" aria-hidden="true">是否识别：</span><span class="detection-text">${success ? '识别成功' : '未识别'}</span></span>
-        <span class="business-write-mode" role="cell" data-cell-label="写入方式">${definition.key === 'remark' && C.isStockOa(selection) ? '相邻同号纵向合并' : esc(definition.writeMode || (definition.kind === 'detail' ? '按订单逐行写入' : '填充内容'))}</span>
+        <span class="business-write-mode" role="cell" data-cell-label="写入方式">${definition.key === 'remark' && selection && selection !== '@slash' ? '相邻相同备注纵向合并' : esc(definition.writeMode || (definition.kind === 'detail' ? '按订单逐行写入' : '填充内容'))}</span>
       </div>`;
     }).join('');
     $('businessMappingRows').querySelectorAll('[data-field-key]').forEach(select => select.addEventListener('change', event => {
@@ -1592,11 +1592,11 @@
     return clearings;
   }
 
-  function stockRemarkPlan(records, rowMappings) {
-    const entry = rowMappings.find(([, mapping]) => mapping.businessKey === 'remark' && C.isStockOa(mapping.field));
+  function remarkPlan(records, rowMappings) {
+    const entry = rowMappings.find(([, mapping]) => mapping.businessKey === 'remark' && mapping.field !== '@slash');
     if (!entry) return null;
     const [id, mapping] = entry;
-    const runs = C.stockOaRuns(records, mapping.field), markers = [];
+    const runs = C.remarkRuns(records, mapping.field), markers = [];
     for (const { start, end } of runs) {
       markers[start] = 'restart';
       for (let i = start + 1; i <= end; i++) markers[i] = 'continue';
@@ -1636,7 +1636,7 @@
       const reservedRows = tableRows.slice(Number(match[2]), Number(match[2]) + detailTemplateRowCount());
       const rowMappings = mappedEntries().filter(([id, mapping]) => mapping.mode === 'detail' && findTarget(id)?.rowKey === state.detailRow);
       const emptyTargets = emptyUnmappedDetailTargets();
-      const records = detailRecords(), remark = stockRemarkPlan(records, rowMappings);
+      const records = detailRecords(), remark = remarkPlan(records, rowMappings);
       const size = commonDetailSize(direct(row, 'tc').map(cell =>
         direct(wordContentProperties(direct(cell, 'p')[0]), 'sz')[0]?.getAttributeNS(W, 'val')));
       for (const [recordIndex, record] of records.entries()) {
@@ -2595,11 +2595,11 @@
     cell.append(value);
   }
 
-  async function fitReservedContractDetails(zip, context, reservedRows) {
+  async function fitReservedContractDetails(zip, context, reservedRows, remark) {
     // 五页模板需维持续页位置；单页模板仅增高确实需要换行的明细。
     const height = reservedRows.reduce((sum, row) => sum + Number(row.getAttribute('ht')), 0);
     const rows = [...context.detailRows], sheet = state.templateBook.Sheets[state.templateSheet], columns = sheet['!cols'];
-    const canvas = document.createElement('canvas').getContext('2d'), overflow = [];
+    const canvas = document.createElement('canvas').getContext('2d'), overflow = new Set();
     const { CellXf, Fonts } = state.templateBook.Styles;
     const requiredHeight = (cell, value, span = 1) => {
       const font = Fonts[CellXf[Number(cell.getAttribute('s'))]?.fontId || 0];
@@ -2613,6 +2613,13 @@
       const value = all(cell, 't', S).map(t => t.textContent).join('');
       return { cell, height: requiredHeight(cell, value) };
     }));
+    // 纵向合并的备注由整组明细共同容纳，避免首行单独撑高或缩小字号。
+    for (const { start, end } of remark?.runs || []) {
+      const address = shiftCellAddress(remark.id.slice(2), start);
+      const first = needs[start].find(entry => cellAddressOf(entry.cell) === address);
+      first.height /= end - start + 1;
+      for (let i = start + 1; i <= end; i++) needs[i].push(first);
+    }
     const minima = needs.map(cells => Math.max(...cells.map(c => c.height)));
     if (!state.templateModel.formulaLayout.pages) {
       const grow = (row, needed, label) => {
@@ -2634,9 +2641,9 @@
       const share = total <= height ? minima[i] + (height - total) / rows.length : height / rows.length;
       const points = Math.max(16.5, Math.floor(share * 4) / 4);
       row.setAttribute('ht', String(points));
-      for (const entry of needs[i]) if (entry.height > points) overflow.push(entry.cell);
+      for (const entry of needs[i]) if (entry.height > points) overflow.add(entry.cell);
     });
-    await formatExcelContractCells(zip, overflow);
+    await formatExcelContractCells(zip, [...overflow]);
   }
 
   async function expandExcelDetailRowXml(zip, context, rowNumber, records, rowMappings) {
@@ -2648,7 +2655,7 @@
     const reservedRows = rows.filter(row => rowNumberOf(row) >= rowNumber && rowNumberOf(row) < rowNumber + reservedCount);
     const originals = layout ? reservedRows.map(row => row.cloneNode(true)) : [];
     const totals = layout ? contractTotals(state.fieldSelections, records) : null;
-    const remark = layout ? null : stockRemarkPlan(records, rowMappings);
+    const remark = remarkPlan(records, rowMappings);
     if (remark) {
       const column = XLSX.utils.decode_cell(remark.id.slice(2)).c;
       const list = all(context.sheetDoc, 'mergeCells', S)[0];
@@ -2710,13 +2717,13 @@
           cacheContractAmount(cell, totals.amounts[offset]);
           continue;
         }
-        const isStockRemark = remark?.id === targetId;
-        if (isStockRemark && remark.markers[offset] === 'continue') {
+        const isRemark = remark?.id === targetId;
+        if (isRemark && remark.markers[offset] === 'continue') {
           for (const name of ['f', 'is', 'v']) direct(cell, name, S).forEach(node => node.remove());
           cell.removeAttribute('t');
           continue;
         }
-        const forceText = isStockRemark || (layout && !NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey) && templateSheet[targetId.slice(2)]?.z === '@');
+        const forceText = isRemark || (layout && !NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey) && templateSheet[targetId.slice(2)]?.z === '@');
         writeCellValue(cell, detailValue(mapping, record, offset), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey), forceText });
       }
       for (const target of emptyTargets) {
@@ -2726,6 +2733,7 @@
       data.insertBefore(clone, prototype);
     }
     reservedRows.forEach(row => row.remove());
+    if (remark?.runs.length) mergeExcelRemarks(context.sheetDoc, rowNumber, remark);
     if (layout) {
       context.detailDelta = delta;
       const address = shiftCellAddress(layout.totalAddress, delta);
@@ -2737,10 +2745,9 @@
         spacer.setAttribute('ht', String(Number(spacer.getAttribute('ht')) + removedHeight));
         spacer.setAttribute('customHeight', '1');
       }
-      if (!layout.pages || delta > 0) await fitReservedContractDetails(zip, context, reservedRows);
+      if (!layout.pages || delta > 0) await fitReservedContractDetails(zip, context, reservedRows, remark);
       return;
     }
-    if (remark?.runs.length) mergeExcelRemarks(context.sheetDoc, rowNumber, remark);
     const cells = [...context.detailRows].flatMap(row => direct(row, 'c', S));
     await formatExcelContractCells(zip, cells, { detail: true });
   }

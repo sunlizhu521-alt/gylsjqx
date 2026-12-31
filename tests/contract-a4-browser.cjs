@@ -97,7 +97,7 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
     });
     const cases = (live ? [11, 3] : [1, 11, 50, 2, 3]).map(count => ({ count }));
     if (!live) for (const count of [0, 1, 2, 3, 5]) cases.push({ count, reserved: true });
-    for (const count of live ? [1] : [0, 1, 4, 5]) cases.push({ count, short: true });
+    for (const count of live ? [5] : [0, 1, 4, 5]) cases.push({ count, short: true });
     for (const { count, reserved, short } of cases) {
       const files = await page.evaluate(async ({ count, reserved, short, shortTerms, terms }) => {
         const headers = ['序号', '物料编码', '物料名称', '规格型号', 'SKU', '单位', '数量', '含税运单价（元）', '含税运总金额（元）', '备注'];
@@ -109,8 +109,13 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         const product = i => count === 3 && i === 1 ? '2芯2.5m测试线带方形插头 螺旋形尾卡' : `测试控制器连接线${i + 1}`;
         const amounts = i => short ? [40, 0.45, 18] : !reserved ? [20, 10, 200] : count === 2 ? [1, 1.004, 1.004] : [1000 + i, 700, (1000 + i) * 700];
         const details = Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, product(i), '/', count === 3 && i === 2 ? 'AX25-A-BK-X' : '/', '根', ...amounts(i), '2026/12/18',buyer]);
-        if (reserved || short) details.push(['合计']);
-        const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...details]));
+        const orderHeaders = [...headers, '采购组织'];
+        if (reserved || short) {
+          orderHeaders.push('OA备货流程号');
+          details.forEach((row, i) => row.push(['OA-001', 'OA-001', 'OA-002', 'OA-002', 'OA-001'][i]));
+          details.push(['合计']);
+        }
+        const order = write(XLSX.utils.aoa_to_sheet([orderHeaders, ...details]));
         if (reserved || short) headers.splice(7, 2, '含税单价（元）', '含税总金额（元）');
         const sheet = XLSX.utils.aoa_to_sheet([
           ['采购合同'], [], ['', '', '', '', '', '', '', '合同编号：'],
@@ -230,6 +235,7 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         await page.locator(`#${key}File`).setInputFiles({ name, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(files[key]) });
         await page.waitForFunction(({ key, name }) => document.querySelector(`#${key}FileName`).textContent === name, { key, name });
       }
+      if (short && count === 4) await page.locator('[data-field-key="remark"]').selectOption('备注');
       await page.locator('[data-manual-key="signDate"]').fill('2026-11-24');
       await page.locator('#confirmGenerate').check();
       if (!count) {
@@ -283,10 +289,16 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
       if (reserved || short) {
         if (short) assertShortTemplate(result, count);
         else assertReservedTemplate(result, count);
+        const remarks = Array.from({ length: count }, (_, i) => result.cells['J' + (8 + i)]?.v);
+        const expected = count === 4 ? ['2026/12/18', undefined, undefined, undefined]
+          : ['OA-001', undefined, 'OA-002', undefined, 'OA-001'].slice(0, count);
+        assert.deepEqual(remarks, expected, '合并的备注只在首格写一次，不跨不同内容合并');
+        const ranges = count === 4 ? ['J8:J11'] : ['J8:J9', 'J10:J11'].slice(0, Math.floor(count / 2));
+        assert.deepEqual(result.merges.filter(ref => /^J\d+:J\d+$/.test(ref)), ranges);
         if (live && short) {
           assert.match(await page.locator('#contractStatus').innerText(), /（1页/);
           pending = page.waitForEvent('download'); await page.locator('#downloadPdf').click();
-          await (await pending).saveAs(path.join(out, 'contract-short-1.pdf'));
+          await (await pending).saveAs(path.join(out, `contract-short-${count}.pdf`));
         }
         console.log('PASS', { count, reserved, short, out });
         continue;
