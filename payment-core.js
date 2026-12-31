@@ -153,11 +153,11 @@
     return !!name && !['/', '-', '—', '--', '待定', '待核对', '未知', '未填写', '无', '暂无', '不详', '合计', '总计'].includes(name) && !/^[-+.\d]+$/.test(name) && !/多家供应商|多个供应商|各供应商|全部供应商|供应商合计|供应商汇总|[\r\n、;；/]/.test(name);
   }
   function parseBudget(book, filename, X, selectedSheet = '', selectedMonth = '') {
-    const result = { sheetNames: [], sheetName: '', months: [], month: '', selectedSheets: [], rows: [], errors: [] }, keys = Object.keys(budgetFields);
+    const result = { sheetNames: [], sheetName: '', months: [], month: '', selectedSheets: [], rows: [], skipped: [], errors: [] }, keys = Object.keys(budgetFields);
     const aliases = new Map(Object.entries(budgetFields).flatMap(([key, names]) => names.map(name => [budgetHeader(name), key])));
     const tables = new Map();
     for (const name of book?.SheetNames || []) {
-      const sheet = book.Sheets?.[name], byRow = new Map();
+      const sheet = book.Sheets?.[name], byRow = new Map(), submittedHeaders = [];
       let lastRow = 0;
       for (const address of Object.keys(sheet || {})) {
         if (!/^[A-Z]+\d+$/.test(address)) continue;
@@ -165,13 +165,15 @@
         if (!cell?.f && !text(cell?.v).trim()) continue;
         const position = X.utils.decode_cell(address); lastRow = Math.max(lastRow, position.r);
         if (position.r >= 100) continue;
-        const key = aliases.get(budgetHeader(cell?.v));
+        const label = budgetHeader(cell?.v), key = aliases.get(label);
+        if (position.c > 0 && /^(?:\d{4}年)?(?:0?[1-9]|1[0-2])月提交的预算$/.test(label)) submittedHeaders.push(position);
         if (key) { if (!byRow.has(position.r)) byRow.set(position.r, {}); (byRow.get(position.r)[key] ||= []).push(position.c); }
       }
       const headers = [...byRow].sort((a, b) => a[0] - b[0]);
       const complete = headers.find(([, map]) => keys.every(key => map[key]));
       const best = complete || headers.sort((a, b) => Object.keys(b[1]).length - Object.keys(a[1]).length)[0];
-      tables.set(name, { sheet, header: best?.[0], map: best?.[1] || {}, lastRow });
+      const submitted = submittedHeaders.filter(pos => pos.r === best?.[0]);
+      tables.set(name, { sheet, header: best?.[0], map: best?.[1] || {}, lastRow, submittedColumn: submitted.length === 1 ? submitted[0].c : null });
       if (complete) result.sheetNames.push(name);
     }
     for (const name of book?.SheetNames || []) {
@@ -217,9 +219,20 @@
             else { const displayed = X.utils.format_cell({ ...cell }); values.oa = /^\d+$/.test(displayed) ? displayed : String(cell.v); }
           }
         }
+        const amountAddress = X.utils.encode_cell({ r, c: table.map.amount[0] });
+        // 预算对比表的增减标记没有列名，位于“X月提交的预算”左邻列。只跳过明确撤减且没有当期申请的行。
+        if (table.submittedColumn != null && !values.amount && !cells.amount?.f && !cells.amount?.F && cells.amount?.t !== 'e'
+            && values.supplier && values.subject && !budgetOA(values.oa).key) {
+          const marker = table.sheet[X.utils.encode_cell({ r, c: table.submittedColumn - 1 })];
+          const prior = table.sheet[X.utils.encode_cell({ r, c: table.submittedColumn })];
+          if (text(marker?.v).trim() === '减少' && prior?.t === 'n' && Number.isFinite(prior.v) && prior.v > 0) {
+            result.skipped.push({ sheet: sheetName, address: amountAddress, supplier: values.supplier });
+            continue;
+          }
+        }
         let amount;
         try { amount = cents(cells.amount?.v, { roundBudget: true }); }
-        catch (error) { result.errors.push(`${location}!${X.utils.encode_cell({ r, c: table.map.amount[0] })}（${budgetFields.amount[0]}）：${error.message}`); continue; }
+        catch (error) { result.errors.push(`${location}!${amountAddress}（${budgetFields.amount[0]}）：${error.message}`); continue; }
         result.rows.push({ supplier: values.supplier, subject: subjectName(values.subject), oa: values.oa, amount, amountText: money(amount), source: { filename, sheet: sheetName, row: r + 1 } });
       }
     }

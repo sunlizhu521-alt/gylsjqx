@@ -58,6 +58,34 @@ test('不按零替代空白、非法或超限金额；异常所选表不返回�
   const result=parse(book([entry(),entry('供应商乙','乙公司','OA002',amount)]));assert.equal(result.rows.length,0,String(amount));assert(result.errors.some(e=>e.includes('!D3')));
  }
 });
+test('减少行只跳过无OA且当期金额为空的历史对比记录，保留当期实填金额及零值',()=>{
+ const b=book([
+  [...entry('供应商甲','甲公司','/',null),'减少',14000],
+  [...entry('供应商乙','乙公司','',null),'减少',115520],
+  [...entry('供应商丙','丙公司','/',2000000),'减少',3000000],
+  [...entry('供应商丁','丁公司','',0),'减少',100],
+  entry()
+ ],[...HEADERS,'','12月提交的预算'],'2027年1月');
+ const before=JSON.stringify(b),result=C.parseBudget(b,'预算.xlsx',X,'','2027-01');
+ assert.deepEqual(result.errors,[]);
+ assert.deepEqual(result.skipped,[{sheet:'2027年1月',address:'D2',supplier:'供应商甲'},{sheet:'2027年1月',address:'D3',supplier:'供应商乙'}]);
+ assert.deepEqual(result.rows.map(r=>[r.source.row,r.amount]),[[4,200000000n],[5,0n],[6,10000n]]);
+ assert.equal(C.matchBudget(payment(),result).status,'matched');
+ const skipped=C.matchBudget(payment({'供应商全称':'供应商乙','付款主体':'乙公司','合同编号':'','本次申请付款金额':115520}),result);
+ assert.equal(skipped.status,'review');assert.deepEqual(skipped.candidates,[]);
+ assert.equal(JSON.stringify(b),before);
+});
+test('缺少明确减少依据、有OA号、金额非法或公式异常时继续阻断，历史预算不能替代申请金额',()=>{
+ const reduced=[...entry('供应商甲','甲公司','',null),'减少',14000],headers=[...HEADERS,'','12月提交的预算'];
+ for(const [addr,cell] of [['F1','其他预算'],['E2','新增'],['F2',0],['F2','未知'],['C2','OA002'],['D2','非数字'],['D2',{t:'s',v:'',f:'IF(TRUE,"",1)'}],['D2',{t:'e',v:23}]]) {
+  const b=book([reduced,entry()],headers);
+  b.Sheets['12月预算'][addr]=typeof cell==='object'?cell:{t:typeof cell==='number'?'n':'s',v:cell};
+  const result=parse(b);
+  assert.equal(result.rows.length,0);assert.equal(result.skipped.length,0);
+  assert.ok(result.errors.some(e=>e.includes('!D2')),addr);
+ }
+ assert.match(parse(book([reduced],headers)).errors[0],/没有预算明细/);
+});
 test('文本前导零和数字显示前导零保留，长数字编号精度异常必须修复',()=>{
  const b=book([entry('供应商甲','甲公司','00000123'),entry('供应商乙','乙公司',123)]);b.Sheets['12月预算'].C3.z='00000000';const original=JSON.stringify(b),result=parse(b);
  assert.deepEqual(result.errors,[]);assert.deepEqual(result.rows.map(r=>r.oa),['00000123','00000123']);assert.equal(JSON.stringify(b),original);
