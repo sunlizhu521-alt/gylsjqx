@@ -110,7 +110,15 @@ const budgetBytes = rows => bytes([['预算明细', [budgetHeaders, ...rows]]]);
     await save('pdf', 'without-budget');
 
     // A later year's budget is still the selected budget; no implicit date filter.
-    await upload('budget', budgetBytes([budgetRow(first)]), '2027年1月预算.xlsx');
+    await upload('budget', bytes([['2027年1月', [
+      [...budgetHeaders, '', '12月提交的预算'], budgetRow(first),
+      [...budgetRow({...first, 合同编号:'/'}, null), '减少', 14000]
+    ]]]), '2027年1月预算.xlsx');
+    await page.locator('#paymentBudgetMonth').selectOption('2027-01');
+    const settings = page.locator('#paymentBudgetSettings');
+    assert.match(await settings.innerText(), /已读取 1 条预算/);
+    await settings.getByText(/已跳过 1 条标为“减少”/).click();
+    assert.match(await settings.innerText(), /2027年1月!G3/);
     await blocked();
     await assertBudgetTable([2]);
     assert.deepEqual(await results(), ['一致']);

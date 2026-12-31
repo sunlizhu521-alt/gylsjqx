@@ -212,6 +212,9 @@
         : budget ? `<label>预算工作表 <select id="paymentBudgetSheet"><option value="">请选择预算工作表</option>${budget.sheetNames.map(name => `<option value="${esc(name)}" ${name === state.budgetSheet ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : ''}
       <button id="paymentClearBudget" class="secondary-button">移除月份预算表</button>
       ${budget?.selectedSheets.length && !budget.errors.length ? `<p>已读取 ${budget.rows.length} 条预算；核对工作表：${esc(budget.selectedSheets.join('、'))}。</p>` : ''}
+      ${budget?.skipped.length ? `<details><summary>已跳过 ${budget.skipped.length} 条标为“减少”且本期申请金额为空的记录</summary>
+        <p class="payment-hint">这些记录没有 OA 号，仅有历史预算金额，不计入本期核对。</p>
+        <ul>${budget.skipped.map(item => `<li>${esc(item.sheet)}!${item.address}　${esc(item.supplier)}</li>`).join('')}</ul></details>` : ''}
       <details><summary>查看预算核对规则</summary><p class="payment-hint">按月份分表的预算上传后须先选择月份，同月的瑞朗德等明细一并核对，汇总页不参与；旧版预算仍可选择工作表。OA号、供应商、付款主体及金额全部一致才显示“一致”；任一项不一致、缺失、异常或存在多条候选时显示“待核对”，须逐条确认后继续。预算金额逐笔四舍五入到分后核对，不累计、不扣减预算。确认不修改原数据。核对信息不写入打印单。</p></details>
       </section>`;
     host.querySelector(budget?.months.length ? '#paymentBudgetMonth' : '#paymentBudgetSheet')?.addEventListener('change', e => {
