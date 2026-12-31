@@ -68,7 +68,7 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
   assert.ok(merges.includes(`A${16 + extra}:B${18 + extra}`));
   assert.equal(cells['C' + (18 + extra)].v, '账号：测试账号');
   assert.equal(cells['F' + (92 + extra)].v, '乙方（盖章）：');
-  assert.match(cells['A' + (93 + extra)].v, /2026.*11.*24/);
+  assert.match(cells['A' + (93 + extra)].v, /2026.*12.*31/);
   [1, 20, 45, 67, 95].forEach((start, i) => {
     const row = start + (i ? extra : 0);
     assert.equal(cells['C' + row].v, i === 0 ? '采购合同' : i === 4 ? '供应方廉洁诚信承诺书' : '通用条款');
@@ -231,12 +231,14 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         return { order: Array.from(new Uint8Array(order)), template: Array.from(await zip.generateAsync({ type: 'uint8array' })) };
       }, { count, reserved, short, shortTerms: shortTerms(count), terms });
       for (const key of ['order', 'template']) {
-        const name = count === 2 && !reserved && key === 'template' ? '测试&迈德斯特（＞3万）_V2.xlsx' : `${reserved ? 'reserved' : short ? 'short' : 'synthetic'}-${key}-${count}.xlsx`;
+        let name = `${reserved ? 'reserved' : short ? 'short' : 'synthetic'}-${key}-${count}.xlsx`;
+        if (key === 'template' && reserved && count === 1) name = '测试智能（＜3万）-2027年度.xlsx';
+        if (key === 'template' && !reserved && count === 2) name = '测试&迈德斯特（≥3万）-2027年度_V2.xlsx';
         await page.locator(`#${key}File`).setInputFiles({ name, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(files[key]) });
         await page.waitForFunction(({ key, name }) => document.querySelector(`#${key}FileName`).textContent === name, { key, name });
       }
       if (short && count === 4) await page.locator('[data-field-key="remark"]').selectOption('备注');
-      await page.locator('[data-manual-key="signDate"]').fill('2026-11-24');
+      await page.locator('[data-manual-key="signDate"]').fill(reserved ? '2026-12-31' : '2026-11-24');
       await page.locator('#confirmGenerate').check();
       if (!count) {
         assert.match(await page.locator('#contractIssues').innerText(), /没有可生成合同的物料明细/);
@@ -250,6 +252,13 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
       await page.locator('#confirmExport').check();
       let pending = page.waitForEvent('download'); await page.locator('#downloadContract').click();
       const download = await pending, file = path.join(out, `contract-${reserved ? 'reserved-' : short ? 'short-' : ''}${count}.xlsx`); await download.saveAs(file);
+      if (reserved && count === 1) {
+        const base = '合同-测试智能-2026-12-31-700000.00';
+        assert.equal(await page.locator('#outputName').inputValue(), base);
+        assert.equal(download.suggestedFilename(), base + '.xlsx');
+        pending = page.waitForEvent('download'); await page.locator('#downloadPdf').click();
+        assert.equal((await pending).suggestedFilename(), base + '.pdf');
+      }
       if (reserved && count === 2) assert.match(download.suggestedFilename(), /-2\.01\.xlsx$/);
       const result = await page.evaluate(async ({ bytes, reserved, short, count }) => {
         const zip = await JSZip.loadAsync(new Uint8Array(bytes)), xml = await zip.file('xl/worksheets/sheet1.xml').async('string');
