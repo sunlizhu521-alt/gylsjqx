@@ -6,6 +6,36 @@ const os = require('node:os');
 const assert = require('node:assert/strict');
 const live = process.env.QA_LIVE_CONVERTER === '1';
 const url = process.env.QA_URL || 'http://127.0.0.1:8973/contract.html';
+const terms = '1、测试合同含运费。\n2、乙方应根据甲方要求进行包装。\n3、交货前通知。\n4、免费维修。\n' +
+  '5、验收通过后，产品所有权及风险转移到甲方。\n6、保密。\n7、违约金为总价的10%。\n8、争议由双方协商处理。\n' +
+  '9、本合同一式二份，双方各执一份，具有同等法律效力。本合同自双方加盖公章或合同专用章之日起生效，扫描件、复印件与本合同原件具有同等法律效力。';
+const shortTerms = count => '乙方应根据甲方要求进行包装，合同总价含运费。\n' +
+  '产品所有权及风险转移到甲方。本合同一式二份。\n'.repeat(count === 1 ? 21 : 7) +
+  '以模板为准，免费维修，违约金为合同总价的10%。';
+
+function assertShortTemplate({ cells, merges, heights, widths, setup, properties, breaks }, count) {
+  const last = 7 + count, total = last + 2;
+  assert.deepEqual(widths, [6,13,15,14,9,8,10,12,14,11.5]);
+  assert.deepEqual([setup.paperSize, properties.fitToPage, breaks], ['9', '1', []]);
+  assert.equal(Object.keys(cells).filter(key => /^I\d+$/.test(key) && cells[key].f).length, count);
+  for (let r = 8; r <= last; r++) {
+    assert.equal(cells['B' + r].v, 'MAT-' + (r - 7));
+    assert.equal(cells['I' + r].f, `IF(COUNT(G${r}:H${r})=2,G${r}*H${r},"")`);
+    assert.equal(cells['I' + r].v, 18);
+  }
+  assert.ok(merges.includes(`A${last + 1}:H${last + 1}`), '合计上方保留模板间隔');
+  assert.equal(cells['A' + total].v, '含税合计\n（小写）');
+  assert.equal(cells['C' + total].f, `IF(OR(COUNT(I8:I${last})=0,COUNTA(G8:H${last})<>2*COUNT(I8:I${last})),"",SUM(I8:I${last}))`);
+  assert.equal(cells['C' + total].v, count * 18);
+  assert.deepEqual([heights[7], heights[last + 1], heights[total + 4], heights[total + 10]], [34, 9, 54, 57]);
+  if (count === 1) assert.ok(heights[total + 9] > 300, '长条款应增高以免首尾被截断');
+  else assert.equal(heights[total + 9], 300);
+  assert.ok(merges.includes(`A${total + 6}:B${total + 8}`));
+  assert.equal(cells['C' + (total + 8)].v, '账号：测试账号');
+  assert.equal(cells['C' + (total + 9)].v, shortTerms(count), '合同条款必须与上传模板逐字一致');
+  assert.equal(cells['F' + (total + 10)].v, '乙方（盖章）：');
+  assert.match(cells['A' + (total + 11)].v, /2026.*11.*24/);
+}
 
 function assertReservedTemplate({ cells, merges, heights, borders, setup, properties, firstWidth, breaks, pdfBreaks }, count) {
   const extra = count - 2, last = 7 + count, total = last + 1;
@@ -67,8 +97,9 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
     });
     const cases = (live ? [11, 3] : [1, 11, 50, 2, 3]).map(count => ({ count }));
     if (!live) for (const count of [0, 1, 2, 3, 5]) cases.push({ count, reserved: true });
-    for (const { count, reserved } of cases) {
-      const files = await page.evaluate(async ({ count, reserved }) => {
+    for (const count of live ? [1] : [0, 1, 4, 5]) cases.push({ count, short: true });
+    for (const { count, reserved, short } of cases) {
+      const files = await page.evaluate(async ({ count, reserved, short, shortTerms, terms }) => {
         const headers = ['序号', '物料编码', '物料名称', '规格型号', 'SKU', '单位', '数量', '含税运单价（元）', '含税运总金额（元）', '备注'];
         const write = sheet => {
           const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, '合同');
@@ -76,12 +107,11 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         };
         const buyer = count === 1 ? '' : count === 2 ? '杭州国源养老科技有限公司' : '测试采购组织有限公司';
         const product = i => count === 3 && i === 1 ? '2芯2.5m测试线带方形插头 螺旋形尾卡' : `测试控制器连接线${i + 1}`;
-        const amounts = i => !reserved ? [20, 10, 200] : count === 2 ? [1, 1.004, 1.004] : [1000 + i, 700, (1000 + i) * 700];
+        const amounts = i => short ? [40, 0.45, 18] : !reserved ? [20, 10, 200] : count === 2 ? [1, 1.004, 1.004] : [1000 + i, 700, (1000 + i) * 700];
         const details = Array.from({ length: count }, (_, i) => [i + 1, `MAT-${i + 1}`, product(i), '/', count === 3 && i === 2 ? 'AX25-A-BK-X' : '/', '根', ...amounts(i), '2026/12/18',buyer]);
-        if (reserved) details.push(['合计']);
+        if (reserved || short) details.push(['合计']);
         const order = write(XLSX.utils.aoa_to_sheet([[...headers,'采购组织'], ...details]));
-        if (reserved) headers.splice(7, 2, '含税单价（元）', '含税总金额（元）');
-        const terms = ('乙方应根据甲方要求进行包装，产品所有权及风险转移到甲方。本合同一式二份。\n').repeat(6);
+        if (reserved || short) headers.splice(7, 2, '含税单价（元）', '含税总金额（元）');
         const sheet = XLSX.utils.aoa_to_sheet([
           ['采购合同'], [], ['', '', '', '', '', '', '', '合同编号：'],
           ['采购方（甲方）', '', '虚构采购公司', '', '', '供应方（乙方）', '', '虚构供应公司'],
@@ -105,26 +135,45 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         for (const r of [13,14,15,16]) ranges.push(`A${r}:B${r}`, `C${r}:J${r}`);
         for (const r of [17,18,19]) ranges.push(`A${r}:E${r}`, `F${r}:J${r}`);
         sheet['!merges'] = ranges.map(XLSX.utils.decode_range);
-        if (reserved) {
-          // 新版五页合同保留两条公式明细，合计与收款信息由模板规定位置。
+        const formula = f => ({ t: 'n', v: 0, z: '0.00', f });
+        if (reserved || short) {
           delete sheet.A1;
           for (const address of Object.keys(sheet)) if (!address.startsWith('!') && XLSX.utils.decode_cell(address).r >= 7) delete sheet[address];
           sheet['!cols'] = [6,13,15,14,9,8,10,12,14,11.5].map(width => ({ width }));
-          sheet['!rows'] = [50.25,3.75,31.5,57.75,73.5,48,57,87,72,60.75,71.25,48.75,48,69.75,45.75,42,42,42,7.5].map(hpt => ({ hpt }));
           sheet['!merges'] = sheet['!merges'].filter(m => m.s.r > 0 && m.s.r < 6);
-          const put = (range, value) => {
-            XLSX.utils.sheet_add_aoa(sheet, [[value]], { origin: range.split(':')[0] });
-            sheet['!merges'].push(XLSX.utils.decode_range(range));
-          };
+          for (let r = 8; r <= (short ? 11 : 9); r++) {
+            sheet['A' + r] = { t: 'n', v: r - 7 };
+            sheet['I' + r] = formula(`IF(COUNT(G${r}:H${r})=2,G${r}*H${r},"")`);
+          }
+        }
+        const put = (range, value) => {
+          XLSX.utils.sheet_add_aoa(sheet, [[value]], { origin: range.split(':')[0] });
+          sheet['!merges'].push(XLSX.utils.decode_range(range));
+        };
+        if (short) {
+          // 单页模板预留四行公式和一行空隔，付款方式保留供应商指定的行高。
+          sheet['!rows'] = [28.5,15,23,33,42,26,34,24,24,24,24,9,31.5,37.5,24,25.5,54,23.25,21,21,21,300,57,24].map(hpt => ({ hpt }));
+          sheet['!merges'] = sheet['!merges'].filter(m => m.s.r >= 3);
+          put('C1:H2', '采购合同'); put('F3:G3', '合同编号：'); put('H3:J3', '');
+          put('A12:H12', '');
+          put('A13:B13', '含税合计\n（小写）'); put('C13:E13', formula('IF(OR(COUNT(I8:I11)=0,COUNTA(G8:H11)<>2*COUNT(I8:I11)),"",SUM(I8:I11))'));
+          put('F13:G13', '含税合计\n（大写）'); put('H13:J13', '圆整');
+          put('A14:B14', '交货地点'); put('C14:E14', '测试收货地址'); put('F14:G14', '交货时间'); put('H14:J14', '详见备注');
+          put('A15:B15', '收货人姓名'); put('C15:E15', '测试收货人'); put('F15:G15', '联系方式'); put('H15:J15', '/');
+          put('A16:B16', '账期'); put('C16:E16', '有账期'); put('F16:G16', '预付款比例'); put('H16:J16', 0);
+          put('A17:B17', '付款方式'); put('C17:J17', '验收完成后按约付款。');
+          put('A18:B18', '发票类型'); put('C18:J18', '增值税专用发票（税率13%）');
+          put('A19:B21', '乙方收款信息'); put('C19:J19', '户名：虚构供应公司');
+          put('C20:J20', '开户行：测试银行'); put('C21:J21', '账号：测试账号');
+          put('A22:B22', '合同条款'); put('C22:J22', shortTerms);
+          put('A23:E23', '甲方（盖章）：'); put('F23:J23', '乙方（盖章）：');
+          put('A24:E24', '签署日期：'); put('F24:J24', '签署日期：');
+        } else if (reserved) {
+          sheet['!rows'] = [50.25,3.75,31.5,57.75,73.5,48,57,87,72,60.75,71.25,48.75,48,69.75,45.75,42,42,42,7.5].map(hpt => ({ hpt }));
           [1, 20, 45, 67, 95].forEach((r, i) => {
             put(`C${r}:H${r + 1}`, i === 0 ? '采购合同' : i === 4 ? '供应方廉洁诚信承诺书' : '通用条款');
             put(`I${r}:J${r + 1}`, (i + 1) + ' / 5');
           });
-          const formula = f => ({ t: 'n', v: 0, z: '0.00', f });
-          for (const r of [8, 9]) {
-            sheet['A' + r] = { t: 'n', v: r - 7 };
-            sheet['I' + r] = formula(`IF(COUNT(G${r}:H${r})=2,G${r}*H${r},"")`);
-          }
           put('A10:B10', '含税合计'); put('D10:E10', formula('IF(OR(COUNT(I8:I9)=0,COUNTA(G8:H9)<>2*COUNT(I8:I9)),"",SUM(I8:I9))'));
           sheet.C10 = { t: 's', v: '人民币小写：\n（元）' };
           put('F10:G10', '人民币大写：'); put('H10:J10', '圆整');
@@ -142,7 +191,7 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
             sheet['!merges'].push(XLSX.utils.decode_range('C'+row+':J'+row));
           }
         }
-        if (!reserved && count === 3) {
+        if (!reserved && !short && count === 3) {
           // 五页长版预留一条明细，生成时标题、正文、签章应一起下移两行。
           delete sheet.A1;
           for (const address of Object.keys(sheet)) if (!address.startsWith('!') && XLSX.utils.decode_cell(address).r >= 15) delete sheet[address];
@@ -162,20 +211,22 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         }
         const zip = await JSZip.loadAsync(write(sheet));
         zip.file('xl/styles.xml', (await zip.file('xl/styles.xml').async('string')).replace('<sz val="12"/>', '<sz val="10"/>').replace('<name val="Calibri"/>', '<name val="宋体"/>'));
-        if (reserved) {
+        if (reserved || short) {
           const file = 'xl/worksheets/sheet1.xml';
+          const fit = short ? '' : ' fitToWidth="1" fitToHeight="5"';
           zip.file(file, (await zip.file(file).async('string'))
             .replace(/<sheetPr[^>]*\/>/, '').replace('<dimension', '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension')
-            .replace('</worksheet>', '<printOptions horizontalCentered="1"/><pageMargins left="0.34" right="0.34" top="0.4" bottom="0.4" header="0.15" footer="0.15"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="5"/></worksheet>'));
+            .replace('</worksheet>', `<printOptions horizontalCentered="1"/><pageMargins left="0.34" right="0.34" top="0.4" bottom="0.4" header="0.15" footer="0.15"/><pageSetup paperSize="9" orientation="portrait"${fit}/></worksheet>`));
           zip.file('xl/styles.xml', (await zip.file('xl/styles.xml').async('string'))
             .replace('<borders count="1">', '<borders count="2">')
             .replace('</borders>', '<border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders>')
-            .replace(/<xf numFmtId="2"[^>]*>/g, xf => xf.replace('borderId="0"', 'borderId="1"')));
+            .replace(/<xf numFmtId="2"[^>]*>/g, xf => xf.replace('borderId="0"', 'borderId="1"'))
+            .replace(/<xf numFmtId="0"[^>]*xfId="0"[^>]*\/>/, xf => short ? xf.slice(0, -2) + ' applyAlignment="1"><alignment wrapText="1"/></xf>' : xf));
         }
         return { order: Array.from(new Uint8Array(order)), template: Array.from(await zip.generateAsync({ type: 'uint8array' })) };
-      }, { count, reserved });
+      }, { count, reserved, short, shortTerms: shortTerms(count), terms });
       for (const key of ['order', 'template']) {
-        const name = reserved ? `reserved-${key}-${count}.xlsx` : count === 2 && key === 'template' ? '测试&迈德斯特（＞3万）_V2.xlsx' : `synthetic-${key}-${count}.xlsx`;
+        const name = count === 2 && !reserved && key === 'template' ? '测试&迈德斯特（＞3万）_V2.xlsx' : `${reserved ? 'reserved' : short ? 'short' : 'synthetic'}-${key}-${count}.xlsx`;
         await page.locator(`#${key}File`).setInputFiles({ name, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(files[key]) });
         await page.waitForFunction(({ key, name }) => document.querySelector(`#${key}FileName`).textContent === name, { key, name });
       }
@@ -192,9 +243,9 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
       assert.match(await page.locator('#contractStatus').innerText(), /PDF预览已生成/);
       await page.locator('#confirmExport').check();
       let pending = page.waitForEvent('download'); await page.locator('#downloadContract').click();
-      const download = await pending, file = path.join(out, `contract-${reserved ? 'reserved-' : ''}${count}.xlsx`); await download.saveAs(file);
+      const download = await pending, file = path.join(out, `contract-${reserved ? 'reserved-' : short ? 'short-' : ''}${count}.xlsx`); await download.saveAs(file);
       if (reserved && count === 2) assert.match(download.suggestedFilename(), /-2\.01\.xlsx$/);
-      const result = await page.evaluate(async ({ bytes, reserved, count }) => {
+      const result = await page.evaluate(async ({ bytes, reserved, short, count }) => {
         const zip = await JSZip.loadAsync(new Uint8Array(bytes)), xml = await zip.file('xl/worksheets/sheet1.xml').async('string');
         const doc = new DOMParser().parseFromString(xml, 'application/xml'), ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
         const all = tag => [...doc.getElementsByTagNameNS(ns, tag)], attrs = node => Object.fromEntries([...node.attributes].map(a => [a.name, a.value]));
@@ -202,16 +253,18 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
         const styles = new DOMParser().parseFromString(await zip.file('xl/styles.xml').async('string'), 'application/xml');
         const formats = styles.getElementsByTagNameNS(ns, 'cellXfs')[0].children;
         const border = address => formats[Number(all('c').find(c => c.getAttribute('r') === address)?.getAttribute('s'))].getAttribute('borderId');
-        if (reserved) {
+        if (reserved || short) {
           const last = 7 + count;
+          const layout = { cells: sheet, merges: sheet['!merges'].map(m => XLSX.utils.encode_range(m)),
+            heights: Object.fromEntries(all('row').map(row => [row.getAttribute('r'), Number(row.getAttribute('ht'))])),
+            setup: attrs(all('pageSetup')[0]), properties: attrs(all('pageSetUpPr')[0]), breaks: all('brk').map(attrs) };
+          if (short) return { ...layout, widths: all('col').map(col => Number(col.getAttribute('width'))) };
           const pdfZip = await JSZip.loadAsync(await window.pdfSource.arrayBuffer());
           const pdfXml = await pdfZip.file('xl/worksheets/sheet1.xml').async('string');
           const pdfSheet = new DOMParser().parseFromString(pdfXml, 'application/xml');
-          return { cells: sheet, merges: sheet['!merges'].map(m => XLSX.utils.encode_range(m)),
+          return { ...layout,
             pdfBreaks: [...pdfSheet.getElementsByTagNameNS(ns, 'brk')].map(n => Number(n.getAttribute('id'))),
-            heights: Object.fromEntries(all('row').map(row => [row.getAttribute('r'), Number(row.getAttribute('ht'))])),
-            borders: ['I8', 'I' + last, 'A' + (last + 13)].map(border), firstWidth: Number(all('col')[0].getAttribute('width')),
-            setup: attrs(all('pageSetup')[0]), properties: attrs(all('pageSetUpPr')[0]), breaks: all('brk').map(attrs) };
+            borders: ['I8', 'I' + last, 'A' + (last + 13)].map(border), firstWidth: Number(all('col')[0].getAttribute('width')) };
         }
         return { parties: [sheet.A4.v, sheet.C4.v, sheet.H4.v, sheet.C5.v], setup: attrs(all('pageSetup')[0]), properties: attrs(all('pageSetUpPr')[0]), breaks: all('brk').map(attrs),
           longForm: sheet.A2?.v === '采购合同' ? {
@@ -226,10 +279,16 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
             footer: all('oddFooter')[0]?.textContent, appendix: [sheet.A95?.v, sheet.A96?.v],
           } : null,
           firstWidth: Number(all('col')[0].getAttribute('width')), values: Object.values(sheet).map(cell => cell?.v).filter(v => v !== undefined) };
-      }, { bytes: Array.from(await fs.readFile(file)), reserved, count });
-      if (reserved) {
-        assertReservedTemplate(result, count);
-        console.log('PASS', { count, reserved, out });
+      }, { bytes: Array.from(await fs.readFile(file)), reserved, short, count });
+      if (reserved || short) {
+        if (short) assertShortTemplate(result, count);
+        else assertReservedTemplate(result, count);
+        if (live && short) {
+          assert.match(await page.locator('#contractStatus').innerText(), /（1页/);
+          pending = page.waitForEvent('download'); await page.locator('#downloadPdf').click();
+          await (await pending).saveAs(path.join(out, 'contract-short-1.pdf'));
+        }
+        console.log('PASS', { count, reserved, short, out });
         continue;
       }
       assert.equal(result.setup.paperSize, '9');
@@ -237,7 +296,7 @@ function assertReservedTemplate({ cells, merges, heights, borders, setup, proper
       if (count !== 3) assert.ok(result.firstWidth > 4.5, '窄模板应自动扩宽');
       for (let i = 1; i <= count; i++) assert.equal(result.values.filter(v => v === `MAT-${i}`).length, 1);
       assert.ok(result.values.some(v => String(v).includes((count * 200).toFixed(2))), '合计金额保持正确');
-      if (count !== 3) assert.ok(result.values.some(v => String(v).includes('9、本合同一式二份')), '九条合同条款保持完整');
+      if (count !== 3) assert.ok(result.values.includes(terms), '旧布局中的九条自定义合同条款也必须逐字保留');
       assert.ok(result.values.some(v => String(v).includes('甲方（盖章）')), '签章区保留');
       if (count === 3) {
         assert.ok(result.values.includes('AX25-A-BK-X'));

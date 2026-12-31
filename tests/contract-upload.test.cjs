@@ -20,13 +20,24 @@ function harness(crypto = require('node:crypto').webcrypto) {
     parseXlsx = () => {};
     window.api = {loadOrder, loadTemplate, parsePdfDocument, state, uploadsPending, analyzeOrderSection,
       ensureBusinessMappings, detailValue, mappingPayload, restoreMapping, localStorage,
-      prepareOrderDetails, stockRemarkPlan, contractTotals, resolveMapping, templateValue, buildExcelModel};
+      prepareOrderDetails, stockRemarkPlan, contractTotals, resolveMapping, templateValue, buildExcelModel, deliveryDateForTemplate};
   })();`);
   vm.runInContext(source,ctx);
   return {...ctx.window.api, element};
 }
 function bytes() { const b=X.utils.book_new(); X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['编码'],['001']]),'明细'); return X.write(b,{type:'array',bookType:'xlsx'}); }
 const file = (name, data) => ({name,size:1024,arrayBuffer:()=>Promise.resolve(data)});
+
+test('合同仅对有日期格式的交货时间写入日期值，保留无效日期及交期说明', () => {
+  const { state, deliveryDateForTemplate } = harness();
+  state.templateSheet = '合同';
+  state.templateBook = { Sheets: { 合同: { H14: { z: 'yyyy-mm-dd' }, J8: { z: '@' } } } };
+  assert.equal(deliveryDateForTemplate('H14', '2027/1/23'), 46410);
+  assert.equal(deliveryDateForTemplate('J8', '2027/1/23'), '2027/1/23');
+  for (const date of ['', '2027-02-29', '详见备注', '2027/1/23、2027/1/25']) assert.equal(deliveryDateForTemplate('H14', date), date);
+  state.templateBook.Workbook = { WBProps: { date1904: true } };
+  assert.equal(deliveryDateForTemplate('H14', '2027年1月23日'), 46410 - 1462);
+});
 
 test('长合同按实际内容和合并区域识别，保留零、无缓存公式及填写位置，忽略远处空格式', () => {
   const h=harness(), {state}=h;

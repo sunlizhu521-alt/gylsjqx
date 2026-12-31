@@ -30,7 +30,8 @@
     '9、本合同一式二份，双方各执一份，具有同等法律效力。本合同自双方加盖公章或合同专用章之日起生效，扫描件、复印件与本合同原件具有同等法律效力。',
   ];
   const CONTRACT_TERMS_TEXT = CONTRACT_TERMS.join('\n');
-  const CONTRACT_TERMS_MARKERS = ['乙方应根据甲方要求进行包装', '产品所有权及风险转移到甲方', '有权向甲方所在地有管辖权的人民法院提起诉讼', '本合同一式二份'];
+  // 只补全已知的旧版残文。部分句子相同不能证明合同条款相同。
+  const LEGACY_INCOMPLETE_TERMS = compactText(CONTRACT_TERMS.slice(1).join('')).replace(/具有同等法律效力。$/, '');
   const BUSINESS_FIELDS = [
     { key: 'sequence', label: '序号', aliases: ['序号', '行号'], kind: 'detail', automatic: '@sequence', automaticLabel: '自动生成 1、2、3…', writeMode: '按订单逐行写入' },
     { key: 'materialCode', label: '物料编码', aliases: ['物料编码', '产品编码', '商品编码', '货号'], kind: 'detail' },
@@ -732,7 +733,7 @@
 
   function updateOrderAmounts(selections) {
     const list = state.purchaseList;
-    const key = JSON.stringify([selections?.quantity, selections?.taxUnitPrice, !!state.templateModel?.reservedPages]);
+    const key = JSON.stringify([selections?.quantity, selections?.taxUnitPrice, !!state.templateModel?.formulaLayout]);
     if (!list || list.amountKey === key) return;
     list.amountKey = key;
     const labels = $('orderOptions').querySelectorAll('.order-amount');
@@ -959,7 +960,7 @@
     }
     state.templateBindings = bindings;
     if (state.templateModel.type === 'xlsx' && state.templateBook) {
-      state.templateModel.reservedPages = reservedContractPages(state.templateBook.Sheets[state.templateSheet], bindings);
+      state.templateModel.formulaLayout = contractFormulaLayout(state.templateBook.Sheets[state.templateSheet], bindings);
     }
   }
 
@@ -1000,7 +1001,8 @@
     const mapped = new Set(mappedEntries().map(([, mapping]) => mapping.businessKey));
     const detected = Object.keys(state.templateBindings).length;
     const detailRows = detailRecords();
-    const termsSummary = hasStandardContractTermsTemplate() ? '；标准合同条款 1—9 已识别，生成时将完整写入' : '';
+    const termsSummary = state.templateModel.formulaLayout ? '；保留模板条款、版式及金额公式'
+      : findLegacyTermsTarget() ? '；已识别旧版残缺条款，将补全标准条款 1—9' : '';
     $('templateDetectionSummary').textContent = `模板自动识别 ${detected} 个可写字段；序号按 ${detailRows.length} 条物料明细自动生成${termsSummary}`;
     $('businessMappingRows').innerHTML = ACTIVE_FIELDS.map(definition => {
       const selection = state.fieldSelections[definition.key] || '', binding = state.templateBindings[definition.key];
@@ -1131,7 +1133,7 @@
     if (!$('outputName').value.trim()) issues.push('请填写合同文件名称');
     if (state.templateBindings.signDate && !C.text(state.manualValues?.signDate).trim()) issues.push('请选择甲方签署日期，选择后才能生成PDF预览');
     const detailRows = detailRecords();
-    if (state.templateModel.reservedPages && !detailRows.length) issues.push('没有可生成合同的物料明细，请核对采购订单。');
+    if (state.templateModel.formulaLayout && !detailRows.length) issues.push('没有可生成合同的物料明细，请核对采购订单。');
     if (state.templateBindings.taxAmount || state.templateBindings.taxTotalLower || state.templateBindings.taxTotalUpper) {
       try { contractTotals(); } catch (error) { issues.push(error.message); }
     }
@@ -1913,45 +1915,67 @@
 
   const FIVE_PAGE_TITLES = ['采购合同', '通用条款', '通用条款', '通用条款', '供应方廉洁诚信承诺书'];
 
-  // 新版已按五页排好。旧版的收款信息只有一行，仍按原来的 Word 样式排版。
-  function reservedContractPages(sheet, bindings) {
+  // 通过表格结构和公式识别已排版的单页、五页模板，避免依赖文件名或公式缓存值。
+  function contractFormulaLayout(sheet, bindings) {
     if (!sheet || bindings.quantity?.targetId !== 'x:G8' || bindings.taxUnitPrice?.targetId !== 'x:H8' ||
-        bindings.taxAmount?.targetId !== 'x:I8' || bindings.taxTotalLower?.targetId !== 'x:D10' ||
-        normalizeBusinessLabel(sheet.A4?.v) !== '采购方甲方' || normalizeBusinessLabel(sheet.A16?.v) !== '乙方收款信息') return null;
+        bindings.taxAmount?.targetId !== 'x:I8' || normalizeBusinessLabel(sheet.A4?.v) !== '采购方甲方') return null;
+    const single = bindings.taxTotalLower?.targetId === 'x:C13';
+    if (!single && bindings.taxTotalLower?.targetId !== 'x:D10') return null;
+    const totalAddress = single ? 'C13' : 'D10', last = single ? 11 : 9;
     const formula = address => compactText(sheet[address]?.f).toUpperCase();
-    if (![8, 9].every(r => formula('I' + r) === `IF(COUNT(G${r}:H${r})=2,G${r}*H${r},"")`) ||
-        formula('D10') !== 'IF(OR(COUNT(I8:I9)=0,COUNTA(G8:H9)<>2*COUNT(I8:I9)),"",SUM(I8:I9))') return null;
+    for (let r = 8; r <= last; r++) {
+      if (formula('I' + r) !== `IF(COUNT(G${r}:H${r})=2,G${r}*H${r},"")`) return null;
+    }
+    if (formula(totalAddress) !== `IF(OR(COUNT(I8:I${last})=0,COUNTA(G8:H${last})<>2*COUNT(I8:I${last})),"",SUM(I8:I${last}))`) return null;
     const merges = new Set((sheet['!merges'] || []).map(range => XLSX.utils.encode_range(range)));
-    if (!merges.has('A16:B18')) return null;
+    if (single) {
+      if (compactText(sheet.C1?.v) !== '采购合同' || normalizeBusinessLabel(sheet.A19?.v) !== '乙方收款信息' ||
+          compactText(sheet.A22?.v) !== '合同条款' || !['A12:H12', 'C13:E13', 'A19:B21', 'C22:J22', 'A23:E23', 'F23:J23'].every(ref => merges.has(ref))) return null;
+      return { totalAddress, reservedCount: 4 };
+    }
+    if (normalizeBusinessLabel(sheet.A16?.v) !== '乙方收款信息' || !merges.has('A16:B18')) return null;
     const headings = (sheet['!merges'] || []).filter(({ s, e }) => s.c === 2 && e.c === 7 && e.r === s.r + 1)
       .map(({ s }) => s.r + 1).sort((a, b) => a - b);
     const valid = headings.length === FIVE_PAGE_TITLES.length && headings.every((r, i) =>
       compactText(sheet['C' + r]?.v) === FIVE_PAGE_TITLES[i] && compactText(sheet['I' + r]?.v) === `${i + 1}/5` &&
       merges.has(`I${r}:J${r + 1}`));
-    return valid ? headings : null;
+    return valid ? { totalAddress, reservedCount: 2, pages: headings } : null;
+  }
+
+  function deliveryDateForTemplate(address, value) {
+    const format = state.templateBook.Sheets[state.templateSheet][address]?.z;
+    const parts = C.dateOnly(value).match(/^(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})日?$/);
+    if (!parts || !format || !XLSX.SSF.is_date(format)) return value;
+    const [, y, m, d] = parts.map(Number);
+    const utc = Date.UTC(y, m - 1, d);
+    if (y < 1904 || new Date(utc).getUTCDate() !== d || m < 1 || m > 12) return value;
+    const epoch = state.templateBook.Workbook?.WBProps?.date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+    return (utc - epoch) / 86400000;
   }
 
   async function generateXlsx() {
     const zip = await JSZip.loadAsync(state.templateBytes);
     const context = await locateXlsxSheet(zip, state.templateSheet);
-    const pages = state.templateModel.reservedPages;
-    context.preserveLayout = !!pages;
+    const layout = state.templateModel.formulaLayout;
+    const pages = layout?.pages;
     for (const [id, value] of contractNumberClearings()) writeSheetCell(context.sheetDoc, id.slice(2), value);
     const identifiers = [];
     for (const [targetId, mapping] of mappedEntries()) {
       if (mapping.mode === 'detail') continue;
-      if (context.preserveLayout && mapping.businessKey === 'taxTotalLower') continue;
-      const value = resolveMapping(mapping);
-      writeSheetCell(context.sheetDoc, targetId.slice(2), templateValue(mapping, value), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey) && !mapping.preserveLabel });
+      if (layout && mapping.businessKey === 'taxTotalLower') continue;
+      const address = targetId.slice(2);
+      let value = templateValue(mapping, resolveMapping(mapping));
+      if (layout && mapping.businessKey === 'deliveryTime') value = deliveryDateForTemplate(address, value);
+      writeSheetCell(context.sheetDoc, address, value, { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey) && !mapping.preserveLabel });
       if (mapping.businessKey === 'contractNumber') identifiers.push(all(context.sheetDoc, 'c', S).find(cell => cellAddressOf(cell) === targetId.slice(2)));
     }
-    if (!context.preserveLayout) await formatExcelContractCells(zip, identifiers.filter(Boolean));
+    if (!layout) await formatExcelContractCells(zip, identifiers.filter(Boolean));
     if (state.detailRow) {
       const rowNumber = Number(state.detailRow.split(':')[1]);
       const rowMappings = mappedEntries().filter(([id, mapping]) => mapping.mode === 'detail' && findTarget(id)?.rowKey === state.detailRow);
       await expandExcelDetailRowXml(zip, context, rowNumber, detailRecords(), rowMappings);
     }
-    if (!context.preserveLayout) {
+    if (!layout) {
       await normalizeExcelContractTerms(zip, context);
       await fitExcelRowHeights(zip, context);
       await fitExcelContractMainPage(zip, context);
@@ -1984,24 +2008,12 @@
 
   function compactText(value) { return C.text(value).replace(/\s+/g, ''); }
 
-  function looksLikeStandardContractTerms(value) {
-    const text = compactText(value);
-    if (text.length < 160) return false;
-    return CONTRACT_TERMS_MARKERS.filter(marker => text.includes(compactText(marker))).length >= 2;
-  }
-
-  function hasStandardContractTermsTemplate() {
-    return (state.templateModel?.rows || []).some(row => {
-      const labelIndex = row.cells.findIndex(cell => compactText(cell.value) === '合同条款');
-      return labelIndex >= 0 && row.cells.slice(labelIndex + 1).some(cell => looksLikeStandardContractTerms(cell.value));
-    });
-  }
-
-  function findExcelContractTermsTarget() {
+  function findLegacyTermsTarget() {
+    if (state.templateModel?.type !== 'xlsx') return null;
     for (const row of state.templateModel?.rows || []) {
       const label = row.cells.find(cell => compactText(cell.value) === '合同条款');
       if (!label) continue;
-      const content = row.cells.find(cell => cell.cellIndex > label.cellIndex && looksLikeStandardContractTerms(cell.value));
+      const content = row.cells.find(cell => cell.cellIndex > label.cellIndex && compactText(cell.value) === LEGACY_INCOMPLETE_TERMS);
       if (content) return content;
     }
     return null;
@@ -2028,7 +2040,7 @@
   }
 
   async function normalizeExcelContractTerms(zip, context) {
-    const target = findExcelContractTermsTarget();
+    const target = findLegacyTermsTarget();
     if (!target) return false;
     const address = shiftedTemplateAddress(target.address), point = XLSX.utils.decode_cell(address), row = ensureSheetRow(context.sheetDoc, point.r + 1), cell = ensureRowCell(row, address);
     const layout = excelContractTermsLayout(target.address);
@@ -2584,20 +2596,39 @@
   }
 
   async function fitReservedContractDetails(zip, context, reservedRows) {
-    // 续页由模板的累计行高定位。只在扩行时重新分配明细区高度。
+    // 五页模板需维持续页位置；单页模板仅增高确实需要换行的明细。
     const height = reservedRows.reduce((sum, row) => sum + Number(row.getAttribute('ht')), 0);
-    const rows = [...context.detailRows], columns = state.templateBook.Sheets[state.templateSheet]['!cols'];
+    const rows = [...context.detailRows], sheet = state.templateBook.Sheets[state.templateSheet], columns = sheet['!cols'];
     const canvas = document.createElement('canvas').getContext('2d'), overflow = [];
     const { CellXf, Fonts } = state.templateBook.Styles;
-    const needs = rows.map(row => direct(row, 'c', S).map(cell => {
-      const value = all(cell, 't', S).map(t => t.textContent).join('');
+    const requiredHeight = (cell, value, span = 1) => {
       const font = Fonts[CellXf[Number(cell.getAttribute('s'))]?.fontId || 0];
       const size = font?.sz || 11, column = XLSX.utils.decode_cell(cellAddressOf(cell)).c;
-      const width = (columns?.[column]?.wpx || 64) * 0.75 - 4;
+      let width = -4;
+      for (let c = column; c < column + span; c++) width += (columns?.[c]?.wpx || 64) * 0.75;
       canvas.font = `${size * 4 / 3}px "${font?.name || '宋体'}"`;
-      return { cell, height: contractTableLines(canvas, value, width, size) * size * 1.4 + 3 };
+      return contractTableLines(canvas, value, width, size) * size * 1.4 + 3;
+    };
+    const needs = rows.map(row => direct(row, 'c', S).map(cell => {
+      const value = all(cell, 't', S).map(t => t.textContent).join('');
+      return { cell, height: requiredHeight(cell, value) };
     }));
     const minima = needs.map(cells => Math.max(...cells.map(c => c.height)));
+    if (!state.templateModel.formulaLayout.pages) {
+      const grow = (row, needed, label) => {
+        const points = Math.ceil(needed);
+        if (points <= Number(row.getAttribute('ht') || 15)) return;
+        if (points > 409.5) throw new Error(`${label}超出 Excel 单行高度限制，请调整模板列宽后重新生成。`);
+        row.setAttribute('ht', String(points));
+        row.setAttribute('customHeight', '1');
+      };
+      rows.forEach((row, i) => grow(row, minima[i], `第${i + 1}条合同明细`));
+      // 条款在 C:J 合并区，原文及样式不动，防止打印时首尾被裁切。
+      const terms = ensureSheetRow(context.sheetDoc, 22 + context.detailDelta);
+      const cell = ensureRowCell(terms, 'C' + rowNumberOf(terms));
+      grow(terms, requiredHeight(cell, C.text(sheet.C22?.v), 8), '合同条款');
+      return;
+    }
     const total = minima.reduce((sum, n) => sum + n, 0);
     rows.forEach((row, i) => {
       const share = total <= height ? minima[i] + (height - total) / rows.length : height / rows.length;
@@ -2612,11 +2643,12 @@
     const data = sheetData(context.sheetDoc), rows = direct(data, 'row', S), prototype = rows.find(row => rowNumberOf(row) === rowNumber);
     if (!prototype) throw new Error('找不到Excel明细模板行');
     // 公式可能带有上次保存的数值，不能用缓存值判断第二行是否为预留行。
-    const reservedCount = context.preserveLayout ? 2 : detailTemplateRowCount();
+    const layout = state.templateModel.formulaLayout;
+    const reservedCount = layout?.reservedCount ?? detailTemplateRowCount();
     const reservedRows = rows.filter(row => rowNumberOf(row) >= rowNumber && rowNumberOf(row) < rowNumber + reservedCount);
-    const originals = context.preserveLayout ? reservedRows.map(row => row.cloneNode(true)) : [];
-    const totals = context.preserveLayout ? contractTotals(state.fieldSelections, records) : null;
-    const remark = context.preserveLayout ? null : stockRemarkPlan(records, rowMappings);
+    const originals = layout ? reservedRows.map(row => row.cloneNode(true)) : [];
+    const totals = layout ? contractTotals(state.fieldSelections, records) : null;
+    const remark = layout ? null : stockRemarkPlan(records, rowMappings);
     if (remark) {
       const column = XLSX.utils.decode_cell(remark.id.slice(2)).c;
       const list = all(context.sheetDoc, 'mergeCells', S)[0];
@@ -2674,7 +2706,7 @@
       for (const [targetId, mapping] of rowMappings) {
         const source = XLSX.utils.decode_cell(targetId.slice(2)), address = XLSX.utils.encode_cell({ r: targetRow - 1, c: source.c });
         const cell = ensureRowCell(clone, address);
-        if (context.preserveLayout && mapping.businessKey === 'taxAmount') {
+        if (layout && mapping.businessKey === 'taxAmount') {
           cacheContractAmount(cell, totals.amounts[offset]);
           continue;
         }
@@ -2684,7 +2716,8 @@
           cell.removeAttribute('t');
           continue;
         }
-        writeCellValue(cell, detailValue(mapping, record, offset), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey), forceText: isStockRemark });
+        const forceText = isStockRemark || (layout && !NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey) && templateSheet[targetId.slice(2)]?.z === '@');
+        writeCellValue(cell, detailValue(mapping, record, offset), { forceNumber: NUMERIC_BUSINESS_FIELDS.has(mapping.businessKey), forceText });
       }
       for (const target of emptyTargets) {
         writeCellValue(ensureRowCell(clone, XLSX.utils.encode_cell({ r: targetRow - 1, c: target.cellIndex })), '/');
@@ -2693,18 +2726,18 @@
       data.insertBefore(clone, prototype);
     }
     reservedRows.forEach(row => row.remove());
-    if (context.preserveLayout) {
+    if (layout) {
       context.detailDelta = delta;
-      const totalRow = rowNumber + records.length;
-      cacheContractAmount(ensureRowCell(ensureSheetRow(context.sheetDoc, totalRow), 'D' + totalRow), totals.raw);
-      if (delta < 0) {
+      const address = shiftCellAddress(layout.totalAddress, delta);
+      cacheContractAmount(ensureRowCell(ensureSheetRow(context.sheetDoc, rowNumberFromAddress(address)), address), totals.raw);
+      if (layout.pages && delta < 0) {
         // 合计紧跟实际明细，删行释放的高度留在首页表格下方，保持续页位置。
-        const spacer = ensureSheetRow(context.sheetDoc, state.templateModel.reservedPages[1] + delta - 1);
+        const spacer = ensureSheetRow(context.sheetDoc, layout.pages[1] + delta - 1);
         const removedHeight = reservedRows.slice(records.length).reduce((sum, row) => sum + Number(row.getAttribute('ht')), 0);
         spacer.setAttribute('ht', String(Number(spacer.getAttribute('ht')) + removedHeight));
         spacer.setAttribute('customHeight', '1');
       }
-      if (delta > 0) await fitReservedContractDetails(zip, context, reservedRows);
+      if (!layout.pages || delta > 0) await fitReservedContractDetails(zip, context, reservedRows);
       return;
     }
     if (remark?.runs.length) mergeExcelRemarks(context.sheetDoc, rowNumber, remark);
@@ -2882,7 +2915,7 @@
     catch (e) { throw new Error(`订单第 ${record._row} 行：${e.message}`); }
   }
   function contractTotals(selections = state.fieldSelections, rows = detailRecords(selections)) {
-    if (state.templateModel?.reservedPages) return C.formulaContractTotals(rows, selections);
+    if (state.templateModel?.formulaLayout) return C.formulaContractTotals(rows, selections);
     return C.sumAmountField(rows.map(record => ({ _row: record._row, calculated: calculatedAmount(record, selections) })), 'calculated');
   }
   function resolveMapping(mapping) {
