@@ -45,7 +45,7 @@ test('合同文件名用模板供应商与订单组织的明确简称，缺少�
   assert.equal(C.contractParties('兴佳杰.xlsx','杭州国源养老科技有限公司'),'兴佳杰&国源');
 });
 
-test('合同简称去掉模板年度、金额档和版本，保留真实名称、付款主体和手填简称', () => {
+test('合同简称去掉模板年度、金额档和版本，保留真实名称、采购主体和手填简称', () => {
   assert.equal(C.contractParties('测试智能（＜3万）-2027年度.xlsx', ''), '测试智能');
   assert.equal(C.contractParties('测试智能（≥3万）-2027年度_V1.xlsx', '浙江迈德斯特医疗器械科技有限公司'), '测试智能&迈德斯特');
   assert.equal(C.contractParties('测试（厦门）&国源（＜3万）-2028年度_V2.docx', ''), '测试（厦门）&国源');
@@ -349,6 +349,8 @@ test('单张订单和无合计续页重复表头均可安全切分且合并合�
   const sections = C.splitOrderSections(continued);
   assert.equal(sections.length, 2);
   assert.equal(sections[1].startRow, 3);
+  const withNumber = [...continued.slice(0, 3), ['采购订单号：','CGDD990004'], ['采购主体：','甲公司'], ...continued.slice(3)];
+  assert.equal(C.splitOrderSections(withNumber)[1].startRow, 3);
 
   assert.deepEqual(C.combineSourceTotals([{ lower: '¥910,802.00' }, { lower: '1,762,977.00' }]), { lower: '2673779.00', upper: '' });
   assert.deepEqual(C.combineSourceTotals([{ lower: '100.00', upper: '壹佰元整' }]), { lower: '100.00', upper: '壹佰元整' });
