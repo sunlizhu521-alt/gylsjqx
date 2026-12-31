@@ -33,6 +33,31 @@ test('支持姓名后日期后缀，缺失或多个同人来源不能通过',()=
  book=fixture();const merged=C.merge(book);delete book.Sheets.李奇;assert.equal(V.validate(book,merged,C).passed,false);
  book=fixture();book.Sheets.李奇1017=book.Sheets.李奇;assert.equal(V.validate(book,merged,C).passed,false);
 });
+test('改名后按完整姓名识别四人履约表，格式、公式、汇总及系列对比使用相同来源',()=>{
+ const F=require('../fulfillment-formats.js'),book=fixture();
+ const titles=['12.31-徐英','操思敏（12月更新）','12.25-12.31 邢芳芳（更新版）','履约明细-李奇'];
+ for(const [i,person] of C.SHEETS.entries()){
+  book.Sheets[titles[i]]=book.Sheets[person];delete book.Sheets[person];
+ }
+ const title=titles[2],sheet=book.Sheets[title];
+ delete sheet.A2;
+ sheet.K2={t:'n',f:'2+3',v:1};
+ sheet.Y1={t:'s',v:'辅助'};sheet.Y2={t:'n',f:'UNKNOWN(1)',v:8};
+ for(const name of ['邢芳芳-策备物料（大合同和订单合同外的）','历史-邢芳芳','邢芳芳备份','徐英和邢芳芳','邢芳芳汇总']){
+  book.Sheets[name]=X.utils.aoa_to_sheet([C.COLUMNS,['', '国内事业部']]);
+ }
+ book.SheetNames=Object.keys(book.Sheets);
+ const prepared=V.materialize(book);assert.deepEqual(prepared.issues,[]);
+ const formatted=F.normalize(prepared.book);assert.equal(formatted.normalizedSheetCount,4);
+ const merged=C.merge(formatted.book);
+ assert.deepEqual(merged.counts,titles.map(sheet=>({sheet,count:1})));
+ assert.equal(merged.rows[2][10].v,5);assert.equal(merged.sources[2].sheet,title);
+ assert.equal(V.validate(formatted.book,merged,C).passed,true);
+ assert.equal(C.seriesLabels(merged.rows[2],false,merged.sources[2])[0],'邢芳芳');
+ assert.equal(C.seriesComparison(null,merged).find(r=>r[0].v==='邢芳芳')[6].v,5);
+ book.Sheets['邢芳芳-本周']=sheet;
+ assert.throws(()=>C.merge(book),/匹配到多个工作表.*邢芳芳（更新版）.*邢芳芳-本周/);
+});
 test('缺行和重复行分别发现，不能只用合计相抵判断',()=>{
  const book=fixture(),result=C.merge(book);result.rows.splice(1,1);result.sources.splice(1,1);const missing=V.validate(book,result,C);assert.equal(missing.passed,false);assert.match(issueOf(missing,'mapping').message,/未进入/);
  const full=C.merge(book);full.rows.push(full.rows[0]);full.sources.push(full.sources[0]);const duplicate=V.validate(book,full,C);assert.equal(duplicate.passed,false);assert.match(issueOf(duplicate,'mapping').message,/重复汇总/);

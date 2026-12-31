@@ -29,7 +29,7 @@ function textValue(cell,field,date1904,core){
 function normalize(input,core=defaultCore){
  const book={...input,Sheets:{...input.Sheets}},updates=[],issues=[],warnings=[];let normalizedSheetCount=0;
  const quantityFields=new Set(core.QUANTITY_FIELDS),date1904=!!input.Workbook?.WBProps?.date1904;
- const selected=Object.keys(input.Sheets||{}).filter(name=>core.SHEETS.some(person=>new RegExp('^'+person+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(name))));
+ const selected=Object.keys(input.Sheets||{}).filter(name=>core.sheetBuyer(name));
  for(const name of selected){
   const original=input.Sheets[name],{rows:contentRows,range}=core.sheetContent(original);let header=-1,fields=new Map();
   for(const [r,cells] of contentRows){if(r>range.s.r+29)break;

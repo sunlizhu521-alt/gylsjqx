@@ -144,7 +144,7 @@ function materialize(book){
  const resolve=name=>{const matches=names.filter(item=>item.toLowerCase()===String(name).toLowerCase());if(matches.length!==1)throw Error(matches.length?'引用的工作表名称不唯一：'+name:'引用的工作表不存在：'+name);const actual=matches[0];if(!readers.has(actual))readers.set(actual,evaluator(sheets[actual],()=>{},()=>{},{valuesOnly:true,name:actual,resolve}));return readers.get(actual);};
  for(const name of names){
   const sheet=sheets[name],{rows:contentRows,range}=core.sheetContent(sheet);let header=-1,requiredColumns=new Set();
-  if(core.SHEETS.some(person=>new RegExp('^'+person+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(name)))){
+  if(core.sheetBuyer(name)){
    for(const [r,cells] of contentRows){if(r>range.s.r+29)break;
     const fields=new Map([...cells].map(([c,cell])=>[c,norm(cell.v)]));
     if([...fields.values()].includes('事业部')&&[...fields.values()].includes('物料编码')){
@@ -182,7 +182,7 @@ function validate(book,result,core){
  const total=(values,sheet,field)=>{const value=sum(values);if(finite(value))return value;issue(sheet,'',field,'合计超出可精确核验范围','total');return null;};
  const selected=[];
  for(const person of core.SHEETS){
-  const matches=Object.keys(book.Sheets||{}).filter(name=>new RegExp('^'+person+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(name)));
+  const matches=Object.keys(book.Sheets||{}).filter(name=>core.sheetBuyer(name)===person);
   if(matches.length!==1){issue(person,'','',matches.length?'匹配到多张来源工作表，无法核验':'缺少来源工作表','sheet');selected.push({name:person,invalid:true});}
   else selected.push({name:matches[0],sheet:book.Sheets[matches[0]]});
  }

@@ -161,9 +161,21 @@ function dateCell(cell,date1904,defaultYear=currentYear()){
  let serial=(utc-Date.UTC(1899,11,30))/86400000;if(serial<61)serial--;
  return {t:'n',v:serial,z:monthOnly?'yyyy"年"m"月"':DATE_FORMAT};
 }
+// Keep the exact tab name for cell references, and use only its owner for matching.
+function sheetBuyer(sheet){
+ const title=norm(sheet).replace(/[\u200B-\u200F\u2060]/g,'');
+ if(/策备物料|备份|副本|旧版|历史|汇总|模板|举例|示例|孙立柱/.test(title))return;
+ const owners=SHEETS.filter(person=>title.includes(person));
+ if(owners.length===1)return owners[0];
+}
 function merge(book,filename=''){
  const yearMatch=String(filename).match(/(?:^|[^0-9])((?:19|20)\d{2})(?=[年./-])/),defaultYear=yearMatch?Number(yearMatch[1]):currentYear();
- const selected=SHEETS.map(person=>{const matches=Object.keys(book.Sheets).filter(name=>new RegExp('^'+person+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(name)));if(!matches.length)throw Error('缺少工作表：'+person);if(matches.length>1)throw Error(person+'：匹配到多个工作表（'+matches.join('、')+'），请仅保留本次需要合并的版本');return matches[0];});
+ const selected=SHEETS.map(person=>{
+  const matches=Object.keys(book.Sheets).filter(name=>sheetBuyer(name)===person);
+  if(!matches.length)throw Error('缺少工作表：'+person);
+  if(matches.length>1)throw Error(person+'：匹配到多个工作表（'+matches.join('、')+'），请仅保留本次需要合并的版本');
+  return matches[0];
+ });
  const rows=[],sources=[],counts=[],warnings=[];
  for(const name of selected){const sheet=book.Sheets[name],{rows:contentRows,range}=sheetContent(sheet);let hr=-1,map;
  for(const [r,cells] of contentRows){if(r>range.s.r+29)break;const h={};for(const [c,cell] of cells){const key=detailField(cell.v);if(key)(h[key]??=[]).push(c);}if(h['物料编码']&&h['事业部']){hr=r;map=h;break;}}
@@ -201,7 +213,6 @@ function currentScope(result){
 const DIFF_COLUMNS=['采购下单人','供应商','物料编码','SKU','物料名称','未交付数量'];
 const SERIES_COLUMNS=['采购下单人','事业部','销售分渠道','供应商简称','系列','上期未交付数据','本期未交付数据','差异数量','备注','判断'];
 const MATERIAL_SERIES_COLUMNS=[...SERIES_COLUMNS.slice(0,5),'物料编码',...SERIES_COLUMNS.slice(5)];
-const sheetBuyer=sheet=>SHEETS.find(name=>new RegExp('^'+name+'(?:[0-9]{4}|[0-9]{8})?$').test(norm(sheet)));
 // Resolve missing suppliers only in the comparison views, never in the saved snapshots.
 function seriesSources(previous,current){
  const byCode=new Map(),id=value=>{
@@ -458,5 +469,5 @@ function workbook(result){const rows=summaryRows(result.rows,result.sources);con
  }
  return w;
 }
-return {DIVISIONS,supplierName,divisionName,operatorAssignment,classifyDivisions,sheetContent,hasDetail,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
+return {DIVISIONS,supplierName,divisionName,operatorAssignment,classifyDivisions,sheetContent,sheetBuyer,hasDetail,REVIEW_COLUMNS,reviewRows,SUMMARY_COLUMNS,summaryRows,formatCell,currentScope,DIFF_COLUMNS,aggregate,difference,SERIES_COLUMNS,MATERIAL_SERIES_COLUMNS,seriesSources,seriesLabels,seriesComparison,advance,replacePrevious,SHEETS,COLUMNS,QUANTITY_FIELDS,quantityCell,refreshQuantities,DATE_FORMAT,columnWidth,dateCell,merge,workbook,exportFilename};
 });
